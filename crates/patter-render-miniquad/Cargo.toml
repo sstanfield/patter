@@ -8,3 +8,11 @@ license.workspace = true
 publish = false
 
 [dependencies]
+patter-render.workspace = true
+patter-platform = { path = "../patter-platform" }
+
+[dev-dependencies]
+patter-vt.workspace = true
+patter-font = { workspace = true, features = ["std"] }
+patter-render-soft = { path = "../patter-render-soft" }
+png = "0.17"

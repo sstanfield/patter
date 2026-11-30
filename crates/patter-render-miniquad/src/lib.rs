@@ -1,4 +1,487 @@
-//! The first GPU backend for patter, on miniquad (GL 3.3 / GLES 3 / Metal).
+//! The first GPU backend (`PLAN.md` 14.3): a [`Renderer`] on miniquad's
+//! OpenGL context (GL 2.1+/GLES 2 with instancing; Metal later).
 //!
-//! Placeholder: implemented at milestone M4 (see `PLAN.md`, section 15).
+//! Three instanced draws per frame over one unit quad: cell backgrounds,
+//! glyphs (one draw per atlas page), decorations. The shaders reproduce
+//! `patter-render-soft` (the specification): the same geometry, coverage
+//! gamma, blending and decoration patterns, in float arithmetic that is exact
+//! for the integers involved. `examples/check.rs` compares the two.
+
 #![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
+use patter_platform::Gpu;
+use patter_platform::miniquad::{
+    Bindings, BlendFactor, BlendState, BlendValue, BufferId, BufferLayout, BufferSource, BufferType, BufferUsage,
+    Equation, FilterMode, MipmapFilterMode, PassAction, Pipeline, PipelineParams, RenderPass, RenderingBackend,
+    ShaderMeta, ShaderSource, TextureAccess, TextureFormat, TextureId, TextureKind, TextureParams, TextureSource,
+    TextureWrap, UniformBlockLayout, UniformDesc, UniformType, UniformsSource, VertexAttribute, VertexFormat,
+    VertexStep,
+};
+use patter_render::{AtlasFormat, AtlasUpdate, BgInstance, Frame, GlyphInstance, RectInstance, Renderer, Rgba, Size};
+
+const HEADER_VS: &str = "#version 100\n";
+const HEADER_FS: &str = "#version 100\n#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n";
+
+/// Pixel to clip space; `u_viewport` is the target size in pixels.
+const COMMON_VS: &str = "
+uniform vec2 u_viewport;
+uniform vec2 u_cell;
+uniform vec2 u_pad;
+uniform float u_page;
+uniform float u_gamma;
+vec4 clip(vec2 p) { return vec4(p.x / u_viewport.x * 2.0 - 1.0, 1.0 - p.y / u_viewport.y * 2.0, 0.0, 1.0); }
+// miniquad passes 16-bit attributes unsigned: undo two's complement.
+float s16(float v) { return v >= 32768.0 ? v - 65536.0 : v; }
+";
+
+const BG_VS: &str = "
+attribute vec2 a_corner;
+attribute vec4 a_cell;
+attribute vec4 a_color;
+varying vec4 v_color;
+void main() {
+    vec2 p0 = u_pad + a_cell.xy * u_cell;
+    float right = mod(a_cell.w, 2.0);
+    float down = mod(floor(a_cell.w / 2.0), 2.0);
+    vec2 p1 = vec2(right > 0.5 ? u_viewport.x : p0.x + a_cell.z * u_cell.x,
+                   down > 0.5 ? u_viewport.y : p0.y + u_cell.y);
+    gl_Position = clip(mix(p0, p1, a_corner));
+    v_color = a_color / 255.0;
+}
+";
+
+const BG_FS: &str = "
+varying vec4 v_color;
+void main() { gl_FragColor = v_color; }
+";
+
+const GLYPH_VS: &str = "
+attribute vec2 a_corner;
+attribute vec2 a_pos;
+attribute vec2 a_size;
+attribute vec2 a_uv;
+attribute vec4 a_color;
+attribute vec4 a_page;
+varying vec2 v_uv;
+varying vec4 v_color;
+void main() {
+    vec2 pos = vec2(s16(a_pos.x), s16(a_pos.y));
+    gl_Position = clip(pos + a_corner * a_size);
+    v_uv = (a_uv + a_corner * a_size) / u_page;
+    v_color = a_color / 255.0;
+}
+";
+
+/// Coverage through the gamma curve (rounded to 8 bits), then `color × coverage` premultiplied,
+/// blended (One, OneMinusSrcAlpha): what the soft renderer does.
+const GLYPH_FS: &str = "
+uniform sampler2D tex;
+uniform float u_gamma;
+varying vec2 v_uv;
+varying vec4 v_color;
+void main() {
+    float a = texture2D(tex, v_uv).a;
+    // Rounded to 8 bits like the soft renderer's lookup table.
+    a = floor(pow(a, 1.0 / u_gamma) * 255.0 + 0.5) / 255.0;
+    gl_FragColor = vec4(v_color.rgb * a, a);
+}
+";
+
+const RECT_VS: &str = "
+attribute vec2 a_corner;
+attribute vec2 a_pos;
+attribute vec2 a_size;
+attribute vec4 a_color;
+attribute vec4 a_style;
+varying vec2 v_local;
+varying vec4 v_color;
+varying float v_style;
+varying float v_x0;
+varying float v_h;
+void main() {
+    vec2 pos = vec2(s16(a_pos.x), s16(a_pos.y));
+    gl_Position = clip(pos + a_corner * a_size);
+    v_local = a_corner * a_size;
+    v_color = a_color / 255.0;
+    v_style = a_style.x;
+    v_x0 = pos.x;
+    v_h = a_size.y;
+}
+";
+
+/// `rect_covers` of the soft renderer.
+const RECT_FS: &str = "
+varying vec2 v_local;
+varying vec4 v_color;
+varying float v_style;
+varying float v_x0;
+varying float v_h;
+void main() {
+    float dy = floor(v_local.y);
+    float x = v_x0 + floor(v_local.x);
+    float h = floor(v_h + 0.5);
+    float s = floor(v_style + 0.5);
+    bool on = true;
+    if (s == 1.0) {
+        float t = max(floor(h / 3.0), 1.0);
+        on = dy < t || dy >= h - t;
+    } else if (s == 2.0) {
+        float t = max(floor(h / 3.0), 1.0);
+        float period = 4.0 * t;
+        float half_ = 2.0 * t;
+        float p = mod(x, period);
+        float tri = p < half_ ? p : period - p;
+        float off = floor((h - t) * tri / half_);
+        on = dy >= off && dy < off + t;
+    } else if (s == 3.0) {
+        on = mod(floor(x / max(h, 1.0)), 2.0) < 0.5;
+    } else if (s == 4.0) {
+        float u = max(h, 2.0);
+        on = mod(x, 5.0 * u) < 3.0 * u;
+    }
+    if (!on) { discard; }
+    gl_FragColor = v_color;
+}
+";
+
+#[repr(C)]
+struct Uniforms {
+    viewport: [f32; 2],
+    cell: [f32; 2],
+    pad: [f32; 2],
+    page: f32,
+    gamma: f32,
+}
+
+fn uniforms_layout() -> UniformBlockLayout {
+    UniformBlockLayout {
+        uniforms: vec![
+            UniformDesc::new("u_viewport", UniformType::Float2),
+            UniformDesc::new("u_cell", UniformType::Float2),
+            UniformDesc::new("u_pad", UniformType::Float2),
+            UniformDesc::new("u_page", UniformType::Float1),
+            UniformDesc::new("u_gamma", UniformType::Float1),
+        ],
+    }
+}
+
+/// A growable instance buffer.
+struct Instances {
+    buffer: BufferId,
+    capacity: usize,
+}
+
+impl Instances {
+    fn new(ctx: &mut dyn RenderingBackend, item: usize) -> Instances {
+        let capacity = 1024;
+        let buffer =
+            ctx.new_buffer(BufferType::VertexBuffer, BufferUsage::Stream, BufferSource::empty::<u8>(capacity * item));
+        Instances { buffer, capacity }
+    }
+
+    fn upload<T>(&mut self, ctx: &mut dyn RenderingBackend, data: &[T]) {
+        if data.len() > self.capacity {
+            ctx.delete_buffer(self.buffer);
+            self.capacity = data.len().next_power_of_two();
+            let bytes = self.capacity * std::mem::size_of::<T>();
+            self.buffer =
+                ctx.new_buffer(BufferType::VertexBuffer, BufferUsage::Stream, BufferSource::empty::<u8>(bytes));
+        }
+        if !data.is_empty() {
+            ctx.buffer_update(self.buffer, BufferSource::slice(data));
+        }
+    }
+}
+
+struct Page {
+    texture: TextureId,
+    size: u32,
+    format: AtlasFormat,
+}
+
+/// The renderer.
+pub struct MiniquadRenderer {
+    ctx: Box<dyn RenderingBackend>,
+    quad: BufferId,
+    index: BufferId,
+    bg_pipe: Pipeline,
+    glyph_pipe: Pipeline,
+    rect_pipe: Pipeline,
+    bg: Instances,
+    rects: Instances,
+    /// One instance buffer per atlas page (miniquad has no base instance).
+    glyphs: Vec<Instances>,
+    pages: Vec<Option<Page>>,
+    target: Option<(RenderPass, TextureId, Size)>,
+    viewport: Size,
+    scratch: Vec<GlyphInstance>,
+}
+
+fn shader(ctx: &mut dyn RenderingBackend, vs: &str, fs: &str, images: &[&str]) -> patter_platform::miniquad::ShaderId {
+    let vertex = format!("{HEADER_VS}{COMMON_VS}{vs}");
+    let fragment = format!("{HEADER_FS}{fs}");
+    let meta = ShaderMeta { images: images.iter().map(|s| s.to_string()).collect(), uniforms: uniforms_layout() };
+    match ctx.new_shader(ShaderSource::Glsl { vertex: &vertex, fragment: &fragment }, meta) {
+        Ok(s) => s,
+        Err(e) => panic!("patter: shader failed to compile: {e:?}"),
+    }
+}
+
+impl MiniquadRenderer {
+    /// Builds the pipelines on the window's context. Panics without
+    /// instancing (GL 2.1 / GLES 2), which patter needs.
+    pub fn new(gpu: Gpu) -> MiniquadRenderer {
+        let mut ctx = gpu.backend;
+        assert!(
+            ctx.info().features.instancing,
+            "patter needs OpenGL 3.3 / GLES 3 (instancing); this context is {}",
+            ctx.info().gl_version_string
+        );
+        let c = &mut *ctx;
+        let corners: [f32; 8] = [0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0];
+        let quad = c.new_buffer(BufferType::VertexBuffer, BufferUsage::Immutable, BufferSource::slice(&corners));
+        let indices: [u16; 6] = [0, 1, 2, 0, 2, 3];
+        let index = c.new_buffer(BufferType::IndexBuffer, BufferUsage::Immutable, BufferSource::slice(&indices));
+        let per_instance =
+            |stride: usize| BufferLayout { stride: stride as i32, step_func: VertexStep::PerInstance, step_rate: 1 };
+        let quad_layout = BufferLayout::default();
+        let opaque = PipelineParams::default();
+        let blended = PipelineParams {
+            color_blend: Some(BlendState::new(
+                Equation::Add,
+                BlendFactor::One,
+                BlendFactor::OneMinusValue(BlendValue::SourceAlpha),
+            )),
+            ..Default::default()
+        };
+
+        let s = shader(c, BG_VS, BG_FS, &[]);
+        let bg_pipe = c.new_pipeline(
+            &[quad_layout.clone(), per_instance(std::mem::size_of::<BgInstance>())],
+            &[
+                VertexAttribute::with_buffer("a_corner", VertexFormat::Float2, 0),
+                VertexAttribute::with_buffer("a_cell", VertexFormat::Short4, 1),
+                VertexAttribute::with_buffer("a_color", VertexFormat::Byte4, 1),
+            ],
+            s,
+            opaque,
+        );
+        let s = shader(c, GLYPH_VS, GLYPH_FS, &["tex"]);
+        let glyph_pipe = c.new_pipeline(
+            &[quad_layout.clone(), per_instance(std::mem::size_of::<GlyphInstance>())],
+            &[
+                VertexAttribute::with_buffer("a_corner", VertexFormat::Float2, 0),
+                VertexAttribute::with_buffer("a_pos", VertexFormat::Short2, 1),
+                VertexAttribute::with_buffer("a_size", VertexFormat::Short2, 1),
+                VertexAttribute::with_buffer("a_uv", VertexFormat::Short2, 1),
+                VertexAttribute::with_buffer("a_color", VertexFormat::Byte4, 1),
+                VertexAttribute::with_buffer("a_page", VertexFormat::Byte4, 1),
+            ],
+            s,
+            blended,
+        );
+        let s = shader(c, RECT_VS, RECT_FS, &[]);
+        let rect_pipe = c.new_pipeline(
+            &[quad_layout, per_instance(std::mem::size_of::<RectInstance>())],
+            &[
+                VertexAttribute::with_buffer("a_corner", VertexFormat::Float2, 0),
+                VertexAttribute::with_buffer("a_pos", VertexFormat::Short2, 1),
+                VertexAttribute::with_buffer("a_size", VertexFormat::Short2, 1),
+                VertexAttribute::with_buffer("a_color", VertexFormat::Byte4, 1),
+                VertexAttribute::with_buffer("a_style", VertexFormat::Byte4, 1),
+            ],
+            s,
+            PipelineParams::default(),
+        );
+        let bg = Instances::new(c, std::mem::size_of::<BgInstance>());
+        let rects = Instances::new(c, std::mem::size_of::<RectInstance>());
+        MiniquadRenderer {
+            ctx,
+            quad,
+            index,
+            bg_pipe,
+            glyph_pipe,
+            rect_pipe,
+            bg,
+            rects,
+            glyphs: Vec::new(),
+            pages: Vec::new(),
+            target: None,
+            viewport: Size::default(),
+            scratch: Vec::new(),
+        }
+    }
+
+    /// The graphics API and version, for `--version` and `check`.
+    pub fn info(&self) -> String {
+        let i = self.ctx.info();
+        format!("{:?} {}", i.backend, i.gl_version_string)
+    }
+
+    /// Draws into an offscreen texture of `size` instead of the window (for
+    /// `--check`); `None` draws to the window again.
+    pub fn set_offscreen(&mut self, size: Option<Size>) {
+        if let Some((pass, tex, _)) = self.target.take() {
+            self.ctx.delete_render_pass(pass);
+            self.ctx.delete_texture(tex);
+        }
+        if let Some(size) = size {
+            let tex = self.ctx.new_render_texture(TextureParams {
+                kind: TextureKind::Texture2D,
+                format: TextureFormat::RGBA8,
+                wrap: TextureWrap::Clamp,
+                min_filter: FilterMode::Nearest,
+                mag_filter: FilterMode::Nearest,
+                mipmap_filter: MipmapFilterMode::None,
+                width: size.w,
+                height: size.h,
+                allocate_mipmaps: false,
+                sample_count: 1,
+            });
+            let pass = self.ctx.new_render_pass(tex, None);
+            self.target = Some((pass, tex, size));
+        }
+    }
+
+    /// The offscreen image (RGBA, top row first). Only after
+    /// [`set_offscreen`](Self::set_offscreen).
+    pub fn read_offscreen(&mut self) -> Option<Vec<u8>> {
+        let (_, tex, size) = self.target?;
+        let mut data = vec![0u8; (size.w * size.h * 4) as usize];
+        self.ctx.texture_read_pixels(tex, &mut data);
+        // GL textures are bottom row first.
+        let row = (size.w * 4) as usize;
+        let mut flipped = Vec::with_capacity(data.len());
+        for r in (0..size.h as usize).rev() {
+            flipped.extend_from_slice(&data[r * row..(r + 1) * row]);
+        }
+        Some(flipped)
+    }
+
+    fn bindings(&self, instances: BufferId, image: Option<TextureId>) -> Bindings {
+        Bindings {
+            vertex_buffers: vec![self.quad, instances],
+            index_buffer: self.index,
+            images: image.into_iter().collect(),
+        }
+    }
+}
+
+impl Renderer for MiniquadRenderer {
+    fn begin_frame(&mut self, viewport: Size, clear: Rgba) {
+        self.viewport = viewport;
+        let c = |v: u8| v as f32 / 255.0;
+        let action = PassAction::clear_color(c(clear[0]), c(clear[1]), c(clear[2]), 1.0);
+        match self.target {
+            Some((pass, _, _)) => self.ctx.begin_pass(Some(pass), action),
+            None => self.ctx.begin_default_pass(action),
+        }
+    }
+
+    fn create_atlas_page(&mut self, page: u8, format: AtlasFormat, size: u32) {
+        let i = page as usize;
+        if self.pages.len() <= i {
+            self.pages.resize_with(i + 1, || None);
+        }
+        if let Some(old) = self.pages[i].take() {
+            self.ctx.delete_texture(old.texture);
+        }
+        let tf = match format {
+            AtlasFormat::R8 => TextureFormat::Alpha,
+            AtlasFormat::Rgba8 => TextureFormat::RGBA8,
+        };
+        let zeros = vec![0u8; (size * size) as usize * format.bytes()];
+        let texture = self.ctx.new_texture(
+            TextureAccess::Static,
+            TextureSource::Bytes(&zeros),
+            TextureParams {
+                kind: TextureKind::Texture2D,
+                format: tf,
+                wrap: TextureWrap::Clamp,
+                min_filter: FilterMode::Nearest,
+                mag_filter: FilterMode::Nearest,
+                mipmap_filter: MipmapFilterMode::None,
+                width: size,
+                height: size,
+                allocate_mipmaps: false,
+                sample_count: 1,
+            },
+        );
+        self.pages[i] = Some(Page { texture, size, format });
+    }
+
+    fn update_atlas(&mut self, u: &AtlasUpdate) {
+        if let Some(Some(p)) = self.pages.get(u.page as usize)
+            && u.x + u.w <= p.size
+            && u.y + u.h <= p.size
+            && u.w > 0
+            && u.h > 0
+        {
+            self.ctx.texture_update_part(p.texture, u.x as i32, u.y as i32, u.w as i32, u.h as i32, &u.data);
+        }
+    }
+
+    fn draw_grid(&mut self, f: &Frame<'_>) {
+        let vp = [f.viewport.w as f32, f.viewport.h as f32];
+        let mut uniforms = Uniforms {
+            viewport: vp,
+            cell: [f.cell.width as f32, f.cell.height as f32],
+            pad: [f.padding.left as f32, f.padding.top as f32],
+            page: 1.0,
+            gamma: if f.font_gamma.is_finite() && f.font_gamma > 0.0 { f.font_gamma } else { 1.0 },
+        };
+        self.ctx.apply_viewport(0, 0, f.viewport.w as i32, f.viewport.h as i32);
+
+        // Backgrounds.
+        if !f.bg.is_empty() {
+            self.bg.upload(&mut *self.ctx, f.bg);
+            self.ctx.apply_pipeline(&self.bg_pipe);
+            let b = self.bindings(self.bg.buffer, None);
+            self.ctx.apply_bindings(&b);
+            self.ctx.apply_uniforms(UniformsSource::table(&uniforms));
+            self.ctx.draw(0, 6, f.bg.len() as i32);
+        }
+
+        // Glyphs, one draw per page.
+        for (pi, page) in self.pages.iter().enumerate() {
+            let Some(page) = page else { continue };
+            if page.format != AtlasFormat::R8 {
+                continue; // color glyphs: M7
+            }
+            self.scratch.clear();
+            self.scratch.extend(f.glyphs.iter().filter(|g| g.page as usize == pi && g.kind == GlyphInstance::MASK));
+            if self.scratch.is_empty() {
+                continue;
+            }
+            while self.glyphs.len() <= pi {
+                let inst = Instances::new(&mut *self.ctx, std::mem::size_of::<GlyphInstance>());
+                self.glyphs.push(inst);
+            }
+            self.glyphs[pi].upload(&mut *self.ctx, &self.scratch);
+            uniforms.page = page.size as f32;
+            self.ctx.apply_pipeline(&self.glyph_pipe);
+            let b = self.bindings(self.glyphs[pi].buffer, Some(page.texture));
+            self.ctx.apply_bindings(&b);
+            self.ctx.apply_uniforms(UniformsSource::table(&uniforms));
+            self.ctx.draw(0, 6, self.scratch.len() as i32);
+        }
+
+        // Decorations.
+        if !f.decorations.is_empty() {
+            self.rects.upload(&mut *self.ctx, f.decorations);
+            self.ctx.apply_pipeline(&self.rect_pipe);
+            let b = self.bindings(self.rects.buffer, None);
+            self.ctx.apply_bindings(&b);
+            self.ctx.apply_uniforms(UniformsSource::table(&uniforms));
+            self.ctx.draw(0, 6, f.decorations.len() as i32);
+        }
+    }
+
+    fn end_frame(&mut self) {
+        self.ctx.end_render_pass();
+        if self.target.is_none() {
+            self.ctx.commit_frame();
+        }
+    }
+}

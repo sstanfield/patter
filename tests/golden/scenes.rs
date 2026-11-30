@@ -1,0 +1,180 @@
+// The golden scenes (`PLAN.md` 13.3), shared by `patter-render-soft`'s golden
+// test (which compares the software renderer with `tests/golden/*.png`) and
+// `patter-render-miniquad`'s `check` example (which compares the GPU with the
+// software renderer). Included with `include!`; needs `patter-vt`,
+// `patter-font` (std) and `patter-render`.
+
+#[allow(unused_imports)]
+use patter_font::{FontConfig, FontData, Fonts};
+#[allow(unused_imports)]
+use patter_render::{FrameBuilder, FrameOptions, Insets, Overlays, Renderer, Size, Span, render};
+#[allow(unused_imports)]
+use patter_vt::{GridSize, NoHost, TermOptions, Terminal};
+
+fn test_font(name: &str) -> FontData {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fonts");
+    FontData::load(dir.join(name)).unwrap()
+}
+
+#[derive(Clone, Copy)]
+enum Faces {
+    /// Regular and bold files, the CJK fallback.
+    Normal,
+    /// Only the regular file: bold and italic are synthesized.
+    RegularOnly,
+}
+
+fn test_fonts(faces: Faces, px: f32) -> Fonts {
+    let mut cfg = FontConfig::new(test_font("DejaVuSansMono.ttf"), px);
+    if let Faces::Normal = faces {
+        cfg.bold = Some(test_font("DejaVuSansMono-Bold.ttf"));
+    }
+    cfg.fallback.push(test_font("PatterTestCJK.ttf"));
+    Fonts::new(cfg)
+}
+
+struct Scene {
+    name: &'static str,
+    input: Vec<u8>,
+    cols: u16,
+    rows: u16,
+    faces: Faces,
+    px: f32,
+    opts: FrameOptions,
+    selection: Vec<Span>,
+    search: Vec<Span>,
+    search_current: Option<Span>,
+}
+
+impl Scene {
+    fn new(name: &'static str, input: impl Into<Vec<u8>>, cols: u16, rows: u16) -> Scene {
+        let opts = FrameOptions { padding: Insets::all(4), cursor_on: false, ..FrameOptions::default() };
+        Scene {
+            name,
+            input: input.into(),
+            cols,
+            rows,
+            faces: Faces::Normal,
+            px: 16.0,
+            opts,
+            selection: Vec::new(),
+            search: Vec::new(),
+            search_current: None,
+        }
+    }
+
+    fn cursor(name: &'static str, input: &str, focused: bool) -> Scene {
+        let mut s = Scene::new(name, input, 12, 2);
+        s.opts.cursor_on = true;
+        s.opts.focused = focused;
+        s
+    }
+
+    /// Builds the frame and hands it to `r`; returns the viewport size.
+    fn render_with(&self, r: &mut dyn Renderer) -> Size {
+        let mut term = Terminal::new(GridSize::new(self.cols, self.rows), TermOptions::default());
+        term.advance(&self.input, &mut NoHost);
+        let mut fonts = test_fonts(self.faces, self.px);
+        let m = fonts.metrics();
+        let p = self.opts.padding;
+        let viewport =
+            Size::new(p.left + p.right + self.cols as u32 * m.width, p.top + p.bottom + self.rows as u32 * m.height);
+        let overlays =
+            Overlays { selection: &self.selection, search: &self.search, search_current: self.search_current };
+        let mut builder = FrameBuilder::new(self.opts);
+        let frame = builder.build(&term, &mut fonts, viewport, &overlays);
+        render(&frame, r);
+        viewport
+    }
+}
+
+const SAMPLE: &str = "The quick brown fox jumps; 0O 1lI |{}[]()";
+
+fn scenes() -> Vec<Scene> {
+    let mut v = Vec::new();
+    let styles = format!("{SAMPLE}\r\n\x1b[1m{SAMPLE}\x1b[m\r\n\x1b[3m{SAMPLE}\x1b[m\r\n\x1b[1;3m{SAMPLE}\x1b[m");
+    v.push(Scene::new("ascii_styles", styles.as_bytes(), 42, 4));
+    let mut s = Scene::new("synthetic_styles", styles.as_bytes(), 42, 4);
+    s.faces = Faces::RegularOnly;
+    v.push(s);
+    // Coverage through a gamma curve (heavier text); light on dark and dark on light.
+    let mut s = Scene::new("font_gamma", format!("{SAMPLE}\r\n\x1b[30;47m{SAMPLE}\x1b[m"), 42, 2);
+    s.opts.font_gamma = 1.8;
+    v.push(s);
+
+    let text = "\x1b[4mSingle\x1b[24m \x1b[4:2mDouble\x1b[24m \x1b[4:3mCurly\x1b[24m \x1b[4:4mDotted\x1b[24m \x1b[4:5mDashed\x1b[m\r\n\
+                \x1b[4;58;5;9mred line\x1b[m \x1b[4:3;58:2::0:200:255mcyan curl\x1b[m \x1b[31;4mfg color\x1b[m \x1b[4:2mdouble 中文\x1b[m\r\n\
+                \x1b[9mstrike\x1b[29m \x1b[53moverline\x1b[55m \x1b[9;53;4mall three\x1b[m gy_pq";
+    v.push(Scene::new("underlines", text, 44, 3));
+
+    let mut text = String::new();
+    for (i, cp) in (0x2500..=0x259Fu32).enumerate() {
+        if i > 0 && i % 32 == 0 {
+            text.push_str("\r\n");
+        }
+        text.push(char::from_u32(cp).unwrap());
+    }
+    text.push_str("\r\n\r\n┌──┬──┐ ╔══╦══╗ ╭──╮ ┏━━┓ ▗▄▖ ░▒▓█\r\n│ab│cd│ ║ab║cd║ │  │ ┃  ┃ ▐█▌ ╱╲╳\r\n├──┼──┤ ╠══╬══╣ ╰──╯ ┗━━┛ ▝▀▘ ┄┈╌\r\n└──┴──┘ ╚══╩══╝ ╒═╤═╕ ╓─╥─╖ ┍━┑");
+    v.push(Scene::new("box_drawing", text, 40, 11));
+
+    // Every procedural character on its own, large, for review by eye.
+    let mut text = String::new();
+    for (i, cp) in (0x2500..=0x259Fu32).chain(0xE0B0..=0xE0B3).enumerate() {
+        if i > 0 && i % 16 == 0 {
+            text.push_str("\r\n\r\n");
+        }
+        text.push(char::from_u32(cp).unwrap());
+        text.push(' ');
+    }
+    let mut s = Scene::new("box_drawing_spaced", text, 32, 21);
+    s.px = 24.0;
+    v.push(s);
+
+    let mut text = String::new();
+    for (i, cp) in (0x2800..=0x28FFu32).enumerate() {
+        if i > 0 && i % 32 == 0 {
+            text.push_str("\r\n");
+        }
+        text.push(char::from_u32(cp).unwrap());
+    }
+    v.push(Scene::new("braille", text, 32, 8));
+
+    let text = "\x1b[97;44m main \x1b[34;42m\u{E0B0}\x1b[30m src/lib.rs \x1b[32;49m\u{E0B0}\x1b[m \u{E0B1} \u{E0B3} \x1b[35m\u{E0B2}\x1b[97;45m 12:34 \x1b[m";
+    v.push(Scene::new("powerline", text, 40, 1));
+
+    let text = "ab中文cd|\r\n日本語 漢字 你好世界\r\n한국어 (not in the test fonts)\r\n\x1b[1m中文\x1b[3m字符\x1b[m 、。";
+    v.push(Scene::new("wide_cjk", text, 30, 4));
+
+    let text = "e\u{301} a\u{308} n\u{303} c\u{327} o\u{302}\u{323} x\u{332}y\u{332} A\u{30a} |\r\n\x1b[1mé ä ñ\x1b[m \x1b[3mé ä ñ\x1b[m";
+    v.push(Scene::new("combining", text, 26, 2));
+
+    v.push(Scene::cursor("cursor_block", "prompt$ ls\x1b[1;9H", true));
+    v.push(Scene::cursor("cursor_block_unfocused", "prompt$ ls\x1b[1;9H", false));
+    v.push(Scene::cursor("cursor_underline", "prompt$ ls\x1b[4 q\x1b[1;9H", true));
+    v.push(Scene::cursor("cursor_bar", "prompt$ ls\x1b[6 q\x1b[1;9H", true));
+    v.push(Scene::cursor("cursor_on_wide", "ab中文\x1b[1;5H", true));
+
+    let text = "The quick brown fox jumps\r\nover the lazy dog. The end.";
+    let mut s = Scene::new("selection", text, 27, 2);
+    s.selection = vec![Span { row: 0, col0: 4, col1: 27 }, Span { row: 1, col0: 0, col1: 8 }];
+    v.push(s);
+    let mut s = Scene::new("search", text, 27, 2);
+    s.search = vec![Span { row: 0, col0: 0, col1: 3 }, Span { row: 1, col0: 19, col1: 22 }];
+    s.search_current = Some(Span { row: 1, col0: 5, col1: 8 });
+    v.push(s);
+
+    let mut text = String::new();
+    for i in 0..16 {
+        text.push_str(&format!("\x1b[48;5;{i}m  "));
+    }
+    text.push_str("\x1b[m\r\n");
+    for i in 0..16 {
+        text.push_str(&format!("\x1b[38;5;{i}m{i:X} "));
+    }
+    text.push_str("\x1b[m\r\n\x1b[7minverse\x1b[m \x1b[2mdim\x1b[m \x1b[8mhidden\x1b[m \x1b[38;2;255;128;0mrgb\x1b[m \x1b[2;7mdim inverse\x1b[m");
+    text.push_str("\r\n\x1b[38;5;196;48;5;21m fg+bg \x1b[m \x1b[5mblink\x1b[m");
+    v.push(Scene::new("colors", text, 44, 4));
+
+    v.push(Scene::new("reverse_video", "\x1b[?5hreverse video\r\n\x1b[31mred\x1b[m \x1b[7minverse\x1b[m", 16, 2));
+    v
+}
