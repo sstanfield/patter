@@ -1,0 +1,595 @@
+//! The frame builder: terminal state to instance lists (`PLAN.md` 14.1, 14.2).
+
+use alloc::vec::Vec;
+
+use patter_font::{AtlasFormat, AtlasUpdate, CellMetrics, Fonts, Style};
+use patter_vt::{
+    Attrs, Cell, CellText, Color, ColorKind, CursorShape, Palette, Rgb, Row, RowId, Terminal, UnderlineStyle,
+};
+
+use crate::{BgInstance, Frame, GlyphInstance, Insets, RectInstance, Rgba, Size};
+
+/// Cells `[col0, col1)` of display row `row` (for selection and search).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Span {
+    /// Display row (0 = top of the window).
+    pub row: u16,
+    /// First column.
+    pub col0: u16,
+    /// One past the last column.
+    pub col1: u16,
+}
+
+/// Per-frame overlays, drawn over the cached rows.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Overlays<'a> {
+    /// The selection.
+    pub selection: &'a [Span],
+    /// Search matches.
+    pub search: &'a [Span],
+    /// The current search match (drawn over `search`).
+    pub search_current: Option<Span>,
+}
+
+/// How frames look; changing any of it rebuilds every row.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FrameOptions {
+    /// Space around the grid.
+    pub padding: Insets,
+    /// Selection background.
+    pub selection_bg: Rgb,
+    /// Search match background.
+    pub search_bg: Rgb,
+    /// Current search match background.
+    pub search_current_bg: Rgb,
+    /// Bold text in colors 0 to 7 uses 8 to 15.
+    pub bold_is_bright: bool,
+    /// Dim text: how much of the foreground remains (the rest is background).
+    pub dim: f32,
+    /// The window has the keyboard focus (block cursor filled, else hollow).
+    pub focused: bool,
+    /// Draw the cursor (false during the off phase of blinking).
+    pub cursor_on: bool,
+    /// Coverage gamma for the backend.
+    pub font_gamma: f32,
+}
+
+impl Default for FrameOptions {
+    fn default() -> Self {
+        FrameOptions {
+            padding: Insets::all(0),
+            selection_bg: Rgb::new(0x44, 0x5a, 0x80),
+            search_bg: Rgb::new(0x80, 0x6a, 0x20),
+            search_current_bg: Rgb::new(0xd0, 0x90, 0x20),
+            bold_is_bright: false,
+            dim: 0.66,
+            focused: true,
+            cursor_on: true,
+            font_gamma: 1.0,
+        }
+    }
+}
+
+/// What the last build did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct FrameStats {
+    /// Rows built from the terminal.
+    pub rows_rebuilt: u32,
+    /// Rows copied from the cache.
+    pub rows_cached: u32,
+    /// Glyph instances.
+    pub glyphs: u32,
+    /// Everything was rebuilt (options, palette, fonts or size changed, or the
+    /// atlas was cleared).
+    pub full: bool,
+}
+
+/// What invalidates every cached row.
+#[derive(Clone, Debug, PartialEq)]
+struct Key {
+    generation: u32,
+    metrics: CellMetrics,
+    palette: Palette,
+    reverse: bool,
+    opts: FrameOptions,
+    cols: usize,
+}
+
+#[derive(Clone, Debug, Default)]
+struct RowCache {
+    key: Option<(RowId, u32)>,
+    bg: Vec<BgInstance>,
+    /// Positions with y relative to the row's top.
+    glyphs: Vec<GlyphInstance>,
+    deco: Vec<RectInstance>,
+}
+
+/// Builds [`Frame`]s, keeping per-row caches between frames.
+#[derive(Debug, Default)]
+pub struct FrameBuilder {
+    opts: FrameOptions,
+    key: Option<Key>,
+    rows: Vec<RowCache>,
+    bg: Vec<BgInstance>,
+    glyphs: Vec<GlyphInstance>,
+    deco: Vec<RectInstance>,
+    pages_announced: usize,
+    new_pages: Vec<(u8, AtlasFormat, u32)>,
+    updates: Vec<AtlasUpdate>,
+    stats: FrameStats,
+}
+
+fn rgba(c: Rgb) -> Rgba {
+    [c.r, c.g, c.b, 255]
+}
+
+fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
+    let f = |x: u8, y: u8| (x as f32 * t + y as f32 * (1.0 - t) + 0.5) as u8;
+    Rgb::new(f(a.r, b.r), f(a.g, b.g), f(a.b, b.b))
+}
+
+/// Resolved colors of a cell: foreground, background (`None` = the default,
+/// not drawn), and whether the text is hidden.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Colors {
+    fg: Rgb,
+    bg: Option<Rgb>,
+    hidden: bool,
+}
+
+struct Ctx<'a> {
+    palette: &'a Palette,
+    /// Default foreground and background after reverse video.
+    default_fg: Rgb,
+    default_bg: Rgb,
+    opts: &'a FrameOptions,
+}
+
+impl Ctx<'_> {
+    fn resolve(&self, c: Color, fg: bool) -> Option<Rgb> {
+        match c.kind() {
+            ColorKind::Default => None,
+            ColorKind::Indexed(i) => Some(self.palette.colors[i as usize]),
+            ColorKind::Rgb(r, g, b) => Some(Rgb::new(r, g, b)),
+        }
+        .or(if fg { Some(self.default_fg) } else { None })
+    }
+
+    fn colors(&self, cell: &Cell) -> Colors {
+        let a = cell.attrs;
+        let mut fg_c = cell.fg;
+        if self.opts.bold_is_bright
+            && a.has(Attrs::BOLD)
+            && let ColorKind::Indexed(i) = fg_c.kind()
+            && i < 8
+        {
+            fg_c = Color::indexed(i + 8);
+        }
+        let mut fg = self.resolve(fg_c, true).unwrap_or(self.default_fg);
+        let mut bg = self.resolve(cell.bg, false);
+        if a.has(Attrs::INVERSE) {
+            let old_fg = fg;
+            fg = bg.unwrap_or(self.default_bg);
+            bg = Some(old_fg);
+        }
+        if a.has(Attrs::DIM) {
+            fg = mix(fg, bg.unwrap_or(self.default_bg), self.opts.dim);
+        }
+        Colors { fg, bg, hidden: a.has(Attrs::HIDDEN) }
+    }
+}
+
+impl FrameBuilder {
+    /// A builder with these options.
+    pub fn new(opts: FrameOptions) -> FrameBuilder {
+        FrameBuilder { opts, ..Default::default() }
+    }
+
+    /// The options.
+    pub fn options(&self) -> &FrameOptions {
+        &self.opts
+    }
+
+    /// Changes the options (every row is rebuilt on the next frame).
+    pub fn set_options(&mut self, opts: FrameOptions) {
+        self.opts = opts;
+    }
+
+    /// What the last build did.
+    pub fn stats(&self) -> FrameStats {
+        self.stats
+    }
+
+    /// The backend lost its textures: pages are announced and uploaded again.
+    pub fn renderer_lost(&mut self, fonts: &mut Fonts) {
+        self.pages_announced = 0;
+        fonts.mark_atlas_dirty();
+    }
+
+    /// The grid size that fits a viewport.
+    pub fn grid_size(&self, viewport: Size, cell: CellMetrics) -> (u16, u16) {
+        let p = self.opts.padding;
+        let w = viewport.w.saturating_sub(p.left + p.right);
+        let h = viewport.h.saturating_sub(p.top + p.bottom);
+        (
+            ((w / cell.width.max(1)).max(1)).min(u16::MAX as u32) as u16,
+            ((h / cell.height.max(1)).max(1)).min(u16::MAX as u32) as u16,
+        )
+    }
+
+    /// Builds a frame of the terminal's current view.
+    pub fn build<'a>(
+        &'a mut self,
+        term: &Terminal,
+        fonts: &mut Fonts,
+        viewport: Size,
+        overlays: &Overlays<'_>,
+    ) -> Frame<'a> {
+        let size = term.size();
+        let (cols, lines) = (size.cols as usize, size.rows as usize);
+        let m = fonts.metrics();
+        let palette = term.palette();
+        let reverse = term.modes().reverse_video;
+        let (default_fg, default_bg) =
+            if reverse { (palette.background, palette.foreground) } else { (palette.foreground, palette.background) };
+        self.stats = FrameStats::default();
+
+        for attempt in 0..2 {
+            let key = Key {
+                generation: fonts.generation(),
+                metrics: m,
+                palette: palette.clone(),
+                reverse,
+                opts: self.opts,
+                cols,
+            };
+            if self.key.as_ref() != Some(&key) {
+                for r in &mut self.rows {
+                    r.key = None;
+                }
+                self.key = Some(key);
+                self.stats.full = true;
+            }
+            // Caches follow their rows: after a scroll a row found at another
+            // display index is still a hit. Unclaimed caches are reused as
+            // buffers for rows that need building.
+            let mut prev = core::mem::take(&mut self.rows);
+            let mut by_id: Vec<(RowId, usize)> =
+                prev.iter().enumerate().filter_map(|(j, c)| c.key.map(|(id, _)| (id, j))).collect();
+            by_id.sort_unstable();
+            let mut taken = alloc::vec![false; prev.len()];
+            let mut want: Vec<Option<usize>> = Vec::with_capacity(lines);
+            for i in 0..lines {
+                let id = term.display_row(i).id();
+                let hit = by_id.binary_search_by_key(&id, |&(rid, _)| rid).ok().map(|k| by_id[k].1);
+                let hit = hit.filter(|&j| !taken[j]);
+                if let Some(j) = hit {
+                    taken[j] = true;
+                }
+                want.push(hit);
+            }
+            let mut spare: Vec<RowCache> =
+                prev.iter_mut().zip(&taken).filter(|(_, t)| !**t).map(|(c, _)| core::mem::take(c)).collect();
+            self.rows = want
+                .into_iter()
+                .map(|hit| match hit {
+                    Some(j) => core::mem::take(&mut prev[j]),
+                    None => {
+                        let mut c = spare.pop().unwrap_or_default();
+                        c.key = None;
+                        c
+                    }
+                })
+                .collect();
+            self.bg.clear();
+            self.glyphs.clear();
+            self.deco.clear();
+            let generation = fonts.generation();
+            let opts = self.opts;
+            let ctx = Ctx { palette, default_fg, default_bg, opts: &opts };
+            let pad = self.opts.padding;
+            for i in 0..lines {
+                let row = term.display_row(i);
+                let cache = &mut self.rows[i];
+                let rk = Some((row.id(), row.seq()));
+                if cache.key != rk {
+                    build_row(cache, row, cols, lines, &ctx, fonts, m, pad.left as i32);
+                    cache.key = rk;
+                    self.stats.rows_rebuilt += 1;
+                } else {
+                    self.stats.rows_cached += 1;
+                }
+                let y = (pad.top + i as u32 * m.height) as i16;
+                self.bg.extend(cache.bg.iter().map(|b| {
+                    let mut b = *b;
+                    b.row = i as u16;
+                    if i + 1 == lines {
+                        b.flags |= BgInstance::EXTEND_DOWN;
+                    } else {
+                        b.flags &= !BgInstance::EXTEND_DOWN;
+                    }
+                    b
+                }));
+                self.glyphs.extend(cache.glyphs.iter().map(|g| {
+                    let mut g = *g;
+                    g.pos[1] = g.pos[1].wrapping_add(y);
+                    g
+                }));
+                self.deco.extend(cache.deco.iter().map(|d| {
+                    let mut d = *d;
+                    d.pos[1] = d.pos[1].wrapping_add(y);
+                    d
+                }));
+            }
+            self.overlays(term, fonts, overlays, &ctx, m, cols, lines);
+            if fonts.generation() == generation || attempt == 1 {
+                break;
+            }
+            // The atlas was cleared while building: slots used earlier in this
+            // frame are stale. Rebuild everything once.
+        }
+        self.stats.glyphs = self.glyphs.len() as u32;
+
+        self.new_pages.clear();
+        let atlas = fonts.atlas();
+        while self.pages_announced < atlas.pages() {
+            self.new_pages.push((self.pages_announced as u8, atlas.format(), atlas.page_size()));
+            self.pages_announced += 1;
+        }
+        self.updates = fonts.take_atlas_updates();
+
+        Frame {
+            viewport,
+            cell: m,
+            padding: self.opts.padding,
+            clear: rgba(default_bg),
+            cols: cols as u16,
+            rows: lines as u16,
+            bg: &self.bg,
+            glyphs: &self.glyphs,
+            decorations: &self.deco,
+            new_pages: &self.new_pages,
+            atlas_updates: &self.updates,
+            font_gamma: self.opts.font_gamma,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn overlays(
+        &mut self,
+        term: &Terminal,
+        fonts: &mut Fonts,
+        ov: &Overlays<'_>,
+        ctx: &Ctx<'_>,
+        m: CellMetrics,
+        cols: usize,
+        lines: usize,
+    ) {
+        let span_bg = |s: &Span, color: Rgb, out: &mut Vec<BgInstance>| {
+            let (c0, c1) = (s.col0 as usize, (s.col1 as usize).min(cols));
+            if (s.row as usize) < lines && c0 < c1 {
+                let mut flags = 0;
+                if c1 == cols {
+                    flags |= BgInstance::EXTEND_RIGHT;
+                }
+                if s.row as usize + 1 == lines {
+                    flags |= BgInstance::EXTEND_DOWN;
+                }
+                out.push(BgInstance { col: c0 as u16, row: s.row, span: (c1 - c0) as u16, flags, color: rgba(color) });
+            }
+        };
+        for s in ov.selection {
+            span_bg(s, self.opts.selection_bg, &mut self.bg);
+        }
+        for s in ov.search {
+            span_bg(s, self.opts.search_bg, &mut self.bg);
+        }
+        if let Some(s) = &ov.search_current {
+            span_bg(s, self.opts.search_current_bg, &mut self.bg);
+        }
+
+        // The cursor.
+        let c = term.cursor();
+        if !c.visible || !self.opts.cursor_on {
+            return;
+        }
+        let drow = c.row + term.display_offset();
+        if drow >= lines {
+            return;
+        }
+        let row = term.screen().row(c.row);
+        let mut col = c.col.min(cols.saturating_sub(1));
+        if row.cell(col).is_spacer() && col > 0 {
+            col -= 1;
+        }
+        let cell = row.cell(col);
+        let span = if cell.is_wide() { 2 } else { 1 };
+        let colors = ctx.colors(&cell);
+        let cursor = ctx.palette.cursor.unwrap_or(colors.fg);
+        let text = colors.bg.unwrap_or(ctx.default_bg);
+        let pad = self.opts.padding;
+        let (x, y) = ((pad.left + col as u32 * m.width) as i16, (pad.top + drow as u32 * m.height) as i16);
+        let w = (m.width * span) as u16;
+        let h = m.height as u16;
+        let t = m.underline_thickness.max(2) as u16;
+        let rect = |x: i16, y: i16, w: u16, h: u16| RectInstance {
+            pos: [x, y],
+            size: [w, h],
+            color: rgba(cursor),
+            style: RectInstance::SOLID,
+            _pad: [0; 3],
+        };
+        match (c.shape, self.opts.focused) {
+            (CursorShape::Block, true) => {
+                self.bg.push(BgInstance {
+                    col: col as u16,
+                    row: drow as u16,
+                    span: span as u16,
+                    flags: 0,
+                    color: rgba(cursor),
+                });
+                // The character under the cursor, in the cell's background.
+                if !colors.hidden
+                    && let Some(slot) = glyph(fonts, row, &cell, span as u8)
+                {
+                    self.glyphs.push(GlyphInstance {
+                        pos: [x + slot.left, y + slot.top],
+                        size: [slot.w, slot.h],
+                        uv: [slot.x, slot.y],
+                        color: rgba(text),
+                        page: slot.page,
+                        kind: GlyphInstance::MASK,
+                        _pad: [0; 2],
+                    });
+                }
+            }
+            (CursorShape::Block, false) => {
+                // Hollow when unfocused.
+                self.deco.push(rect(x, y, w, 1));
+                self.deco.push(rect(x, y + h as i16 - 1, w, 1));
+                self.deco.push(rect(x, y, 1, h));
+                self.deco.push(rect(x + w as i16 - 1, y, 1, h));
+            }
+            (CursorShape::Underline, _) => self.deco.push(rect(x, y + (h - t) as i16, w, t)),
+            (CursorShape::Bar, _) => self.deco.push(rect(x, y, t, h)),
+        }
+    }
+}
+
+fn style_of(cell: &Cell) -> Style {
+    Style::from_flags(cell.attrs.has(Attrs::BOLD), cell.attrs.has(Attrs::ITALIC))
+}
+
+fn glyph(fonts: &mut Fonts, row: &Row, cell: &Cell, span: u8) -> Option<patter_font::GlyphSlot> {
+    match row.text_of(cell.ch) {
+        CellText::Empty => None,
+        CellText::Char(c) => fonts.glyph_char(c, style_of(cell), span),
+        CellText::Cluster(s) => fonts.glyph_cluster(s, style_of(cell), span),
+    }
+}
+
+/// Builds one row's instances, with y relative to the row's top.
+#[allow(clippy::too_many_arguments)]
+fn build_row(
+    cache: &mut RowCache,
+    row: &Row,
+    cols: usize,
+    lines: usize,
+    ctx: &Ctx<'_>,
+    fonts: &mut Fonts,
+    m: CellMetrics,
+    x0: i32,
+) {
+    let _ = lines;
+    cache.bg.clear();
+    cache.glyphs.clear();
+    cache.deco.clear();
+    let (cw, ch) = (m.width as i32, m.height as i32);
+    // Background run: (first column, end column, color).
+    let mut run: Option<(usize, usize, Rgb)> = None;
+    let mut last: Option<(Cell, Colors)> = None;
+    let flush_bg = |run: &mut Option<(usize, usize, Rgb)>, out: &mut Vec<BgInstance>| {
+        if let Some((c0, c1, color)) = run.take() {
+            let flags = if c1 >= cols { BgInstance::EXTEND_RIGHT } else { 0 };
+            out.push(BgInstance { col: c0 as u16, row: 0, span: (c1 - c0) as u16, flags, color: rgba(color) });
+        }
+    };
+    let cells = row.cells();
+    for col in 0..cols {
+        let cell = cells.get(col).copied().unwrap_or(Cell::DEFAULT);
+        if cell.is_spacer() {
+            continue;
+        }
+        let span = if cell.is_wide() { 2 } else { 1 };
+        // Most cells share their neighbour's colors.
+        let colors = match last {
+            Some((l, c)) if l.fg == cell.fg && l.bg == cell.bg && l.attrs == cell.attrs => c,
+            _ => {
+                let c = ctx.colors(&cell);
+                last = Some((cell, c));
+                c
+            }
+        };
+        match colors.bg {
+            Some(bg) => match &mut run {
+                Some((_, end, color)) if *end == col && *color == bg => *end = (col + span).min(cols),
+                _ => {
+                    flush_bg(&mut run, &mut cache.bg);
+                    run = Some((col, (col + span).min(cols), bg));
+                }
+            },
+            None => flush_bg(&mut run, &mut cache.bg),
+        }
+        if colors.hidden {
+            continue;
+        }
+        let x = x0 + col as i32 * cw;
+        if !cell.ch.is_empty()
+            && let Some(slot) = glyph(fonts, row, &cell, span as u8)
+        {
+            cache.glyphs.push(GlyphInstance {
+                pos: [(x + slot.left as i32) as i16, slot.top],
+                size: [slot.w, slot.h],
+                uv: [slot.x, slot.y],
+                color: rgba(colors.fg),
+                page: slot.page,
+                kind: GlyphInstance::MASK,
+                _pad: [0; 2],
+            });
+        }
+        // Decorations, merged with the previous cell's when they continue.
+        let a = cell.attrs;
+        let w = (cw * span as i32) as u16;
+        let ul = a.underline();
+        if ul != UnderlineStyle::None {
+            let color = row
+                .extra(&cell)
+                .map(|e| e.underline_color)
+                .filter(|c| !c.is_default())
+                .and_then(|c| ctx.resolve(c, true))
+                .unwrap_or(colors.fg);
+            let t = m.underline_thickness as i32;
+            let (style, h) = match ul {
+                UnderlineStyle::Double => (RectInstance::DOUBLE, 3 * t),
+                UnderlineStyle::Curly => (RectInstance::CURLY, 3 * t.max(1)),
+                UnderlineStyle::Dotted => (RectInstance::DOTTED, t),
+                UnderlineStyle::Dashed => (RectInstance::DASHED, t),
+                _ => (RectInstance::SOLID, t),
+            };
+            let y = (m.underline_y as i32).min(ch - h).max(0);
+            push_deco(&mut cache.deco, x, y, w, h as u16, color, style);
+        }
+        if a.has(Attrs::STRIKE) {
+            push_deco(
+                &mut cache.deco,
+                x,
+                m.strike_y as i32,
+                w,
+                m.strike_thickness as u16,
+                colors.fg,
+                RectInstance::SOLID,
+            );
+        }
+        if a.has(Attrs::OVERLINE) {
+            push_deco(&mut cache.deco, x, 0, w, m.underline_thickness as u16, colors.fg, RectInstance::SOLID);
+        }
+    }
+    flush_bg(&mut run, &mut cache.bg);
+}
+
+fn push_deco(out: &mut Vec<RectInstance>, x: i32, y: i32, w: u16, h: u16, color: Rgb, style: u8) {
+    let color = rgba(color);
+    // Continue the previous rectangle if it ends where this one starts.
+    for d in out.iter_mut().rev().take(3) {
+        if d.style == style
+            && d.color == color
+            && d.pos[1] as i32 == y
+            && d.size[1] == h
+            && d.pos[0] as i32 + d.size[0] as i32 == x
+        {
+            d.size[0] += w;
+            return;
+        }
+    }
+    out.push(RectInstance { pos: [x as i16, y as i16], size: [w, h], color, style, _pad: [0; 3] });
+}
