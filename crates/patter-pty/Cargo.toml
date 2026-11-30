@@ -8,3 +8,9 @@ license.workspace = true
 publish = false
 
 [dependencies]
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.180"
+
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2.180"

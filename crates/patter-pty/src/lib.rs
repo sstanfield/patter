@@ -1,3 +1,213 @@
-//! Pseudo-terminal and child process for patter (Unix now, Windows later).
+//! Pseudo-terminal and child process for patter.
 //!
-//! Placeholder: implemented at milestone M2 (see `PLAN.md`, section 15).
+//! [`Pty::spawn`] starts a program on a new pseudo-terminal; the terminal
+//! reads its output through a [`PtyReader`] (usually on its own thread) and
+//! writes input through a [`PtyWriter`]. Unix only for now: on other targets
+//! `spawn` returns [`io::ErrorKind::Unsupported`]. Nothing Unix-specific is in
+//! the public API except `AsRawFd` (behind `cfg(unix)`), so a ConPTY backend can
+//! come later without changing users (`PLAN.md` section 4).
+//!
+//! ```no_run
+//! use std::io::Read;
+//! use patter_pty::{Pty, PtyConfig, WinSize};
+//!
+//! let cfg = PtyConfig::command("ls", ["-l"], WinSize::new(80, 24));
+//! let pty = Pty::spawn(&cfg)?;
+//! let mut out = Vec::new();
+//! pty.reader()?.read_to_end(&mut out)?;   // until the child closes the terminal
+//! let status = pty.wait()?;
+//! # Ok::<(), std::io::Error>(())
+//! ```
+
+use std::io;
+use std::path::PathBuf;
+use std::process::ExitStatus;
+
+#[cfg(unix)]
+mod unix;
+#[cfg(unix)]
+use unix as imp;
+
+#[cfg(not(unix))]
+mod unsupported;
+#[cfg(not(unix))]
+use unsupported as imp;
+
+/// The `TERM` value set when [`PtyConfig::env`] does not set one.
+pub const DEFAULT_TERM: &str = "xterm-256color";
+
+/// Terminal size in cells and pixels (pixels may be 0 when unknown).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub struct WinSize {
+    /// Columns.
+    pub cols: u16,
+    /// Rows.
+    pub rows: u16,
+    /// Width of the text area in pixels.
+    pub px_w: u16,
+    /// Height of the text area in pixels.
+    pub px_h: u16,
+}
+
+impl WinSize {
+    /// A size in cells, pixels unknown.
+    pub const fn new(cols: u16, rows: u16) -> WinSize {
+        WinSize { cols, rows, px_w: 0, px_h: 0 }
+    }
+}
+
+/// What to run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PtyConfig {
+    /// The program: a path, or a name looked up in `PATH`.
+    pub program: String,
+    /// Arguments (without the program name).
+    pub args: Vec<String>,
+    /// Start as a login shell: `argv[0]` is `-` + the program's file name
+    /// (the convention for terminals on macOS).
+    pub login: bool,
+    /// Environment variables to set on top of the inherited environment
+    /// (and the defaults: `TERM`, `COLORTERM=truecolor`, `TERM_PROGRAM=patter`,
+    /// `TERM_PROGRAM_VERSION`). `LINES` and `COLUMNS` are always removed.
+    pub env: Vec<(String, String)>,
+    /// Working directory; the current one if `None` (or if it does not exist).
+    pub cwd: Option<PathBuf>,
+    /// Initial size.
+    pub size: WinSize,
+}
+
+impl PtyConfig {
+    /// Runs `program` with `args`.
+    pub fn command<I, S>(program: &str, args: I, size: WinSize) -> PtyConfig
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        PtyConfig {
+            program: program.to_string(),
+            args: args.into_iter().map(Into::into).collect(),
+            login: false,
+            env: Vec::new(),
+            cwd: None,
+            size,
+        }
+    }
+
+    /// The user's shell ([`default_shell`]); a login shell on macOS, as
+    /// macOS terminals do, not on other systems (as st does).
+    pub fn shell(size: WinSize) -> PtyConfig {
+        PtyConfig {
+            login: cfg!(target_os = "macos"),
+            ..PtyConfig::command(&default_shell(), Vec::<String>::new(), size)
+        }
+    }
+}
+
+/// The user's shell: `$SHELL`, else the passwd entry, else `/bin/sh`.
+pub fn default_shell() -> String {
+    if let Some(s) = std::env::var_os("SHELL").and_then(|s| s.into_string().ok())
+        && !s.is_empty()
+    {
+        return s;
+    }
+    imp::passwd_shell().unwrap_or_else(|| String::from("/bin/sh"))
+}
+
+/// A child process on a pseudo-terminal.
+///
+/// Dropping it closes the terminal (the child gets SIGHUP) and reaps the
+/// child in the background. Readers and writers hold their own handles: drop
+/// them too, or the terminal stays open.
+#[derive(Debug)]
+pub struct Pty {
+    inner: imp::Pty,
+}
+
+impl Pty {
+    /// Starts `cfg.program` on a new pseudo-terminal. Fails if the program
+    /// cannot be found or executed.
+    pub fn spawn(cfg: &PtyConfig) -> io::Result<Pty> {
+        Ok(Pty { inner: imp::Pty::spawn(cfg)? })
+    }
+
+    /// A reader of the child's output (a new handle each call). At the end of
+    /// the output (the child and everything it started closed the terminal)
+    /// reads return 0.
+    pub fn reader(&self) -> io::Result<PtyReader> {
+        Ok(PtyReader { inner: self.inner.reader()? })
+    }
+
+    /// A writer for the child's input (a new handle each call).
+    pub fn writer(&self) -> io::Result<PtyWriter> {
+        Ok(PtyWriter { inner: self.inner.writer()? })
+    }
+
+    /// Tells the child the new size (it gets SIGWINCH).
+    pub fn resize(&self, size: WinSize) -> io::Result<()> {
+        self.inner.resize(size)
+    }
+
+    /// The child's exit status if it has exited; never blocks.
+    pub fn child_exited(&self) -> Option<ExitStatus> {
+        self.inner.child_exited()
+    }
+
+    /// Waits for the child to exit.
+    ///
+    /// Keep reading its output meanwhile: on macOS a process cannot finish
+    /// exiting while output it wrote to the terminal is unread.
+    pub fn wait(&self) -> io::Result<ExitStatus> {
+        self.inner.wait()
+    }
+
+    /// The child's process id.
+    pub fn pid(&self) -> u32 {
+        self.inner.pid()
+    }
+
+    /// True if a process other than the child (the shell) is in the
+    /// foreground of the terminal: closing the window would interrupt it.
+    pub fn has_foreground_process(&self) -> bool {
+        self.inner.has_foreground_process()
+    }
+
+    /// The working directory of the terminal's foreground process, best effort.
+    pub fn foreground_cwd(&self) -> Option<PathBuf> {
+        self.inner.foreground_cwd()
+    }
+}
+
+#[cfg(unix)]
+impl std::os::fd::AsRawFd for Pty {
+    fn as_raw_fd(&self) -> std::os::fd::RawFd {
+        self.inner.as_raw_fd()
+    }
+}
+
+/// Reads the child's output. See [`Pty::reader`].
+#[derive(Debug)]
+pub struct PtyReader {
+    inner: imp::Reader,
+}
+
+impl io::Read for PtyReader {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.inner.read(buf)
+    }
+}
+
+/// Writes the child's input. See [`Pty::writer`].
+#[derive(Debug)]
+pub struct PtyWriter {
+    inner: imp::Writer,
+}
+
+impl io::Write for PtyWriter {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.inner.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
