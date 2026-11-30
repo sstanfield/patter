@@ -1,5 +1,704 @@
-//! Font loading, fallback, cell metrics, glyph cache and atlas for patter.
+//! Fonts for patter: faces and fallback, cell metrics, glyph rasterization,
+//! a glyph cache in a single-channel atlas, and box drawing drawn
+//! procedurally.
 //!
-//! Placeholder: implemented at milestone M3 (see `PLAN.md`, section 15).
+//! Outlines are parsed and rasterized by `turbo-ferret-ttf` (TrueType `glyf`
+//! fonts; no hinting, no CFF). This crate adds the terminal layer on top
+//! (`PLAN.md` section 8): the `OS/2`, `post` and `name` tables, cell metrics,
+//! a face per style with synthetic bold and oblique when a face is missing, a
+//! fallback chain per code point, glyphs scaled to fit their cells, combining
+//! marks drawn over their base, and box drawing, block elements, braille and
+//! Powerline symbols drawn to the exact cell size so they join.
+//!
+//! `no_std` + `alloc`; the `std` feature (default) adds loading files and
+//! finding fonts by family name ([`discovery`]).
+//!
+//! ```no_run
+//! # #[cfg(feature = "std")] {
+//! use patter_font::{FontConfig, FontData, Fonts, Style};
+//! let regular = FontData::load("DejaVuSansMono.ttf").unwrap();
+//! let mut fonts = Fonts::new(FontConfig::new(regular, 16.0));
+//! let m = fonts.metrics();
+//! let slot = fonts.glyph_char('A', Style::Regular, 1);
+//! # }
+//! ```
+
 #![no_std]
 #![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
+extern crate alloc;
+#[cfg(feature = "std")]
+extern crate std;
+
+pub mod atlas;
+mod boxdraw;
+#[cfg(feature = "std")]
+pub mod discovery;
+mod sfnt;
+
+use alloc::collections::BTreeMap;
+use alloc::string::String;
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+
+use turbo_ferret::math::{ceil, floor, round};
+use turbo_ferret_ttf::{Font, OutlineSink, Raster};
+
+pub use atlas::{Atlas, AtlasFormat, AtlasUpdate};
+
+/// Why a font file cannot be used.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FontError {
+    /// The file could not be read.
+    Io(String),
+    /// PostScript (CFF) outlines: an `.otf` file. Not supported yet; most
+    /// coding fonts also ship TrueType (`.ttf`) builds.
+    Cff,
+    /// Not a TrueType font, or a required table is missing or malformed.
+    Invalid,
+}
+
+impl core::fmt::Display for FontError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            FontError::Io(e) => write!(f, "cannot read the font file: {e}"),
+            FontError::Cff => write!(
+                f,
+                "fonts with PostScript (CFF) outlines are not supported; use a TrueType (.ttf) build of the font"
+            ),
+            FontError::Invalid => write!(f, "not a TrueType font, or damaged"),
+        }
+    }
+}
+
+/// A parsed font file with the tables patter needs.
+#[derive(Clone, Debug)]
+pub struct FontData {
+    font: Arc<Font>,
+    os2: Option<sfnt::Os2>,
+    post: Option<sfnt::Post>,
+    family: String,
+    style: String,
+}
+
+impl FontData {
+    /// Parses a font file (the first font of a `.ttc` collection).
+    pub fn parse(bytes: Vec<u8>) -> Result<FontData, FontError> {
+        if bytes.starts_with(b"OTTO") {
+            return Err(FontError::Cff);
+        }
+        let base = *sfnt::font_offsets(&bytes).first().ok_or(FontError::Invalid)?;
+        let os2 = sfnt::os2(&bytes, base);
+        let post = sfnt::post(&bytes, base);
+        let (family, style) = sfnt::names(&bytes, base).unwrap_or_default();
+        if bytes.get(base..base + 4) == Some(b"OTTO") {
+            return Err(FontError::Cff);
+        }
+        let font = Font::parse(bytes).ok_or(FontError::Invalid)?;
+        Ok(FontData { font: Arc::new(font), os2, post, family, style })
+    }
+
+    /// Reads and parses a font file.
+    #[cfg(feature = "std")]
+    pub fn load(path: impl AsRef<std::path::Path>) -> Result<FontData, FontError> {
+        let bytes = std::fs::read(path).map_err(|e| FontError::Io(alloc::format!("{e}")))?;
+        FontData::parse(bytes)
+    }
+
+    /// The family name (`name` table).
+    pub fn family(&self) -> &str {
+        &self.family
+    }
+
+    /// The style name (`name` table), e.g. "Bold".
+    pub fn style(&self) -> &str {
+        &self.style
+    }
+
+    /// True if the font says it is monospaced (`post`).
+    pub fn is_fixed_pitch(&self) -> bool {
+        self.post.is_some_and(|p| p.is_fixed_pitch)
+    }
+
+    /// True if the font has a glyph for `c`.
+    pub fn has_glyph(&self, c: char) -> bool {
+        self.font.glyph_index(c).is_some()
+    }
+
+    fn scale(&self, px: f32) -> f32 {
+        px / self.font.units_per_em() as f32
+    }
+
+    /// (ascent, descent (positive), line gap) in font units.
+    fn line_metrics(&self) -> (f32, f32, f32) {
+        match self.os2 {
+            Some(o) if o.use_typo_metrics() => {
+                (o.typo_ascender as f32, -(o.typo_descender as f32), o.typo_line_gap.max(0) as f32)
+            }
+            _ => {
+                let f = &self.font;
+                (f.ascent() as f32, -(f.descent() as f32), f.line_gap().max(0) as f32)
+            }
+        }
+    }
+}
+
+/// The four styles a terminal cell can ask for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(u8)]
+pub enum Style {
+    /// Regular.
+    Regular = 0,
+    /// Bold (SGR 1).
+    Bold = 1,
+    /// Italic (SGR 3).
+    Italic = 2,
+    /// Bold and italic.
+    BoldItalic = 3,
+}
+
+impl Style {
+    /// The style for the bold and italic attributes.
+    pub fn from_flags(bold: bool, italic: bool) -> Style {
+        match (bold, italic) {
+            (false, false) => Style::Regular,
+            (true, false) => Style::Bold,
+            (false, true) => Style::Italic,
+            (true, true) => Style::BoldItalic,
+        }
+    }
+
+    fn bold(self) -> bool {
+        matches!(self, Style::Bold | Style::BoldItalic)
+    }
+
+    fn italic(self) -> bool {
+        matches!(self, Style::Italic | Style::BoldItalic)
+    }
+}
+
+/// What [`Fonts`] is made from.
+#[derive(Clone, Debug)]
+pub struct FontConfig {
+    /// The regular face; the others are synthesized from it if missing.
+    pub regular: FontData,
+    /// Bold face.
+    pub bold: Option<FontData>,
+    /// Italic face.
+    pub italic: Option<FontData>,
+    /// Bold italic face.
+    pub bold_italic: Option<FontData>,
+    /// Faces tried in order for code points the styled face lacks.
+    pub fallback: Vec<FontData>,
+    /// Em size in pixels (`font_size_pt × dpi_scale × 96 / 72`).
+    pub size_px: f32,
+    /// Line height multiplier (1.0 = the font's own).
+    pub line_height: f32,
+    /// Pixels added to (or taken from) the cell width.
+    pub cell_width_adjust: i32,
+    /// Side of an atlas page in pixels.
+    pub atlas_page_size: u32,
+    /// Atlas pages before the cache is cleared and rebuilt.
+    pub atlas_max_pages: usize,
+}
+
+impl FontConfig {
+    /// A configuration with only a regular face.
+    pub fn new(regular: FontData, size_px: f32) -> FontConfig {
+        FontConfig {
+            regular,
+            bold: None,
+            italic: None,
+            bold_italic: None,
+            fallback: Vec::new(),
+            size_px,
+            line_height: 1.0,
+            cell_width_adjust: 0,
+            atlas_page_size: 1024,
+            atlas_max_pages: 4,
+        }
+    }
+}
+
+/// Cell geometry in whole pixels (`PLAN.md` 8.2). Vertical positions are from
+/// the top of the cell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct CellMetrics {
+    /// Cell width.
+    pub width: u32,
+    /// Cell height.
+    pub height: u32,
+    /// The baseline.
+    pub baseline: u32,
+    /// Top of the underline.
+    pub underline_y: u32,
+    /// Underline thickness (at least 1).
+    pub underline_thickness: u32,
+    /// Top of the strikethrough line.
+    pub strike_y: u32,
+    /// Strikethrough thickness.
+    pub strike_thickness: u32,
+}
+
+/// A rasterized glyph in the atlas.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct GlyphSlot {
+    /// Atlas page.
+    pub page: u8,
+    /// Position and size in the page.
+    pub x: u16,
+    /// See `x`.
+    pub y: u16,
+    /// Width in pixels.
+    pub w: u16,
+    /// Height in pixels.
+    pub h: u16,
+    /// Offset of the bitmap from the cell's top-left corner.
+    pub left: i16,
+    /// See `left`.
+    pub top: i16,
+}
+
+const OBLIQUE_SHEAR: f32 = 0.2126; // tan(12°)
+
+#[derive(Clone, Copy, Debug)]
+struct FaceRef {
+    /// Index in `Fonts::faces`.
+    face: u16,
+    synth_bold: bool,
+    synth_oblique: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum GlyphKey {
+    Char(char, u8, u8),
+    Cluster(String, u8, u8),
+}
+
+/// The font stack: faces, metrics, the glyph cache and its atlas.
+#[derive(Debug)]
+pub struct Fonts {
+    /// The four style faces, then the fallbacks.
+    faces: Vec<FontData>,
+    /// Face used for each style (possibly the regular face, synthesized).
+    styles: [FaceRef; 4],
+    fallbacks: usize,
+    size_px: f32,
+    metrics: CellMetrics,
+    atlas: Atlas,
+    cache: BTreeMap<GlyphKey, Option<GlyphSlot>>,
+    /// ASCII fast path: [style][byte] for span 1.
+    ascii: [[Option<Option<GlyphSlot>>; 128]; 4],
+    /// Which face (and glyph) draws a code point in a style.
+    resolved: BTreeMap<(char, u8), Option<(FaceRef, u16)>>,
+    raster: Raster,
+    coverage: Vec<u8>,
+    generation: u32,
+    evictions: u32,
+}
+
+impl Fonts {
+    /// Builds the stack and computes the cell metrics from the regular face.
+    pub fn new(cfg: FontConfig) -> Fonts {
+        let size_px = if cfg.size_px.is_finite() { cfg.size_px.clamp(4.0, 512.0) } else { 16.0 };
+        let metrics = compute_metrics(&cfg.regular, size_px, cfg.line_height, cfg.cell_width_adjust);
+        let mut faces = Vec::new();
+        faces.push(cfg.regular.clone());
+        let mut face_of = |f: Option<FontData>| {
+            f.map(|f| {
+                faces.push(f);
+                (faces.len() - 1) as u16
+            })
+        };
+        let bold = face_of(cfg.bold);
+        let italic = face_of(cfg.italic);
+        let bold_italic = face_of(cfg.bold_italic);
+        let r = |face, synth_bold, synth_oblique| FaceRef { face, synth_bold, synth_oblique };
+        let styles = [
+            r(0, false, false),
+            bold.map_or(r(0, true, false), |b| r(b, false, false)),
+            italic.map_or(r(0, false, true), |i| r(i, false, false)),
+            match (bold_italic, bold, italic) {
+                (Some(bi), _, _) => r(bi, false, false),
+                (None, Some(b), _) => r(b, false, true),
+                (None, None, Some(i)) => r(i, true, false),
+                (None, None, None) => r(0, true, true),
+            },
+        ];
+        let fallbacks = cfg.fallback.len();
+        faces.extend(cfg.fallback);
+        Fonts {
+            faces,
+            styles,
+            fallbacks,
+            size_px,
+            metrics,
+            atlas: Atlas::new(AtlasFormat::R8, cfg.atlas_page_size.clamp(64, 8192), cfg.atlas_max_pages.max(1)),
+            cache: BTreeMap::new(),
+            ascii: [[None; 128]; 4],
+            resolved: BTreeMap::new(),
+            raster: Raster::new(1, 1),
+            coverage: Vec::new(),
+            generation: 0,
+            evictions: 0,
+        }
+    }
+
+    /// The cell metrics.
+    pub fn metrics(&self) -> CellMetrics {
+        self.metrics
+    }
+
+    /// The em size in pixels.
+    pub fn size_px(&self) -> f32 {
+        self.size_px
+    }
+
+    /// The atlas holding the glyphs.
+    pub fn atlas(&self) -> &Atlas {
+        &self.atlas
+    }
+
+    /// The atlas regions changed since the last call, for upload.
+    pub fn take_atlas_updates(&mut self) -> Vec<AtlasUpdate> {
+        self.atlas.take_updates()
+    }
+
+    /// Marks the whole atlas for upload again (the renderer lost its textures).
+    pub fn mark_atlas_dirty(&mut self) {
+        self.atlas.mark_all_dirty();
+    }
+
+    /// Bumped whenever the atlas is cleared to make room: every slot handed
+    /// out before is invalid.
+    pub fn generation(&self) -> u32 {
+        self.generation
+    }
+
+    /// How often the atlas was cleared.
+    pub fn evictions(&self) -> u32 {
+        self.evictions
+    }
+
+    /// The glyph for one code point spanning `span` cells (1 or 2), rasterized
+    /// on first use. `None` for blanks (space and the like).
+    pub fn glyph_char(&mut self, c: char, style: Style, span: u8) -> Option<GlyphSlot> {
+        if span == 1 && (c as u32) < 128 {
+            if let Some(s) = self.ascii[style as usize][c as usize] {
+                return s;
+            }
+            let s = self.glyph_uncached(GlyphKey::Char(c, style as u8, 1));
+            self.ascii[style as usize][c as usize] = Some(s);
+            return s;
+        }
+        let key = GlyphKey::Char(c, style as u8, span);
+        if let Some(s) = self.cache.get(&key) {
+            return *s;
+        }
+        self.glyph_uncached(key)
+    }
+
+    /// The glyph for a grapheme cluster (a base and combining marks drawn
+    /// together), rasterized on first use.
+    pub fn glyph_cluster(&mut self, cluster: &str, style: Style, span: u8) -> Option<GlyphSlot> {
+        let mut chars = cluster.chars();
+        match (chars.next(), chars.next()) {
+            (None, _) => None,
+            (Some(c), None) => self.glyph_char(c, style, span),
+            _ => {
+                let key = GlyphKey::Cluster(String::from(cluster), style as u8, span);
+                if let Some(s) = self.cache.get(&key) {
+                    return *s;
+                }
+                self.glyph_uncached(key)
+            }
+        }
+    }
+
+    fn glyph_uncached(&mut self, key: GlyphKey) -> Option<GlyphSlot> {
+        let generation = self.generation;
+        let slot = self.rasterize(&key);
+        if self.generation != generation {
+            // The atlas was cleared while adding this glyph: the slot was
+            // taken after the clear and is valid; the caches were reset.
+        }
+        self.cache.insert(key, slot);
+        slot
+    }
+
+    /// The face and glyph that draw `c` in `style`, following the fallback
+    /// chain; `None` if no face has it.
+    fn resolve(&mut self, c: char, style: Style) -> Option<(FaceRef, u16)> {
+        if let Some(r) = self.resolved.get(&(c, style as u8)) {
+            return *r;
+        }
+        let styled = self.styles[style as usize];
+        let mut found = self.faces[styled.face as usize].font.glyph_index(c).map(|g| (styled, g));
+        if found.is_none() {
+            let first = self.faces.len() - self.fallbacks;
+            for (i, face) in self.faces.iter().enumerate().skip(first) {
+                if let Some(g) = face.font.glyph_index(c) {
+                    let r = FaceRef { face: i as u16, synth_bold: style.bold(), synth_oblique: style.italic() };
+                    found = Some((r, g));
+                    break;
+                }
+            }
+        }
+        self.resolved.insert((c, style as u8), found);
+        found
+    }
+
+    fn rasterize(&mut self, key: &GlyphKey) -> Option<GlyphSlot> {
+        let (text_first, style, span) = match key {
+            GlyphKey::Char(c, s, span) => (*c, *s, *span),
+            GlyphKey::Cluster(t, s, span) => (t.chars().next()?, *s, *span),
+        };
+        let style = [Style::Regular, Style::Bold, Style::Italic, Style::BoldItalic][style as usize & 3];
+        let m = self.metrics;
+        if let Some(bitmap) = boxdraw::draw(text_first, m.width * span.max(1) as u32, m.height, m.underline_thickness) {
+            if bitmap.w == 0 {
+                return None;
+            }
+            return self.store(bitmap.w, bitmap.h, 0, 0, &bitmap.data);
+        }
+        // The parts drawn at one origin: the base, then combining marks.
+        let mut parts: Vec<(FaceRef, u16)> = Vec::new();
+        let missing = |fonts: &Fonts| (fonts.styles[style as usize], 0u16);
+        match key {
+            GlyphKey::Char(c, _, _) => parts.push(self.resolve(*c, style).unwrap_or_else(|| missing(self))),
+            GlyphKey::Cluster(t, _, _) => {
+                for c in t.chars() {
+                    // Joiners and variation selectors have no visible glyph.
+                    if matches!(c, '\u{200D}' | '\u{FE00}'..='\u{FE0F}') {
+                        continue;
+                    }
+                    match self.resolve(c, style) {
+                        Some(p) => parts.push(p),
+                        None if parts.is_empty() => parts.push(missing(self)),
+                        None => {}
+                    }
+                }
+            }
+        }
+        let (base_ref, base_glyph) = *parts.first()?;
+        let base = &self.faces[base_ref.face as usize];
+        let scale = base.scale(self.size_px);
+        let room = (m.width * span.max(1) as u32) as f32;
+        let advance = base.font.advance_width(base_glyph) as f32 * scale;
+        // Too wide for its cells (a fallback symbol): scale down, never up.
+        let fit = if advance > room * 1.05 && advance > 0.0 { room / advance } else { 1.0 };
+        // Glyphs from a fallback face, and wide ones, are centred in their cells.
+        let is_fallback = base_ref.face as usize >= self.faces.len() - self.fallbacks;
+        let x_off = if is_fallback || span > 1 { (room - advance * fit) / 2.0 } else { 0.0 };
+        let shear = if base_ref.synth_oblique { OBLIQUE_SHEAR } else { 0.0 };
+        let embolden = if base_ref.synth_bold { (self.size_px / 14.0).max(1.0) } else { 0.0 };
+
+        // Pixel bounds of all parts (from the glyph headers, transformed).
+        let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for &(r, g) in &parts {
+            let f = &self.faces[r.face as usize];
+            let s = f.scale(self.size_px) * fit;
+            let Some(b) = f.font.glyph_bounds(g) else { continue };
+            for (x, y) in [(b.x_min, b.y_min), (b.x_min, b.y_max), (b.x_max, b.y_min), (b.x_max, b.y_max)] {
+                let (x, y) = (x as f32, y as f32);
+                let px = (x + shear * y) * s + x_off;
+                let py = -y * s;
+                x0 = x0.min(px);
+                x1 = x1.max(px + embolden);
+                y0 = y0.min(py);
+                y1 = y1.max(py);
+            }
+        }
+        if x0 > x1 {
+            return None; // nothing to draw (a space)
+        }
+        let (bx0, by0) = (floor(x0) as i32, floor(y0) as i32);
+        let (w, h) = ((ceil(x1) as i32 - bx0).max(1) as usize, (ceil(y1) as i32 - by0).max(1) as usize);
+        if w > 4 * room as usize + 64 || h > 4 * m.height as usize + 64 {
+            return None; // absurd bounds from a damaged font
+        }
+        self.raster.reset(w, h);
+        let passes: &[f32] = if embolden > 0.0 { &[0.0, embolden] } else { &[0.0] };
+        for &dx in passes {
+            for &(r, g) in &parts {
+                let f = &self.faces[r.face as usize];
+                let s = f.scale(self.size_px) * fit;
+                let mut sink =
+                    Sink { raster: &mut self.raster, scale: s, shear, dx: x_off + dx - bx0 as f32, dy: -(by0 as f32) };
+                f.font.outline(g, &mut sink);
+            }
+        }
+        let mut coverage = core::mem::take(&mut self.coverage);
+        self.raster.coverage(&mut coverage);
+        let top = m.baseline as i32 + by0;
+        let slot = self.store(w as u32, h as u32, bx0, top, &coverage);
+        self.coverage = coverage;
+        slot
+    }
+
+    /// Puts a bitmap in the atlas, clearing it (and every cache) if full.
+    fn store(&mut self, w: u32, h: u32, left: i32, top: i32, data: &[u8]) -> Option<GlyphSlot> {
+        let pos = match self.atlas.insert(w, h, data) {
+            Some(p) => p,
+            None => {
+                self.atlas.clear();
+                self.cache.clear();
+                self.ascii = [[None; 128]; 4];
+                self.generation = self.generation.wrapping_add(1);
+                self.evictions += 1;
+                self.atlas.insert(w, h, data)?
+            }
+        };
+        Some(GlyphSlot {
+            page: pos.0,
+            x: pos.1,
+            y: pos.2,
+            w: w as u16,
+            h: h as u16,
+            left: left.clamp(i16::MIN as i32, i16::MAX as i32) as i16,
+            top: top.clamp(i16::MIN as i32, i16::MAX as i32) as i16,
+        })
+    }
+}
+
+/// Scales (and shears) an outline into the rasterizer.
+struct Sink<'a> {
+    raster: &'a mut Raster,
+    scale: f32,
+    shear: f32,
+    dx: f32,
+    dy: f32,
+}
+
+impl Sink<'_> {
+    fn p(&self, x: f32, y: f32) -> (f32, f32) {
+        ((x + self.shear * y) * self.scale + self.dx, -y * self.scale + self.dy)
+    }
+}
+
+impl OutlineSink for Sink<'_> {
+    fn move_to(&mut self, x: f32, y: f32) {
+        let p = self.p(x, y);
+        self.raster.move_to(p.0, p.1);
+    }
+    fn line_to(&mut self, x: f32, y: f32) {
+        let p = self.p(x, y);
+        self.raster.line_to(p.0, p.1);
+    }
+    fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) {
+        let c = self.p(cx, cy);
+        let p = self.p(x, y);
+        self.raster.quad_to(c.0, c.1, p.0, p.1);
+    }
+    fn close(&mut self) {
+        self.raster.close();
+    }
+}
+
+/// Cell metrics from a face at a size (`PLAN.md` 8.2).
+fn compute_metrics(f: &FontData, px: f32, line_height: f32, width_adjust: i32) -> CellMetrics {
+    let scale = f.scale(px);
+    let font = &f.font;
+    let advance = match font.glyph_index('0') {
+        Some(g) if f.is_fixed_pitch() || f.post.is_none() => font.advance_width(g) as f32,
+        _ => (' '..='~').filter_map(|c| font.glyph_index(c)).map(|g| font.advance_width(g)).max().unwrap_or(0) as f32,
+    };
+    let width = (round(advance * scale) as i32 + width_adjust).clamp(1, 4096) as u32;
+    let (asc, desc, gap) = f.line_metrics();
+    let natural = (asc + desc + gap) * scale;
+    let line_height = if line_height.is_finite() { line_height.clamp(0.5, 4.0) } else { 1.0 };
+    let height = (ceil(natural * line_height) as i32).clamp(1, 8192) as u32;
+    let extra = height as f32 - natural;
+    let baseline = (round(asc * scale + gap * scale / 2.0 + extra / 2.0) as i32).clamp(0, height as i32 - 1) as u32;
+    let thick = |units: f32| (round(units * scale) as i32).max(1) as u32;
+    let (ul_pos, ul_thick) = match f.post {
+        Some(p) if p.underline_thickness > 0 => (p.underline_position as f32, p.underline_thickness as f32),
+        _ => (-(desc / 2.0), font.units_per_em() as f32 / 14.0),
+    };
+    let underline_thickness = thick(ul_thick).min(height);
+    // post's position is the top of the underline (above the baseline: positive).
+    // Below the baseline if there is room, inside the cell in any case (a
+    // damaged font can make the cell too small for both).
+    let ul_max = height as i32 - underline_thickness as i32;
+    let underline_y = (baseline as i32 - round(ul_pos * scale) as i32).max(baseline as i32 + 1).min(ul_max).max(0) as u32;
+    let (st_pos, st_thick) = match f.os2 {
+        Some(o) if o.strikeout_size > 0 => (o.strikeout_position as f32, o.strikeout_size as f32),
+        _ => (asc / 3.0, ul_thick),
+    };
+    let strike_thickness = thick(st_thick).min(height);
+    let strike_y = (baseline as i32 - round(st_pos * scale) as i32 - strike_thickness as i32 / 2)
+        .clamp(0, height as i32 - strike_thickness as i32) as u32;
+    CellMetrics { width, height, baseline, underline_y, underline_thickness, strike_y, strike_thickness }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dejavu() -> FontData {
+        FontData::parse(include_bytes!("../../../tests/fonts/DejaVuSansMono.ttf").to_vec()).unwrap()
+    }
+
+    #[test]
+    fn dejavu_metrics_at_several_sizes() {
+        // DejaVu Sans Mono: advance 1233, hhea 1901/-483/0, upem 2048.
+        for (px, w, h, base) in [(10.0, 6, 12, 9), (13.0, 8, 16, 13), (16.0, 10, 19, 15), (24.0, 14, 28, 22)] {
+            let m = compute_metrics(&dejavu(), px, 1.0, 0);
+            assert_eq!((m.width, m.height, m.baseline), (w, h, base), "{px} px: {m:?}");
+            assert!(m.underline_y > m.baseline && m.underline_y + m.underline_thickness <= m.height, "{m:?}");
+            assert!(m.strike_y < m.baseline, "{m:?}");
+        }
+        let m = compute_metrics(&dejavu(), 16.0, 1.5, 2);
+        assert_eq!((m.width, m.height), (12, 28));
+        // Extra line height is shared above and below.
+        assert_eq!(m.baseline, 15 + 5);
+    }
+
+    #[test]
+    fn cff_is_refused_with_a_clear_error() {
+        assert_eq!(FontData::parse(b"OTTO\0\0\0\0".to_vec()).unwrap_err(), FontError::Cff);
+        assert_eq!(FontData::parse(b"nonsense".to_vec()).unwrap_err(), FontError::Invalid);
+    }
+
+    #[test]
+    fn styles_synthesize_missing_faces() {
+        let f = Fonts::new(FontConfig::new(dejavu(), 16.0));
+        assert!(!f.styles[0].synth_bold && !f.styles[0].synth_oblique);
+        assert!(f.styles[1].synth_bold && !f.styles[1].synth_oblique);
+        assert!(!f.styles[2].synth_bold && f.styles[2].synth_oblique);
+        assert!(f.styles[3].synth_bold && f.styles[3].synth_oblique);
+    }
+
+    #[test]
+    fn glyphs_are_cached_and_spaces_are_blank() {
+        let mut f = Fonts::new(FontConfig::new(dejavu(), 16.0));
+        let a = f.glyph_char('A', Style::Regular, 1).unwrap();
+        assert_eq!(f.glyph_char('A', Style::Regular, 1), Some(a));
+        assert_eq!(f.glyph_char(' ', Style::Regular, 1), None);
+        let b = f.glyph_char('A', Style::Bold, 1).unwrap();
+        assert!(b.w > a.w, "synthetic bold is wider");
+        // A cap sits on the baseline.
+        assert_eq!(a.top as i32 + a.h as i32, f.metrics().baseline as i32);
+    }
+
+    #[test]
+    fn missing_glyphs_use_the_notdef_box() {
+        let mut f = Fonts::new(FontConfig::new(dejavu(), 16.0));
+        assert!(f.glyph_char('中', Style::Regular, 2).is_some());
+    }
+
+    #[test]
+    fn fallback_and_fit() {
+        let cjk = FontData::parse(include_bytes!("../../../tests/fonts/PatterTestCJK.ttf").to_vec()).unwrap();
+        let mut cfg = FontConfig::new(dejavu(), 16.0);
+        cfg.fallback.push(cjk);
+        let mut f = Fonts::new(cfg);
+        let g = f.glyph_char('中', Style::Regular, 2).unwrap();
+        let m = f.metrics();
+        assert!(g.left >= 0 && (g.left as u32 + g.w as u32) <= 2 * m.width, "centred in two cells: {g:?}");
+        // In one cell it is scaled down to fit.
+        let narrow = f.glyph_char('中', Style::Regular, 1).unwrap();
+        assert!(narrow.w as u32 <= m.width + 1, "{narrow:?}");
+    }
+}

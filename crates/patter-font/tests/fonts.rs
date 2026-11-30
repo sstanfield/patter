@@ -1,0 +1,123 @@
+//! Discovery on a directory of fonts, and damaged font files (`PLAN.md` 13.3).
+
+use patter_font::discovery::FontIndex;
+use patter_font::{FontConfig, FontData, Fonts, Style};
+
+const MONO: &[u8] = include_bytes!("../../../tests/fonts/DejaVuSansMono.ttf");
+const BOLD: &[u8] = include_bytes!("../../../tests/fonts/DejaVuSansMono-Bold.ttf");
+const CJK: &[u8] = include_bytes!("../../../tests/fonts/PatterTestCJK.ttf");
+
+fn temp_dir(name: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("patter-font-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+#[test]
+fn discovery_finds_families_and_styles() {
+    let dir = temp_dir("discovery");
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    std::fs::write(dir.join("Mono.ttf"), MONO).unwrap();
+    std::fs::write(dir.join("sub/Mono-Bold.TTF"), BOLD).unwrap();
+    std::fs::write(dir.join("cjk.ttf"), CJK).unwrap();
+    std::fs::write(dir.join("broken.ttf"), b"not a font").unwrap();
+    std::fs::write(dir.join("readme.txt"), b"ignored").unwrap();
+    let idx = FontIndex::scan(std::slice::from_ref(&dir));
+    assert_eq!(idx.entries.len(), 3, "{:#?}", idx.entries);
+    let regular = idx.find("dejavu sans mono", false, false).unwrap();
+    assert!(regular.path.ends_with("Mono.ttf") && regular.fixed_pitch && regular.weight == 400);
+    let bold = idx.find("DejaVu Sans Mono", true, false).unwrap();
+    assert!(bold.path.ends_with("sub/Mono-Bold.TTF") && bold.weight == 700);
+    // No italic face: the closest one (regular) is returned; synthesis happens later.
+    assert!(idx.find("DejaVu Sans Mono", false, true).is_some());
+    assert!(!idx.find("Patter Test CJK", false, false).unwrap().fixed_pitch);
+    assert!(idx.find("No Such Family", false, false).is_none());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn discovery_index_is_cached_and_rebuilt_when_a_directory_changes() {
+    let dir = temp_dir("cache");
+    let cache = dir.join("cache/fonts.idx");
+    let fonts = dir.join("fonts");
+    std::fs::create_dir_all(&fonts).unwrap();
+    std::fs::write(fonts.join("Mono.ttf"), MONO).unwrap();
+    let a = FontIndex::load_or_scan(std::slice::from_ref(&fonts), Some(&cache));
+    assert!(cache.exists());
+    let b = FontIndex::load_or_scan(std::slice::from_ref(&fonts), Some(&cache));
+    assert_eq!(a, b, "read back from the cache");
+    // A new font changes the directory's mtime (at second resolution).
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    std::fs::write(fonts.join("Bold.ttf"), BOLD).unwrap();
+    let c = FontIndex::load_or_scan(std::slice::from_ref(&fonts), Some(&cache));
+    assert_eq!(c.entries.len(), 2);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n.max(1) as u64) as usize
+    }
+}
+
+fn damage(r: &mut Rng, src: &[u8]) -> Vec<u8> {
+    let mut d = src.to_vec();
+    match r.below(4) {
+        0 => d.truncate(r.below(d.len())),
+        1 => {
+            // Corrupt the table directory or the head of a table.
+            for _ in 0..1 + r.below(8) {
+                let i = r.below(400.min(d.len()));
+                d[i] = r.next() as u8;
+            }
+        }
+        _ => {
+            for _ in 0..1 + r.below(64) {
+                let i = r.below(d.len());
+                d[i] = r.next() as u8;
+            }
+        }
+    }
+    d
+}
+
+fn exercise(bytes: Vec<u8>) {
+    let Ok(font) = FontData::parse(bytes) else { return };
+    let mut cfg = FontConfig::new(font.clone(), 14.0);
+    cfg.fallback.push(font);
+    let mut fonts = Fonts::new(cfg);
+    let m = fonts.metrics();
+    assert!(m.width >= 1 && m.height >= 1 && m.baseline < m.height);
+    for c in ['A', 'g', '0', '中', '─', 'é', '\u{FFFD}'] {
+        for style in [Style::Regular, Style::BoldItalic] {
+            let _ = fonts.glyph_char(c, style, 1);
+        }
+    }
+    let _ = fonts.glyph_cluster("e\u{301}", Style::Regular, 1);
+    let _ = fonts.take_atlas_updates();
+}
+
+#[test]
+fn damaged_fonts_never_panic() {
+    let iterations = std::env::var("FONT_FUZZ_ITER").ok().and_then(|s| s.parse().ok()).unwrap_or(150);
+    let mut r = Rng(0x1234_5678_9abc_def1);
+    for i in 0..iterations {
+        let src = if i % 3 == 0 { CJK } else { MONO };
+        exercise(damage(&mut r, src));
+    }
+}
+
+/// Found by cargo-fuzz: a font whose cell is too small for an underline below
+/// the baseline made the metrics code panic (`clamp` with min > max).
+#[test]
+fn fuzz_regression_tiny_cell() {
+    exercise(include_bytes!("data/fuzz-tiny-cell.ttf").to_vec());
+}

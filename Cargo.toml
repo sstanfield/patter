@@ -13,7 +13,7 @@ members = [
     "tools/ucdgen",
     "tools/vtreplay",
 ]
-exclude = ["crates/patter-vt/fuzz"]
+exclude = ["crates/patter-vt/fuzz", "crates/patter-font/fuzz"]
 
 [workspace.package]
 version = "0.1.0"
@@ -24,6 +24,11 @@ license = "MIT OR Apache-2.0"
 [workspace.dependencies]
 patter-unicode = { path = "crates/patter-unicode", version = "0.1.0", default-features = false }
 patter-vt = { path = "crates/patter-vt", version = "0.1.0", default-features = false }
+patter-font = { path = "crates/patter-font", version = "0.1.0", default-features = false }
+patter-render = { path = "crates/patter-render", version = "0.1.0", default-features = false }
+# Steve's UI toolkit (github.com/sstanfield/turbo-ferret), pinned; bump deliberately.
+turbo-ferret = { git = "https://github.com/sstanfield/turbo-ferret", rev = "a37cb83b88be2fee54eb329ef24339d6a86463b0", default-features = false }
+turbo-ferret-ttf = { git = "https://github.com/sstanfield/turbo-ferret", rev = "a37cb83b88be2fee54eb329ef24339d6a86463b0" }
 
 [profile.release]
 debug = "line-tables-only"

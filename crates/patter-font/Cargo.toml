@@ -7,4 +7,13 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+default = ["std"]
+# Font files from disk and discovery by family name (directory scan).
+std = []
+
 [dependencies]
+turbo-ferret.workspace = true
+turbo-ferret-ttf.workspace = true
+
+[dev-dependencies]

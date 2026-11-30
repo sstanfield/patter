@@ -1,0 +1,32 @@
+# Fuzz target for font parsing, metrics and rasterization. Not a workspace
+# member (the root Cargo.toml excludes this directory). Run with nightly:
+#
+#   mkdir -p corpus/font && cp ../../../tests/fonts/*.ttf corpus/font/
+#   cargo +nightly fuzz run font -- -max_len=400000
+#
+# The same is exercised without cargo-fuzz by
+# `FONT_FUZZ_ITER=20000 cargo test --release -p patter-font --test fonts`.
+
+[package]
+name = "patter-font-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+members = ["."]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+patter-font = { path = ".." }
+
+[[bin]]
+name = "font"
+path = "fuzz_targets/font.rs"
+test = false
+doc = false
+bench = false
