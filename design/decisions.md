@@ -627,3 +627,9 @@ Found while testing:
    series now use range reduction; `gamma_curve` compares every coverage
    value at six gammas with `std`'s `powf`, and fails without the fix.
 
+2. Font discovery indexed fonts twice when roots overlapped (macOS lists
+   `/System/Library/Fonts` and its `Supplemental` subdirectory: 289 of 661
+   entries were duplicates) or a link pointed back into a scanned directory.
+   Each directory is now scanned once (by canonical path; real directories
+   before links), and the index format version is bumped so old indexes are
+   rebuilt: `overlapping_roots_and_links_index_each_font_once`.

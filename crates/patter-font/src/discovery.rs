@@ -80,7 +80,7 @@ pub struct FontIndex {
 }
 
 const MAX_DEPTH: usize = 6;
-const MAGIC: &str = "patter-fonts 2";
+const MAGIC: &str = "patter-fonts 3";
 
 fn mtime(p: &Path) -> u64 {
     fs::metadata(p)
@@ -95,22 +95,30 @@ impl FontIndex {
     pub fn scan(dirs: &[PathBuf]) -> FontIndex {
         let scanned = std::time::SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let mut idx = FontIndex { roots: dirs.to_vec(), scanned, ..FontIndex::default() };
+        // Directories already scanned (canonical): roots may overlap (macOS
+        // lists a subdirectory of another root) and links may point back.
+        let mut seen = std::collections::HashSet::new();
         for d in dirs {
-            idx.scan_dir(d, 0);
+            idx.scan_dir(d, 0, &mut seen);
         }
         idx.entries.sort_by(|a, b| a.path.cmp(&b.path));
         idx
     }
 
-    fn scan_dir(&mut self, dir: &Path, depth: usize) {
+    fn scan_dir(&mut self, dir: &Path, depth: usize, seen: &mut std::collections::HashSet<PathBuf>) {
+        if !seen.insert(fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf())) {
+            return;
+        }
         let Ok(rd) = fs::read_dir(dir) else { return };
         self.dirs.push((dir.to_path_buf(), mtime(dir)));
         let mut items: Vec<_> = rd.filter_map(Result::ok).map(|e| e.path()).collect();
-        items.sort();
+        // Files, then real directories, then links to directories: a font
+        // reachable both ways is recorded under its real path.
+        items.sort_by_key(|p| (p.is_dir(), p.is_symlink(), p.clone()));
         for p in items {
             if p.is_dir() {
                 if depth < MAX_DEPTH {
-                    self.scan_dir(&p, depth + 1);
+                    self.scan_dir(&p, depth + 1, seen);
                 }
                 continue;
             }

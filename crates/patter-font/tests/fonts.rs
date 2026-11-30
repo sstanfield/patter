@@ -36,6 +36,23 @@ fn discovery_finds_families_and_styles() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// Overlapping roots (macOS lists `/System/Library/Fonts` and its
+/// `Supplemental` subdirectory) and symlinked directories index each font once.
+#[test]
+fn overlapping_roots_and_links_index_each_font_once() {
+    let dir = temp_dir("overlap");
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    std::fs::write(dir.join("Mono.ttf"), MONO).unwrap();
+    std::fs::write(dir.join("sub/Mono-Bold.ttf"), BOLD).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(dir.join("sub"), dir.join("link")).unwrap();
+    let idx = FontIndex::scan(&[dir.clone(), dir.join("sub"), dir.clone()]);
+    let mut paths: Vec<_> = idx.entries.iter().map(|e| e.path.clone()).collect();
+    paths.sort();
+    assert_eq!(paths, [dir.join("Mono.ttf"), dir.join("sub/Mono-Bold.ttf")]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn unrepresentable_paths_disable_the_index_file_but_not_discovery() {
     let dir = temp_dir("tabs");
