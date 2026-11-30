@@ -181,8 +181,6 @@ pub enum PlatformEvent {
         /// Vertical.
         dy: f32,
     },
-    /// The window was minimized (true) or restored.
-    Minimized(bool),
     /// The user asked to close the window. Call [`Platform::quit`] to close it.
     QuitRequested,
 }

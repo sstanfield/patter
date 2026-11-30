@@ -3,7 +3,7 @@
 
 use miniquad::native::apple::apple_util::str_to_nsstring;
 use miniquad::native::apple::frameworks::{
-    NO, NSEventType, NSPoint, NSSize, ObjcId, class, msg_send, nil, sel, sel_impl,
+    NO, NSEventType, NSPoint, NSSize, ObjcId, YES, class, msg_send, nil, sel, sel_impl,
 };
 
 /// Wakes the main thread's event loop: posts an application-defined event
@@ -77,6 +77,37 @@ pub fn set_content_size(width: f64, height: f64) {
         let window: ObjcId = msg_send![view, window];
         if window != nil {
             let () = msg_send![window, setContentSize: NSSize { width, height }];
+        }
+    }
+}
+
+/// Brings the application and its window to the front (miniquad's own
+/// activation uses an option macOS 14 and later ignore, so a window started
+/// from a terminal stayed behind it; tf-updates.md M-8). Main thread only.
+pub fn activate() {
+    // SAFETY: messages with documented signatures to the shared
+    // NSApplication and miniquad's window (nil checked): each activation
+    // call is checked with `respondsToSelector:` first (`activate` exists on
+    // macOS 14+, the other takes a BOOL); the window calls take an id (nil
+    // allowed).
+    unsafe {
+        let app: ObjcId = msg_send![class!(NSApplication), sharedApplication];
+        // The deprecated call still takes the focus from the terminal that
+        // started patter (measured on macOS 15.8); the cooperative `activate`
+        // of macOS 14+ does not. Use it while it exists.
+        let old: bool = msg_send![app, respondsToSelector: sel!(activateIgnoringOtherApps:)];
+        if old {
+            let () = msg_send![app, activateIgnoringOtherApps: YES];
+        } else {
+            let () = msg_send![app, activate];
+        }
+        let view = miniquad::window::apple_view();
+        if !view.is_null() {
+            let window: ObjcId = msg_send![view, window];
+            if window != nil {
+                let () = msg_send![window, makeKeyAndOrderFront: nil];
+                let () = msg_send![window, orderFrontRegardless];
+            }
         }
     }
 }

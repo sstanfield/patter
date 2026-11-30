@@ -86,7 +86,6 @@ pub struct Term {
     relayout: bool,
     /// Rebuild the frame even without terminal damage.
     dirty: bool,
-    minimized: bool,
     sync: SyncHold,
     /// The viewport of the last frame built.
     drawn_viewport: Size,
@@ -149,7 +148,6 @@ impl Term {
             grid: s.grid,
             relayout: true,
             dirty: true,
-            minimized: false,
             sync: SyncHold::default(),
             drawn_viewport: Size::default(),
             bell_until: None,
@@ -555,13 +553,6 @@ impl App for Term {
             }
             PlatformEvent::Wheel { dy, .. } => self.wheel(dy),
             PlatformEvent::MouseMove { x, y } => self.pointer = (x, y),
-            PlatformEvent::Minimized(m) => {
-                self.minimized = m;
-                if !m {
-                    self.dirty = true;
-                    self.request_frame();
-                }
-            }
             PlatformEvent::QuitRequested => platform.quit(),
             PlatformEvent::KeyUp { .. } | PlatformEvent::MouseDown { .. } | PlatformEvent::MouseUp { .. } => {}
         }
@@ -574,10 +565,6 @@ impl App for Term {
         if self.bell_until.is_some_and(|t| start >= t) {
             self.bell_until = None;
             self.renderer.set_flash(None);
-        }
-        if self.minimized {
-            self.renderer.redraw_last();
-            return;
         }
         if self.relayout {
             self.relayout(platform);

@@ -93,6 +93,24 @@ matches, other textures are kept unused (`MiniquadRenderer::retired`).
 buffers and render passes. Turbo Ferret's renderer may be exposed too if it
 deletes textures (font atlas resets).
 
+### M-8 macOS activation and the "minimized" events (miniquad)
+
+**Bugs.** (1) The window started behind the terminal that launched it:
+miniquad activates with `NSRunningApplication activateWithOptions:
+IgnoringOtherApps`, an option macOS 14+ ignores. (2) `window_minimized_event`
+/ `window_restored_event` do not mean minimized: on macOS they fire when the
+window resigns / becomes key **and when it moves** (`windowDidMove:` calls
+`window_minimized_event`); on X11 they are FocusOut / FocusIn. patter
+stopped drawing while "minimized", so after a move (macOS) or in any
+unfocused window (X11) typed text seemed not to arrive. **Now.** patter
+calls `[NSApp activateIgnoringOtherApps:YES]` (deprecated, still effective
+on macOS 15.8, unlike the cooperative `activate`) and orders its window
+front on the first frame, and ignores both events. **Change.** Activate with
+`activateIgnoringOtherApps:` (or launch through LaunchServices); remove the
+`window_minimized_event` call from `windowDidMove:`; report focus as focus
+(M-3) and minimizing only from `windowDidMiniaturize:` / X11 `UnmapNotify`
+/ the Wayland toplevel state.
+
 ## turbo-ferret-ttf
 
 ### T-3 Fonts in a collection other than the first (`.ttc`)

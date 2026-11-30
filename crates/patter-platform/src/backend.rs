@@ -76,7 +76,7 @@ pub fn run(cfg: WindowConfig, make: impl FnOnce(&mut dyn Platform, Gpu) -> Box<d
         let mut plat = MqPlatform { clipboard: SystemClipboard::default(), title: cfg.title };
         let gpu = Gpu { backend: miniquad::window::new_rendering_backend() };
         let app = (make.take().unwrap())(&mut plat, gpu);
-        Box::new(Stage { app, plat, text_first, pending_text: None })
+        Box::new(Stage { app, plat, text_first, pending_text: None, activated: false })
     });
     ALIVE.store(false, std::sync::atomic::Ordering::Release);
 }
@@ -260,6 +260,8 @@ struct Stage {
     /// sees the key first and can claim the text that belongs to it.
     text_first: bool,
     pending_text: Option<PlatformEvent>,
+    /// The window was brought to the front (on the first frame).
+    activated: bool,
 }
 
 fn mods(m: KeyMods) -> Mods {
@@ -357,6 +359,12 @@ impl EventHandler for Stage {
     fn update(&mut self) {}
 
     fn draw(&mut self) {
+        if !self.activated {
+            // Once the event loop runs (earlier, macOS undoes it).
+            self.activated = true;
+            #[cfg(target_os = "macos")]
+            crate::apple::activate();
+        }
         if let Some(t) = self.pending_text.take() {
             self.app.event(t, &mut self.plat);
         }
@@ -411,13 +419,12 @@ impl EventHandler for Stage {
         self.send(PlatformEvent::KeyUp { key: key(k), mods: mods(m) });
     }
 
-    fn window_minimized_event(&mut self) {
-        self.send(PlatformEvent::Minimized(true));
-    }
+    // miniquad calls these on X11 focus out / in, and on macOS when the
+    // window resigns or becomes key and when it moves: not minimizing, and
+    // not reliable focus either (tf-updates.md M-3, M-8). Ignored.
+    fn window_minimized_event(&mut self) {}
 
-    fn window_restored_event(&mut self) {
-        self.send(PlatformEvent::Minimized(false));
-    }
+    fn window_restored_event(&mut self) {}
 
     fn quit_requested_event(&mut self) {
         // The application decides (it may ask first); it calls `quit`.
@@ -442,7 +449,7 @@ mod tests {
     fn stage(text_first: bool) -> (Stage, std::rc::Rc<std::cell::RefCell<Vec<PlatformEvent>>>) {
         let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let plat = MqPlatform { clipboard: SystemClipboard::default(), title: String::new() };
-        (Stage { app: Box::new(Recorder(log.clone())), plat, text_first, pending_text: None }, log)
+        (Stage { app: Box::new(Recorder(log.clone())), plat, text_first, pending_text: None, activated: false }, log)
     }
 
     fn names(log: &[PlatformEvent]) -> Vec<String> {
@@ -476,6 +483,18 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         assert!(got.lock().unwrap().len() < 10, "not coalesced: {}", got.lock().unwrap().len());
+    }
+
+    /// miniquad's "minimized" and "restored" are not about minimizing (X11:
+    /// focus out and in; macOS: losing key status, and moving the window),
+    /// so they reach the application as nothing. patter once stopped drawing
+    /// on them: after a move (macOS) or in any unfocused window (X11).
+    #[test]
+    fn minimized_and_restored_are_not_forwarded() {
+        let (mut s, log) = stage(false);
+        s.window_minimized_event();
+        s.window_restored_event();
+        assert!(log.borrow().is_empty(), "{:?}", log.borrow());
     }
 
     /// Every backend delivers a key event before its text (X11 sends the

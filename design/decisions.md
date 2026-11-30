@@ -578,7 +578,10 @@ focused, so focus reporting sends nothing yet). No `ScaleChanged` (the app
 checks `dpi_scale()` on each resize). No `Wake` event (a wake is a `draw`).
 Text arrives as `Text { ch, mods }`, keys as `Key { key, mods, repeat }`
 with printable keys as their unshifted character. The window title can only
-be changed on macOS (miniquad has no call for it, tf-updates.md M-2).
+be changed on macOS (miniquad has no call for it, tf-updates.md M-2). No
+`Minimized` event either: miniquad's minimized/restored callbacks are focus
+changes and window moves (tf-updates.md M-8), so the app always draws (an
+idle window draws nothing anyway).
 
 **D-46 Clipboard before M5** (2026-11-30). Paste was cheap to provide now:
 the platform's clipboard is miniquad's on X11 and Wayland and `pbcopy` /
@@ -699,4 +702,19 @@ without the fix (checked by undoing it) unless noted:
     ignored once the window is closing); `--install-terminfo` wrote its
     temporary source to a guessable name in the shared temporary directory
     (it goes in `~/.terminfo` now).
+
+Found by Steve on first use (macOS 15.8):
+
+15. The window opened behind the terminal that started it (miniquad's
+    activation option is ignored since macOS 14). patter activates with
+    `activateIgnoringOtherApps:` and orders the window front on the first
+    frame; checked by launching from a shell with iTerm2 frontmost
+    (`lsappinfo front` and the window order from
+    `CGWindowListCopyWindowInfo`: before, iTerm2 stayed active with patter
+    behind it; after, patter is active and on top). No automated test: it
+    needs a window server.
+16. After moving the window, typing seemed to stop: miniquad reports a move
+    (and losing key status; on X11, losing focus) as "minimized", and patter
+    stopped drawing while minimized, so the shell's echo never appeared.
+    Those events are ignored now: `minimized_and_restored_are_not_forwarded`.
 
