@@ -8,3 +8,9 @@ license.workspace = true
 publish = false
 
 [dependencies]
+patter-render.workspace = true
+
+[dev-dependencies]
+patter-vt.workspace = true
+patter-font = { workspace = true, features = ["std"] }
+png = "0.17"
