@@ -2,8 +2,9 @@
 
 A small, fast GPU terminal emulator for Unix-like systems, in Rust. The plan
 is `PLAN.md` (the brief; section 15 is the milestone order). Done so far: **M0**
-(workspace, Unicode tables), **M1** (the terminal core, headless) and **M2**
-(PTY and the headless shim). Status,
+(workspace, Unicode tables), **M1** (the terminal core, headless), **M2**
+(PTY and the headless shim) and **M3** (fonts, glyph cache, frame builder,
+software renderer). Status,
 decisions and deviations from the plan are in `design/decisions.md`.
 
 **Read before changing anything substantial:** `design/codebase-guide.md` (how
@@ -19,9 +20,15 @@ test, are in `design/escape-sequences.md`.
 | `crates/patter-vt/fuzz` | cargo-fuzz target (not a workspace member) |
 | `crates/patter-vt/examples/shim` | `shim`: runs a program headless and prints the screen (runner in `run.rs`, shared with `tests/shim.rs`) |
 | `crates/patter-pty` | Pseudo-terminal and child process (Unix; other targets return `Unsupported`). The only crate with `unsafe` so far. Example `cat-pty` |
-| `crates/patter-font`, `patter-render`, `patter-render-soft`, `patter-render-miniquad`, `patter-platform`, `patter` | Placeholders for M3 and M4 |
+| `crates/patter-font` | Faces, fallback, cell metrics, glyph rasterization (via `turbo-ferret-ttf`), R8 atlas, procedural box drawing, font discovery (`std` feature). `no_std` + `alloc` without `std` |
+| `crates/patter-font/fuzz` | cargo-fuzz target for damaged fonts (not a workspace member) |
+| `crates/patter-render` | Frame builder (row cache, overlays), instance types, the `Renderer` trait. `no_std`. Example `bench_frame` |
+| `crates/patter-render-soft` | CPU `Renderer`: the reference for what a frame looks like; golden-image tests |
+| `crates/patter-render-miniquad`, `patter-platform`, `patter` | Placeholders for M4 |
 | `tools/ucdgen` | Generates `patter-unicode/src/tables.rs` from the UCD (not published) |
 | `tools/vtreplay` | Replays recorded output into the core: final screen, or MB/s (not published) |
+| `tests/fonts` | Test fonts with their licences (DejaVu Sans Mono, a CJK subset); see its README |
+| `tests/golden` | Golden images written by `patter-render-soft`'s tests |
 | `tests/corpus` | Recorded output of ls, git, vim, nvim, less, tmux (`*.bin`) and the screens they produce (`*.snap`) |
 | `design` | Decisions, codebase guide, escape-sequence table |
 
@@ -35,7 +42,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo +1.96 check --workspace --all-targets                 # MSRV
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
-cargo build -p patter-unicode -p patter-vt -p patter-font -p patter-render --target thumbv7em-none-eabihf   # no_std stays honest
+cargo build -p patter-unicode -p patter-vt -p patter-font -p patter-render -p patter-render-soft --no-default-features --target thumbv7em-none-eabihf   # no_std stays honest
 cargo run -p patter-ucdgen -- --check                       # tables match the generator (needs the UCD files, see below)
 ```
 
@@ -46,6 +53,10 @@ cargo run -p patter-ucdgen -- --fetch                       # download UCD 17.0.
 cargo run -p patter-pty --example cat-pty -- -v ls --color   # raw PTY output, escapes visible
 cargo run -p patter-vt --example shim -- --wait-for '~' --dump --send ':q\r' -- vim -u NONE   # headless run
 BLESS=1 cargo test -p patter-vt --test shim                  # rewrite tests/shim/*.snap (then LOOK at them)
+BLESS=1 cargo test -p patter-render-soft --test golden       # rewrite tests/golden/*.png (then LOOK at every one)
+cargo run --release -p patter-render --example bench_frame   # frame builder timings (300x80)
+FONT_FUZZ_ITER=20000 cargo test --release -p patter-font --test fonts   # damaged fonts, longer
+cargo +nightly fuzz run font -- -max_len=400000              # in crates/patter-font/fuzz; seed corpus/font from tests/fonts
 cargo run --release -p patter-vtreplay -- --bench --synthetic ascii --synthetic sgr tests/corpus/*.bin
 cargo run -p patter-vtreplay -- --stats tests/corpus/vim.bin   # final screen + ignored sequences
 BLESS=1 cargo test -p patter-vt --test corpus                # rewrite tests/corpus/*.snap (then LOOK at them)
@@ -73,6 +84,10 @@ cargo +nightly fuzz run advance -- -max_len=4096             # in crates/patter-
   sees gets a screen-snapshot test (core) or a golden image (rendering), and you
   look at the result. Expected snapshots are written by hand from the spec, not
   blessed from the output.
+- **Assets:** only fonts with an open licence, with the licence next to them
+  (`tests/fonts/README.md` records where each came from). Never give a
+  modified DejaVu font a name containing "Bitstream" or "Vera"; modified OFL
+  fonts get a new name (no reserved font names).
 - **Generated files:** `patter-unicode/src/tables.rs` and
   `patter-unicode/tests/data/GraphemeBreakTest.txt` come from `tools/ucdgen`;
   never edit them by hand.
@@ -107,6 +122,13 @@ cargo +nightly fuzz run advance -- -max_len=4096             # in crates/patter-
    everything before the fork.
 6. **On macOS a child cannot finish exiting while its terminal output is
    unread.** Whoever waits for a child must keep reading (`Pty::wait` docs).
-7. **The ASCII fast path** (`State::print_ascii`) skips segmentation and width
+7. **Glyph slots die when the atlas is cleared.** `Fonts::generation()` is
+   bumped whenever the atlas fills up and is emptied; every `GlyphSlot` taken
+   before is invalid. The frame builder rebuilds the frame once if that happens
+   mid-build; anything else that keeps slots must check the generation.
+8. **The software renderer is the specification** of how instances look
+   (decoration patterns phased on the absolute x, gamma, blending). A GPU
+   backend must reproduce `patter-render-soft` exactly (`--check`, M4).
+9. **The ASCII fast path** (`State::print_ascii`) skips segmentation and width
    lookups. Anything it cannot handle (charsets, insert mode, a pending Prepend)
    must fall back to `State::print`.

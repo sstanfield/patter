@@ -30,7 +30,7 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
       - name: no_std build
-        run: cargo build -p patter-unicode -p patter-vt -p patter-font -p patter-render --target thumbv7em-none-eabihf
+        run: cargo build -p patter-unicode -p patter-vt -p patter-font -p patter-render -p patter-render-soft --no-default-features --target thumbv7em-none-eabihf
       - name: Unicode tables match the generator
         run: cargo run -p patter-ucdgen -- --fetch --check
       - name: Windows check (platform-independent crates)

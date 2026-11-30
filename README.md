@@ -3,7 +3,7 @@
 A small, fast GPU terminal emulator for Unix-like systems (X11, macOS, Wayland
 best effort), in Rust. Work in progress: the plan is [PLAN.md](PLAN.md).
 
-What exists today (milestones M0 to M2):
+What exists today (milestones M0 to M3):
 
 - **`patter-vt`**, the terminal emulation core: a `no_std` library with no
   dependencies besides `patter-unicode`. It parses what programs write
@@ -17,6 +17,10 @@ What exists today (milestones M0 to M2):
 - **`patter-pty`**: pseudo-terminals and child processes (Linux, macOS).
 - **`shim`** (`cargo run -p patter-vt --example shim -- vim`): runs a program
   in a headless terminal and prints the screen, with scripted input.
+- **`patter-font`, `patter-render`, `patter-render-soft`**: fonts (TrueType
+  through Turbo Ferret's rasterizer, synthetic bold and italic, fallback,
+  procedural box drawing), the frame builder and a software renderer whose
+  golden images are in `tests/golden/`.
 - **`tools/vtreplay`**: replays recorded terminal output into the core, prints
   the final screen or measures throughput.
 

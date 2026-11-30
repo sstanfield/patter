@@ -89,7 +89,9 @@ things stand. Last updated 2026-11-30 (M0 to M3 implemented).*
 - Damaged font files never panic: an in-tree test mutating the test fonts
   (20,000 runs in release) and a cargo-fuzz target (`crates/patter-font/fuzz`).
   Fuzzing found one panic (metrics `clamp` with an empty range for a tiny
-  cell), fixed with a regression test from the crash input. RESULT_FUZZ
+  cell), fixed with a regression test from the crash input. After the fixes
+  from review: 15 minutes of cargo-fuzz (719,015 inputs, coverage 2,512
+  edges, seeded with the test fonts), no crash.
 
 ## Decisions accepted by Steve (PLAN.md section 16)
 
