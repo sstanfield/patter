@@ -185,9 +185,17 @@ pub fn run(opts: &Options) -> io::Result<Outcome> {
         out.timed_out = Some(String::from("waiting for the program to finish"));
     }
     if s.eof {
+        // The output can end before the program does (it may close its
+        // terminal and keep running): wait for it within the timeout too.
         use std::os::unix::process::ExitStatusExt;
-        let status = s.pty.wait()?;
-        out.exit = status.code().or(status.signal().map(|sig| 128 + sig));
+        let deadline = Instant::now() + opts.timeout;
+        while s.pty.child_exited().is_none() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        match s.pty.child_exited() {
+            Some(status) => out.exit = status.code().or(status.signal().map(|sig| 128 + sig)),
+            None => out.timed_out = Some(String::from("waiting for the program to exit")),
+        }
     }
     if opts.final_dump {
         out.dumps.push(s.dump());

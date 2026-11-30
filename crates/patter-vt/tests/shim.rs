@@ -175,3 +175,17 @@ fn dumps_while_running_and_sleeps() {
     assert!(out.dumps[0].starts_with("|one·······|\n|··········|"), "{}", out.dumps[0]);
     assert!(out.dumps[1].contains("|two"), "{}", out.dumps[1]);
 }
+
+#[test]
+fn program_that_closes_its_terminal_but_keeps_running() {
+    let mut o = Options::new("/bin/sh", &["-c", "exec </dev/null >/dev/null 2>&1; sleep 5"]);
+    o.timeout = Duration::from_millis(500);
+    let start = std::time::Instant::now();
+    let out = run(&o).unwrap();
+    assert!(start.elapsed() < Duration::from_secs(3), "the timeout did not apply");
+    // Linux ends the output (EIO) when the last descriptor of the terminal
+    // closes; macOS does not while it is the controlling terminal. Either
+    // way the timeout applies.
+    let t = out.timed_out.expect("timed out");
+    assert!(t == "waiting for the program to exit" || t == "waiting for the program to finish", "{t}");
+}

@@ -171,19 +171,31 @@ compiles on other targets and fails `spawn` with `Unsupported` (ConPTY later).
    working directory as C strings.
 2. `posix_openpt` + `grantpt` + `unlockpt`; the slave name (`ptsname_r` on
    Linux, `ptsname` under a lock elsewhere); the slave opened with `O_NOCTTY`;
-   the size set with `TIOCSWINSZ`. All descriptors close-on-exec.
-3. A close-on-exec pipe for exec errors, then `fork`. The child (`child()`):
+   the size set with `TIOCSWINSZ`. All descriptors close-on-exec (atomically
+   where the platform allows) and moved above 2 (`above_stdio`): a parent
+   running with stdin or stderr closed would otherwise get them at 0..=2,
+   where the child's `dup2`s clobber them.
+3. A close-on-exec pipe for exec errors; all signals blocked; `fork`; the
+   parent restores its mask. The child (`child()`):
    `setsid`, `TIOCSCTTY` on the slave (its controlling terminal), `dup2` to
    0/1/2, closes everything else (`close_range` on glibc, else a loop),
-   resets all signal dispositions and the mask (Rust ignores SIGPIPE, and an
-   ignored signal survives exec), `chdir` (failure ignored), `execve`. On
-   failure it writes errno to the pipe and `_exit(127)`s.
+   resets all signal dispositions, then unblocks everything (Rust ignores
+   SIGPIPE, and an ignored signal survives exec; blocking around `fork`
+   keeps the parent's handlers from running in the child), `chdir` (failure
+   ignored), `execve`. On failure it writes errno to the pipe and
+   `_exit(127)`s.
 4. The parent reads the pipe: nothing means exec succeeded; four bytes are the
    errno, returned as the error (after reaping the child).
 
-Readers and writers are `try_clone`s of the master (`File`s); the reader turns
-Linux's `EIO` at the end into EOF. `child_exited`/`wait` use `waitpid` and
-cache the status. `has_foreground_process` compares the terminal's foreground
+Readers and writers are `try_clone`s of the master (`File`s). A reader waits
+with `poll` on the master and on a wake pipe whose write end the `Pty` owns:
+dropping the `Pty` closes it and every reader returns end-of-output, even if
+the child ignores SIGHUP and keeps the terminal open. The reader also turns
+Linux's `EIO` at the end into EOF and tolerates a non-blocking master
+(`PtyWriter::set_nonblocking`, for queued pastes; the flag is shared by all
+handles). `child_exited` uses `waitpid(WNOHANG)`; `wait` blocks in `waitpid`
+without holding the status lock (so `child_exited` on the UI thread never
+waits for it) and a condvar hands the status to the other side if they race. `has_foreground_process` compares the terminal's foreground
 process group (`tcgetpgrp`) with the child's pid (the child is a session and
 group leader). `foreground_cwd`: `/proc/<pid>/cwd` on Linux, `proc_pidinfo` on
 macOS. `Drop` sends SIGHUP to the child's group (the master may still be open

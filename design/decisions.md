@@ -327,3 +327,41 @@ shared with the tests by `#[path]`. `debug::ansi` (screen as text with SGR)
 and `debug::screen_text` were added to the core for it; `ansi` round-trips on
 every corpus screen (`tests/corpus.rs`).
 
+## Review of patter-pty (2026-11-30)
+
+An independent review (a separate agent, with reproductions on macOS) found
+these; all fixed, each with a test that fails without the fix where one can
+be written:
+
+1. With the parent's stdin or stderr closed, new descriptors landed on 0..=2
+   and the child's `dup2`s clobbered them (no terminal for the child, or exec
+   errors written to the terminal). Every descriptor is now moved above 2:
+   `works_with_stdin_and_stderr_closed` (runs the test binary with 0 and 2
+   closed).
+2. Dropping the `Pty` did not end readers while anything kept the terminal
+   open (a child ignoring SIGHUP, a `nohup` job): blocked reader threads would
+   leak per closed window. Readers now `poll` a wake pipe closed on drop; drop
+   also hangs up the foreground job:
+   `dropping_the_pty_ends_readers_even_if_the_child_ignores_sighup`.
+3. `wait` held the status lock while blocked, so `child_exited` (documented
+   as never blocking) blocked on other threads:
+   `child_exited_does_not_wait_for_another_thread_in_wait`.
+4. Readers and writers share one open file description, so a non-blocking
+   writer (PLAN 5.1, large pastes) made readers fail. Readers now handle
+   `WouldBlock`, and `PtyWriter::set_nonblocking` exists:
+   `readers_work_with_a_non_blocking_master`.
+5. Close-on-exec was set in a second step after `posix_openpt` and `pipe`
+   (a concurrent fork could inherit them): now atomic with `O_CLOEXEC` and
+   `pipe2` where available (macOS has no `pipe2`; as with Rust's std, that
+   window remains there).
+6. Smaller: signals are now blocked around `fork` (a parent's handler could
+   run in the child before the reset); the child is reaped if reading the
+   exec-error pipe fails; relative program paths and `PATH` entries resolve
+   against the child's working directory (`relative_programs_are_found_in_
+   the_working_directory`); errno in the child comes from
+   `io::Error::last_os_error` (no per-platform `__error`/`__errno_location`);
+   the shim's final wait has a deadline
+   (`program_that_closes_its_terminal_but_keeps_running`). Documented rather
+   than changed: ignoring SIGCHLD or reaping the child elsewhere makes its exit
+   unobservable; the descriptor-closing loop (non-glibc) stops at 65,536.
+

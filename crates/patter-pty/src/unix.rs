@@ -15,7 +15,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
-use std::sync::Mutex;
+use std::sync::{Arc, Condvar, Mutex};
 
 use crate::{DEFAULT_TERM, PtyConfig, WinSize};
 
@@ -38,11 +38,21 @@ fn cvt(r: libc::c_int) -> io::Result<libc::c_int> {
 pub(crate) struct Pty {
     master: OwnedFd,
     pid: libc::pid_t,
+    /// The exit status once reaped; `exited` is notified when it is set.
     status: Mutex<Option<ExitStatus>>,
+    exited: Condvar,
+    /// Readers poll the read end of this pipe; dropping the `Pty` closes the
+    /// write end, which wakes them with end-of-output even if the child (or
+    /// something it started) keeps the terminal open.
+    wake_r: Arc<OwnedFd>,
+    _wake_w: OwnedFd,
 }
 
 #[derive(Debug)]
-pub(crate) struct Reader(File);
+pub(crate) struct Reader {
+    file: File,
+    wake: Arc<OwnedFd>,
+}
 
 #[derive(Debug)]
 pub(crate) struct Writer(File);
@@ -50,13 +60,46 @@ pub(crate) struct Writer(File);
 impl Read for Reader {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         loop {
-            match self.0.read(buf) {
+            let mut fds = [
+                libc::pollfd { fd: self.file.as_raw_fd(), events: libc::POLLIN, revents: 0 },
+                libc::pollfd { fd: self.wake.as_raw_fd(), events: libc::POLLIN, revents: 0 },
+            ];
+            // SAFETY: poll reads and writes `fds`, two valid pollfd entries.
+            let r = unsafe { libc::poll(fds.as_mut_ptr(), 2, -1) };
+            if r == -1 {
+                let e = io::Error::last_os_error();
+                if e.kind() == io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return Err(e);
+            }
+            if fds[1].revents != 0 {
+                return Ok(0); // the Pty was dropped
+            }
+            if fds[0].revents == 0 {
+                continue;
+            }
+            match self.file.read(buf) {
                 // Linux reports the closed slave side as EIO: that is the end.
                 Err(e) if e.raw_os_error() == Some(libc::EIO) => return Ok(0),
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                // The master may be non-blocking (see `Writer::set_nonblocking`).
+                Err(e) if matches!(e.kind(), io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock) => continue,
                 r => return r,
             }
         }
+    }
+}
+
+impl Writer {
+    pub(crate) fn set_nonblocking(&self, on: bool) -> io::Result<()> {
+        let fd = self.0.as_raw_fd();
+        // SAFETY: fcntl on a descriptor we own; no memory is passed.
+        unsafe {
+            let flags = cvt(libc::fcntl(fd, libc::F_GETFL))?;
+            let flags = if on { flags | libc::O_NONBLOCK } else { flags & !libc::O_NONBLOCK };
+            cvt(libc::fcntl(fd, libc::F_SETFL, flags))?;
+        }
+        Ok(())
     }
 }
 
@@ -91,17 +134,19 @@ fn cstring(bytes: &[u8]) -> io::Result<CString> {
 }
 
 /// Finds `program` in `path` (colon separated) unless it contains a `/`.
-fn resolve_program(program: &str, path: Option<&OsStr>) -> io::Result<PathBuf> {
+/// Relative paths (the program, or a `PATH` entry) are relative to `base`,
+/// the directory the child will run in, and the result is absolute.
+fn resolve_program(program: &str, path: Option<&OsStr>, base: &Path) -> io::Result<PathBuf> {
     if program.is_empty() {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "empty program name"));
     }
     if program.contains('/') {
-        return Ok(PathBuf::from(program));
+        return Ok(base.join(program));
     }
     let path = path.map(OsStr::as_bytes).unwrap_or(b"/usr/bin:/bin");
     for dir in path.split(|&b| b == b':') {
         let dir = if dir.is_empty() { Path::new(".") } else { Path::new(OsStr::from_bytes(dir)) };
-        let candidate = dir.join(program);
+        let candidate = base.join(dir).join(program);
         if let Ok(meta) = std::fs::metadata(&candidate)
             && meta.is_file()
             && meta.permissions().mode() & 0o111 != 0
@@ -128,6 +173,36 @@ fn environment(cfg: &PtyConfig) -> BTreeMap<OsString, OsString> {
     env
 }
 
+/// Moves a descriptor out of 0..=2 (if the parent runs with stdin, stdout or
+/// stderr closed, new descriptors land there, and the child's `dup2`s onto
+/// 0..=2 would clobber them). The result is close-on-exec.
+fn above_stdio(fd: OwnedFd) -> io::Result<OwnedFd> {
+    if fd.as_raw_fd() > 2 {
+        return Ok(fd);
+    }
+    // SAFETY: F_DUPFD_CLOEXEC returns a new descriptor >= 3 or -1.
+    let new = cvt(unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 3) })?;
+    // SAFETY: `new` is a valid descriptor that nothing else owns.
+    Ok(unsafe { OwnedFd::from_raw_fd(new) })
+}
+
+/// A close-on-exec pipe (read end, write end), both above 2.
+fn cloexec_pipe() -> io::Result<(OwnedFd, OwnedFd)> {
+    let mut fds = [0 as libc::c_int; 2];
+    #[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd"))]
+    // SAFETY: pipe2 writes two descriptors into `fds`.
+    cvt(unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) })?;
+    #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "freebsd")))]
+    // SAFETY: pipe writes two descriptors into `fds`. (No pipe2 here: another
+    // thread forking in between could inherit them, as with Rust's std.)
+    cvt(unsafe { libc::pipe(fds.as_mut_ptr()) })?;
+    // SAFETY: both are new descriptors nothing else owns.
+    let (r, w) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
+    set_cloexec(r.as_raw_fd())?;
+    set_cloexec(w.as_raw_fd())?;
+    Ok((above_stdio(r)?, above_stdio(w)?))
+}
+
 fn set_cloexec(fd: RawFd) -> io::Result<()> {
     // SAFETY: fcntl on a descriptor we own; no memory is passed.
     unsafe {
@@ -143,11 +218,20 @@ fn winsize(size: WinSize) -> libc::winsize {
 
 /// Opens a pseudo-terminal pair: (master, slave). Both close-on-exec.
 fn open_pair(size: WinSize) -> io::Result<(OwnedFd, OwnedFd)> {
+    // Close-on-exec atomically where posix_openpt accepts O_CLOEXEC (Linux,
+    // macOS); otherwise retry without and set it right after.
     // SAFETY: posix_openpt returns a new descriptor or -1.
-    let master = cvt(unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY) })?;
+    let master = match cvt(unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC) }) {
+        Err(e) if e.raw_os_error() == Some(libc::EINVAL) => {
+            // SAFETY: as above.
+            cvt(unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY) })?
+        }
+        r => r?,
+    };
     // SAFETY: `master` is a valid descriptor that nothing else owns.
     let master = unsafe { OwnedFd::from_raw_fd(master) };
     set_cloexec(master.as_raw_fd())?;
+    let master = above_stdio(master)?;
     // SAFETY: grantpt and unlockpt take a master descriptor.
     unsafe {
         cvt(libc::grantpt(master.as_raw_fd()))?;
@@ -157,7 +241,7 @@ fn open_pair(size: WinSize) -> io::Result<(OwnedFd, OwnedFd)> {
     // SAFETY: `name` is a valid NUL-terminated path.
     let slave = cvt(unsafe { libc::open(name.as_ptr(), libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC) })?;
     // SAFETY: `slave` is a valid descriptor that nothing else owns.
-    let slave = unsafe { OwnedFd::from_raw_fd(slave) };
+    let slave = above_stdio(unsafe { OwnedFd::from_raw_fd(slave) })?;
     let ws = winsize(size);
     // SAFETY: TIOCSWINSZ reads a `winsize` that lives for the call.
     cvt(unsafe { libc::ioctl(master.as_raw_fd(), libc::TIOCSWINSZ, &ws) })?;
@@ -218,7 +302,13 @@ impl Pty {
     pub(crate) fn spawn(cfg: &PtyConfig) -> io::Result<Pty> {
         // Everything the child uses is prepared here, before fork.
         let env = environment(cfg);
-        let path = resolve_program(&cfg.program, env.get(OsStr::new("PATH")).map(OsString::as_os_str))?;
+        // The child runs in cfg.cwd if it is a directory (D-27), so relative
+        // program paths are resolved there.
+        let base = match &cfg.cwd {
+            Some(d) if d.is_dir() => d.clone(),
+            _ => std::env::current_dir()?,
+        };
+        let path = resolve_program(&cfg.program, env.get(OsStr::new("PATH")).map(OsString::as_os_str), &base)?;
         let path_c = cstring(path.as_os_str().as_bytes())?;
         let mut argv = Vec::with_capacity(cfg.args.len() + 1);
         let name = cfg.program.rsplit('/').next().unwrap_or(&cfg.program);
@@ -243,29 +333,45 @@ impl Pty {
         };
 
         let (master, slave) = open_pair(cfg.size)?;
+        let (wake_r, wake_w) = cloexec_pipe()?;
 
         // A close-on-exec pipe: the child writes errno to it if exec fails;
         // a successful exec closes it, and the parent reads 0 bytes.
-        let mut fds = [0 as libc::c_int; 2];
-        // SAFETY: pipe writes two descriptors into `fds`.
-        cvt(unsafe { libc::pipe(fds.as_mut_ptr()) })?;
-        // SAFETY: both are new descriptors nothing else owns.
-        let (err_r, err_w) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
-        set_cloexec(err_r.as_raw_fd())?;
-        set_cloexec(err_w.as_raw_fd())?;
+        let (err_r, err_w) = cloexec_pipe()?;
 
         let (master_fd, slave_fd, err_fd) = (master.as_raw_fd(), slave.as_raw_fd(), err_w.as_raw_fd());
+        // Block all signals around fork, so no handler of the parent runs in
+        // the child before it has reset them (it unblocks after the reset).
+        // SAFETY: sigfillset/pthread_sigmask write the sets we pass.
+        let old_mask = unsafe {
+            let mut all: libc::sigset_t = std::mem::zeroed();
+            let mut old: libc::sigset_t = std::mem::zeroed();
+            libc::sigfillset(&mut all);
+            libc::pthread_sigmask(libc::SIG_SETMASK, &all, &mut old);
+            old
+        };
         // SAFETY: fork has no arguments; the child below only makes
         // async-signal-safe calls with data prepared before the fork.
-        let pid = cvt(unsafe { libc::fork() })?;
-        if pid == 0 {
+        let forked = cvt(unsafe { libc::fork() });
+        if let Ok(0) = forked {
             // SAFETY: the child. Only syscalls, on descriptors and buffers that
             // were valid at fork time; it ends in execve or _exit.
             unsafe { child(slave_fd, master_fd, err_fd, cwd.as_deref(), &path_c, &argv, &envp) }
         }
+        // SAFETY: restores the mask saved above.
+        unsafe { libc::pthread_sigmask(libc::SIG_SETMASK, &old_mask, std::ptr::null_mut()) };
+        let pid = forked?;
         drop(slave);
         drop(err_w);
 
+        let pty = Pty {
+            master,
+            pid,
+            status: Mutex::new(None),
+            exited: Condvar::new(),
+            wake_r: Arc::new(wake_r),
+            _wake_w: wake_w,
+        };
         let mut err = [0u8; 4];
         let mut got = 0;
         let mut reader = File::from(err_r);
@@ -274,10 +380,15 @@ impl Pty {
                 Ok(0) => break,
                 Ok(n) => got += n,
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                Err(e) => return Err(e),
+                Err(e) => {
+                    // Do not leave the child behind.
+                    // SAFETY: kill only sends a signal to our child.
+                    unsafe { libc::kill(pid, libc::SIGKILL) };
+                    let _ = pty.wait();
+                    return Err(e);
+                }
             }
         }
-        let pty = Pty { master, pid, status: Mutex::new(None) };
         if got == 4 {
             let _ = pty.wait();
             let errno = i32::from_ne_bytes(err);
@@ -288,7 +399,7 @@ impl Pty {
     }
 
     pub(crate) fn reader(&self) -> io::Result<Reader> {
-        Ok(Reader(File::from(self.master.try_clone()?)))
+        Ok(Reader { file: File::from(self.master.try_clone()?), wake: Arc::clone(&self.wake_r) })
     }
 
     pub(crate) fn writer(&self) -> io::Result<Writer> {
@@ -302,37 +413,66 @@ impl Pty {
         Ok(())
     }
 
-    fn reap(&self, flags: libc::c_int) -> io::Result<Option<ExitStatus>> {
-        let mut status = self.status.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(s) = *status {
-            return Ok(Some(s));
-        }
-        let mut raw = 0;
-        loop {
-            // SAFETY: waitpid writes the status into `raw`.
-            let r = unsafe { libc::waitpid(self.pid, &mut raw, flags) };
-            if r == -1 {
-                let e = io::Error::last_os_error();
-                if e.kind() == io::ErrorKind::Interrupted {
-                    continue;
-                }
-                return Err(e);
-            }
-            if r == 0 {
-                return Ok(None);
-            }
-            let s = ExitStatus::from_raw(raw);
-            *status = Some(s);
-            return Ok(Some(s));
-        }
+    fn store(&self, raw: libc::c_int) -> ExitStatus {
+        let s = ExitStatus::from_raw(raw);
+        *self.status.lock().unwrap_or_else(|e| e.into_inner()) = Some(s);
+        self.exited.notify_all();
+        s
+    }
+
+    fn cached(&self) -> Option<ExitStatus> {
+        *self.status.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub(crate) fn child_exited(&self) -> Option<ExitStatus> {
-        self.reap(libc::WNOHANG).ok().flatten()
+        if let Some(s) = self.cached() {
+            return Some(s);
+        }
+        let mut raw = 0;
+        loop {
+            // SAFETY: waitpid writes the status into `raw`; WNOHANG never blocks.
+            let r = unsafe { libc::waitpid(self.pid, &mut raw, libc::WNOHANG) };
+            if r == self.pid {
+                return Some(self.store(raw));
+            }
+            // 0: still running. ECHILD: another thread in `wait` reaped it and
+            // is about to store the status (seen on the next call).
+            if r == -1 && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            return self.cached();
+        }
     }
 
     pub(crate) fn wait(&self) -> io::Result<ExitStatus> {
-        self.reap(0)?.ok_or_else(|| io::Error::other("waitpid returned no status"))
+        // The lock is not held while blocked in waitpid, so `child_exited`
+        // on other threads never waits for us.
+        loop {
+            if let Some(s) = self.cached() {
+                return Ok(s);
+            }
+            let mut raw = 0;
+            // SAFETY: waitpid writes the status into `raw`.
+            let r = unsafe { libc::waitpid(self.pid, &mut raw, 0) };
+            if r == self.pid {
+                return Ok(self.store(raw));
+            }
+            let e = io::Error::last_os_error();
+            match e.raw_os_error() {
+                Some(libc::EINTR) => continue,
+                Some(libc::ECHILD) => {
+                    // Another thread reaped it: wait for it to store the status.
+                    let guard = self.status.lock().unwrap_or_else(|e| e.into_inner());
+                    let guard = self
+                        .exited
+                        .wait_timeout_while(guard, std::time::Duration::from_secs(5), |s| s.is_none())
+                        .unwrap_or_else(|e| e.into_inner())
+                        .0;
+                    return guard.ok_or(e);
+                }
+                _ => return Err(e),
+            }
+        }
     }
 
     pub(crate) fn pid(&self) -> u32 {
@@ -365,11 +505,18 @@ impl Drop for Pty {
         if self.child_exited().is_some() {
             return;
         }
-        // Hang up the child's process group (the master closes when the
-        // last handle does, which a reader thread may still hold), then reap
-        // it without blocking the caller.
-        // SAFETY: kill only sends a signal.
-        unsafe { libc::kill(-self.pid, libc::SIGHUP) };
+        // Hang up the child's process group and the foreground job (the
+        // master only closes when the last handle does; readers are woken by
+        // the wake pipe closing when this struct's fields drop), then reap the
+        // child without blocking the caller.
+        let fg = self.foreground_pgrp();
+        // SAFETY: kill only sends signals.
+        unsafe {
+            libc::kill(-self.pid, libc::SIGHUP);
+            if let Some(pg) = fg.filter(|pg| *pg != self.pid) {
+                libc::kill(-pg, libc::SIGHUP);
+            }
+        }
         let pid = self.pid;
         let _ = std::thread::Builder::new().name("patter-pty-reaper".into()).spawn(move || {
             let mut raw = 0;
@@ -400,7 +547,8 @@ unsafe fn child(
     // and NUL-terminated buffers prepared before fork.
     unsafe {
         let fail = |err: RawFd| -> ! {
-            let e = *errno_location();
+            // Reads errno; constructing an OS error does not allocate.
+            let e = io::Error::last_os_error().raw_os_error().unwrap_or(0);
             let bytes = e.to_ne_bytes();
             libc::write(err, bytes.as_ptr().cast(), 4);
             libc::_exit(127)
@@ -420,7 +568,8 @@ unsafe fn child(
         libc::close(master);
         close_fds_from_3(err);
         // Signal dispositions and the mask are inherited across exec; the
-        // parent may ignore SIGPIPE (Rust does) or block signals.
+        // parent may ignore SIGPIPE (Rust does), and `spawn` blocked all
+        // signals around fork. Reset the dispositions first, then unblock.
         for sig in 1..=MAX_SIGNAL {
             libc::signal(sig, libc::SIG_DFL);
         }
@@ -434,18 +583,6 @@ unsafe fn child(
         libc::execve(path.as_ptr(), argv.ptrs.as_ptr(), envp.ptrs.as_ptr());
         fail(err)
     }
-}
-
-#[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd", target_os = "dragonfly"))]
-unsafe fn errno_location() -> *mut libc::c_int {
-    // SAFETY: returns the thread's errno location.
-    unsafe { libc::__error() }
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "freebsd", target_os = "dragonfly")))]
-unsafe fn errno_location() -> *mut libc::c_int {
-    // SAFETY: returns the thread's errno location.
-    unsafe { libc::__errno_location() }
 }
 
 /// The login shell from the passwd database.
@@ -502,11 +639,13 @@ mod tests {
 
     #[test]
     fn resolves_programs_in_path() {
-        assert_eq!(resolve_program("/bin/sh", None).unwrap(), PathBuf::from("/bin/sh"));
-        let p = resolve_program("sh", Some(OsStr::new("/nonexistent:/bin"))).unwrap();
+        let base = Path::new("/tmp");
+        assert_eq!(resolve_program("/bin/sh", None, base).unwrap(), PathBuf::from("/bin/sh"));
+        let p = resolve_program("sh", Some(OsStr::new("/nonexistent:/bin")), base).unwrap();
         assert_eq!(p, PathBuf::from("/bin/sh"));
-        assert_eq!(resolve_program("no-such-program-xyz", None).unwrap_err().kind(), io::ErrorKind::NotFound);
-        assert_eq!(resolve_program("", None).unwrap_err().kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(resolve_program("./x", None, base).unwrap(), PathBuf::from("/tmp/./x"));
+        assert_eq!(resolve_program("no-such-program-xyz", None, base).unwrap_err().kind(), io::ErrorKind::NotFound);
+        assert_eq!(resolve_program("", None, base).unwrap_err().kind(), io::ErrorKind::InvalidInput);
     }
 
     #[test]

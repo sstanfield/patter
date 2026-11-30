@@ -117,11 +117,18 @@ pub fn default_shell() -> String {
     imp::passwd_shell().unwrap_or_else(|| String::from("/bin/sh"))
 }
 
-/// A child process on a pseudo-terminal.
+/// A child process on a pseudo-terminal. `Send + Sync`: share it with the
+/// reader thread through an `Arc` if useful; `child_exited` never blocks, even
+/// while another thread is in `wait`.
 ///
-/// Dropping it closes the terminal (the child gets SIGHUP) and reaps the
-/// child in the background. Readers and writers hold their own handles: drop
-/// them too, or the terminal stays open.
+/// Dropping it hangs up the child's process group and the foreground job
+/// (SIGHUP), makes every [`PtyReader`] return end-of-output, and reaps the
+/// child in the background. The terminal itself closes (and a child that
+/// ignored SIGHUP sees it hang up) once the readers and writers are dropped
+/// too.
+///
+/// Do not ignore SIGCHLD or reap this child elsewhere (`waitpid(-1)`): its
+/// exit could then not be observed.
 #[derive(Debug)]
 pub struct Pty {
     inner: imp::Pty,
@@ -204,6 +211,16 @@ impl io::Read for PtyReader {
 #[derive(Debug)]
 pub struct PtyWriter {
     inner: imp::Writer,
+}
+
+impl PtyWriter {
+    /// Makes writes return [`io::ErrorKind::WouldBlock`] instead of blocking
+    /// when the child is not reading (for queued large pastes, `PLAN.md` 5.1).
+    /// This changes the terminal's shared file status: readers keep working
+    /// (they wait with `poll`), other writers become non-blocking too.
+    pub fn set_nonblocking(&self, on: bool) -> io::Result<()> {
+        self.inner.set_nonblocking(on)
+    }
 }
 
 impl io::Write for PtyWriter {

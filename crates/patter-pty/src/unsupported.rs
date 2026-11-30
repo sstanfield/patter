@@ -50,6 +50,12 @@ impl Pty {
     }
 }
 
+impl Writer {
+    pub(crate) fn set_nonblocking(&self, _on: bool) -> io::Result<()> {
+        match *self {}
+    }
+}
+
 impl io::Read for Reader {
     fn read(&mut self, _buf: &mut [u8]) -> io::Result<usize> {
         match *self {}

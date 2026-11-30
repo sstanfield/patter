@@ -251,3 +251,97 @@ fn large_output_is_read_completely() {
     assert_eq!(out.lines().count(), 2000);
     assert!(out.ends_with("line 1999\r\n"));
 }
+
+/// Run in a subprocess by `works_with_stdin_and_stderr_closed`: with 0 and 2
+/// closed, new descriptors land there; the child must still get a terminal.
+#[test]
+fn low_fd_helper() {
+    if std::env::var_os("PATTER_LOW_FD").is_none() {
+        return;
+    }
+    // SAFETY: closes stdin and stderr of this helper process.
+    unsafe {
+        libc::close(0);
+        libc::close(2);
+    }
+    let pty = Pty::spawn(&sh("read x; echo \"got:$x\"")).unwrap();
+    let mut r = pty.reader().unwrap();
+    pty.writer().unwrap().write_all(b"abc\r").unwrap();
+    read_until(&mut r, "got:abc");
+    drain(r);
+    assert!(pty.wait().unwrap().success());
+    println!("LOWFD-OK");
+}
+
+#[test]
+fn works_with_stdin_and_stderr_closed() {
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "low_fd_helper", "--nocapture", "--test-threads=1"])
+        .env("PATTER_LOW_FD", "1")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("LOWFD-OK"), "{stdout}");
+}
+
+#[test]
+fn dropping_the_pty_ends_readers_even_if_the_child_ignores_sighup() {
+    let pty = Pty::spawn(&sh("trap '' HUP; sleep 30")).unwrap();
+    let pid = pty.pid();
+    let mut r = pty.reader().unwrap();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 64];
+        let n = r.read(&mut buf);
+        let _ = tx.send(n.map_err(|e| e.to_string()));
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    drop(pty);
+    let got = rx.recv_timeout(Duration::from_secs(3)).expect("reader still blocked after drop");
+    assert_eq!(got, Ok(0));
+    let _ = std::process::Command::new("kill").args(["-9", &pid.to_string()]).status();
+}
+
+#[test]
+fn child_exited_does_not_wait_for_another_thread_in_wait() {
+    let pty = std::sync::Arc::new(Pty::spawn(&sh("sleep 1")).unwrap());
+    drain(pty.reader().unwrap());
+    let waiter = {
+        let pty = std::sync::Arc::clone(&pty);
+        std::thread::spawn(move || pty.wait().unwrap())
+    };
+    std::thread::sleep(Duration::from_millis(100));
+    let start = Instant::now();
+    assert!(pty.child_exited().is_none());
+    assert!(!pty.has_foreground_process());
+    assert!(start.elapsed() < Duration::from_millis(200), "blocked for {:?}", start.elapsed());
+    let status = waiter.join().unwrap();
+    assert!(status.success());
+    // Both see the same status afterwards.
+    assert_eq!(pty.child_exited(), Some(status));
+    assert_eq!(pty.wait().unwrap(), status);
+}
+
+#[test]
+fn readers_work_with_a_non_blocking_master() {
+    let pty = Pty::spawn(&sh("sleep 0.2; i=0; while [ $i -lt 500 ]; do echo line $i; i=$((i+1)); done")).unwrap();
+    pty.writer().unwrap().set_nonblocking(true).unwrap();
+    let out = read_all(&pty);
+    assert_eq!(out.lines().count(), 500);
+}
+
+#[test]
+fn relative_programs_are_found_in_the_working_directory() {
+    let dir = std::env::temp_dir().join(format!("patter-pty-rel-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let script = dir.join("hello.sh");
+    std::fs::write(&script, "#!/bin/sh\necho hello from script\n").unwrap();
+    std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let cfg = PtyConfig {
+        cwd: Some(dir.clone()),
+        ..PtyConfig::command("./hello.sh", Vec::<String>::new(), WinSize::new(80, 24))
+    };
+    let out = read_all(&Pty::spawn(&cfg).unwrap());
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(out, "hello from script\r\n");
+}
