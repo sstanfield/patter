@@ -71,12 +71,16 @@ pub fn default_cache_path() -> Option<PathBuf> {
 pub struct FontIndex {
     /// The fonts.
     pub entries: Vec<Entry>,
+    /// The directories asked for.
+    roots: Vec<PathBuf>,
     /// The directories scanned (recursively) with their modification times.
     dirs: Vec<(PathBuf, u64)>,
+    /// When the scan started (seconds since the epoch).
+    scanned: u64,
 }
 
 const MAX_DEPTH: usize = 6;
-const MAGIC: &str = "patter-fonts 1";
+const MAGIC: &str = "patter-fonts 2";
 
 fn mtime(p: &Path) -> u64 {
     fs::metadata(p)
@@ -89,7 +93,8 @@ fn mtime(p: &Path) -> u64 {
 impl FontIndex {
     /// Scans `dirs` recursively.
     pub fn scan(dirs: &[PathBuf]) -> FontIndex {
-        let mut idx = FontIndex::default();
+        let scanned = std::time::SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let mut idx = FontIndex { roots: dirs.to_vec(), scanned, ..FontIndex::default() };
         for d in dirs {
             idx.scan_dir(d, 0);
         }
@@ -124,9 +129,14 @@ impl FontIndex {
         if let Some(c) = cache
             && let Some(idx) = Self::read(c)
         {
-            let same_roots = dirs.iter().all(|d| idx.dirs.iter().any(|(p, _)| p == d) || !d.is_dir());
-            let fresh = idx.dirs.iter().all(|(p, t)| mtime(p) == *t);
-            if same_roots && fresh {
+            // Fresh if the same directories were asked for, none changed, and
+            // none changed in the second of the scan (mtimes are in seconds,
+            // so a font added then would be missed).
+            let fresh = idx.dirs.iter().all(|(p, t)| {
+                let now = mtime(p);
+                now == *t && now < idx.scanned
+            });
+            if idx.roots == dirs && fresh {
                 return idx;
             }
         }
@@ -138,23 +148,32 @@ impl FontIndex {
     }
 
     /// Finds a face: the family (case-insensitive), then the best match for
-    /// the weight and slant. Monospaced TrueType fonts first.
+    /// the weight and slant. Monospaced fonts first; CFF fonts never.
     pub fn find(&self, family: &str, bold: bool, italic: bool) -> Option<&Entry> {
         let want_weight: i32 = if bold { 700 } else { 400 };
-        self.entries
-            .iter()
-            .filter(|e| e.family.eq_ignore_ascii_case(family) && !e.cff)
-            .min_by_key(|e| ((e.italic != italic) as i32 * 1000) + (e.weight as i32 - want_weight).abs())
+        self.entries.iter().filter(|e| e.family.eq_ignore_ascii_case(family) && !e.cff).min_by_key(|e| {
+            (!e.fixed_pitch as i32 * 10_000)
+                + ((e.italic != italic) as i32 * 1000)
+                + (e.weight as i32 - want_weight).abs()
+        })
     }
 
     fn write(&self, path: &Path) -> io::Result<()> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
+        // Paths are stored as text; one the format cannot hold (not UTF-8,
+        // or with a tab or newline) means no index file: scan every time.
+        let text = |p: &Path| p.to_str().filter(|s| !s.contains(['\t', '\n'])).map(str::to_string);
+        let unrepresentable = || io::Error::new(io::ErrorKind::InvalidData, "path not representable in the index");
         let mut s = String::from(MAGIC);
         s.push('\n');
+        s.push_str(&format!("T\t{}\n", self.scanned));
+        for r in &self.roots {
+            s.push_str(&format!("R\t{}\n", text(r).ok_or_else(unrepresentable)?));
+        }
         for (d, t) in &self.dirs {
-            s.push_str(&format!("D\t{t}\t{}\n", d.display()));
+            s.push_str(&format!("D\t{t}\t{}\n", text(d).ok_or_else(unrepresentable)?));
         }
         for e in &self.entries {
             s.push_str(&format!(
@@ -165,7 +184,7 @@ impl FontIndex {
                 e.cff as u8,
                 clean(&e.family),
                 clean(&e.style),
-                e.path.display()
+                text(&e.path).ok_or_else(unrepresentable)?
             ));
         }
         let tmp = path.with_extension("tmp");
@@ -183,6 +202,8 @@ impl FontIndex {
         for line in lines {
             let f: Vec<&str> = line.split('\t').collect();
             match f.as_slice() {
+                ["T", t] => idx.scanned = t.parse().ok()?,
+                ["R", p] => idx.roots.push(PathBuf::from(p)),
                 ["D", t, p] => idx.dirs.push((PathBuf::from(p), t.parse().ok()?)),
                 ["F", w, i, fp, cff, family, style, p] => idx.entries.push(Entry {
                     path: PathBuf::from(p),
@@ -210,7 +231,7 @@ fn clean(s: &str) -> String {
 fn read_entry(path: &Path) -> Option<Entry> {
     let data = fs::read(path).ok()?;
     let base = *sfnt::font_offsets(&data).first()?;
-    let cff = data.get(base..base + 4) == Some(b"OTTO");
+    let cff = data.get(base..base.saturating_add(4)) == Some(b"OTTO");
     let (family, style) = sfnt::names(&data, base)?;
     let os2 = sfnt::os2(&data, base);
     let mac = sfnt::mac_style(&data, base).unwrap_or(0);

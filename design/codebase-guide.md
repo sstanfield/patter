@@ -1,8 +1,9 @@
 # patter: codebase guide
 
 How the code works, how to change it, and what bites. Covers what exists
-(M0 to M2): `patter-unicode`, `patter-vt`, `patter-pty`, the `shim` example,
-`tools/ucdgen`, `tools/vtreplay`. The
+(M0 to M3): `patter-unicode`, `patter-vt`, `patter-pty`, the `shim` example,
+`patter-font`, `patter-render`, `patter-render-soft`, `tools/ucdgen`,
+`tools/vtreplay`. The
 architecture of the whole terminal is `PLAN.md` section 2.
 
 ## patter-unicode
@@ -225,6 +226,100 @@ The shim tests compare our own scripts' screens exactly, vim's text with a
 checked-in snapshot (`tests/shim/*.snap`; attributes differ between vim
 versions), and less by properties (where the prompt lands differs between less
 versions). Missing programs skip with a note.
+
+## patter-font
+
+`no_std` + `alloc`; the `std` feature (default) adds `FontData::load` and
+`discovery`. Depends on `turbo-ferret` (its `math`, for floats without libm)
+and `turbo-ferret-ttf` (parsing and rasterizing outlines), pinned by git
+revision in the root `Cargo.toml`.
+
+| File | What |
+|---|---|
+| `lib.rs` | `FontData` (a parsed file plus OS/2, post, name), `FontConfig`, `CellMetrics`, `Fonts` (faces, resolution, the glyph cache, rasterization), `compute_metrics` |
+| `sfnt.rs` | Reading the `OS/2`, `post`, `name` and `head` tables from the raw file; every read bounds-checked |
+| `atlas.rs` | `Atlas`: square pages, shelf packing, 1 px padding, dirty rectangles (`take_updates`) |
+| `boxdraw.rs` | U+2500..U+259F, braille, Powerline, drawn to the cell size |
+| `discovery.rs` (`std`) | `FontIndex`: scan font directories, read names, cache in `fonts.idx` |
+
+**Metrics** (`compute_metrics`): cell width = advance of `0` (or the widest
+ASCII advance for a proportional font) rounded, plus `cell_width_adjust`;
+height = ascent + descent + line gap (typo metrics if `USE_TYPO_METRICS`,
+else hhea) × `line_height`, rounded up; the baseline sits at the ascent plus
+half the extra height. Underline from `post`, strikeout from `OS/2`, at least
+1 px, kept inside the cell.
+
+**Faces:** `faces` holds the four style faces that exist, then the
+fallbacks; `styles[s]` says which face draws style `s` and whether to
+synthesize bold (the outline drawn twice, shifted by max(1, px/14)) or
+oblique (sheared 12° about the baseline). `resolve(c, style)` tries the
+styled face, then each fallback (with synthesized styles); misses draw the
+styled face's `.notdef` box.
+
+**Glyphs:** `glyph_char(c, style, span)` and `glyph_cluster(text, style,
+span)` return a `GlyphSlot` (atlas page and position, size, offset from the
+cell's top-left), rasterizing on a miss. ASCII at span 1 has a fixed table;
+everything else a `BTreeMap` keyed by the text, style and span. A glyph wider
+than its cells is scaled down to fit (never up); fallback and wide glyphs are
+centred. Clusters draw every code point's glyph at the same origin (base plus
+combining marks; ZWJ and variation selectors are skipped until M7).
+Procedural characters bypass the fonts (`boxdraw::draw`).
+
+**Atlas full:** everything is cleared and `generation` bumped (see the traps
+in CLAUDE.md). Pages are 1024² R8 by default, at most four.
+
+**Box drawing** (`boxdraw.rs`): each line character has four arm weights
+(none, light, heavy, double) in `ARMS`. Strokes are whole-pixel rectangles at
+`(n - t) / 2` across the cell, so they are identical in every cell and join;
+arms reach into the perpendicular structure; double-double joins stop each
+stroke at the inner or outer line (corners, tees, crosses). Arcs leave at
+least one pixel of straight stroke at the edges. A test checks every pair of
+characters that meet, at ten cell sizes.
+
+**Recipe: a new procedural character.** Add it to `is_procedural` and `draw`;
+if it has straight arms, give it an `ARMS` entry so the join test covers it;
+look at `box_drawing_spaced.png`.
+
+## patter-render
+
+`no_std`. Types (`lib.rs`): `Frame` (borrowed instance slices plus atlas pages
+to create and regions to upload), `BgInstance` (cell runs, flags to extend
+into the padding at the right edge and bottom), `GlyphInstance` (20 bytes),
+`RectInstance` (decorations and non-block cursors, with a pattern style), the
+`Renderer` trait, and `render()` which drives a backend for one frame.
+
+The builder (`builder.rs`):
+
+1. A `Key` of everything that changes all rows (font generation, metrics,
+   palette, reverse video, options, columns); if it differs, every row cache
+   is dropped.
+2. Row caches follow their rows: the previous frame's caches are looked up by
+   `RowId`, so after a scroll only new rows are built. Unclaimed caches are
+   reused as buffers.
+3. `build_row` resolves colors (bold-is-bright, inverse, dim, hidden, reverse
+   video), merges background runs, looks up glyphs, and merges decorations
+   (underline styles and colors from the cell's extra, strike, overline).
+   Positions are row-relative; copying a cached row patches y and the row
+   number.
+4. Overlays (selection, search, the current match, the cursor) are appended
+   every frame. The block cursor is a background plus the cell's glyph again in
+   the background color; unfocused it is hollow.
+5. If the atlas was cleared during the build, everything is rebuilt once.
+6. New atlas pages and dirty regions come from `Fonts`.
+
+`examples/bench_frame.rs` measures a full-damage frame, a one-row change and a
+scroll at 300×80.
+
+## patter-render-soft
+
+The CPU `Renderer`: backgrounds (filling the padding where flagged), glyphs
+(R8 coverage through a gamma table, blended over the destination; RGBA pages
+premultiplied), decorations (`rect_covers` defines the patterns). It is the
+reference for GPU backends. `tests/golden.rs` renders scenes with the test
+fonts at 16 px (DejaVu Sans Mono regular and bold, the CJK subset as
+fallback) and compares exactly with `tests/golden/*.png`; on a mismatch it
+writes the new image to the temp directory and names it. `BLESS=1` rewrites
+the goldens; look at every one (scale them up to review: `sips -z` on macOS).
 
 ## tools
 

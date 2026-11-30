@@ -143,3 +143,82 @@ fn atlas_pages_are_announced_once_and_updates_flow() {
     assert_eq!(frame.new_pages.len(), 1);
     assert_eq!(frame.atlas_updates.len(), 1, "the whole page again");
 }
+
+#[test]
+fn new_fonts_rebuild_rows_and_announce_pages() {
+    // Same metrics, another face set: every row must be rebuilt (the atlas
+    // positions differ) and the new atlas's pages created.
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fonts");
+    let t = term(10, 2, "\x1b[1mbold\x1b[m text");
+    let mut b = FrameBuilder::new(FrameOptions::default());
+    let mut f1 = fonts();
+    b.build(&t, &mut f1, VIEW, &Overlays::default());
+    let mut cfg = FontConfig::new(FontData::load(dir.join("DejaVuSansMono.ttf")).unwrap(), 16.0);
+    cfg.bold = Some(FontData::load(dir.join("DejaVuSansMono-Bold.ttf")).unwrap());
+    let mut f2 = Fonts::new(cfg);
+    assert_eq!(f1.metrics(), f2.metrics());
+    let frame = b.build(&t, &mut f2, VIEW, &Overlays::default());
+    assert_eq!(frame.new_pages.len(), 1);
+    assert!(b.stats().full && b.stats().rows_rebuilt == 2);
+}
+
+#[test]
+fn cursor_blink_focus_and_gamma_do_not_rebuild_rows() {
+    let mut f = fonts();
+    let t = term(10, 3, "a\r\nb\r\nc");
+    let mut b = FrameBuilder::new(FrameOptions::default());
+    b.build(&t, &mut f, VIEW, &Overlays::default());
+    for opts in [
+        FrameOptions { cursor_on: false, ..Default::default() },
+        FrameOptions { focused: false, ..Default::default() },
+        FrameOptions { font_gamma: 1.4, ..Default::default() },
+    ] {
+        b.set_options(opts);
+        b.build(&t, &mut f, VIEW, &Overlays::default());
+        assert_eq!((b.stats().rows_rebuilt, b.stats().full), (0, false), "{opts:?}");
+    }
+}
+
+#[test]
+fn rows_and_columns_beyond_the_viewport_or_i16_are_skipped() {
+    // 200 rows of 608 px cells would put positions past i16::MAX.
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fonts");
+    let mut f = Fonts::new(FontConfig::new(FontData::load(dir.join("DejaVuSansMono.ttf")).unwrap(), 512.0));
+    let mut t = Terminal::new(GridSize::new(80, 200), TermOptions::default());
+    t.advance(b"\x1b[4mx\x1b[m\x1b[200;80Hy\x1b[4 q", &mut NoHost);
+    let mut b = FrameBuilder::new(FrameOptions::default());
+    let frame = b.build(&t, &mut f, Size::new(60_000, 60_000), &Overlays::default());
+    assert!(frame.glyphs.iter().all(|g| g.pos[0] >= 0 && g.pos[1] >= 0), "no wrapped positions");
+    assert_eq!(frame.glyphs.len(), 1, "only the x at the top left is in range");
+    let frame = b.build(&t, &mut f, Size::new(100, 100), &Overlays::default());
+    assert!(frame.glyphs.len() <= 1);
+}
+
+#[test]
+fn wide_character_in_the_last_column_is_drawn_in_one_cell() {
+    let mut f = fonts();
+    // Written at 6 columns, viewed at 5 from scrollback: 中 sits in column 4.
+    let mut t = Terminal::new(GridSize::new(6, 1), TermOptions::default());
+    t.advance("abcd中\r\nx".as_bytes(), &mut NoHost);
+    t.resize(GridSize::new(5, 1));
+    t.scroll_display(ScrollDelta::Lines(1));
+    let mut b = FrameBuilder::new(FrameOptions { cursor_on: false, ..Default::default() });
+    let frame = b.build(&t, &mut f, VIEW, &Overlays::default());
+    let m = f.metrics();
+    let right = 5 * m.width as i32;
+    assert!(frame.glyphs.iter().all(|g| g.pos[0] as i32 + g.size[0] as i32 <= right + 1), "inside the grid");
+}
+
+#[test]
+fn underline_cursor_in_a_tiny_cell() {
+    // A damaged font found by fuzzing gives a very small cell.
+    let data = include_bytes!("../../patter-font/tests/data/fuzz-tiny-cell.ttf").to_vec();
+    let Ok(font) = FontData::parse(data) else { return };
+    let mut f = Fonts::new(FontConfig::new(font, 4.0));
+    let t = term(4, 2, "ab\x1b[4 q");
+    let mut b = FrameBuilder::new(FrameOptions::default());
+    let frame = b.build(&t, &mut f, VIEW, &Overlays::default());
+    let h = f.metrics().height as u16;
+    assert!(frame.decorations.iter().all(|d| d.size[1] <= h));
+    eprintln!("tiny cell: {:?}", f.metrics());
+}

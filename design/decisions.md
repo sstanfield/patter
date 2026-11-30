@@ -1,7 +1,7 @@
 # patter: decisions and status
 
 *The record of what was decided, what departs from `PLAN.md` and why, and where
-things stand. Last updated 2026-11-30 (M0 to M2 implemented).*
+things stand. Last updated 2026-11-30 (M0 to M3 implemented).*
 
 ## Status
 
@@ -10,7 +10,8 @@ things stand. Last updated 2026-11-30 (M0 to M2 implemented).*
 | M0 Workspace and foundations | Done 2026-11-30 | All acceptance criteria met locally; CI workflow written but not yet run (no remote) |
 | M1 Terminal core, headless | Done 2026-11-30 | Throughput targets met after a short optimization pass (see "Measurements") |
 | M2 PTY and headless shim | Done 2026-11-30 | Linux not yet run (no CI run yet); macOS passes |
-| M3 to M9 | Not started | |
+| M3 Fonts, glyph cache, soft renderer | Done 2026-11-30 | Frame times recorded on Steve's M1 Max only; the X11 machine at M4 |
+| M4 to M9 | Not started | |
 
 ### M0 acceptance
 
@@ -66,6 +67,29 @@ things stand. Last updated 2026-11-30 (M0 to M2 implemented).*
   test, D-23); `patter-pty` denies undocumented unsafe blocks.
 - The non-Unix fallback compiles (checked by building it with the `cfg`s
   flipped; CI checks it for `x86_64-pc-windows-gnu`).
+
+### M3 acceptance
+
+- Golden images for every item of `PLAN.md` 13.3 except emoji, in
+  `tests/golden/` (17 images, `crates/patter-render-soft/tests/golden.rs`):
+  ASCII in four styles (real bold, synthetic oblique) and with every style
+  synthesized, underline styles and colors with strikethrough and overline,
+  every box-drawing and block character (joined, and spaced out at 24 px),
+  braille, Powerline, wide CJK from a fallback font with missing glyphs,
+  combining marks, the five cursor states, selection, search highlight,
+  colors with inverse, dim and hidden, reverse video. **All reviewed by eye**
+  (scaled up 2 to 3×) on 2026-11-30; two scenes were fixed after review (they
+  wrapped because they were too narrow).
+- Box drawing joins seamlessly: checked for every pair of line characters that
+  meet, horizontally and vertically, at the cell sizes of 10 to 24 px fonts
+  (`strokes_join_seamlessly_across_cells`).
+- Frame builder at 300×80 cells, release, Apple M1 Max: full damage 230 to 350 µs,
+  one-row change 15 to 17 µs, scroll by one line 5 µs (targets: 1 ms,
+  50 µs). Steve's X11 machine: to record at M4.
+- Damaged font files never panic: an in-tree test mutating the test fonts
+  (20,000 runs in release) and a cargo-fuzz target (`crates/patter-font/fuzz`).
+  Fuzzing found one panic (metrics `clamp` with an empty range for a tiny
+  cell), fixed with a regression test from the crash input. RESULT_FUZZ
 
 ## Decisions accepted by Steve (PLAN.md section 16)
 
@@ -364,4 +388,99 @@ be written:
    (`program_that_closes_its_terminal_but_keeps_running`). Documented rather
    than changed: ignoring SIGCHLD or reaping the child elsewhere makes its exit
    unobservable; the descriptor-closing loop (non-glibc) stops at 65,536.
+
+## M3 decisions
+
+**D-30 Turbo Ferret as a git dependency** (2026-11-30). `turbo-ferret` and
+`turbo-ferret-ttf` come from github.com/sstanfield/turbo-ferret pinned to a
+revision in the root `Cargo.toml` (it works in CI; a path dependency would
+not). `patter-font` uses `turbo_ferret::math` for float functions so it stays
+`no_std`.
+
+**D-31 Font limits inherited from turbo-ferret-ttf** (2026-11-30). Only the
+first font of a `.ttc` is used (so `Menlo.ttc` gives Menlo Regular; bold and
+italic are synthesized), CFF fonts are refused with a message saying to use a
+TrueType build, variable fonts render their default instance. Collection
+indices and CFF belong upstream (T-2).
+
+**D-32 Synthetic styles** (2026-11-30). Bold: the outline is drawn twice,
+shifted right by max(1, size/14) px (the rasterizer unions overlaps). Oblique:
+the outline is sheared by tan 12° about the baseline. Fallback faces get the
+same synthesis for bold and italic cells.
+
+**D-33 Atlas and glyph cache** (2026-11-30). Patter's own R8 atlas (Turbo
+Ferret's is RGBA-only and tied to its renderer, as the plan expected): pages of
+1024² (not 2048²; a terminal's glyphs fit easily) up to four, shelf packing
+with 1/8 headroom, everything cleared when full (`generation` bumped). The
+cache is keyed by text, style and span rather than face and glyph id (the
+face is resolved inside), with a fixed table for ASCII.
+
+**D-34 Renderer interface details** (2026-11-30). Atlas pages are numbered by
+the frame builder (`create_atlas_page(page, format, size)`) instead of the
+backend returning a `PageId`, so instances carry the page directly;
+`update_atlas` takes an `AtlasUpdate`; a `Frame` also lists the pages to
+create and carries `font_gamma`. `GlyphInstance` has the atlas position only
+(`uv: [u16; 2]`; the size is shared), 20 bytes. `BgInstance` has flags to
+extend the last column's run into the right padding and the last row's into
+the bottom padding (`PLAN.md` 14.3).
+
+**D-35 Decoration patterns** (2026-11-30). Defined by `rect_covers` in the
+soft renderer and phased on the absolute x, so they continue across cells and
+runs: double (top and bottom thirds), curly (a triangle wave, exactly
+reproducible in a shader, unlike a sine), dotted, dashed. The overline is at
+the top of the cell, so it can read as an underline of the row above.
+
+**D-36 Overlays and cursor** (2026-11-30). Selection and search are opaque
+background overlays; the text keeps its color. The block cursor is a
+background in the cursor color plus the cell's glyph redrawn in the cell's
+background color; unfocused it is a 1 px hollow box; underline and bar cursors
+are max(2, underline thickness) thick.
+
+**D-37 Row cache follows rows** (2026-11-30). Row caches are found by
+`RowId`, not display index, so scrolling rebuilds only the new rows (the plan
+asks for this; a first version keyed by index rebuilt every row on scroll).
+
+**D-38 Font gamma** (2026-11-30). `font_gamma` defaults to 1.0 (linear
+coverage): the goldens look right with it on dark backgrounds. Tuning (the
+plan suggests about 1.4) is left for the live window at M4, on Steve's X11
+machine.
+
+## Review of M3 (2026-11-30)
+
+An independent review (a separate agent, with reproductions) found these; all
+fixed, each with a test that fails without the fix (checked by reverting it)
+unless noted:
+
+1. A new `Fonts` (a config reload with another face, same metrics) reused
+   cached rows with the old atlas positions, and its pages were not announced.
+   `Fonts` now has a unique id in the frame builder's key:
+   `new_fonts_rebuild_rows_and_announce_pages`.
+2. A glyph larger than an atlas page cleared the atlas on every attempt, so a
+   frame with two of them thrashed forever and drew stale slots. Bitmaps that
+   can never fit are dropped without clearing, and pages are sized to hold a
+   two-cell glyph: `huge_cells_get_big_enough_pages_and_never_thrash`.
+3. The fit-to-cell scaling meant for fallback symbols also shrank the
+   primary face when the rounded cell was narrower than its advance (8 pt at
+   1×, or a negative `cell_width_adjust`). Only fallback glyphs are fitted now:
+   `the_primary_face_is_never_scaled_to_the_cell`.
+4. The underline cursor could underflow on a cell shorter than its
+   thickness. The thickness is limited to the cell (`underline_cursor_in_a_
+   tiny_cell` exercises a damaged font's tiny cell; it does not reach the
+   1 px height of the original report, the arithmetic is now safe by
+   construction).
+5. `▌` used a rounded half width while `▐` and the quadrants used the floor,
+   so they overlapped at odd widths: `halves_and_quadrants_tile_at_odd_widths`.
+6. Cursor blink, focus and gamma were part of the cache key, so every blink
+   rebuilt every row (against PLAN 14.2): only what rows depend on is in the
+   key now: `cursor_blink_focus_and_gamma_do_not_rebuild_rows`.
+7. Smaller: rows and columns beyond the viewport (or beyond i16 positions)
+   are not drawn (`rows_and_columns_beyond_the_viewport_or_i16_are_skipped`);
+   a wide character in the last column of a narrower view is drawn in one cell
+   (`wide_character_in_the_last_column_is_drawn_in_one_cell`); decoration
+   widths saturate; the font index keeps its root directories (fewer roots,
+   fewer fonts), is not trusted for directories changed in the second it was
+   made, is not written when a path cannot be stored, and `find` prefers
+   monospaced fonts (tests in `crates/patter-font/tests/fonts.rs`); `.ttc`
+   offsets cannot overflow on 32-bit targets; atlas pages are limited to 256;
+   the soft renderer sizes its buffer in `usize`.
 

@@ -87,12 +87,19 @@ pub struct FrameStats {
 /// What invalidates every cached row.
 #[derive(Clone, Debug, PartialEq)]
 struct Key {
-    generation: u32,
+    /// Which `Fonts` (a new one has new atlas positions) and its generation.
+    fonts: (u32, u32),
     metrics: CellMetrics,
     palette: Palette,
     reverse: bool,
-    opts: FrameOptions,
+    /// The options rows depend on (not the cursor, focus, gamma or overlay
+    /// colors: those are applied per frame).
+    padding: Insets,
+    bold_is_bright: bool,
+    dim: u32,
     cols: usize,
+    /// Columns drawn (the rest is outside the viewport).
+    vis_cols: usize,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -114,6 +121,7 @@ pub struct FrameBuilder {
     glyphs: Vec<GlyphInstance>,
     deco: Vec<RectInstance>,
     pages_announced: usize,
+    fonts_id: u32,
     new_pages: Vec<(u8, AtlasFormat, u32)>,
     updates: Vec<AtlasUpdate>,
     stats: FrameStats,
@@ -233,15 +241,30 @@ impl FrameBuilder {
         let (default_fg, default_bg) =
             if reverse { (palette.background, palette.foreground) } else { (palette.foreground, palette.background) };
         self.stats = FrameStats::default();
+        if fonts.id() != self.fonts_id {
+            // Other fonts, another atlas: its pages are announced afresh.
+            self.fonts_id = fonts.id();
+            self.pages_announced = 0;
+        }
+        // Rows and columns outside the viewport are not drawn (positions are
+        // i16: also stop well before they could wrap).
+        let pad = self.opts.padding;
+        let limit_y = (viewport.h as i64).min(i16::MAX as i64 - 2 * m.height as i64);
+        let limit_x = (viewport.w as i64).min(i16::MAX as i64 - 4 * m.width as i64);
+        let vis_lines = (0..lines).take_while(|&i| (pad.top as i64 + (i as i64) * m.height as i64) < limit_y).count();
+        let vis_cols = (0..cols).take_while(|&c| (pad.left as i64 + (c as i64) * m.width as i64) < limit_x).count();
 
         for attempt in 0..2 {
             let key = Key {
-                generation: fonts.generation(),
+                fonts: (fonts.id(), fonts.generation()),
                 metrics: m,
                 palette: palette.clone(),
                 reverse,
-                opts: self.opts,
+                padding: self.opts.padding,
+                bold_is_bright: self.opts.bold_is_bright,
+                dim: self.opts.dim.to_bits(),
                 cols,
+                vis_cols,
             };
             if self.key.as_ref() != Some(&key) {
                 for r in &mut self.rows {
@@ -287,13 +310,12 @@ impl FrameBuilder {
             let generation = fonts.generation();
             let opts = self.opts;
             let ctx = Ctx { palette, default_fg, default_bg, opts: &opts };
-            let pad = self.opts.padding;
-            for i in 0..lines {
+            for i in 0..vis_lines {
                 let row = term.display_row(i);
                 let cache = &mut self.rows[i];
                 let rk = Some((row.id(), row.seq()));
                 if cache.key != rk {
-                    build_row(cache, row, cols, lines, &ctx, fonts, m, pad.left as i32);
+                    build_row(cache, row, cols, vis_cols, &ctx, fonts, m, pad.left as i32);
                     cache.key = rk;
                     self.stats.rows_rebuilt += 1;
                 } else {
@@ -321,7 +343,7 @@ impl FrameBuilder {
                     d
                 }));
             }
-            self.overlays(term, fonts, overlays, &ctx, m, cols, lines);
+            self.overlays(term, fonts, overlays, &ctx, m, vis_cols, vis_lines);
             if fonts.generation() == generation || attempt == 1 {
                 break;
             }
@@ -397,8 +419,11 @@ impl FrameBuilder {
         if drow >= lines {
             return;
         }
+        if c.col >= cols {
+            return; // outside the viewport
+        }
         let row = term.screen().row(c.row);
-        let mut col = c.col.min(cols.saturating_sub(1));
+        let mut col = c.col;
         if row.cell(col).is_spacer() && col > 0 {
             col -= 1;
         }
@@ -409,9 +434,10 @@ impl FrameBuilder {
         let text = colors.bg.unwrap_or(ctx.default_bg);
         let pad = self.opts.padding;
         let (x, y) = ((pad.left + col as u32 * m.width) as i16, (pad.top + drow as u32 * m.height) as i16);
-        let w = (m.width * span) as u16;
-        let h = m.height as u16;
-        let t = m.underline_thickness.max(2) as u16;
+        let w = (m.width * span).min(u16::MAX as u32) as u16;
+        let h = m.height.min(u16::MAX as u32) as u16;
+        // Thick enough to see, but never more than the cell.
+        let t = (m.underline_thickness.max(2) as u16).min(h).min(w);
         let rect = |x: i16, y: i16, w: u16, h: u16| RectInstance {
             pos: [x, y],
             size: [w, h],
@@ -433,7 +459,7 @@ impl FrameBuilder {
                     && let Some(slot) = glyph(fonts, row, &cell, span as u8)
                 {
                     self.glyphs.push(GlyphInstance {
-                        pos: [x + slot.left, y + slot.top],
+                        pos: [x.saturating_add(slot.left), y.saturating_add(slot.top)],
                         size: [slot.w, slot.h],
                         uv: [slot.x, slot.y],
                         color: rgba(text),
@@ -446,11 +472,11 @@ impl FrameBuilder {
             (CursorShape::Block, false) => {
                 // Hollow when unfocused.
                 self.deco.push(rect(x, y, w, 1));
-                self.deco.push(rect(x, y + h as i16 - 1, w, 1));
+                self.deco.push(rect(x, y.saturating_add(h as i16 - 1), w, 1));
                 self.deco.push(rect(x, y, 1, h));
-                self.deco.push(rect(x + w as i16 - 1, y, 1, h));
+                self.deco.push(rect(x.saturating_add(w as i16 - 1), y, 1, h));
             }
-            (CursorShape::Underline, _) => self.deco.push(rect(x, y + (h - t) as i16, w, t)),
+            (CursorShape::Underline, _) => self.deco.push(rect(x, y.saturating_add((h - t) as i16), w, t)),
             (CursorShape::Bar, _) => self.deco.push(rect(x, y, t, h)),
         }
     }
@@ -474,13 +500,12 @@ fn build_row(
     cache: &mut RowCache,
     row: &Row,
     cols: usize,
-    lines: usize,
+    vis_cols: usize,
     ctx: &Ctx<'_>,
     fonts: &mut Fonts,
     m: CellMetrics,
     x0: i32,
 ) {
-    let _ = lines;
     cache.bg.clear();
     cache.glyphs.clear();
     cache.deco.clear();
@@ -495,12 +520,14 @@ fn build_row(
         }
     };
     let cells = row.cells();
-    for col in 0..cols {
+    for col in 0..vis_cols {
         let cell = cells.get(col).copied().unwrap_or(Cell::DEFAULT);
         if cell.is_spacer() {
             continue;
         }
-        let span = if cell.is_wide() { 2 } else { 1 };
+        // A wide character in the last column (a scrollback row written
+        // before the terminal got narrower) is drawn in one cell.
+        let span = if cell.is_wide() && col + 2 <= cols { 2 } else { 1 };
         // Most cells share their neighbour's colors.
         let colors = match last {
             Some((l, c)) if l.fg == cell.fg && l.bg == cell.bg && l.attrs == cell.attrs => c,
@@ -587,7 +614,7 @@ fn push_deco(out: &mut Vec<RectInstance>, x: i32, y: i32, w: u16, h: u16, color:
             && d.size[1] == h
             && d.pos[0] as i32 + d.size[0] as i32 == x
         {
-            d.size[0] += w;
+            d.size[0] = d.size[0].saturating_add(w);
             return;
         }
     }

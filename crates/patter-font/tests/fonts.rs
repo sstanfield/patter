@@ -37,21 +37,45 @@ fn discovery_finds_families_and_styles() {
 }
 
 #[test]
+fn unrepresentable_paths_disable_the_index_file_but_not_discovery() {
+    let dir = temp_dir("tabs");
+    let fonts = dir.join("with\ttab");
+    std::fs::create_dir_all(&fonts).unwrap();
+    std::fs::write(fonts.join("Mono.ttf"), MONO).unwrap();
+    let cache = dir.join("fonts.idx");
+    let idx = FontIndex::load_or_scan(std::slice::from_ref(&fonts), Some(&cache));
+    assert_eq!(idx.entries.len(), 1);
+    assert!(!cache.exists());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn discovery_index_is_cached_and_rebuilt_when_a_directory_changes() {
     let dir = temp_dir("cache");
     let cache = dir.join("cache/fonts.idx");
     let fonts = dir.join("fonts");
     std::fs::create_dir_all(&fonts).unwrap();
     std::fs::write(fonts.join("Mono.ttf"), MONO).unwrap();
-    let a = FontIndex::load_or_scan(std::slice::from_ref(&fonts), Some(&cache));
+    FontIndex::load_or_scan(std::slice::from_ref(&fonts), Some(&cache));
     assert!(cache.exists());
+    // Read back from the cache once the scan's second has passed.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let a = FontIndex::load_or_scan(std::slice::from_ref(&fonts), Some(&cache));
     let b = FontIndex::load_or_scan(std::slice::from_ref(&fonts), Some(&cache));
     assert_eq!(a, b, "read back from the cache");
-    // A new font changes the directory's mtime (at second resolution).
-    std::thread::sleep(std::time::Duration::from_millis(1100));
+    // A font added in the same second as the scan is still found: an index
+    // is not trusted for directories changed in the second it was made.
     std::fs::write(fonts.join("Bold.ttf"), BOLD).unwrap();
     let c = FontIndex::load_or_scan(std::slice::from_ref(&fonts), Some(&cache));
     assert_eq!(c.entries.len(), 2);
+    // Fewer directories asked for: their fonts are gone.
+    let other = dir.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join("Cjk.ttf"), CJK).unwrap();
+    let both = FontIndex::load_or_scan(&[fonts.clone(), other.clone()], Some(&cache));
+    assert_eq!(both.entries.len(), 3);
+    let one = FontIndex::load_or_scan(std::slice::from_ref(&fonts), Some(&cache));
+    assert_eq!(one.entries.len(), 2);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

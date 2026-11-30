@@ -74,7 +74,8 @@ pub struct Atlas {
 impl Atlas {
     /// An empty atlas of `size × size` pages, at most `max_pages` of them.
     pub fn new(format: AtlasFormat, size: u32, max_pages: usize) -> Atlas {
-        Atlas { format, size, max_pages, pages: Vec::new() }
+        // Page indices are u8.
+        Atlas { format, size, max_pages: max_pages.clamp(1, 256), pages: Vec::new() }
     }
 
     /// Pixel format.
@@ -104,6 +105,11 @@ impl Atlas {
         }
         let used: u32 = self.pages.iter().map(|p| p.used_h).sum();
         used as f32 / (self.size as f32 * self.max_pages as f32)
+    }
+
+    /// True if a `w × h` bitmap fits on an empty page.
+    pub fn fits(&self, w: u32, h: u32) -> bool {
+        w > 0 && h > 0 && w + PAD <= self.size && h + PAD <= self.size
     }
 
     /// Adds a `w × h` bitmap; returns (page, x, y), or `None` if it does not

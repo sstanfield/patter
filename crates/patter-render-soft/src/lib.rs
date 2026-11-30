@@ -148,7 +148,7 @@ impl Renderer for SoftRenderer {
     fn begin_frame(&mut self, viewport: Size, clear: Rgba) {
         if self.size != viewport {
             self.size = viewport;
-            self.pixels = vec![0; (viewport.w * viewport.h * 4) as usize];
+            self.pixels = vec![0; viewport.w as usize * viewport.h as usize * 4];
         }
         for p in self.pixels.as_chunks_mut::<4>().0 {
             p.copy_from_slice(&clear);

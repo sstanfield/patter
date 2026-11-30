@@ -92,7 +92,7 @@ impl FontData {
         let os2 = sfnt::os2(&bytes, base);
         let post = sfnt::post(&bytes, base);
         let (family, style) = sfnt::names(&bytes, base).unwrap_or_default();
-        if bytes.get(base..base + 4) == Some(b"OTTO") {
+        if bytes.get(base..base.saturating_add(4)) == Some(b"OTTO") {
             return Err(FontError::Cff);
         }
         let font = Font::parse(bytes).ok_or(FontError::Invalid)?;
@@ -296,7 +296,11 @@ pub struct Fonts {
     coverage: Vec<u8>,
     generation: u32,
     evictions: u32,
+    id: u32,
 }
+
+/// Source of [`Fonts::id`].
+static NEXT_ID: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(1);
 
 impl Fonts {
     /// Builds the stack and computes the cell metrics from the regular face.
@@ -334,7 +338,15 @@ impl Fonts {
             fallbacks,
             size_px,
             metrics,
-            atlas: Atlas::new(AtlasFormat::R8, cfg.atlas_page_size.clamp(64, 8192), cfg.atlas_max_pages.max(1)),
+            // Pages are at least large enough for a two-cell glyph.
+            atlas: Atlas::new(
+                AtlasFormat::R8,
+                cfg.atlas_page_size
+                    .max((2 * metrics.width + 2).next_power_of_two())
+                    .max((metrics.height + 2).next_power_of_two())
+                    .clamp(64, 8192),
+                cfg.atlas_max_pages.clamp(1, 256),
+            ),
             cache: BTreeMap::new(),
             ascii: [[None; 128]; 4],
             resolved: BTreeMap::new(),
@@ -342,7 +354,14 @@ impl Fonts {
             coverage: Vec::new(),
             generation: 0,
             evictions: 0,
+            id: NEXT_ID.fetch_add(1, core::sync::atomic::Ordering::Relaxed),
         }
+    }
+
+    /// Unique per `Fonts` value: a frame builder seeing a new id drops every
+    /// cached row and announces the (new) atlas pages again.
+    pub fn id(&self) -> u32 {
+        self.id
     }
 
     /// The cell metrics.
@@ -487,9 +506,11 @@ impl Fonts {
         let room = (m.width * span.max(1) as u32) as f32;
         let advance = base.font.advance_width(base_glyph) as f32 * scale;
         // Too wide for its cells (a fallback symbol): scale down, never up.
-        let fit = if advance > room * 1.05 && advance > 0.0 { room / advance } else { 1.0 };
         // Glyphs from a fallback face, and wide ones, are centred in their cells.
         let is_fallback = base_ref.face as usize >= self.faces.len() - self.fallbacks;
+        // A fallback glyph too wide for its cells is scaled down (never up).
+        // The primary faces are not: the cell is their advance, rounded.
+        let fit = if is_fallback && advance > room * 1.05 && advance > 0.0 { room / advance } else { 1.0 };
         let x_off = if is_fallback || span > 1 { (room - advance * fit) / 2.0 } else { 0.0 };
         let shear = if base_ref.synth_oblique { OBLIQUE_SHEAR } else { 0.0 };
         let embolden = if base_ref.synth_bold { (self.size_px / 14.0).max(1.0) } else { 0.0 };
@@ -539,6 +560,11 @@ impl Fonts {
 
     /// Puts a bitmap in the atlas, clearing it (and every cache) if full.
     fn store(&mut self, w: u32, h: u32, left: i32, top: i32, data: &[u8]) -> Option<GlyphSlot> {
+        // A bitmap that can never fit is dropped; clearing for it would
+        // only throw the other glyphs away (on every frame).
+        if !self.atlas.fits(w, h) {
+            return None;
+        }
         let pos = match self.atlas.insert(w, h, data) {
             Some(p) => p,
             None => {
@@ -621,7 +647,8 @@ fn compute_metrics(f: &FontData, px: f32, line_height: f32, width_adjust: i32) -
     // Below the baseline if there is room, inside the cell in any case (a
     // damaged font can make the cell too small for both).
     let ul_max = height as i32 - underline_thickness as i32;
-    let underline_y = (baseline as i32 - round(ul_pos * scale) as i32).max(baseline as i32 + 1).min(ul_max).max(0) as u32;
+    let underline_y =
+        (baseline as i32 - round(ul_pos * scale) as i32).max(baseline as i32 + 1).min(ul_max).max(0) as u32;
     let (st_pos, st_thick) = match f.os2 {
         Some(o) if o.strikeout_size > 0 => (o.strikeout_position as f32, o.strikeout_size as f32),
         _ => (asc / 3.0, ul_thick),
@@ -680,6 +707,36 @@ mod tests {
         assert!(b.w > a.w, "synthetic bold is wider");
         // A cap sits on the baseline.
         assert_eq!(a.top as i32 + a.h as i32, f.metrics().baseline as i32);
+    }
+
+    #[test]
+    fn huge_cells_get_big_enough_pages_and_never_thrash() {
+        // 512 px with double line height: cells far larger than the default page.
+        let mut cfg = FontConfig::new(dejavu(), 512.0);
+        cfg.line_height = 2.0;
+        let mut f = Fonts::new(cfg);
+        for _ in 0..3 {
+            for c in ['A', '│', '─', '┼', 'B'] {
+                assert!(f.glyph_char(c, Style::Regular, 1).is_some(), "{c}");
+            }
+        }
+        assert_eq!((f.evictions(), f.generation()), (0, 0));
+        assert!(f.atlas().page_size() >= f.metrics().height + 2);
+    }
+
+    #[test]
+    fn the_primary_face_is_never_scaled_to_the_cell() {
+        // 10.667 px (8 pt): advance 6.42 px, cell 6; and a narrower cell by
+        // configuration. The glyph bitmap stays the same.
+        for (px, adjust) in [(10.667, 0), (16.0, -2)] {
+            let mut narrow = FontConfig::new(dejavu(), px);
+            narrow.cell_width_adjust = adjust;
+            let mut wide = FontConfig::new(dejavu(), px);
+            wide.cell_width_adjust = 3;
+            let a = Fonts::new(narrow).glyph_char('M', Style::Regular, 1).unwrap();
+            let b = Fonts::new(wide).glyph_char('M', Style::Regular, 1).unwrap();
+            assert_eq!((a.w, a.h, a.left, a.top), (b.w, b.h, b.left, b.top), "{px} px, adjust {adjust}");
+        }
     }
 
     #[test]

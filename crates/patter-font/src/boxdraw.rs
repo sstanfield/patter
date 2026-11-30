@@ -376,6 +376,8 @@ fn blocks(cv: &mut Canvas, cp: u32) {
     match cp {
         0x2580 => cv.rect(0, 0, w, my, 255),
         0x2581..=0x2588 => cv.rect(0, h - fy((cp - 0x2580) as i32), w, h, 255),
+        // The left half uses the same split as the right half and the quadrants.
+        0x258C => cv.rect(0, 0, mx, h, 255),
         0x2589..=0x258F => cv.rect(0, 0, fx(8 - (cp - 0x2588) as i32), h, 255),
         0x2590 => cv.rect(mx, 0, w, h, 255),
         0x2591 => cv.rect(0, 0, w, h, 64),
@@ -527,6 +529,21 @@ mod tests {
         assert!(bitmap('▒', w, h).data.iter().all(|&v| v == 128));
         let eighth = bitmap('▁', w, h);
         assert_eq!(eighth.data.iter().filter(|&&v| v == 255).count() as u32, w * 2);
+    }
+
+    #[test]
+    fn halves_and_quadrants_tile_at_odd_widths() {
+        for (w, h) in [(9, 17), (7, 15), (10, 19)] {
+            let left = bitmap('▌', w, h);
+            let right = bitmap('▐', w, h);
+            for (l, r) in left.data.iter().zip(&right.data) {
+                assert_eq!(*l as u32 + *r as u32, 255, "{w}x{h}");
+            }
+            // ▌ is ▘ plus ▖.
+            let (ul, ll) = (bitmap('▘', w, h), bitmap('▖', w, h));
+            let union: Vec<u8> = ul.data.iter().zip(&ll.data).map(|(a, b)| *a.max(b)).collect();
+            assert_eq!(left.data, union, "{w}x{h}");
+        }
     }
 
     #[test]
