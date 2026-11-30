@@ -126,6 +126,14 @@ dependencies = [
 [[package]]
 name = "patter"
 version = "0.1.0"
+dependencies = [
+ "patter-font",
+ "patter-platform",
+ "patter-pty",
+ "patter-render",
+ "patter-render-miniquad",
+ "patter-vt",
+]
 
 [[package]]
 name = "patter-font"

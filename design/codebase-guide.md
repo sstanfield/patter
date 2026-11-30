@@ -1,10 +1,12 @@
 # patter: codebase guide
 
 How the code works, how to change it, and what bites. Covers what exists
-(M0 to M3): `patter-unicode`, `patter-vt`, `patter-pty`, the `shim` example,
-`patter-font`, `patter-render`, `patter-render-soft`, `tools/ucdgen`,
-`tools/vtreplay`. The
-architecture of the whole terminal is `PLAN.md` section 2.
+(M0 to M4): `patter-unicode`, `patter-vt`, `patter-pty`, the `shim` example,
+`patter-font`, `patter-render`, `patter-render-soft`, `patter-platform`,
+`patter-render-miniquad`, the `patter` application, `tools/ucdgen`,
+`tools/vtreplay`. The architecture of the whole terminal is `PLAN.md`
+section 2. What patter needs from Turbo Ferret and miniquad is in
+`tf-updates.md`.
 
 ## patter-unicode
 
@@ -315,11 +317,89 @@ scroll at 300×80.
 The CPU `Renderer`: backgrounds (filling the padding where flagged), glyphs
 (R8 coverage through a gamma table, blended over the destination; RGBA pages
 premultiplied), decorations (`rect_covers` defines the patterns). It is the
-reference for GPU backends. `tests/golden.rs` renders scenes with the test
-fonts at 16 px (DejaVu Sans Mono regular and bold, the CJK subset as
+reference for GPU backends. `tests/golden.rs` renders the scenes of
+`tests/golden/scenes.rs` (shared with the GPU check through `include!`) with
+the test fonts at 16 px (DejaVu Sans Mono regular and bold, the CJK subset as
 fallback) and compares exactly with `tests/golden/*.png`; on a mismatch it
 writes the new image to the temp directory and names it. `BLESS=1` rewrites
 the goldens; look at every one (scale them up to review: `sips -z` on macOS).
+A new scene: add it to `scenes()` and a `check("name")` call in a test (a
+test fails if a scene has no test or an image no scene).
+
+## patter-platform
+
+The only crate that names miniquad (besides handing its rendering context
+to `patter-render-miniquad`). `lib.rs`: `Platform` (what the app asks of the
+window), `App` (what the window calls: `event`, `draw`), `PlatformEvent`,
+`KeyCode` and `Mods`, `Clipboard`, `Waker`. `backend.rs`: `run()` opens the
+window and drives an `App` from miniquad's `EventHandler`; key codes become
+`KeyCode` (printable keys as their unshifted character: miniquad's key codes
+are X11 keysyms); text events drop control characters and macOS's private-use
+function-key characters; quit requests are cancelled and passed to the app.
+`apple.rs` (macOS only, the crate's `unsafe`): posting the wake event and
+setting the window title through miniquad's Objective-C helpers.
+
+## patter-render-miniquad
+
+`MiniquadRenderer` implements `Renderer` on miniquad's GL context: one unit
+quad, three instanced pipelines (backgrounds, glyphs, decorations), one
+instance buffer per atlas page (miniquad has no base-instance draw). The
+shaders (GLSL 100, D-48) restate the soft renderer: cell geometry from the
+same integers, coverage through `pow` and rounded to 8 bits, premultiplied
+blending `(One, OneMinusSrcAlpha)`, `rect_covers` line for line in the
+decoration shader. 16-bit attributes arrive unsigned (`s16()` restores
+negative positions). Extras: `redraw_last()` re-issues the last frame's draws
+from the buffers already on the GPU; `set_flash()` is the visual bell (the
+background shader, blended, over the whole window); `set_offscreen()` and
+`read_offscreen()` render into a texture for the check and screenshots.
+
+`examples/check.rs` renders every golden scene with both renderers and
+compares (needs a display; CI has none). Run it after any shader change, on
+macOS and X11.
+
+## The application (`crates/patter`)
+
+- `main.rs`: command line, configuration, fonts, the terminal and the child
+  are all set up before the window opens (the child starts early); then
+  `patter_platform::run` with an `app::Term`.
+- `io.rs`: `SharedLock` (the terminal and `HostState`, which collects what
+  `advance` reports: replies, title, bell, OSC 52, OSC 7); the reader thread
+  (read up to 64 KiB, lock, parse, unlock, hand replies to the writer, wake);
+  `Writer` (a thread that owns the PTY's write side; everything for the child
+  goes through it, in order); `FrameWaker` (coalesces wakes and paces them,
+  D-43); `Timers` (a thread that wakes the main thread at deadlines).
+- `app.rs`: `Term` handles events and draws. `draw` takes host effects
+  (title, bell, clipboard, end of output), applies a pending relayout (grid
+  and PTY size, at most once per frame), decides whether synchronized output
+  holds the screen (150 ms at most), works out the cursor blink phase, and
+  either builds and renders a frame (damage, or something else changed) or
+  redraws the last one. Font size changes and scale changes build a new
+  `Fonts`.
+- `keys.rs`: key and text events to actions or bytes (D-47); pure and unit
+  tested.
+- `config.rs`: the file format (a TOML subset), `Config` with defaults,
+  keybindings, `DEFAULT_CONFIG` for `--print-default-config`.
+- `fonts.rs`: faces from paths or family names (discovery's index is built
+  only if a family name is used), the built-in defaults and fallbacks per
+  platform, `pixel_size` (D-41).
+- `terminfo.rs`: `TERM` detection and `--install-terminfo`.
+
+### Recipes
+
+- **A new action:** add it to `config::Action` and `Action::NAMES`, handle it
+  in `Term::action`, and list it in `DEFAULT_CONFIG` (a test parses that
+  file).
+- **A new configuration key:** a field with its default in `Config`, a match
+  arm in `Config::apply`, a commented line in `DEFAULT_CONFIG` with the
+  default value (the test `default_file_matches_defaults` checks it).
+- **Debugging what the window shows without looking at it:**
+  `PATTER_SCREENSHOT=/tmp/s.ppm patter -e sh -c '...'` writes the final screen
+  (drawn offscreen by the real pipeline) when the child exits; `sips -s
+  format png` converts it. For full-screen programs keep their screen after
+  they exit (vim: `-c 'set t_ti= t_te='`).
+- **Timings:** `patter --stats` prints frames, frame times and parse rate
+  every second. `PATTER_BLOCKING=1|0` forces the event loop mode;
+  `PATTER_BACKEND=x11|wayland` picks the Linux window system.
 
 ## tools
 
@@ -351,3 +431,15 @@ the goldens; look at every one (scale them up to review: `sips -z` on macOS).
 - **The display offset** (`scroll_display`) only changes what `display_row`
   returns; the emulated state is unaffected, and new output keeps the view
   anchored (the offset grows with each row pushed into scrollback).
+- **The back buffer is not kept:** every `App::draw` must draw the whole
+  window (miniquad swaps after it). Nothing to change? `redraw_last()`.
+- **A wake that does not draw:** in blocking mode miniquad only draws after
+  `schedule_update`; events alone do not draw. Anything that changes what is
+  on screen must wake (`Term::request_frame`). On X11 and Wayland a wake from
+  another thread is not seen until the next OS event (tf-updates.md M-1),
+  which is why those run non-blocking for now.
+- **Key events and text events come in a different order** on X11 (text
+  first) and macOS (key first). Never assume one; see D-47.
+- **Shader changes** must keep `examples/check.rs` exact; the soft renderer
+  is the specification. Integer-valued float arithmetic is exact, so write
+  shader formulas over whole pixels as the soft renderer does.

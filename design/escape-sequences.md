@@ -70,7 +70,7 @@ Parameters in `<>`; a missing or 0 count means 1.
 | `r` | DECSTBM | `decstbm_sets_region_and_homes` |
 | `s` `u` | SCOSC, SCORC | `scosc_scorc` |
 | `t` | XTWINOPS 14, 18, 22, 23 (no move/resize/iconify) | `xtwinops_size_reports_and_title_stack` |
-| `SP q` | DECSCUSR 0 to 6 | `decscusr_sets_cursor_shape` |
+| `SP q` | DECSCUSR 0 to 6 (0: the configured shape) | `decscusr_sets_cursor_shape`, `decscusr_zero_and_ris_restore_the_configured_shape` |
 | `> q` | XTVERSION `DCS > \| patter <version> ST` | `xtversion` |
 | `! p` | DECSTR (D-20) | `decstr_soft_reset` |
 | `> u` `< u` `= u` `? u` | kitty keyboard: ignored, no reply until M9 | `kitty_keyboard_queries_get_no_reply` |

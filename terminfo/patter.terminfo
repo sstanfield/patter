@@ -1,0 +1,30 @@
+# patter's terminfo entry (PLAN.md 6.8, decision D-5).
+#
+# Install with `patter --install-terminfo` (runs `tic -x -o ~/.terminfo` on
+# this file). patter sets TERM=patter when the entry is installed, else
+# TERM=xterm-256color, so ssh to hosts without it still works.
+#
+# Based on xterm-256color: what patter does not do is cancelled (printer,
+# memory lock, meta mode), what it adds is listed first. tic resolves `use=`
+# when compiling, so the installed entry does not need xterm-256color.
+patter|patter terminal emulator,
+# 24-bit color (tmux, neovim; COLORTERM=truecolor is also set).
+	Tc,
+# The window title through the "status line".
+	hs, dsl=\E]2;\E\\, fsl=^G, tsl=\E]2;,
+# Cursor shape (DECSCUSR) and color (OSC 12/112).
+	Se=\E[0 q, Ss=\E[%p1%d q, Cr=\E]112\007, Cs=\E]12;%p1%s\007,
+# Styled and colored underlines.
+	Smulx=\E[4\:%p1%dm,
+	Setulc=\E[58\:2\:\:%p1%{65536}%/%d\:%p1%{256}%/%{255}%&%d\:%p1%{255}%&%d%;m,
+# Synchronized output (mode 2026).
+	Sync=\E[?2026%?%p1%{1}%-%tl%eh%;,
+# Bracketed paste.
+	BD=\E[?2004l, BE=\E[?2004h, PE=\E[201~, PS=\E[200~,
+# Clipboard (OSC 52), clear scrollback.
+	Ms=\E]52;%p1%s;%p2%s\007, E3=\E[3J,
+# Backspace sends DEL.
+	kbs=\177,
+# Not supported: printer, memory lock, meta mode.
+	mc0@, mc4@, mc5@, mc5i@, meml@, memu@, rmm@, smm@,
+	use=xterm-256color,

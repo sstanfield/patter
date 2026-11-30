@@ -146,6 +146,7 @@ void main() {
 ";
 
 #[repr(C)]
+#[derive(Clone, Copy, Default)]
 struct Uniforms {
     viewport: [f32; 2],
     cell: [f32; 2],
@@ -215,7 +216,24 @@ pub struct MiniquadRenderer {
     pages: Vec<Option<Page>>,
     target: Option<(RenderPass, TextureId, Size)>,
     viewport: Size,
+    clear: Rgba,
     scratch: Vec<GlyphInstance>,
+    /// What the last `draw_grid` uploaded, for [`MiniquadRenderer::redraw_last`].
+    last: Last,
+    /// The visual bell: a translucent color over everything.
+    flash: Option<Rgba>,
+    flash_pipe: Pipeline,
+    flash_buf: BufferId,
+}
+
+/// The draws of the last frame: the instance buffers still hold their data.
+#[derive(Clone, Default)]
+struct Last {
+    uniforms: Uniforms,
+    bg: usize,
+    /// (page, instances) per glyph draw.
+    glyphs: Vec<(usize, usize)>,
+    rects: usize,
 }
 
 fn shader(ctx: &mut dyn RenderingBackend, vs: &str, fs: &str, images: &[&str]) -> patter_platform::miniquad::ShaderId {
@@ -294,6 +312,31 @@ impl MiniquadRenderer {
             s,
             PipelineParams::default(),
         );
+        // The visual bell: the background shader, alpha-blended, one instance
+        // covering the viewport (cell = viewport, both EXTEND flags).
+        let s = shader(c, BG_VS, BG_FS, &[]);
+        let flash_pipe = c.new_pipeline(
+            &[BufferLayout::default(), per_instance(std::mem::size_of::<BgInstance>())],
+            &[
+                VertexAttribute::with_buffer("a_corner", VertexFormat::Float2, 0),
+                VertexAttribute::with_buffer("a_cell", VertexFormat::Short4, 1),
+                VertexAttribute::with_buffer("a_color", VertexFormat::Byte4, 1),
+            ],
+            s,
+            PipelineParams {
+                color_blend: Some(BlendState::new(
+                    Equation::Add,
+                    BlendFactor::Value(BlendValue::SourceAlpha),
+                    BlendFactor::OneMinusValue(BlendValue::SourceAlpha),
+                )),
+                ..Default::default()
+            },
+        );
+        let flash_buf = c.new_buffer(
+            BufferType::VertexBuffer,
+            BufferUsage::Stream,
+            BufferSource::empty::<u8>(std::mem::size_of::<BgInstance>()),
+        );
         let bg = Instances::new(c, std::mem::size_of::<BgInstance>());
         let rects = Instances::new(c, std::mem::size_of::<RectInstance>());
         MiniquadRenderer {
@@ -309,8 +352,55 @@ impl MiniquadRenderer {
             pages: Vec::new(),
             target: None,
             viewport: Size::default(),
+            clear: [0, 0, 0, 255],
             scratch: Vec::new(),
+            last: Last::default(),
+            flash: None,
+            flash_pipe,
+            flash_buf,
         }
+    }
+
+    /// Draws the last frame again without new data (nothing changed, or
+    /// synchronized output holds the screen). The window's back buffer is
+    /// not kept between frames, so something must be drawn.
+    pub fn redraw_last(&mut self) {
+        self.begin_frame(self.viewport, self.clear);
+        self.ctx.apply_viewport(0, 0, self.viewport.w as i32, self.viewport.h as i32);
+        self.issue_draws();
+        self.end_frame();
+    }
+
+    /// The visual bell: `Some(color)` (with alpha) is drawn over every
+    /// frame until `None`.
+    pub fn set_flash(&mut self, color: Option<Rgba>) {
+        self.flash = color;
+    }
+
+    fn issue_draws(&mut self) {
+        let last = std::mem::take(&mut self.last);
+        let mut u = last.uniforms;
+        if last.bg > 0 {
+            self.draw(self.bg_pipe, self.bg.buffer, None, &u, last.bg);
+        }
+        for &(pi, n) in &last.glyphs {
+            let Some(Some(page)) = self.pages.get(pi) else { continue };
+            let (texture, size) = (page.texture, page.size);
+            u.page = size as f32;
+            self.draw(self.glyph_pipe, self.glyphs[pi].buffer, Some(texture), &u, n);
+        }
+        if last.rects > 0 {
+            self.draw(self.rect_pipe, self.rects.buffer, None, &u, last.rects);
+        }
+        self.last = last;
+    }
+
+    fn draw(&mut self, pipe: Pipeline, buffer: BufferId, image: Option<TextureId>, u: &Uniforms, n: usize) {
+        self.ctx.apply_pipeline(&pipe);
+        let b = self.bindings(buffer, image);
+        self.ctx.apply_bindings(&b);
+        self.ctx.apply_uniforms(UniformsSource::table(u));
+        self.ctx.draw(0, 6, n as i32);
     }
 
     /// The graphics API and version, for `--version` and `check`.
@@ -371,6 +461,7 @@ impl MiniquadRenderer {
 impl Renderer for MiniquadRenderer {
     fn begin_frame(&mut self, viewport: Size, clear: Rgba) {
         self.viewport = viewport;
+        self.clear = clear;
         let c = |v: u8| v as f32 / 255.0;
         let action = PassAction::clear_color(c(clear[0]), c(clear[1]), c(clear[2]), 1.0);
         match self.target {
@@ -423,29 +514,19 @@ impl Renderer for MiniquadRenderer {
     }
 
     fn draw_grid(&mut self, f: &Frame<'_>) {
-        let vp = [f.viewport.w as f32, f.viewport.h as f32];
-        let mut uniforms = Uniforms {
-            viewport: vp,
+        let uniforms = Uniforms {
+            viewport: [f.viewport.w as f32, f.viewport.h as f32],
             cell: [f.cell.width as f32, f.cell.height as f32],
             pad: [f.padding.left as f32, f.padding.top as f32],
             page: 1.0,
             gamma: if f.font_gamma.is_finite() && f.font_gamma > 0.0 { f.font_gamma } else { 1.0 },
         };
         self.ctx.apply_viewport(0, 0, f.viewport.w as i32, f.viewport.h as i32);
-
-        // Backgrounds.
-        if !f.bg.is_empty() {
-            self.bg.upload(&mut *self.ctx, f.bg);
-            self.ctx.apply_pipeline(&self.bg_pipe);
-            let b = self.bindings(self.bg.buffer, None);
-            self.ctx.apply_bindings(&b);
-            self.ctx.apply_uniforms(UniformsSource::table(&uniforms));
-            self.ctx.draw(0, 6, f.bg.len() as i32);
-        }
-
-        // Glyphs, one draw per page.
-        for (pi, page) in self.pages.iter().enumerate() {
-            let Some(page) = page else { continue };
+        let mut last = Last { uniforms, bg: f.bg.len(), glyphs: Vec::new(), rects: f.decorations.len() };
+        self.bg.upload(&mut *self.ctx, f.bg);
+        // Glyphs: one buffer and one draw per page.
+        for pi in 0..self.pages.len() {
+            let Some(page) = &self.pages[pi] else { continue };
             if page.format != AtlasFormat::R8 {
                 continue; // color glyphs: M7
             }
@@ -459,26 +540,28 @@ impl Renderer for MiniquadRenderer {
                 self.glyphs.push(inst);
             }
             self.glyphs[pi].upload(&mut *self.ctx, &self.scratch);
-            uniforms.page = page.size as f32;
-            self.ctx.apply_pipeline(&self.glyph_pipe);
-            let b = self.bindings(self.glyphs[pi].buffer, Some(page.texture));
-            self.ctx.apply_bindings(&b);
-            self.ctx.apply_uniforms(UniformsSource::table(&uniforms));
-            self.ctx.draw(0, 6, self.scratch.len() as i32);
+            last.glyphs.push((pi, self.scratch.len()));
         }
-
-        // Decorations.
-        if !f.decorations.is_empty() {
-            self.rects.upload(&mut *self.ctx, f.decorations);
-            self.ctx.apply_pipeline(&self.rect_pipe);
-            let b = self.bindings(self.rects.buffer, None);
-            self.ctx.apply_bindings(&b);
-            self.ctx.apply_uniforms(UniformsSource::table(&uniforms));
-            self.ctx.draw(0, 6, f.decorations.len() as i32);
-        }
+        self.rects.upload(&mut *self.ctx, f.decorations);
+        self.last = last;
+        self.issue_draws();
     }
 
     fn end_frame(&mut self) {
+        if let Some(color) = self.flash {
+            let inst = BgInstance {
+                col: 0,
+                row: 0,
+                span: 1,
+                flags: BgInstance::EXTEND_RIGHT | BgInstance::EXTEND_DOWN,
+                color,
+            };
+            self.ctx.buffer_update(self.flash_buf, BufferSource::slice(std::slice::from_ref(&inst)));
+            let vp = [self.viewport.w as f32, self.viewport.h as f32];
+            let u = Uniforms { viewport: vp, cell: vp, pad: [0.0; 2], page: 1.0, gamma: 1.0 };
+            self.ctx.apply_viewport(0, 0, self.viewport.w as i32, self.viewport.h as i32);
+            self.draw(self.flash_pipe, self.flash_buf, None, &u, 1);
+        }
         self.ctx.end_render_pass();
         if self.target.is_none() {
             self.ctx.commit_frame();

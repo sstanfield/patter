@@ -198,7 +198,9 @@ impl FrameBuilder {
         &self.opts
     }
 
-    /// Changes the options (every row is rebuilt on the next frame).
+    /// Changes the options. Rows are rebuilt on the next frame only if an
+    /// option they depend on changed (padding, bold-is-bright, dim); the
+    /// cursor, focus, gamma and overlay colors apply per frame.
     pub fn set_options(&mut self, opts: FrameOptions) {
         self.opts = opts;
     }

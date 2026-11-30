@@ -242,6 +242,20 @@ fn decscusr_sets_cursor_shape() {
     }
 }
 
+/// `DECSCUSR 0` and RIS return to the configured shape, not always a block.
+#[test]
+fn decscusr_zero_and_ris_restore_the_configured_shape() {
+    let opts = patter_vt::TermOptions { cursor_shape: patter_vt::CursorShape::Bar, ..Default::default() };
+    let mut t = patter_vt::Terminal::new(patter_vt::GridSize::new(2, 1), opts);
+    assert_eq!(t.cursor().shape, patter_vt::CursorShape::Bar);
+    t.advance(b"\x1b[2 q", &mut Rec::default());
+    assert_eq!(t.cursor().shape, patter_vt::CursorShape::Block);
+    t.advance(b"\x1b[0 q", &mut Rec::default());
+    assert_eq!(t.cursor().shape, patter_vt::CursorShape::Bar);
+    t.advance(b"\x1b[4 q\x1bc", &mut Rec::default());
+    assert_eq!(t.cursor().shape, patter_vt::CursorShape::Bar);
+}
+
 #[test]
 fn xtversion() {
     assert_eq!(replies(b"\x1b[>q"), format!("^[P>|patter {}^[\\", patter_vt::VERSION));

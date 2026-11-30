@@ -3,7 +3,10 @@
 use miniquad::conf::{Conf, LinuxBackend, Platform as MqConf};
 use miniquad::{EventHandler, KeyCode as MqKey, KeyMods, RenderingBackend};
 
-use crate::{App, Clipboard, CursorIcon, KeyCode, MemoryClipboard, Mods, MouseButton, Platform, PlatformEvent, Waker};
+use crate::{
+    App, Clipboard, ClipboardKind, CursorIcon, KeyCode, MemoryClipboard, Mods, MouseButton, Platform, PlatformEvent,
+    Waker,
+};
 
 /// The rendering context, for `patter-render-miniquad`.
 pub struct Gpu {
@@ -64,7 +67,7 @@ pub fn run(cfg: WindowConfig, make: impl FnOnce(&mut dyn Platform, Gpu) -> Box<d
     };
     let mut make = Some(make);
     miniquad::start(conf, move || {
-        let mut plat = MqPlatform { clipboard: MemoryClipboard::default(), title: cfg.title };
+        let mut plat = MqPlatform { clipboard: SystemClipboard::default(), title: cfg.title };
         let gpu = Gpu { backend: miniquad::window::new_rendering_backend() };
         let app = (make.take().unwrap())(&mut plat, gpu);
         Box::new(Stage { app, plat })
@@ -72,8 +75,70 @@ pub fn run(cfg: WindowConfig, make: impl FnOnce(&mut dyn Platform, Gpu) -> Box<d
 }
 
 struct MqPlatform {
-    clipboard: MemoryClipboard,
+    clipboard: SystemClipboard,
     title: String,
+}
+
+/// The system clipboard: miniquad's on X11 and Wayland; `pbcopy`/`pbpaste` on
+/// macOS, where miniquad's is a stub (tf-updates.md M-5). The primary
+/// selection lives in memory until M5. The last text set is remembered, so
+/// paste inside patter works even if the system clipboard fails.
+#[derive(Default)]
+struct SystemClipboard {
+    memory: MemoryClipboard,
+}
+
+impl Clipboard for SystemClipboard {
+    fn set(&mut self, kind: ClipboardKind, text: &str) {
+        self.memory.set(kind, text);
+        if kind == ClipboardKind::Clipboard {
+            if cfg!(target_os = "macos") {
+                pipe_to("pbcopy", text);
+            } else {
+                miniquad::window::clipboard_set(text);
+            }
+        }
+    }
+
+    fn get(&mut self, kind: ClipboardKind) -> Option<String> {
+        if kind == ClipboardKind::Clipboard {
+            let system = if cfg!(target_os = "macos") {
+                std::process::Command::new("pbpaste")
+                    .stdin(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .output()
+                    .ok()
+                    .filter(|o| o.status.success())
+                    .and_then(|o| String::from_utf8(o.stdout).ok())
+            } else {
+                miniquad::window::clipboard_get()
+            };
+            if system.is_some() {
+                return system;
+            }
+        }
+        self.memory.get(kind)
+    }
+
+    fn has_primary(&self) -> bool {
+        false
+    }
+}
+
+/// Runs `program` with `text` on its standard input.
+fn pipe_to(program: &str, text: &str) {
+    use std::io::Write;
+    let child = std::process::Command::new(program)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    if let Ok(mut child) = child {
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(text.as_bytes());
+        }
+        let _ = child.wait();
+    }
 }
 
 impl Platform for MqPlatform {

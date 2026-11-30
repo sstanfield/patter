@@ -3,7 +3,10 @@
 A small, fast GPU terminal emulator for Unix-like systems (X11, macOS, Wayland
 best effort), in Rust. Work in progress: the plan is [PLAN.md](PLAN.md).
 
-What exists today (milestones M0 to M3):
+What exists today (milestones M0 to M4): a working terminal window on macOS
+and X11 (`cargo run --release -p patter`; `patter --help` for options,
+`patter --print-default-config` for the configuration file, `patter
+--install-terminfo` for the `patter` terminfo entry), built from:
 
 - **`patter-vt`**, the terminal emulation core: a `no_std` library with no
   dependencies besides `patter-unicode`. It parses what programs write
@@ -21,11 +24,17 @@ What exists today (milestones M0 to M3):
   through Turbo Ferret's rasterizer, synthetic bold and italic, fallback,
   procedural box drawing), the frame builder and a software renderer whose
   golden images are in `tests/golden/`.
+- **`patter-platform`, `patter-render-miniquad`, `patter`**: the window (on
+  miniquad), the GPU renderer (checked pixel for pixel against the software
+  renderer), and the application.
 - **`tools/vtreplay`**: replays recorded terminal output into the core, prints
   the final screen or measures throughput.
 
-There is no window yet (M4). For contributors and coding agents: start with
-[CLAUDE.md](CLAUDE.md).
+Not yet: selection and copy, mouse reporting, popups (M5, M6); color emoji
+(M7); reflow on resize (M8). On X11 and Wayland the event loop does not yet
+sleep when idle (it needs a small miniquad change, see
+[tf-updates.md](tf-updates.md)). For contributors and coding agents: start
+with [CLAUDE.md](CLAUDE.md).
 
 ## Licence
 

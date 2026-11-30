@@ -11,7 +11,8 @@ things stand. Last updated 2026-11-30 (M0 to M3 implemented).*
 | M1 Terminal core, headless | Done 2026-11-30 | Throughput targets met after a short optimization pass (see "Measurements") |
 | M2 PTY and headless shim | Done 2026-11-30 | Linux not yet run (no CI run yet); macOS passes |
 | M3 Fonts, glyph cache, soft renderer | Done 2026-11-30 | Frame times recorded on Steve's M1 Max only; the X11 machine at M4 |
-| M4 to M9 | Not started | |
+| M4 First window | Implemented 2026-11-30, awaiting Steve's day of use | macOS verified here; X11 runs non-blocking until miniquad can be woken (tf-updates.md M-1). See "M4 status" |
+| M5 to M9 | Not started | |
 
 ### M0 acceptance
 
@@ -92,6 +93,34 @@ things stand. Last updated 2026-11-30 (M0 to M3 implemented).*
   cell), fixed with a regression test from the crash input. After the fixes
   from review: 15 minutes of cargo-fuzz (719,015 inputs, coverage 2,512
   edges, seeded with the test fonts), no crash.
+
+### M4 status
+
+What can be checked without a person at the keyboard is done and recorded
+here; the rest of the acceptance is Steve's day of use on X11 and macOS.
+
+- `--check` (`cargo run -p patter-render-miniquad --example check`): all 19
+  golden scenes identical to the soft renderer (largest channel difference
+  0) on macOS, OpenGL 4.1 (Metal 89.4), Apple M1 Max. Mutating a shader
+  (dash length, coverage × 0.98) makes it fail, so the comparison is real.
+  X11: to run on Steve's machine.
+- Idle CPU on macOS: 0.0% (`ps` over five seconds with the shell idle):
+  blocking loop, woken by the reader thread through a posted `NSEvent`.
+  X11/Wayland: not 0% until miniquad can be woken from another thread
+  (tf-updates.md M-1, a show stopper for this criterion); until then the
+  loop runs at vsync and idle frames redraw the last frame from the GPU
+  buffers without building it.
+- `cat` of 197 MB of recorded `cat` output (`tests`' `cat-rust.bin` × 12)
+  on macOS: 1.49 s (132 MB/s), with 100 frames per second drawn during it,
+  none over 16.6 ms. The macOS PTY alone moves the same file in 1.31 s
+  (`cat-pty`), so patter is within 14% of what the kernel delivers. No
+  alacritty here: the 1.5× comparison is for Steve's machines.
+- vim with syntax highlighting, colors, wide CJK through the Arial Unicode
+  fallback, box drawing, styled underlines: drawn correctly through the real
+  pipeline (checked with `PATTER_SCREENSHOT`, see the codebase guide).
+- Not yet checked: vttest screens, tmux, htop, ssh, fish, font size
+  shortcuts and resizing by hand, Linux at all (it type-checks and passes
+  clippy for `x86_64-unknown-linux-gnu`; CI builds and tests it).
 
 ## Decisions accepted by Steve (PLAN.md section 16)
 
@@ -485,4 +514,116 @@ unless noted:
    monospaced fonts (tests in `crates/patter-font/tests/fonts.rs`); `.ttc`
    offsets cannot overflow on 32-bit targets; atlas pages are limited to 256;
    the soft renderer sizes its buffer in `usize`.
+
+## M4 decisions
+
+**D-39 Waking the event loop** (2026-11-30). miniquad 0.4.11's
+`schedule_update()` only queues a request; a blocking loop does not notice it
+until some OS event arrives (all three backends; tf-updates.md M-1). macOS:
+the waker also posts an application-defined `NSEvent` (`[NSApp postEvent:
+atStart:]`, thread-safe; GLFW's `glfwPostEmptyEvent` does the same) from
+`patter-platform/src/apple.rs`, so the blocking loop works and idle CPU is
+0%. X11 and Wayland: the non-blocking loop with vsync until miniquad is
+patched; `PATTER_BLOCKING=1` forces blocking mode to try a patched miniquad.
+
+**D-40 The GPU check** (2026-11-30). An example of `patter-render-miniquad`
+(`cargo run -p patter-render-miniquad --example check`), not a `patter
+--check` flag: it needs the repository's test fonts and golden scenes
+(`tests/golden/scenes.rs`, shared with the golden test through `include!`).
+The images must be identical; `--tolerance N` exists for a GPU whose blending
+rounds differently from the soft renderer's integer arithmetic. Making it
+exact needed one change: the glyph shader rounds gamma-corrected coverage to
+8 bits as the soft renderer's lookup table does.
+
+**D-41 Font size in points** (2026-11-30). The plan's `px = pt × scale ×
+96/72` holds on Linux. On macOS a point is one logical pixel (Terminal,
+iTerm2 and every Mac app use that convention), so `px = pt × scale`;
+otherwise 13 pt Menlo would come out a third larger than in every other Mac
+terminal. Defaults: 13 pt on macOS, 11 pt elsewhere. `padding` is in logical
+pixels.
+
+**D-42 Statistics** (2026-11-30). `--stats` prints once a second to stderr
+(frames, frames built, worst frame time, frames over 16.6 ms, MB/s parsed,
+the frame builder's counters) instead of an on-screen overlay: drawing text
+outside the terminal grid needs the UI layer of M6. The acceptance item
+"stats overlay shows no frames over budget" is read from that output.
+
+**D-43 Frame pacing** (2026-11-30). On macOS the swap did not wait for vsync
+for a window in the background, and the reader's wakes drove about 3,800
+frames a second during `cat`, halving throughput. The waker now paces:
+a wake less than 8.3 ms (120 Hz) after the last frame started is deferred to
+the timer thread, and wakes coalesce until the main thread draws. Where vsync
+blocks, it sets the pace as the plan says. A frame with no damage (and no
+blink, bell, resize or option change) redraws the last frame from the
+instance buffers already on the GPU (`MiniquadRenderer::redraw_last`); the
+window's back buffer is not kept between frames, so something must be drawn.
+
+**D-44 All writes to the child through one thread** (2026-11-30). Key
+input, replies from the parser (DA, DSR) and pastes go through a channel to
+a writer thread, in order. A child that stops reading cannot block the
+window, and a large paste needs no separate path (`PLAN.md` 5.1).
+
+**D-45 Platform interface** (2026-11-30). Compared with `PLAN.md` 9:
+`quit` instead of `request_quit` (the app decides whether to ask first; the
+platform cancels miniquad's own quit and sends `QuitRequested`). No `Focus`
+event (miniquad has none, tf-updates.md M-3; the window is treated as always
+focused, so focus reporting sends nothing yet). No `ScaleChanged` (the app
+checks `dpi_scale()` on each resize). No `Wake` event (a wake is a `draw`).
+Text arrives as `Text { ch, mods }`, keys as `Key { key, mods, repeat }`
+with printable keys as their unshifted character. The window title can only
+be changed on macOS (miniquad has no call for it, tf-updates.md M-2).
+
+**D-46 Clipboard before M5** (2026-11-30). Paste was cheap to provide now:
+the platform's clipboard is miniquad's on X11 and Wayland and `pbcopy` /
+`pbpaste` on macOS (miniquad's is a stub; Turbo Ferret does the same). OSC 52
+stores reach the system clipboard. Selection, copy, the primary selection and
+OSC 52 queries are M5.
+
+**D-47 Key routing** (2026-11-30). miniquad sends a key press as a key event
+plus, for keys that type something, a text event, in a different order per
+platform (X11: text first; macOS: key first). Text comes from text events
+(they know the layout); Ctrl chords and special keys from key events; Cmd
+never reaches the child. On macOS a key event that did something swallows its
+own text event (only possible where the key comes first); elsewhere the text
+handler ignores Ctrl and Super by their modifiers. `macos_option_as_alt`
+sends ESC + the key from the key event, with a US-layout table for shifted
+symbols. miniquad does not tell left from right Option, so `left` and `right`
+act like `both`.
+
+**D-48 Shaders in GLSL 100** (2026-11-30). The plan says GLSL 330 and ES 300;
+miniquad compiles GLSL 100 on every GL context it creates (including macOS's
+3.2 core profile), as Turbo Ferret's renderer does, so one source serves all.
+Instancing is still required (GL 3.3 / GLES 3); without it the renderer stops
+with a message naming the context. Metal (MSL) comes when the default on
+macOS switches (`PLAN.md` 9.1).
+
+**D-49 Cursor shape default** (2026-11-30). `TermOptions::cursor_shape`
+(config `cursor_shape`) is the shape at start, after RIS and after `DECSCUSR
+0`; before, these were always a block.
+
+**D-50 Configuration mistakes do not stop patter** (2026-11-30). Each
+problem is printed as `file:line:column: message` and the key keeps its
+default. Keys of later milestones (`copy_on_select`, `confirm_close`, ...)
+are accepted silently. `--print-default-config` prints every key with its
+default; a test checks that file, uncommented, parses back to the defaults.
+
+**D-51 TERM** (2026-11-30). `terminfo/patter.terminfo` uses
+`xterm-256color` and adds `Tc`, `Smulx`, `Setulc` (colon form), `Ss`/`Se`,
+`Sync`, `BE`/`BD`/`PS`/`PE`, `Ms`, `E3`, the status line (`hs`, `tsl`,
+`fsl`, `dsl`) and `kbs=\177`; it cancels printing, memory lock and meta mode.
+`RGB` is left out (with `colors#256` it changes how ncurses reads `setaf`);
+`COLORTERM=truecolor` covers what it would say. patter looks for a compiled
+entry where ncurses looks (`$TERMINFO`, `~/.terminfo`, `$TERMINFO_DIRS`, the
+system directories, both the `p/` and macOS's `70/` layouts).
+
+## Review of M4 (2026-11-30)
+
+Found while testing:
+
+1. The soft renderer's `no_std` `powf` (used for `font_gamma`) was wrong for
+   small coverage values: its `ln` series converges very slowly near 0 and
+   its `exp` series cancels for large negative arguments. A new golden scene
+   at gamma 1.8 (`font_gamma`) disagreed with the GPU by up to 2. Both
+   series now use range reduction; `gamma_curve` compares every coverage
+   value at six gammas with `std`'s `powf`, and fails without the fix.
 

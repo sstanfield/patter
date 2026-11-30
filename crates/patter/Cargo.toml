@@ -8,3 +8,9 @@ license.workspace = true
 publish = false
 
 [dependencies]
+patter-vt.workspace = true
+patter-font = { workspace = true, features = ["std"] }
+patter-render.workspace = true
+patter-pty = { path = "../patter-pty" }
+patter-platform = { path = "../patter-platform" }
+patter-render-miniquad = { path = "../patter-render-miniquad" }

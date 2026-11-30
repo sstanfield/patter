@@ -70,6 +70,9 @@ pub struct TermOptions {
     pub palette: Palette,
     /// Terminal name reported by XTGETTCAP `TN`.
     pub term_name: String,
+    /// The cursor shape at start, after RIS and after `DECSCUSR 0` (config
+    /// `cursor_shape`).
+    pub cursor_shape: CursorShape,
 }
 
 impl Default for TermOptions {
@@ -81,6 +84,7 @@ impl Default for TermOptions {
             limits: Limits::default(),
             palette: Palette::default(),
             term_name: String::from("patter"),
+            cursor_shape: CursorShape::Block,
         }
     }
 }
@@ -268,7 +272,7 @@ impl Terminal {
             palette: opts.palette.clone(),
             title: String::new(),
             title_stack: Vec::new(),
-            cursor_shape: CursorShape::Block,
+            cursor_shape: opts.cursor_shape,
             ids,
             seg: GraphemeSegmenter::new(),
             last: None,
@@ -1036,7 +1040,7 @@ impl State {
         self.palette = self.opts.palette.clone();
         self.title.clear();
         self.title_stack.clear();
-        self.cursor_shape = CursorShape::Block;
+        self.cursor_shape = self.opts.cursor_shape;
         self.display_offset = 0;
         self.damage_all = true;
         self.last_char = None;
@@ -1302,7 +1306,8 @@ impl Perform for Handler<'_> {
             ([], b't') => self.window_ops(params),
             ([b' '], b'q') => {
                 let (shape, blink) = match params.value(0) {
-                    0 | 1 => (CursorShape::Block, true),
+                    0 => (self.st.opts.cursor_shape, true),
+                    1 => (CursorShape::Block, true),
                     2 => (CursorShape::Block, false),
                     3 => (CursorShape::Underline, true),
                     4 => (CursorShape::Underline, false),

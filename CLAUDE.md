@@ -4,8 +4,10 @@ A small, fast GPU terminal emulator for Unix-like systems, in Rust. The plan
 is `PLAN.md` (the brief; section 15 is the milestone order). Done so far: **M0**
 (workspace, Unicode tables), **M1** (the terminal core, headless), **M2**
 (PTY and the headless shim) and **M3** (fonts, glyph cache, frame builder,
-software renderer). Status,
-decisions and deviations from the plan are in `design/decisions.md`.
+software renderer). **M4** (the window: platform layer, GPU renderer, the
+application) is implemented and awaiting Steve's day of use. Status,
+decisions and deviations from the plan are in `design/decisions.md`; what
+patter needs from Turbo Ferret and miniquad is in `tf-updates.md`.
 
 **Read before changing anything substantial:** `design/codebase-guide.md` (how
 the code works, recipes, traps). The supported escape sequences, each with its
@@ -24,11 +26,14 @@ test, are in `design/escape-sequences.md`.
 | `crates/patter-font/fuzz` | cargo-fuzz target for damaged fonts (not a workspace member) |
 | `crates/patter-render` | Frame builder (row cache, overlays), instance types, the `Renderer` trait. `no_std`. Example `bench_frame` |
 | `crates/patter-render-soft` | CPU `Renderer`: the reference for what a frame looks like; golden-image tests |
-| `crates/patter-render-miniquad`, `patter-platform`, `patter` | Placeholders for M4 |
+| `crates/patter-platform` | Window, events, clipboard, wakeups over miniquad 0.4.11 (`Platform`/`App` traits). `unsafe` allowed (macOS Objective-C calls in `apple.rs`) |
+| `crates/patter-render-miniquad` | GPU `Renderer` (instanced GL, GLSL 100). Example `check`: GPU vs soft renderer on the golden scenes |
+| `crates/patter` | The application: CLI, config file, font choice, threads, frame pacing, keys (`src/`) |
+| `terminfo/patter.terminfo` | The terminfo entry (`patter --install-terminfo`) |
 | `tools/ucdgen` | Generates `patter-unicode/src/tables.rs` from the UCD (not published) |
 | `tools/vtreplay` | Replays recorded output into the core: final screen, or MB/s (not published) |
 | `tests/fonts` | Test fonts with their licences (DejaVu Sans Mono, a CJK subset); see its README |
-| `tests/golden` | Golden images written by `patter-render-soft`'s tests |
+| `tests/golden` | Golden images written by `patter-render-soft`'s tests; `scenes.rs` defines them (shared with the GPU check) |
 | `tests/corpus` | Recorded output of ls, git, vim, nvim, less, tmux (`*.bin`) and the screens they produce (`*.snap`) |
 | `design` | Decisions, codebase guide, escape-sequence table |
 
@@ -55,6 +60,9 @@ cargo run -p patter-vt --example shim -- --wait-for '~' --dump --send ':q\r' -- 
 BLESS=1 cargo test -p patter-vt --test shim                  # rewrite tests/shim/*.snap (then LOOK at them)
 BLESS=1 cargo test -p patter-render-soft --test golden       # rewrite tests/golden/*.png (then LOOK at every one)
 cargo run --release -p patter-render --example bench_frame   # frame builder timings (300x80)
+cargo run -p patter-render-miniquad --example check          # GPU vs soft renderer, every golden scene (opens a window)
+cargo run --release -p patter -- --stats                     # the terminal, with frame timings on stderr
+PATTER_SCREENSHOT=/tmp/s.ppm cargo run -p patter -- -e sh -c 'ls --color'   # final screen as an image, no need to look at the window
 FONT_FUZZ_ITER=20000 cargo test --release -p patter-font --test fonts   # damaged fonts, longer
 cargo +nightly fuzz run font -- -max_len=400000              # in crates/patter-font/fuzz; seed corpus/font from tests/fonts
 cargo run --release -p patter-vtreplay -- --bench --synthetic ascii --synthetic sgr tests/corpus/*.bin
@@ -74,7 +82,7 @@ cargo +nightly fuzz run advance -- -max_len=4096             # in crates/patter-
   `design/decisions.md` and Steve's agreement. Dev-dependencies (test oracles:
   `vte`, `unicode-width`, `unicode-segmentation`) are pinned with `=`.
 - **`unsafe`:** forbidden in `patter-vt`, `patter-unicode`, `patter-font`,
-  `patter-render` (`#![forbid(unsafe_code)]`). Allowed only in `patter-pty` and
+  `patter-render`, `patter-render-miniquad`, `patter` (`#![forbid(unsafe_code)]`). Allowed only in `patter-pty` and
   `patter-platform`, each block with a `// SAFETY:` comment (enforced with
   `#![deny(clippy::undocumented_unsafe_blocks)]`). (Tools may use it
   for test harnesses, e.g. the counting allocator in `tools/vtreplay/tests`.)
@@ -128,7 +136,15 @@ cargo +nightly fuzz run advance -- -max_len=4096             # in crates/patter-
    mid-build; anything else that keeps slots must check the generation.
 8. **The software renderer is the specification** of how instances look
    (decoration patterns phased on the absolute x, gamma, blending). A GPU
-   backend must reproduce `patter-render-soft` exactly (`--check`, M4).
+   backend must reproduce `patter-render-soft` exactly: run the `check`
+   example after any shader change.
+10. **The window's back buffer is not kept**: every `App::draw` draws the
+   whole window (`redraw_last()` when nothing changed). In blocking mode only
+   a wake (`schedule_update`) makes miniquad draw, and on X11/Wayland a wake
+   from another thread is not noticed until the next OS event (tf-updates.md
+   M-1), so those run non-blocking for now.
+11. **Key and text events arrive in a different order** on X11 (text first)
+   and macOS (key first); `crates/patter/src/keys.rs` must not depend on it.
 9. **The ASCII fast path** (`State::print_ascii`) skips segmentation and width
    lookups. Anything it cannot handle (charsets, insert mode, a pending Prepend)
    must fall back to `State::print`.
