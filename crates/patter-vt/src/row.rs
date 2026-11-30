@@ -218,6 +218,12 @@ impl Row {
         self.seq = self.seq.wrapping_add(1);
     }
 
+    /// Cells from here on are `Cell::DEFAULT`.
+    #[inline]
+    pub(crate) fn used(&self) -> usize {
+        self.used
+    }
+
     /// All cells, for any change.
     #[inline]
     pub(crate) fn cells_mut(&mut self) -> &mut [Cell] {

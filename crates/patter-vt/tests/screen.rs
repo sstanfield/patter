@@ -230,3 +230,27 @@ fn extreme_scroll_deltas_saturate() {
     t.scroll_display(ScrollDelta::Lines(isize::MIN));
     assert_eq!(t.display_offset(), 0);
 }
+
+#[test]
+fn recycled_rows_carry_nothing_over() {
+    // Rows full of colored, wide and clustered text are recycled through a
+    // one-row scrollback; plain text printed on them must be plain.
+    let opts = TermOptions { scrollback_lines: 1, ..Default::default() };
+    let mut t = term_with(6, 2, opts);
+    for _ in 0..5 {
+        t.advance(
+            "\x1b[41;1;4:3;58;5;2mXX中e\u{301}\x1b]8;;http://x\x07L\x1b]8;;\x07\x1b[m\r\n".as_bytes(),
+            &mut Rec::default(),
+        );
+    }
+    t.advance(b"\x1b[2Jab\r\ncd", &mut Rec::default());
+    check(snapshot(&t), "|ab····|\n|cd····|\ncursor 2,1 visible block");
+    // And with a colored pen, partly over old cells.
+    t.advance(b"\r\n\x1b[44mxyz\x1b[m", &mut Rec::default());
+    check(snapshot(&t), "|cd····|\n|xyz···|\ncursor 3,1 visible block\nattrs  r1 c0-2 bg=4");
+}
+
+#[test]
+fn plain_text_over_colored_cells_replaces_their_attributes() {
+    check(snap(b"\x1b[41;1mXXXX\x1b[m\rab", 4, 1), "|abXX|\ncursor 2,0 visible block\nattrs  r0 c2-3 bold bg=1");
+}

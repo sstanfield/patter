@@ -899,10 +899,17 @@ impl State {
             if row.cells()[c].is_spacer() || row.cells()[c + n - 1].is_wide() {
                 Self::split_wide_around(row, c, c + n);
             }
+            // Cells from `used` on are known to be `Cell::DEFAULT`: with a
+            // default pen only their character needs storing (one store per
+            // cell instead of four; this is most of `cat`).
+            let fresh = if cell == Cell::DEFAULT { row.used().clamp(c, c + n) } else { c + n };
             let cells = row.cells_mut_to(c + n);
-            for (dst, &b) in cells[c..c + n].iter_mut().zip(&bytes[..n]) {
+            for (dst, &b) in cells[c..fresh].iter_mut().zip(&bytes[..fresh - c]) {
                 cell.ch = CellChar::from_char(b as char);
                 *dst = cell;
+            }
+            for (dst, &b) in cells[fresh..c + n].iter_mut().zip(&bytes[fresh - c..n]) {
+                dst.ch = CellChar::from_char(b as char);
             }
             if autowrap || c + n < cols {
                 bytes = &bytes[n..];
