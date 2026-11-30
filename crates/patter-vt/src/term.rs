@@ -513,6 +513,7 @@ impl State {
     }
 
     /// IND: down one row, scrolling the region at its bottom.
+    #[inline]
     fn index(&mut self) {
         if self.cur.row == self.bottom {
             self.scroll_up(self.top, self.bottom, 1);
@@ -550,6 +551,7 @@ impl State {
 
     // ----- scrolling -----
 
+    #[inline]
     fn scroll_up(&mut self, top: usize, bottom: usize, n: usize) {
         let n = n.min(bottom + 1 - top);
         if n == 0 {
@@ -688,9 +690,11 @@ impl State {
     /// The cell index for the current pen's extra data in row `r` (0 = none).
     #[inline]
     fn pen_extra(&mut self, r: usize) -> u16 {
-        if self.cur.pen.extra.is_empty() {
-            return 0;
-        }
+        if self.cur.pen.extra.is_empty() { 0 } else { self.intern_pen_extra(r) }
+    }
+
+    #[cold]
+    fn intern_pen_extra(&mut self, r: usize) -> u16 {
         let e = self.cur.pen.extra.clone();
         self.row_mut(r).intern_extra(&e)
     }
@@ -1106,6 +1110,7 @@ impl Perform for Handler<'_> {
         self.st.print_ascii(bytes);
     }
 
+    #[inline]
     fn execute(&mut self, b: u8) {
         let st = &mut *self.st;
         st.break_cluster();

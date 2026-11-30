@@ -206,6 +206,7 @@ impl Screen {
     /// Scrolls the whole screen up by one: the top row goes to scrollback (if
     /// any), a blank row appears at the bottom. Returns true if a row entered
     /// scrollback.
+    #[inline]
     pub(crate) fn scroll_up_full(&mut self, blank: Cell, ids: &mut u64) -> bool {
         let id = next_id(ids);
         if self.scrollback.limit == 0 {

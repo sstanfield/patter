@@ -92,6 +92,7 @@ impl Row {
     }
 
     /// Clears the row for reuse as a new row.
+    #[inline]
     pub(crate) fn reset(&mut self, cols: usize, blank: Cell, id: RowId) {
         if self.cells.len() != cols {
             self.cells.clear();
@@ -107,7 +108,14 @@ impl Row {
         self.wrapped = false;
         self.seq = self.seq.wrapping_add(1);
         self.id = id;
-        // Keep the side table's allocations for the row's next use.
+        if self.side.is_some() {
+            self.clear_side();
+        }
+    }
+
+    /// Empties the side table, keeping its allocations for the row's next use.
+    #[cold]
+    fn clear_side(&mut self) {
         if let Some(side) = &mut self.side {
             side.clusters.clear();
             side.extras.clear();

@@ -218,8 +218,11 @@ fn printable_ascii_len(bytes: &[u8]) -> usize {
         // A byte < 0x20, or a byte > 0x7E (0x7F and anything with the high bit).
         let below = w.wrapping_sub(LO * 0x20) & !w & HI;
         let above = (w.wrapping_add(LO) | w) & HI;
-        if below | above != 0 {
-            break;
+        let mask = below | above;
+        if mask != 0 {
+            // Borrows and carries only create false hits in bytes above a
+            // true one, so the lowest flagged byte is where the run ends.
+            return i + (mask.trailing_zeros() / 8) as usize;
         }
         i += 8;
     }
@@ -868,6 +871,20 @@ mod tests {
             }
             assert_eq!(printable_ascii_len(&alloc::vec![b'~'; len]), len);
             assert_eq!(printable_ascii_len(&alloc::vec![b' '; len]), len);
+        }
+        // Several offending bytes in one word, against a naive scan.
+        let mut x: u32 = 12345;
+        for _ in 0..20_000 {
+            let v: Vec<u8> = (0..24)
+                .map(|_| {
+                    x ^= x << 13;
+                    x ^= x >> 17;
+                    x ^= x << 5;
+                    if x.is_multiple_of(5) { x as u8 } else { b'a' }
+                })
+                .collect();
+            let naive = v.iter().position(|b| !(0x20..=0x7e).contains(b)).unwrap_or(v.len());
+            assert_eq!(printable_ascii_len(&v), naive, "{v:?}");
         }
     }
 
