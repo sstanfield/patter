@@ -4,6 +4,7 @@ description = "Generates patter-unicode's lookup tables from the Unicode Charact
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish = false
 
 [[bin]]

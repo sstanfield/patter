@@ -4,6 +4,7 @@ description = "The terminal emulation core of patter: parser, screen, scrollback
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish = false
 
 [dependencies]

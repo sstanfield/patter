@@ -19,3 +19,15 @@ What exists today (milestones M0 and M1):
 
 There is no window yet (M4). For contributors and coding agents: start with
 [CLAUDE.md](CLAUDE.md).
+
+## Licence
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
+[MIT license](LICENSE-MIT) at your option. Unless you explicitly state
+otherwise, any contribution intentionally submitted for inclusion in patter by
+you, as defined in the Apache-2.0 license, shall be dual licensed as above,
+without any additional terms or conditions.
+
+The Unicode tables in `crates/patter-unicode` are derived from the Unicode
+Character Database under the Unicode License v3
+(`crates/patter-unicode/LICENSE-UNICODE`).

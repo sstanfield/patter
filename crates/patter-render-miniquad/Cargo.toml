@@ -4,6 +4,7 @@ description = "The first GPU backend for patter, on miniquad (GL 3.3 / GLES 3 / 
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish = false
 
 [dependencies]

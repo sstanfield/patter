@@ -232,11 +232,11 @@ Fuzzing: `FUZZ_SECS=1800 cargo test --profile fuzz -p patter-vt --test fuzz
 -- --ignored` (2026-11-30, after the review fixes): 214,908 runs of 5,000 steps
 (about 1.07 billion steps) in 30 minutes, no failure.
 
-## Open questions for Steve
+## Decided after M1
 
-1. **Licence.** The plan does not name one; the workspace has no `license`
-   field yet. Turbo Ferret is zlib because it is a port; patter is original.
-   MIT OR Apache-2.0 is the Rust default; your call.
-2. **Default-mode cluster width (D-16)** departs from the letter of the plan to
-   keep cursors in step with `wcswidth`. Confirm, or say if you prefer the
-   plan's first-code-point rule.
+**D-24 Licence** (Steve, 2026-11-30): MIT OR Apache-2.0, the usual Rust dual
+licence (`LICENSE-MIT`, `LICENSE-APACHE`, `license` in every manifest). The
+generated Unicode tables carry the Unicode License v3 notice.
+
+**D-16 confirmed** (Steve, 2026-11-30): cluster widths in the default mode
+follow `wcswidth`, as implemented.

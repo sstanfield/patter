@@ -4,6 +4,7 @@ description = "Feeds recorded byte streams to patter-vt: prints the final screen
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish = false
 
 [[bin]]

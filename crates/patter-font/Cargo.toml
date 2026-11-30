@@ -4,6 +4,7 @@ description = "Font loading, fallback, cell metrics, glyph cache and atlas for p
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish = false
 
 [dependencies]
