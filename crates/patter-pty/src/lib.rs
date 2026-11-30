@@ -19,6 +19,10 @@
 //! # Ok::<(), std::io::Error>(())
 //! ```
 
+#![warn(missing_docs)]
+// The rule for this crate: every `unsafe` block says why it is sound.
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 use std::io;
 use std::path::PathBuf;
 use std::process::ExitStatus;
