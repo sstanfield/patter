@@ -48,3 +48,25 @@ fn corpus_final_screens() {
     assert!(n >= 5, "corpus missing");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// `debug::ansi` round-trips: replaying its output into a fresh terminal gives
+/// the same text and attributes for every corpus screen.
+#[test]
+fn ansi_rendering_round_trips() {
+    use patter_vt::debug::{ansi, screen_text};
+    let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/corpus"));
+    let attrs = |s: &str| s.lines().filter(|l| l.starts_with("attrs")).map(String::from).collect::<Vec<_>>();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|e| e != "bin") {
+            continue;
+        }
+        let mut t = Terminal::new(GridSize::new(80, 24), TermOptions::default());
+        t.advance(&std::fs::read(&path).unwrap(), &mut NoHost);
+        let rendered = ansi(&t);
+        let mut u = Terminal::new(GridSize::new(80, 24), TermOptions::default());
+        u.advance(rendered.trim_end_matches('\n').replace('\n', "\r\n").as_bytes(), &mut NoHost);
+        assert_eq!(screen_text(&u), screen_text(&t), "{}", path.display());
+        assert_eq!(attrs(&snapshot(&u)), attrs(&snapshot(&t)), "{}", path.display());
+    }
+}
