@@ -171,30 +171,53 @@ impl FrameWaker {
 #[derive(Clone)]
 pub struct Writer {
     tx: mpsc::Sender<Vec<u8>>,
+    /// Bytes queued and not yet written.
+    queued: Arc<AtomicU64>,
 }
+
+/// Replies are dropped while this much is waiting for a child that does not
+/// read its input (a flood of queries would otherwise fill memory).
+pub const REPLY_LIMIT: u64 = 1 << 20;
 
 impl Writer {
     /// Starts the writer thread.
-    pub fn spawn(mut pty: patter_pty::PtyWriter) -> Writer {
+    pub fn spawn(mut out: impl Write + Send + 'static) -> Writer {
         let (tx, rx) = mpsc::channel::<Vec<u8>>();
+        let queued = Arc::new(AtomicU64::new(0));
+        let q = queued.clone();
         std::thread::Builder::new()
             .name("patter-writer".into())
             .spawn(move || {
                 for data in rx {
-                    if pty.write_all(&data).is_err() {
+                    let ok = out.write_all(&data).is_ok();
+                    q.fetch_sub(data.len() as u64, Ordering::AcqRel);
+                    if !ok {
                         break; // the child is gone; the reader reports it
                     }
                 }
             })
             .expect("spawning the writer thread");
-        Writer { tx }
+        Writer { tx, queued }
     }
 
-    /// Queues bytes for the child.
+    /// Queues input for the child (keys, pastes: never dropped).
     pub fn send(&self, data: Vec<u8>) {
         if !data.is_empty() {
-            let _ = self.tx.send(data);
+            self.queued.fetch_add(data.len() as u64, Ordering::AcqRel);
+            if self.tx.send(data).is_err() {
+                // The writer thread ended; nothing will drain the count.
+            }
         }
+    }
+
+    /// Queues a reply to the child's queries; dropped (returns false) while
+    /// more than [`REPLY_LIMIT`] bytes wait to be written.
+    pub fn send_reply(&self, data: Vec<u8>) -> bool {
+        if self.queued.load(Ordering::Acquire) > REPLY_LIMIT {
+            return false;
+        }
+        self.send(data);
+        true
     }
 }
 
@@ -219,7 +242,7 @@ pub fn spawn_reader(mut pty: patter_pty::PtyReader, shared: Arc<SharedLock>, wri
                     std::mem::take(&mut host.replies)
                 };
                 shared.parsed.fetch_add(n as u64, Ordering::Relaxed);
-                writer.send(replies);
+                writer.send_reply(replies);
                 waker.wake();
             }
             shared.lock_reader().eof = true;
@@ -334,6 +357,48 @@ mod tests {
         assert!(first >= start + Duration::from_millis(20), "woke too early");
         let second = rx.recv_timeout(Duration::from_secs(2)).unwrap();
         assert!(second >= start + Duration::from_millis(60));
+    }
+
+    /// A child that does not read: replies stop queueing at the limit,
+    /// input does not, and everything flows again once it reads.
+    #[test]
+    fn replies_are_bounded_while_the_child_does_not_read() {
+        struct Gate(Arc<(Mutex<bool>, Condvar)>, Arc<Mutex<u64>>);
+        impl Write for Gate {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                let (open, cv) = &*self.0;
+                let mut o = open.lock().unwrap();
+                while !*o {
+                    o = cv.wait(o).unwrap();
+                }
+                *self.1.lock().unwrap() += b.len() as u64;
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let gate = Arc::new((Mutex::new(false), Condvar::new()));
+        let written = Arc::new(Mutex::new(0u64));
+        let w = Writer::spawn(Gate(gate.clone(), written.clone()));
+        let reply = vec![b'r'; 4096];
+        let mut sent = 0u64;
+        for _ in 0..10_000 {
+            if w.send_reply(reply.clone()) {
+                sent += 4096;
+            }
+        }
+        assert!(sent <= REPLY_LIMIT + 2 * 4096, "queued {sent} bytes of replies");
+        assert!(sent >= REPLY_LIMIT, "replies below the limit are kept");
+        w.send(vec![b'k'; 10]);
+        *gate.0.lock().unwrap() = true;
+        gate.1.notify_all();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while *written.lock().unwrap() < sent + 10 {
+            assert!(Instant::now() < deadline, "not drained");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(w.send_reply(reply), "below the limit again");
     }
 
     #[test]

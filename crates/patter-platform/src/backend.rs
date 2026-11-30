@@ -36,6 +36,10 @@ impl Default for WindowConfig {
     }
 }
 
+/// False once the window is closing: miniquad's request channel goes away
+/// with its loop, and `schedule_update` would then panic in the waking thread.
+static ALIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// True if the blocking event loop can be woken from other threads here.
 fn wake_works() -> bool {
     cfg!(target_os = "macos")
@@ -65,13 +69,16 @@ pub fn run(cfg: WindowConfig, make: impl FnOnce(&mut dyn Platform, Gpu) -> Box<d
         platform,
         ..Default::default()
     };
+    let text_first = x11_will_be_used(cfg.wayland);
     let mut make = Some(make);
+    ALIVE.store(true, std::sync::atomic::Ordering::Release);
     miniquad::start(conf, move || {
         let mut plat = MqPlatform { clipboard: SystemClipboard::default(), title: cfg.title };
         let gpu = Gpu { backend: miniquad::window::new_rendering_backend() };
         let app = (make.take().unwrap())(&mut plat, gpu);
-        Box::new(Stage { app, plat })
+        Box::new(Stage { app, plat, text_first, pending_text: None })
     });
+    ALIVE.store(false, std::sync::atomic::Ordering::Release);
 }
 
 struct MqPlatform {
@@ -86,6 +93,24 @@ struct MqPlatform {
 #[derive(Default)]
 struct SystemClipboard {
     memory: MemoryClipboard,
+    /// macOS: `pbcopy` runs on a thread of its own (it takes milliseconds,
+    /// and applications can set the clipboard with OSC 52 at will).
+    copier: Option<std::sync::mpsc::Sender<String>>,
+}
+
+/// Starts a thread that hands texts to `sink`, skipping to the newest when
+/// several are waiting.
+fn spawn_copier(sink: impl Fn(&str) + Send + 'static) -> std::sync::mpsc::Sender<String> {
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    let _ = std::thread::Builder::new().name("patter-clipboard".into()).spawn(move || {
+        while let Ok(mut text) = rx.recv() {
+            while let Ok(newer) = rx.try_recv() {
+                text = newer;
+            }
+            sink(&text);
+        }
+    });
+    tx
 }
 
 impl Clipboard for SystemClipboard {
@@ -93,7 +118,8 @@ impl Clipboard for SystemClipboard {
         self.memory.set(kind, text);
         if kind == ClipboardKind::Clipboard {
             if cfg!(target_os = "macos") {
-                pipe_to("pbcopy", text);
+                let tx = self.copier.get_or_insert_with(|| spawn_copier(|t| pipe_to("pbcopy", t)));
+                let _ = tx.send(text.to_string());
             } else {
                 miniquad::window::clipboard_set(text);
             }
@@ -174,11 +200,15 @@ impl Platform for MqPlatform {
     }
 
     fn quit(&mut self) {
+        ALIVE.store(false, std::sync::atomic::Ordering::Release);
         miniquad::window::order_quit();
     }
 
     fn waker(&self) -> Waker {
         Waker::new(|| {
+            if !ALIVE.load(std::sync::atomic::Ordering::Acquire) {
+                return;
+            }
             miniquad::window::schedule_update();
             #[cfg(target_os = "macos")]
             crate::apple::post_wake_event();
@@ -187,6 +217,17 @@ impl Platform for MqPlatform {
 
     fn clipboard(&mut self) -> &mut dyn Clipboard {
         &mut self.clipboard
+    }
+
+    fn set_content_size(&mut self, width: u32, height: u32) {
+        #[cfg(target_os = "macos")]
+        {
+            let scale = f64::from(self.dpi_scale().max(0.01));
+            crate::apple::set_content_size(f64::from(width) / scale, f64::from(height) / scale);
+        }
+        // X11 takes framebuffer pixels (its windows have no logical size).
+        #[cfg(not(target_os = "macos"))]
+        miniquad::window::set_window_size(width, height);
     }
 
     fn open_url(&mut self, url: &str) {
@@ -200,9 +241,25 @@ impl Platform for MqPlatform {
     }
 }
 
+/// True if miniquad will use X11, which sends a key's text before the key
+/// event (macOS and Wayland send it after). miniquad picks the backend the
+/// same way: the preferred one if its display is reachable, else the other.
+fn x11_will_be_used(prefer_wayland: bool) -> bool {
+    if cfg!(any(target_os = "macos", target_os = "ios", target_os = "android", windows)) {
+        return false;
+    }
+    let set = |k: &str| std::env::var_os(k).is_some_and(|v| !v.is_empty());
+    if prefer_wayland { !set("WAYLAND_DISPLAY") } else { set("DISPLAY") || !set("WAYLAND_DISPLAY") }
+}
+
 struct Stage {
     app: Box<dyn App>,
     plat: MqPlatform,
+    /// The backend sends text before its key event (X11): hold the text
+    /// until the key event has been delivered, so the application always
+    /// sees the key first and can claim the text that belongs to it.
+    text_first: bool,
+    pending_text: Option<PlatformEvent>,
 }
 
 fn mods(m: KeyMods) -> Mods {
@@ -287,6 +344,11 @@ fn button(b: miniquad::MouseButton) -> MouseButton {
 
 impl Stage {
     fn send(&mut self, ev: PlatformEvent) {
+        // Text held back with no key event after it (not expected from X11,
+        // which sends both together) goes out before anything else.
+        if let Some(t) = self.pending_text.take() {
+            self.app.event(t, &mut self.plat);
+        }
         self.app.event(ev, &mut self.plat);
     }
 }
@@ -295,6 +357,9 @@ impl EventHandler for Stage {
     fn update(&mut self) {}
 
     fn draw(&mut self) {
+        if let Some(t) = self.pending_text.take() {
+            self.app.event(t, &mut self.plat);
+        }
         self.app.draw(&mut self.plat);
     }
 
@@ -324,11 +389,22 @@ impl EventHandler for Stage {
         if ch.is_control() || ('\u{F700}'..='\u{F8FF}').contains(&ch) {
             return;
         }
-        self.send(PlatformEvent::Text { ch, mods: mods(m) });
+        let ev = PlatformEvent::Text { ch, mods: mods(m) };
+        if self.text_first {
+            if let Some(t) = self.pending_text.replace(ev) {
+                self.app.event(t, &mut self.plat);
+            }
+        } else {
+            self.send(ev);
+        }
     }
 
     fn key_down_event(&mut self, k: MqKey, m: KeyMods, repeat: bool) {
-        self.send(PlatformEvent::Key { key: key(k), mods: mods(m), repeat });
+        let text = self.pending_text.take();
+        self.app.event(PlatformEvent::Key { key: key(k), mods: mods(m), repeat }, &mut self.plat);
+        if let Some(t) = text {
+            self.app.event(t, &mut self.plat);
+        }
     }
 
     fn key_up_event(&mut self, k: MqKey, m: KeyMods) {
@@ -353,6 +429,78 @@ impl EventHandler for Stage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct Recorder(std::rc::Rc<std::cell::RefCell<Vec<PlatformEvent>>>);
+
+    impl App for Recorder {
+        fn event(&mut self, ev: PlatformEvent, _: &mut dyn Platform) {
+            self.0.borrow_mut().push(ev);
+        }
+        fn draw(&mut self, _: &mut dyn Platform) {}
+    }
+
+    fn stage(text_first: bool) -> (Stage, std::rc::Rc<std::cell::RefCell<Vec<PlatformEvent>>>) {
+        let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let plat = MqPlatform { clipboard: SystemClipboard::default(), title: String::new() };
+        (Stage { app: Box::new(Recorder(log.clone())), plat, text_first, pending_text: None }, log)
+    }
+
+    fn names(log: &[PlatformEvent]) -> Vec<String> {
+        log.iter()
+            .map(|e| match e {
+                PlatformEvent::Key { key, .. } => format!("key {key:?}"),
+                PlatformEvent::Text { ch, .. } => format!("text {ch}"),
+                e => format!("{e:?}"),
+            })
+            .collect()
+    }
+
+    /// Copies never wait for the copier, and a burst ends with the newest
+    /// text (once `pbcopy` ran on the main thread, once per OSC 52).
+    #[test]
+    fn copies_are_off_the_main_thread_and_coalesced() {
+        let got = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let g = got.clone();
+        let tx = spawn_copier(move |t| {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            g.lock().unwrap().push(t.to_string());
+        });
+        let start = std::time::Instant::now();
+        for i in 0..50 {
+            tx.send(format!("text {i}")).unwrap();
+        }
+        assert!(start.elapsed() < std::time::Duration::from_millis(15), "sending waited");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while got.lock().unwrap().last().map(String::as_str) != Some("text 49") {
+            assert!(std::time::Instant::now() < deadline, "newest text never copied");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(got.lock().unwrap().len() < 10, "not coalesced: {}", got.lock().unwrap().len());
+    }
+
+    /// Every backend delivers a key event before its text (X11 sends the
+    /// text first; it is held back), so a key handled by the application can
+    /// drop its own text: keypad 5 must not type "55".
+    #[test]
+    fn keys_come_before_their_text_on_every_backend() {
+        let none = KeyMods { shift: false, ctrl: false, alt: false, logo: false };
+        // X11: text, key; text, key (auto-repeat keeps that order).
+        let (mut s, log) = stage(true);
+        for _ in 0..2 {
+            s.char_event('5', none, false);
+            s.key_down_event(MqKey::Kp5, none, false);
+        }
+        s.key_down_event(MqKey::Up, none, false);
+        s.char_event('a', none, false);
+        s.key_down_event(MqKey::A, none, false);
+        let want = ["key KpDigit(5)", "text 5", "key KpDigit(5)", "text 5", "key Up", "key Char('a')", "text a"];
+        assert_eq!(names(&log.borrow()), want);
+        // macOS and Wayland: already key first, passed through.
+        let (mut s, log) = stage(false);
+        s.key_down_event(MqKey::Kp5, none, false);
+        s.char_event('5', none, false);
+        assert_eq!(names(&log.borrow()), ["key KpDigit(5)", "text 5"]);
+    }
 
     #[test]
     fn printable_keys_are_lower_case_characters() {

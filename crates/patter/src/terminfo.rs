@@ -44,7 +44,10 @@ pub fn detect() -> &'static str {
 pub fn install() -> Result<PathBuf, String> {
     let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
     let dest = PathBuf::from(home).join(".terminfo");
-    let src = std::env::temp_dir().join(format!("patter-{}.terminfo", std::process::id()));
+    // The source goes next to the result, in the user's own directory (not
+    // a guessable name in a shared /tmp).
+    std::fs::create_dir_all(&dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+    let src = dest.join(format!(".patter-{}.terminfo", std::process::id()));
     std::fs::write(&src, SOURCE).map_err(|e| format!("{}: {e}", src.display()))?;
     let out = std::process::Command::new("tic").arg("-x").arg("-o").arg(&dest).arg(&src).output();
     let _ = std::fs::remove_file(&src);

@@ -76,6 +76,23 @@ resize event (macOS sends one when the backing scale changes; X11 has a
 single scale). **Change.** A `scale_changed_event(scale)` would make this
 explicit.
 
+### M-7 `delete_texture` leaves a stale binding cache entry (miniquad GL backend)
+
+**Bug.** `GlContext::delete_texture` deletes the GL texture but leaves its
+name in the texture binding cache (`cache.clear_texture_bindings()` is
+commented out there). GL reuses freed names, so the next texture created can
+get the same name; the cache then believes it is bound, skips
+`glBindTexture`, and the new texture's storage and uploads go to whatever is
+really bound. Symptoms: "texture unloadable" from macOS's GL, glyphs
+missing or wrong after a font change. Found by patter's GPU check (which
+recreates textures for every scene). **Now.** patter never deletes a
+texture: atlas pages and offscreen targets are reused when their size
+matches, other textures are kept unused (`MiniquadRenderer::retired`).
+**Change.** In `delete_texture`, reset every cache slot holding that name
+(or call `clear_texture_bindings`); the same check is worth doing for
+buffers and render passes. Turbo Ferret's renderer may be exposed too if it
+deletes textures (font atlas resets).
+
 ## turbo-ferret-ttf
 
 ### T-3 Fonts in a collection other than the first (`.ttc`)

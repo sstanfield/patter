@@ -2,7 +2,9 @@
 //! the Objective-C helpers miniquad already contains (no new dependency).
 
 use miniquad::native::apple::apple_util::str_to_nsstring;
-use miniquad::native::apple::frameworks::{NO, NSEventType, NSPoint, ObjcId, class, msg_send, nil, sel, sel_impl};
+use miniquad::native::apple::frameworks::{
+    NO, NSEventType, NSPoint, NSSize, ObjcId, class, msg_send, nil, sel, sel_impl,
+};
 
 /// Wakes the main thread's event loop: posts an application-defined event
 /// (what GLFW's `glfwPostEmptyEvent` does). Callable from any thread.
@@ -45,6 +47,36 @@ pub fn set_title(title: &str) {
         if window != nil {
             let s = str_to_nsstring(title);
             let () = msg_send![window, setTitle: s];
+        }
+    }
+}
+
+/// The main screen's backing scale (2 on Retina), before any window exists.
+pub fn main_screen_scale() -> f32 {
+    // SAFETY: class messages with documented signatures: `mainScreen`
+    // returns an NSScreen or nil (checked), `backingScaleFactor` a CGFloat
+    // (f64 on 64-bit macOS). The pool releases the autoreleased screen.
+    unsafe {
+        let pool: ObjcId = msg_send![class!(NSAutoreleasePool), new];
+        let screen: ObjcId = msg_send![class!(NSScreen), mainScreen];
+        let scale: f64 = if screen != nil { msg_send![screen, backingScaleFactor] } else { 1.0 };
+        let () = msg_send![pool, drain];
+        if scale.is_finite() && scale > 0.0 { scale as f32 } else { 1.0 }
+    }
+}
+
+/// Sets the size of the window's content (not its frame) in points. Main
+/// thread only.
+pub fn set_content_size(width: f64, height: f64) {
+    let view = miniquad::window::apple_view();
+    if view.is_null() {
+        return;
+    }
+    // SAFETY: as in `set_title`; `setContentSize:` takes an NSSize by value.
+    unsafe {
+        let window: ObjcId = msg_send![view, window];
+        if window != nil {
+            let () = msg_send![window, setContentSize: NSSize { width, height }];
         }
     }
 }

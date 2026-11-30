@@ -29,7 +29,6 @@ uniform vec2 u_viewport;
 uniform vec2 u_cell;
 uniform vec2 u_pad;
 uniform float u_page;
-uniform float u_gamma;
 vec4 clip(vec2 p) { return vec4(p.x / u_viewport.x * 2.0 - 1.0, 1.0 - p.y / u_viewport.y * 2.0, 0.0, 1.0); }
 // miniquad passes 16-bit attributes unsigned: undo two's complement.
 float s16(float v) { return v >= 32768.0 ? v - 65536.0 : v; }
@@ -73,17 +72,17 @@ void main() {
 }
 ";
 
-/// Coverage through the gamma curve (rounded to 8 bits), then `color × coverage` premultiplied,
-/// blended (One, OneMinusSrcAlpha): what the soft renderer does.
+/// Coverage through the gamma table (`patter_render::gamma_table`, the soft
+/// renderer's own, as a 256×1 texture), then `color × coverage`
+/// premultiplied, blended (One, OneMinusSrcAlpha): what the soft renderer does.
 const GLYPH_FS: &str = "
 uniform sampler2D tex;
-uniform float u_gamma;
+uniform sampler2D gamma;
 varying vec2 v_uv;
 varying vec4 v_color;
 void main() {
-    float a = texture2D(tex, v_uv).a;
-    // Rounded to 8 bits like the soft renderer's lookup table.
-    a = floor(pow(a, 1.0 / u_gamma) * 255.0 + 0.5) / 255.0;
+    float c = floor(texture2D(tex, v_uv).a * 255.0 + 0.5);
+    float a = texture2D(gamma, vec2((c + 0.5) / 256.0, 0.5)).a;
     gl_FragColor = vec4(v_color.rgb * a, a);
 }
 ";
@@ -110,13 +109,18 @@ void main() {
 }
 ";
 
-/// `rect_covers` of the soft renderer.
+/// `rect_covers` of the soft renderer. All values are whole numbers; the
+/// division helpers stay exact even where a GPU computes `a / b` as
+/// `a * (1 / b)`, one ulp low (the quotient is at least 0.5 / b from a whole
+/// number before `floor`).
 const RECT_FS: &str = "
 varying vec2 v_local;
 varying vec4 v_color;
 varying float v_style;
 varying float v_x0;
 varying float v_h;
+float idiv(float a, float b) { return floor((a + 0.5) / b); }
+float imod(float a, float b) { return a - b * idiv(a, b); }
 void main() {
     float dy = floor(v_local.y);
     float x = v_x0 + floor(v_local.x);
@@ -124,21 +128,21 @@ void main() {
     float s = floor(v_style + 0.5);
     bool on = true;
     if (s == 1.0) {
-        float t = max(floor(h / 3.0), 1.0);
+        float t = max(idiv(h, 3.0), 1.0);
         on = dy < t || dy >= h - t;
     } else if (s == 2.0) {
-        float t = max(floor(h / 3.0), 1.0);
+        float t = max(idiv(h, 3.0), 1.0);
         float period = 4.0 * t;
         float half_ = 2.0 * t;
-        float p = mod(x, period);
+        float p = imod(x, period);
         float tri = p < half_ ? p : period - p;
-        float off = floor((h - t) * tri / half_);
+        float off = idiv((h - t) * tri, half_);
         on = dy >= off && dy < off + t;
     } else if (s == 3.0) {
-        on = mod(floor(x / max(h, 1.0)), 2.0) < 0.5;
+        on = imod(idiv(x, max(h, 1.0)), 2.0) < 0.5;
     } else if (s == 4.0) {
         float u = max(h, 2.0);
-        on = mod(x, 5.0 * u) < 3.0 * u;
+        on = imod(x, 5.0 * u) < 3.0 * u;
     }
     if (!on) { discard; }
     gl_FragColor = v_color;
@@ -152,7 +156,6 @@ struct Uniforms {
     cell: [f32; 2],
     pad: [f32; 2],
     page: f32,
-    gamma: f32,
 }
 
 fn uniforms_layout() -> UniformBlockLayout {
@@ -162,7 +165,6 @@ fn uniforms_layout() -> UniformBlockLayout {
             UniformDesc::new("u_cell", UniformType::Float2),
             UniformDesc::new("u_pad", UniformType::Float2),
             UniformDesc::new("u_page", UniformType::Float1),
-            UniformDesc::new("u_gamma", UniformType::Float1),
         ],
     }
 }
@@ -224,6 +226,15 @@ pub struct MiniquadRenderer {
     flash: Option<Rgba>,
     flash_pipe: Pipeline,
     flash_buf: BufferId,
+    /// `patter_render::gamma_table` for `gamma_of`, 256×1.
+    gamma_tex: TextureId,
+    gamma_of: f32,
+    /// Textures no longer used. Never deleted: miniquad 0.4.11's
+    /// `delete_texture` leaves the name in its binding cache, GL reuses the
+    /// name for the next texture, and that one is then never bound (its
+    /// uploads go astray; tf-updates.md M-7). Pages and targets are reused
+    /// when the size allows, so this stays small.
+    retired: Vec<TextureId>,
 }
 
 /// The draws of the last frame: the instance buffers still hold their data.
@@ -285,7 +296,7 @@ impl MiniquadRenderer {
             s,
             opaque,
         );
-        let s = shader(c, GLYPH_VS, GLYPH_FS, &["tex"]);
+        let s = shader(c, GLYPH_VS, GLYPH_FS, &["tex", "gamma"]);
         let glyph_pipe = c.new_pipeline(
             &[quad_layout.clone(), per_instance(std::mem::size_of::<GlyphInstance>())],
             &[
@@ -339,6 +350,22 @@ impl MiniquadRenderer {
         );
         let bg = Instances::new(c, std::mem::size_of::<BgInstance>());
         let rects = Instances::new(c, std::mem::size_of::<RectInstance>());
+        let gamma_tex = c.new_texture(
+            TextureAccess::Static,
+            TextureSource::Bytes(&patter_render::gamma_table(1.0)),
+            TextureParams {
+                kind: TextureKind::Texture2D,
+                format: TextureFormat::Alpha,
+                wrap: TextureWrap::Clamp,
+                min_filter: FilterMode::Nearest,
+                mag_filter: FilterMode::Nearest,
+                mipmap_filter: MipmapFilterMode::None,
+                width: 256,
+                height: 1,
+                allocate_mipmaps: false,
+                sample_count: 1,
+            },
+        );
         MiniquadRenderer {
             ctx,
             quad,
@@ -358,6 +385,9 @@ impl MiniquadRenderer {
             flash: None,
             flash_pipe,
             flash_buf,
+            gamma_tex,
+            gamma_of: 1.0,
+            retired: Vec::new(),
         }
     }
 
@@ -387,7 +417,15 @@ impl MiniquadRenderer {
             let Some(Some(page)) = self.pages.get(pi) else { continue };
             let (texture, size) = (page.texture, page.size);
             u.page = size as f32;
-            self.draw(self.glyph_pipe, self.glyphs[pi].buffer, Some(texture), &u, n);
+            let b = Bindings {
+                vertex_buffers: vec![self.quad, self.glyphs[pi].buffer],
+                index_buffer: self.index,
+                images: vec![texture, self.gamma_tex],
+            };
+            self.ctx.apply_pipeline(&self.glyph_pipe);
+            self.ctx.apply_bindings(&b);
+            self.ctx.apply_uniforms(UniformsSource::table(&u));
+            self.ctx.draw(0, 6, n as i32);
         }
         if last.rects > 0 {
             self.draw(self.rect_pipe, self.rects.buffer, None, &u, last.rects);
@@ -412,9 +450,13 @@ impl MiniquadRenderer {
     /// Draws into an offscreen texture of `size` instead of the window (for
     /// `--check`); `None` draws to the window again.
     pub fn set_offscreen(&mut self, size: Option<Size>) {
-        if let Some((pass, tex, _)) = self.target.take() {
+        if let Some((pass, tex, old)) = self.target.take() {
+            if Some(old) == size {
+                self.target = Some((pass, tex, old));
+                return;
+            }
             self.ctx.delete_render_pass(pass);
-            self.ctx.delete_texture(tex);
+            self.retired.push(tex);
         }
         if let Some(size) = size {
             let tex = self.ctx.new_render_texture(TextureParams {
@@ -475,14 +517,20 @@ impl Renderer for MiniquadRenderer {
         if self.pages.len() <= i {
             self.pages.resize_with(i + 1, || None);
         }
+        let zeros = vec![0u8; (size * size) as usize * format.bytes()];
         if let Some(old) = self.pages[i].take() {
-            self.ctx.delete_texture(old.texture);
+            if old.size == size && old.format == format {
+                // A fresh page: the same texture, cleared.
+                self.ctx.texture_update_part(old.texture, 0, 0, size as i32, size as i32, &zeros);
+                self.pages[i] = Some(old);
+                return;
+            }
+            self.retired.push(old.texture);
         }
         let tf = match format {
             AtlasFormat::R8 => TextureFormat::Alpha,
             AtlasFormat::Rgba8 => TextureFormat::RGBA8,
         };
-        let zeros = vec![0u8; (size * size) as usize * format.bytes()];
         let texture = self.ctx.new_texture(
             TextureAccess::Static,
             TextureSource::Bytes(&zeros),
@@ -519,8 +567,12 @@ impl Renderer for MiniquadRenderer {
             cell: [f.cell.width as f32, f.cell.height as f32],
             pad: [f.padding.left as f32, f.padding.top as f32],
             page: 1.0,
-            gamma: if f.font_gamma.is_finite() && f.font_gamma > 0.0 { f.font_gamma } else { 1.0 },
         };
+        if f.font_gamma != self.gamma_of {
+            self.gamma_of = f.font_gamma;
+            let t = patter_render::gamma_table(f.font_gamma);
+            self.ctx.texture_update_part(self.gamma_tex, 0, 0, 256, 1, &t);
+        }
         self.ctx.apply_viewport(0, 0, f.viewport.w as i32, f.viewport.h as i32);
         let mut last = Last { uniforms, bg: f.bg.len(), glyphs: Vec::new(), rects: f.decorations.len() };
         self.bg.upload(&mut *self.ctx, f.bg);
@@ -558,7 +610,7 @@ impl Renderer for MiniquadRenderer {
             };
             self.ctx.buffer_update(self.flash_buf, BufferSource::slice(std::slice::from_ref(&inst)));
             let vp = [self.viewport.w as f32, self.viewport.h as f32];
-            let u = Uniforms { viewport: vp, cell: vp, pad: [0.0; 2], page: 1.0, gamma: 1.0 };
+            let u = Uniforms { viewport: vp, cell: vp, pad: [0.0; 2], page: 1.0 };
             self.ctx.apply_viewport(0, 0, self.viewport.w as i32, self.viewport.h as i32);
             self.draw(self.flash_pipe, self.flash_buf, None, &u, 1);
         }

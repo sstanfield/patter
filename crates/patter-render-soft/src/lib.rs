@@ -75,54 +75,8 @@ impl SoftRenderer {
             return;
         }
         self.gamma_of = g;
-        let inv = if g.is_finite() && g > 0.0 { 1.0 / g } else { 1.0 };
-        for (i, v) in self.gamma.iter_mut().enumerate() {
-            *v = (powf(i as f32 / 255.0, inv) * 255.0 + 0.5) as u8;
-        }
+        self.gamma = patter_render::gamma_table(g);
     }
-}
-
-/// `x^y` for `x` in [0, 1] (no libm in no_std): exp(y · ln x) by series.
-fn powf(x: f32, y: f32) -> f32 {
-    if x <= 0.0 {
-        return 0.0;
-    }
-    if y == 1.0 || x >= 1.0 {
-        return x.min(1.0);
-    }
-    // x = m · 2^-e with m in [0.5, 1), so the series below converges fast
-    // (|z| <= 1/3; near 0 it would need thousands of terms).
-    let (mut m, mut e) = (x, 0);
-    while m < 0.5 {
-        m *= 2.0;
-        e += 1;
-    }
-    // ln m via atanh series: ln m = 2 atanh((m - 1) / (m + 1)).
-    let z = (m - 1.0) / (m + 1.0);
-    let (z2, mut term, mut ln) = (z * z, z, 0.0f32);
-    for k in 0..12 {
-        ln += term / (2 * k + 1) as f32;
-        term *= z2;
-    }
-    let ln = 2.0 * ln - e as f32 * core::f32::consts::LN_2;
-    let t = ln * y;
-    // exp(t) for t <= 0: exp(t) = exp(r) · 2^-n with r in (-ln 2, 0], so the
-    // series neither cancels nor needs many terms.
-    let mut n = 0;
-    let mut r = t;
-    while r <= -core::f32::consts::LN_2 && n < 150 {
-        r += core::f32::consts::LN_2;
-        n += 1;
-    }
-    let (mut sum, mut term) = (1.0f32, 1.0f32);
-    for k in 1..12 {
-        term *= r / k as f32;
-        sum += term;
-    }
-    for _ in 0..n {
-        sum *= 0.5;
-    }
-    sum.clamp(0.0, 1.0)
 }
 
 /// Blends `c` over a pixel with coverage `a` (0 to 255).
@@ -272,18 +226,6 @@ mod tests {
 
     #[test]
     fn gamma_curve() {
-        assert!((powf(0.25, 0.5) - 0.5).abs() < 1e-4);
-        assert!((powf(0.5, 1.0 / 1.4) - 0.6095).abs() < 1e-3);
-        // Every coverage value, against the platform's pow (the GPU's), for
-        // the gammas people use. The series once diverged near 0.
-        extern crate std;
-        for g in [0.5f32, 1.0, 1.4, 1.8, 2.2, 3.0] {
-            for i in 0..=255 {
-                let x = i as f32 / 255.0;
-                let (got, want) = (powf(x, 1.0 / g), std::primitive::f32::powf(x, 1.0 / g));
-                assert!((got - want).abs() < 2e-6, "{x}^(1/{g}): {got} vs {want}");
-            }
-        }
         let mut r = SoftRenderer::new();
         r.set_gamma(1.0);
         assert!(r.gamma.iter().enumerate().all(|(i, v)| *v as usize == i));

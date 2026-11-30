@@ -92,7 +92,7 @@ All reportable with DECRQM (`modes.rs` `decrqm_reports_every_mode`).
 | 47, 1047, 1048, 1049 | alternate screen, cursor save (xterm semantics) | `mode_1049_saves_cursor_and_uses_a_clean_alternate_screen`, `alternate_screen_has_no_scrollback`, `mode_47_switches_without_clearing`, `mode_1047_clears_when_leaving`, `mode_1048_saves_and_restores_the_cursor` |
 | 1000, 1002, 1003 | mouse tracking | `mouse_modes` |
 | 1006, 1016 | SGR, SGR-pixels encoding | `mouse_modes` |
-| 1004, 2004, 2026, 2027 | focus, bracketed paste, synchronized output, grapheme clusters | `focus_bracketed_paste_sync_grapheme_modes` |
+| 1004, 2004, 2026, 2027 | focus, bracketed paste, synchronized output (updates counted: `sync_updates`), grapheme clusters | `focus_bracketed_paste_sync_grapheme_modes`, `synchronized_updates_are_counted` |
 | 9, 1001, 1005, 1015 | not supported; DECRQM says permanently reset | `unsupported_mouse_encodings_are_ignored` |
 
 ## SGR (6.5)

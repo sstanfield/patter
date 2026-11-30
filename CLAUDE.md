@@ -144,7 +144,11 @@ cargo +nightly fuzz run advance -- -max_len=4096             # in crates/patter-
    from another thread is not noticed until the next OS event (tf-updates.md
    M-1), so those run non-blocking for now.
 11. **Key and text events arrive in a different order** on X11 (text first)
-   and macOS (key first); `crates/patter/src/keys.rs` must not depend on it.
+   than on macOS and Wayland (key first). `patter-platform` reorders X11's
+   so the key always comes first; `crates/patter/src/keys.rs` relies on that.
+12. **Never delete a miniquad texture** (`delete_texture` leaves a stale
+   binding-cache entry and the next texture with the reused GL name is never
+   bound: tf-updates.md M-7). Reuse or retire it (`MiniquadRenderer::retired`).
 9. **The ASCII fast path** (`State::print_ascii`) skips segmentation and width
    lookups. Anything it cannot handle (charsets, insert mode, a pending Prepend)
    must fall back to `State::print`.

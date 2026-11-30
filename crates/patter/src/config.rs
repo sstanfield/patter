@@ -145,9 +145,15 @@ impl Cursor<'_> {
                 let mut items = Vec::new();
                 loop {
                     self.skip_ws();
-                    if self.peek() == Some(b']') {
-                        self.i += 1;
-                        return Ok(Value::List(items));
+                    match self.peek() {
+                        Some(b']') => {
+                            self.i += 1;
+                            return Ok(Value::List(items));
+                        }
+                        // One level only: no setting takes a list of lists,
+                        // and no recursion means no stack to exhaust.
+                        Some(b'[') => return self.err("lists cannot contain lists"),
+                        _ => {}
                     }
                     items.push(self.value()?);
                     self.skip_ws();
@@ -706,9 +712,22 @@ impl Config {
         (cfg, problems)
     }
 
-    /// The action bound to a key, if any (the last binding wins).
+    /// The action bound to a key, if any (the last binding wins). Keys
+    /// arrive as their unshifted character, so Shift + `=` also matches a
+    /// binding written with `+` (`ctrl++`, `cmd+plus`; US layout).
     pub fn action(&self, key: patter_platform::KeyCode, mods: patter_platform::Mods) -> Option<Action> {
-        self.keybindings.iter().rev().find(|(c, _)| c.key == key && c.mods == mods).map(|(_, a)| *a)
+        let find = |key, mods| self.keybindings.iter().rev().find(|(c, _)| c.key == key && c.mods == mods);
+        let mut hit = find(key, mods);
+        if hit.is_none()
+            && mods.shift
+            && let patter_platform::KeyCode::Char(c) = key
+            && !c.is_alphabetic()
+            && shifted(c) != c
+        {
+            let unshifted = patter_platform::Mods { shift: false, ..mods };
+            hit = find(patter_platform::KeyCode::Char(shifted(c)), unshifted);
+        }
+        hit.map(|(_, a)| *a)
     }
 
     /// The terminal's palette.
@@ -726,6 +745,34 @@ impl Config {
         }
         p
     }
+}
+
+/// The character Shift gives on a US layout (letters: upper case).
+pub fn shifted(c: char) -> char {
+    const PAIRS: [(char, char); 21] = [
+        ('1', '!'),
+        ('2', '@'),
+        ('3', '#'),
+        ('4', '$'),
+        ('5', '%'),
+        ('6', '^'),
+        ('7', '&'),
+        ('8', '*'),
+        ('9', '('),
+        ('0', ')'),
+        ('-', '_'),
+        ('=', '+'),
+        ('[', '{'),
+        (']', '}'),
+        ('\\', '|'),
+        (';', ':'),
+        ('\'', '"'),
+        (',', '<'),
+        ('.', '>'),
+        ('/', '?'),
+        ('`', '~'),
+    ];
+    PAIRS.iter().find(|(a, _)| *a == c).map(|(_, b)| *b).unwrap_or(c.to_ascii_uppercase())
 }
 
 /// Where the configuration file is looked for, in order.
@@ -922,6 +969,37 @@ mod tests {
         assert!(Chord::parse("ctrl+").is_none());
         assert!(Chord::parse("ctrl+ab").is_none());
         assert!(Chord::parse("f99").is_none());
+    }
+
+    /// Keys arrive unshifted: `ctrl++` is Ctrl + Shift + `=`.
+    #[test]
+    fn bindings_with_shifted_characters_match() {
+        use patter_platform::{KeyCode as K, Mods};
+        let (mut c, p) = Config::from_text(
+            "[keybindings]\n\"ctrl++\" = \"font_bigger\"\n\"cmd+plus\" = \"font_reset\"\n\"ctrl+shift+=\" = \"copy\"",
+        );
+        assert!(p.is_empty(), "{p:?}");
+        c.keybindings.drain(..default_keybindings().len());
+        let ctrl_shift = Mods { ctrl: true, shift: true, ..Mods::default() };
+        // An exact binding wins over the shifted spelling.
+        assert_eq!(c.action(K::Char('='), ctrl_shift), Some(Action::Copy));
+        let logo_shift = Mods { logo: true, shift: true, ..Mods::default() };
+        assert_eq!(c.action(K::Char('='), logo_shift), Some(Action::FontReset));
+        c.keybindings.retain(|(ch, _)| ch.key == K::Char('+'));
+        assert_eq!(c.action(K::Char('='), ctrl_shift), Some(Action::FontBigger));
+        assert_eq!(c.action(K::Char('='), Mods { ctrl: true, ..Mods::default() }), None);
+    }
+
+    /// Lists of lists are refused, not parsed by recursion (200,000 `[`
+    /// overflowed the stack).
+    #[test]
+    fn nested_lists_are_an_error_not_a_crash() {
+        let text = format!("fallback_fonts = {}", "[".repeat(200_000));
+        let (e, p) = parse(&text);
+        assert!(e.is_empty());
+        assert_eq!((p[0].line, p[0].col), (1, 19));
+        assert!(p[0].msg.contains("lists cannot contain lists"), "{}", p[0].msg);
+        assert_eq!(parse("a = [[1]]").1[0].col, 6);
     }
 
     /// The printed default file, uncommented, is valid and says the defaults.

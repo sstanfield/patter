@@ -345,9 +345,10 @@ setting the window title through miniquad's Objective-C helpers.
 quad, three instanced pipelines (backgrounds, glyphs, decorations), one
 instance buffer per atlas page (miniquad has no base-instance draw). The
 shaders (GLSL 100, D-48) restate the soft renderer: cell geometry from the
-same integers, coverage through `pow` and rounded to 8 bits, premultiplied
-blending `(One, OneMinusSrcAlpha)`, `rect_covers` line for line in the
-decoration shader. 16-bit attributes arrive unsigned (`s16()` restores
+same integers, coverage through the soft renderer's gamma table (a 256×1
+texture from `patter_render::gamma_table`), premultiplied blending `(One,
+OneMinusSrcAlpha)`, `rect_covers` in the decoration shader with divisions
+that stay exact on a GPU (`tests/patterns.rs` checks the arithmetic). 16-bit attributes arrive unsigned (`s16()` restores
 negative positions). Extras: `redraw_last()` re-issues the last frame's draws
 from the buffers already on the GPU; `set_flash()` is the visual bell (the
 background shader, blended, over the whole window); `set_offscreen()` and
@@ -439,7 +440,11 @@ macOS and X11.
   another thread is not seen until the next OS event (tf-updates.md M-1),
   which is why those run non-blocking for now.
 - **Key events and text events come in a different order** on X11 (text
-  first) and macOS (key first). Never assume one; see D-47.
+  first) than on macOS and Wayland. `patter-platform`'s `Stage` holds X11's
+  text back so the app always sees the key first (D-47); keep it that way.
+- **Never `delete_texture`** in the miniquad renderer: the GL backend's
+  binding cache keeps the dead name and the next texture is never bound
+  (tf-updates.md M-7). Reuse or retire textures.
 - **Shader changes** must keep `examples/check.rs` exact; the soft renderer
   is the specification. Integer-valued float arithmetic is exact, so write
   shader formulas over whole pixels as the soft renderer does.

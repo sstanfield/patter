@@ -131,6 +131,19 @@ fn focus_bracketed_paste_sync_grapheme_modes() {
     assert!(!m.focus_reporting && !m.bracketed_paste && !m.synchronized_output && !m.grapheme_clusters);
 }
 
+/// Each update that begins is counted (setting the mode again inside one
+/// does not count), so a front end can time each update separately.
+#[test]
+fn synchronized_updates_are_counted() {
+    let mut t = term(2, 1);
+    assert_eq!(t.sync_updates(), 0);
+    t.advance(b"\x1b[?2026h\x1b[?2026h", &mut Rec::default());
+    assert_eq!(t.sync_updates(), 1);
+    t.advance(b"x\x1b[?2026l\x1b[?2026hy", &mut Rec::default());
+    assert_eq!(t.sync_updates(), 2);
+    assert!(t.is_synchronized());
+}
+
 #[test]
 fn decrqm_reports_every_mode() {
     let cases: &[(&str, &[u8], &str)] = &[

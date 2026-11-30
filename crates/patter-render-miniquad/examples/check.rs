@@ -43,7 +43,17 @@ fn main() {
         let mut gpu = MiniquadRenderer::new(gpu);
         println!("{}", gpu.info());
         let mut failed = 0;
-        for scene in scenes() {
+        // The golden scenes, plus the gamma scene at gammas where a coverage
+        // value lies within 1e-5 of a rounding tie (where computing the curve
+        // on the GPU instead of using the table would differ).
+        let mut all = scenes();
+        for (g, name) in [(1.18, "font_gamma_1.18"), (1.35, "font_gamma_1.35"), (3.9, "font_gamma_3.9")] {
+            let mut s = scenes().into_iter().find(|s| s.name == "font_gamma").unwrap();
+            s.opts.font_gamma = g;
+            s.name = name;
+            all.push(s);
+        }
+        for scene in all {
             let mut soft = SoftRenderer::new();
             let size = scene.render_with(&mut soft);
             gpu.set_offscreen(Some(size));

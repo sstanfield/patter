@@ -100,8 +100,9 @@ What can be checked without a person at the keyboard is done and recorded
 here; the rest of the acceptance is Steve's day of use on X11 and macOS.
 
 - `--check` (`cargo run -p patter-render-miniquad --example check`): all 19
-  golden scenes identical to the soft renderer (largest channel difference
-  0) on macOS, OpenGL 4.1 (Metal 89.4), Apple M1 Max. Mutating a shader
+  golden scenes and three extra gammas identical to the soft renderer
+  (largest channel difference 0) on macOS, OpenGL 4.1 (Metal 89.4), Apple
+  M1 Max. Mutating a shader
   (dash length, coverage × 0.98) makes it fail, so the comparison is real.
   X11: to run on Steve's machine.
 - Idle CPU on macOS: 0.0% (`ps` over five seconds with the shell idle):
@@ -531,9 +532,13 @@ patched; `PATTER_BLOCKING=1` forces blocking mode to try a patched miniquad.
 --check` flag: it needs the repository's test fonts and golden scenes
 (`tests/golden/scenes.rs`, shared with the golden test through `include!`).
 The images must be identical; `--tolerance N` exists for a GPU whose blending
-rounds differently from the soft renderer's integer arithmetic. Making it
-exact needed one change: the glyph shader rounds gamma-corrected coverage to
-8 bits as the soft renderer's lookup table does.
+rounds differently from the soft renderer's integer arithmetic. The glyph
+shader looks coverage up in the soft renderer's own gamma table
+(`patter_render::gamma_table`, a 256×1 texture) rather than computing the
+curve, and the decoration shader divides with a form that is exact for whole
+numbers even when the GPU's division is one ulp low. The check also runs the
+gamma scene at 1.18, 1.35 and 3.9, where a computed curve lands within 1e-5
+of a rounding tie.
 
 **D-41 Font size in points** (2026-11-30). The plan's `px = pt × scale ×
 96/72` holds on Linux. On macOS a point is one logical pixel (Terminal,
@@ -561,7 +566,9 @@ window's back buffer is not kept between frames, so something must be drawn.
 **D-44 All writes to the child through one thread** (2026-11-30). Key
 input, replies from the parser (DA, DSR) and pastes go through a channel to
 a writer thread, in order. A child that stops reading cannot block the
-window, and a large paste needs no separate path (`PLAN.md` 5.1).
+window, and a large paste needs no separate path (`PLAN.md` 5.1). Replies are
+dropped while more than 1 MiB waits to be written (a child that floods
+queries and reads nothing would otherwise fill memory); input never is.
 
 **D-45 Platform interface** (2026-11-30). Compared with `PLAN.md` 9:
 `quit` instead of `request_quit` (the app decides whether to ask first; the
@@ -581,11 +588,14 @@ OSC 52 queries are M5.
 
 **D-47 Key routing** (2026-11-30). miniquad sends a key press as a key event
 plus, for keys that type something, a text event, in a different order per
-platform (X11: text first; macOS: key first). Text comes from text events
-(they know the layout); Ctrl chords and special keys from key events; Cmd
-never reaches the child. On macOS a key event that did something swallows its
-own text event (only possible where the key comes first); elsewhere the text
-handler ignores Ctrl and Super by their modifiers. `macos_option_as_alt`
+platform (X11: text first; macOS and Wayland: key first). `patter-platform`
+holds X11's text back until the key event has gone out (miniquad sends the
+two together), so the application always sees the key first; which backend
+miniquad will use is judged from `DISPLAY` / `WAYLAND_DISPLAY` as miniquad
+itself chooses. Text comes from text events (they know the layout); Ctrl
+chords, special keys and the keypad from key events; a key event that sent
+something drops its own text; Cmd never reaches the child. Bindings written
+with a shifted character (`ctrl++`) match Shift + the base key (US layout). `macos_option_as_alt`
 sends ESC + the key from the key event, with a US-layout table for shifted
 symbols. miniquad does not tell left from right Option, so `left` and `right`
 act like `both`.
@@ -633,3 +643,60 @@ Found while testing:
    Each directory is now scanned once (by canonical path; real directories
    before links), and the index format version is bumped so old indexes are
    rebuilt: `overlapping_roots_and_links_index_each_font_once`.
+
+An independent review (a separate agent, reading the code with
+reproductions) found the rest; all fixed, each with a test that fails
+without the fix (checked by undoing it) unless noted:
+
+3. Linux typed every keypad key twice (X11 sends the text '5' before the
+   key event, so nothing could drop it): `keys_come_before_their_text_on_
+   every_backend` (platform), `keypad_is_sent_once`.
+4. `--hold` called the blocking `wait` on the main thread at the end of
+   output, which on Linux can come long before the child exits (a child
+   that closes the terminal and keeps running): the window froze. The exit
+   status is polled: `exit_title_does_not_wait_for_the_child`.
+5. The synchronized-output timeout was measured from the first update a
+   frame saw, so an application wrapping every update in mode 2026, with
+   updates split across reads, got one 150 ms hold and then torn frames.
+   The core counts updates (`Terminal::sync_updates`) and each gets its own
+   timeout: `each_synchronized_update_gets_its_own_timeout`,
+   `synchronized_updates_are_counted`.
+6. Replies to queries piled up without limit for a child that did not read:
+   `replies_are_bounded_while_the_child_does_not_read` (D-44).
+7. On a Retina display the window was sized from scale-1 cell metrics, so
+   `-g 80x24` gave 86×24 at 11 pt or 72×25 at 9 pt. The window is sized at
+   the main screen's scale (`patter_platform::initial_scale`) and resized
+   once if the grid still differs: `the_window_holds_the_requested_grid`;
+   `-g 100x30` at 9 and 14 pt and `80x24` at 11 and 16 pt checked with
+   `stty size` in the window.
+8. The GPU computed the gamma curve; near rounding ties it could differ from
+   the table by one level. Now it uses the table (D-40); the check runs the
+   tie-prone gammas. Found while making this change: miniquad's
+   `delete_texture` leaves a stale binding-cache entry, and with GL's name
+   reuse the next texture is never bound (tf-updates.md M-7); the check
+   failed with "texture unloadable" until patter stopped deleting textures.
+   The app was exposed too (a font size change recreated atlas page 0).
+9. Decoration patterns used `floor(a / b)` and `mod`, which a GPU's
+   reciprocal division can get wrong by one: `shader_patterns_match_the_
+   soft_renderer_even_with_sloppy_division` restates the shader in Rust
+   with the worst division and compares with `rect_covers`.
+10. OSC 52 ran `pbcopy` on the main thread, once per store: copying now
+    runs on a thread that only copies the newest text, and only the last
+    store per frame is passed on: `copies_are_off_the_main_thread_and_
+    coalesced`.
+11. A configuration value of 200,000 `[` overflowed the stack: lists of
+    lists are refused: `nested_lists_are_an_error_not_a_crash`.
+12. Font size steps clamped to 4–200 pt while `-s` and the file accept 1–500
+    (so "bigger" at 300 pt made it smaller), and "reset" ignored `-s`:
+    `font_size_steps`.
+13. Bindings written with a shifted character (`ctrl++`, `cmd+plus`) could
+    never match: `bindings_with_shifted_characters_match`.
+14. Smaller, without tests of their own: a resize during a synchronized
+    update or while minimized redrew the last frame at the old size (a
+    new size is always built now); a blink change during a hold was lost
+    until the next one (options change only when a frame is built); a wake
+    after the event loop ended could panic in the waking thread (wakes are
+    ignored once the window is closing); `--install-terminfo` wrote its
+    temporary source to a guessable name in the shared temporary directory
+    (it goes in `~/.terminfo` now).
+

@@ -225,6 +225,8 @@ struct State {
     title: String,
     title_stack: Vec<String>,
     cursor_shape: CursorShape,
+    /// Synchronized updates begun (mode 2026 set while reset).
+    sync_updates: u64,
     ids: u64,
     // Grapheme clustering: the segmenter and the cell holding the current
     // cluster. `last_char` is for REP.
@@ -273,6 +275,7 @@ impl Terminal {
             title: String::new(),
             title_stack: Vec::new(),
             cursor_shape: opts.cursor_shape,
+            sync_updates: 0,
             ids,
             seg: GraphemeSegmenter::new(),
             last: None,
@@ -386,6 +389,13 @@ impl Terminal {
     /// should still render after a timeout (150 ms) in case the app died.
     pub fn is_synchronized(&self) -> bool {
         self.st.modes.synchronized_output
+    }
+
+    /// How many synchronized updates have begun. A front end that finds mode
+    /// 2026 still set but this number changed is looking at a new update:
+    /// its timeout starts again (each update gets its own 150 ms).
+    pub fn sync_updates(&self) -> u64 {
+        self.st.sync_updates
     }
 }
 
@@ -1557,7 +1567,12 @@ impl Handler<'_> {
                 }
                 1004 => st.modes.focus_reporting = on,
                 2004 => st.modes.bracketed_paste = on,
-                2026 => st.modes.synchronized_output = on,
+                2026 => {
+                    if on && !st.modes.synchronized_output {
+                        st.sync_updates += 1;
+                    }
+                    st.modes.synchronized_output = on;
+                }
                 2027 => st.modes.grapheme_clusters = on,
                 n => st.ignored(|| format!("CSI ? {n} {}", if on { 'h' } else { 'l' })),
             }

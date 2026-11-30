@@ -1,11 +1,11 @@
 //! Keyboard routing (`PLAN.md` 6.4, 9.1): platform key and text events to
 //! application actions or bytes for the child.
 //!
-//! miniquad delivers a key press as a key event and, for keys that type
-//! something, a text event; X11 sends the text first, macOS the key first.
-//! Typed text comes from text events (they know the layout and Shift);
-//! Ctrl chords come from key events (their text is unusable); special keys
-//! (arrows, F-keys) come from key events only.
+//! A key press arrives as a key event and, for keys that type something, a
+//! text event right after it (`patter-platform` holds X11's text back so the
+//! key always comes first). Typed text comes from text events (they know the
+//! layout and Shift); Ctrl chords, special keys and the keypad come from key
+//! events, and a key event that sent something drops its own text.
 
 use patter_platform::{KeyCode, Mods};
 use patter_vt::Modes;
@@ -31,8 +31,6 @@ pub struct Keyboard {
     option_as_alt: bool,
     /// Alt (Option) types characters: macOS unless Option is Alt.
     alt_types_text: bool,
-    /// Key events come before their text (macOS), so the key can claim it.
-    key_before_text: bool,
     /// The last key event was handled; its text event must be dropped.
     swallow_text: bool,
 }
@@ -42,19 +40,19 @@ impl Keyboard {
     pub fn new(cfg: &Config) -> Keyboard {
         let mac = cfg!(target_os = "macos");
         let option_as_alt = mac && cfg.macos_option_as_alt != OptionAsAlt::None;
-        Keyboard::with(option_as_alt, mac && !option_as_alt, mac)
+        Keyboard::with(option_as_alt, mac && !option_as_alt)
     }
 
-    fn with(option_as_alt: bool, alt_types_text: bool, key_before_text: bool) -> Keyboard {
-        Keyboard { option_as_alt, alt_types_text, key_before_text, swallow_text: false }
+    fn with(option_as_alt: bool, alt_types_text: bool) -> Keyboard {
+        Keyboard { option_as_alt, alt_types_text, swallow_text: false }
     }
 
     /// A key went down.
     pub fn key(&mut self, key: KeyCode, mods: Mods, cfg: &Config, modes: &Modes) -> Outcome {
         self.swallow_text = false;
         let out = self.key_inner(key, mods, cfg, modes);
-        // A key that did something owns its text event (where it comes next).
-        self.swallow_text = self.key_before_text && out != Outcome::Nothing;
+        // A key that did something owns its text event (which comes next).
+        self.swallow_text = out != Outcome::Nothing;
         out
     }
 
@@ -75,7 +73,7 @@ impl Keyboard {
                 } else if mods.alt && self.option_as_alt {
                     // macOS Option as Alt: the text event would be the composed
                     // character (å), so the key event sends ESC + the character.
-                    let ch = if mods.shift { shifted(c) } else { c };
+                    let ch = if mods.shift { crate::config::shifted(c) } else { c };
                     encode_key(Key::Char(ch), VtMods::ALT, modes, &mut out);
                 } else {
                     return Outcome::Nothing;
@@ -148,35 +146,6 @@ fn vt_key(k: KeyCode) -> Option<Key> {
     })
 }
 
-/// The US-layout shifted character (for Option-as-Alt, where the text
-/// event cannot be used).
-fn shifted(c: char) -> char {
-    const PAIRS: [(char, char); 21] = [
-        ('1', '!'),
-        ('2', '@'),
-        ('3', '#'),
-        ('4', '$'),
-        ('5', '%'),
-        ('6', '^'),
-        ('7', '&'),
-        ('8', '*'),
-        ('9', '('),
-        ('0', ')'),
-        ('-', '_'),
-        ('=', '+'),
-        ('[', '{'),
-        (']', '}'),
-        ('\\', '|'),
-        (';', ':'),
-        ('\'', '"'),
-        (',', '<'),
-        ('.', '>'),
-        ('/', '?'),
-        ('`', '~'),
-    ];
-    PAIRS.iter().find(|(a, _)| *a == c).map(|(_, b)| *b).unwrap_or(c.to_ascii_uppercase())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -189,12 +158,12 @@ mod tests {
         Config { keybindings: Vec::new(), ..Config::default() }
     }
 
-    const LINUX: (bool, bool, bool) = (false, false, false);
-    const MAC: (bool, bool, bool) = (false, true, true);
-    const MAC_OPT_ALT: (bool, bool, bool) = (true, false, true);
+    const LINUX: (bool, bool) = (false, false);
+    const MAC: (bool, bool) = (false, true);
+    const MAC_OPT_ALT: (bool, bool) = (true, false);
 
-    fn kb(p: (bool, bool, bool)) -> Keyboard {
-        Keyboard::with(p.0, p.1, p.2)
+    fn kb(p: (bool, bool)) -> Keyboard {
+        Keyboard::with(p.0, p.1)
     }
 
     fn send(b: &[u8]) -> Outcome {
@@ -219,9 +188,8 @@ mod tests {
     fn text_and_special_keys() {
         let (cfg, modes) = (cfg_no_bindings(), Modes::default());
         let mut k = kb(LINUX);
-        // X11 order: text first, then the key (which then does nothing).
-        assert_eq!(k.text('A', m("s"), &modes), b"A");
         assert_eq!(k.key(KeyCode::Char('a'), m("s"), &cfg, &modes), Outcome::Nothing);
+        assert_eq!(k.text('A', m("s"), &modes), b"A");
         assert_eq!(k.text('é', m(""), &modes), "é".as_bytes());
         assert_eq!(k.key(KeyCode::Up, m(""), &cfg, &modes), send(b"\x1b[A"));
         assert_eq!(k.key(KeyCode::Left, m("c"), &cfg, &modes), send(b"\x1b[1;5D"));
@@ -271,11 +239,27 @@ mod tests {
         assert_eq!(k.key(KeyCode::PageUp, m("s"), &cfg, &modes), send(b"\x1b[5;2~"));
     }
 
-    /// macOS: a handled key swallows only its own text event, not the next one.
+    /// The keypad comes from key events; its text ('5', '/') is dropped, in
+    /// numeric and application mode (once typed twice on Linux).
+    #[test]
+    fn keypad_is_sent_once() {
+        let cfg = cfg_no_bindings();
+        for p in [LINUX, MAC] {
+            let mut k = kb(p);
+            let modes = Modes::default();
+            assert_eq!(k.key(KeyCode::KpDigit(5), m(""), &cfg, &modes), send(b"5"));
+            assert_eq!(k.text('5', m(""), &modes), b"");
+            let app = Modes { app_keypad: true, ..Modes::default() };
+            assert_eq!(k.key(KeyCode::KpDivide, m(""), &cfg, &app), send(b"\x1bOo"));
+            assert_eq!(k.text('/', m(""), &app), b"");
+        }
+    }
+
+    /// A handled key swallows only its own text event, not the next one.
     #[test]
     fn swallowing_is_per_key() {
         let (cfg, modes) = (Config::default(), Modes::default());
-        let mut k = kb(MAC);
+        let mut k = kb(LINUX);
         // Shift+PageUp (an action) has no text event on macOS.
         assert!(matches!(k.key(KeyCode::PageUp, m("s"), &cfg, &modes), Outcome::Action(_)));
         assert_eq!(k.key(KeyCode::Char('q'), m(""), &cfg, &modes), Outcome::Nothing);

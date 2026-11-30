@@ -48,7 +48,7 @@ pub struct Setup {
     pub stats: bool,
     /// A fixed title from `-t` (the initial one; applications may change it).
     pub title: String,
-    /// The grid size the PTY was started with.
+    /// The grid size the PTY was started with (and the window was sized for).
     pub grid: (u16, u16),
 }
 
@@ -74,6 +74,8 @@ pub struct Term {
     fontset: FontSet,
     fonts: Fonts,
     points: f32,
+    /// The size at start (`-s` or the configuration), for "font reset".
+    base_points: f32,
     scale: f32,
     builder: FrameBuilder,
     renderer: MiniquadRenderer,
@@ -85,10 +87,15 @@ pub struct Term {
     /// Rebuild the frame even without terminal damage.
     dirty: bool,
     minimized: bool,
-    sync_since: Option<Instant>,
+    sync: SyncHold,
+    /// The viewport of the last frame built.
+    drawn_viewport: Size,
     bell_until: Option<Instant>,
     blink_epoch: Instant,
     eof_seen: bool,
+    exit_shown: bool,
+    /// The grid the window should have, until the first layout checks it.
+    want_grid: Option<(u16, u16)>,
     pointer: (f32, f32),
     wheel: f32,
     title: String,
@@ -134,6 +141,7 @@ impl Term {
             fontset: s.fontset,
             fonts,
             points: s.points,
+            base_points: s.points,
             scale,
             builder,
             renderer,
@@ -142,10 +150,13 @@ impl Term {
             relayout: true,
             dirty: true,
             minimized: false,
-            sync_since: None,
+            sync: SyncHold::default(),
+            drawn_viewport: Size::default(),
             bell_until: None,
             blink_epoch: Instant::now(),
             eof_seen: false,
+            exit_shown: false,
+            want_grid: Some(s.grid),
             pointer: (0.0, 0.0),
             wheel: 0.0,
             title: s.title,
@@ -165,11 +176,20 @@ impl Term {
         self.dirty = true;
     }
 
-    fn relayout(&mut self) {
+    fn relayout(&mut self, platform: &mut dyn Platform) {
         self.relayout = false;
         self.dirty = true;
         let m = self.fonts.metrics();
         let (cols, rows) = self.builder.grid_size(self.viewport, m);
+        // Once: if the window did not come out at the requested grid (the
+        // scale was not known before it opened), resize it.
+        if let Some(want) = self.want_grid.take()
+            && want != (cols, rows)
+        {
+            let p = self.builder.options().padding;
+            let (w, h) = (want.0 as u32 * m.width + p.left + p.right, want.1 as u32 * m.height + p.top + p.bottom);
+            platform.set_content_size(w, h);
+        }
         let px = (cols as u32 * m.width, rows as u32 * m.height);
         {
             let mut g = self.shared.lock_main();
@@ -220,9 +240,9 @@ impl Term {
                     self.send_input(out);
                 }
             }
-            Action::FontBigger => self.set_points(self.points + 1.0),
-            Action::FontSmaller => self.set_points(self.points - 1.0),
-            Action::FontReset => self.set_points(self.cfg.font_size),
+            Action::FontBigger | Action::FontSmaller | Action::FontReset => {
+                self.set_points(next_points(a, self.points, self.base_points))
+            }
             Action::ScrollPageUp => self.scroll(ScrollDelta::PageUp),
             Action::ScrollPageDown => self.scroll(ScrollDelta::PageDown),
             Action::ScrollLineUp => self.scroll(ScrollDelta::Lines(1)),
@@ -234,7 +254,6 @@ impl Term {
     }
 
     fn set_points(&mut self, p: f32) {
-        let p = p.clamp(4.0, 200.0);
         if p != self.points {
             self.points = p;
             self.reload_fonts();
@@ -328,7 +347,13 @@ impl Term {
             let fg = self.cfg.colors.foreground;
             self.renderer.set_flash(Some([fg.r, fg.g, fg.b, 0x40]));
         }
-        for (kind, data) in clips {
+        // Only the last store per clipboard matters.
+        let last = |k| clips.iter().rposition(|(kind, _)| *kind == k);
+        let keep = [last(patter_vt::ClipboardKind::Clipboard), last(patter_vt::ClipboardKind::Primary)];
+        for (i, (kind, data)) in clips.into_iter().enumerate() {
+            if !keep.contains(&Some(i)) {
+                continue;
+            }
             if let Ok(text) = String::from_utf8(data) {
                 let k = match kind {
                     patter_vt::ClipboardKind::Clipboard => ClipboardKind::Clipboard,
@@ -340,23 +365,31 @@ impl Term {
         if eof && !self.eof_seen {
             self.eof_seen = true;
             if let Some(path) = std::env::var_os("PATTER_SCREENSHOT") {
-                self.screenshot(std::path::Path::new(&path));
+                self.screenshot(std::path::Path::new(&path), platform);
             }
-            if self.hold {
-                let status = self.pty.wait().map(|s| format!("{s}")).unwrap_or_default();
-                let t = format!("{} [exited{}{}]", self.title, if status.is_empty() { "" } else { ": " }, status);
-                platform.set_title(&t);
-            } else {
+            if !self.hold {
                 platform.quit();
+            }
+        }
+        // --hold: show the exit status once the child has exited. The end of
+        // output does not mean that (the child may have closed the terminal
+        // and kept running), and waiting would freeze the window: poll.
+        if self.eof_seen && self.hold && !self.exit_shown {
+            match exit_title(&self.title, &self.pty) {
+                Some(t) => {
+                    platform.set_title(&t);
+                    self.exit_shown = true;
+                }
+                None => self.timers.at(now + Duration::from_millis(100)),
             }
         }
     }
 
     /// Debugging aid (`PATTER_SCREENSHOT=file.ppm`): the final screen,
     /// drawn offscreen by the real pipeline, as a binary PPM.
-    fn screenshot(&mut self, path: &std::path::Path) {
+    fn screenshot(&mut self, path: &std::path::Path, platform: &mut dyn Platform) {
         if self.relayout {
-            self.relayout();
+            self.relayout(platform);
         }
         self.renderer.set_offscreen(Some(self.viewport));
         {
@@ -401,6 +434,60 @@ impl Term {
             );
             *st = Stats { since: Some(now), parsed_at_start: parsed, ..Stats::default() };
         }
+    }
+}
+
+/// Synchronized output (mode 2026): each update may hold the screen for
+/// `SYNC_TIMEOUT` from when a frame first sees it.
+#[derive(Default)]
+struct SyncHold {
+    since: Option<Instant>,
+    /// `Terminal::sync_updates` when `since` was set.
+    update: u64,
+}
+
+impl SyncHold {
+    /// Whether the screen is held now, and a deadline to wake at if a new
+    /// hold started.
+    fn held(&mut self, now: Instant, synchronized: bool, updates: u64) -> (bool, Option<Instant>) {
+        if !synchronized {
+            self.since = None;
+            return (false, None);
+        }
+        let mut deadline = None;
+        if self.since.is_none() || updates != self.update {
+            // A new update (the previous one ended between two frames).
+            self.since = Some(now);
+            self.update = updates;
+            deadline = Some(now + SYNC_TIMEOUT);
+        }
+        (now < self.since.unwrap_or(now) + SYNC_TIMEOUT, deadline)
+    }
+}
+
+/// The window's size in logical pixels for a grid: the content in
+/// framebuffer pixels (cells and padding, with `m` the metrics at `scale`)
+/// divided by the scale, rounded up so the grid always fits.
+pub fn window_size(m: patter_font::CellMetrics, grid: (u16, u16), padding: u32, scale: f32) -> (u32, u32) {
+    let pad = (padding as f32 * scale).round() as u32;
+    let fb = (grid.0 as u32 * m.width + 2 * pad, grid.1 as u32 * m.height + 2 * pad);
+    let s = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+    ((fb.0 as f32 / s).ceil() as u32, (fb.1 as f32 / s).ceil() as u32)
+}
+
+/// The title once the child has exited (`--hold`); `None` while it runs.
+/// Never blocks.
+fn exit_title(title: &str, pty: &Pty) -> Option<String> {
+    pty.child_exited().map(|status| format!("{title} [exited: {status}]"))
+}
+
+/// The font size after a size action: one point steps within the range the
+/// configuration and `-s` accept (1 to 500).
+fn next_points(a: Action, current: f32, base: f32) -> f32 {
+    match a {
+        Action::FontBigger => (current + 1.0).min(500.0).max(current),
+        Action::FontSmaller => (current - 1.0).max(1.0).min(current),
+        _ => base,
     }
 }
 
@@ -493,22 +580,19 @@ impl App for Term {
             return;
         }
         if self.relayout {
-            self.relayout();
+            self.relayout(platform);
         }
 
-        let g = self.shared.lock_main();
+        let mut g = self.shared.lock_main();
         // Synchronized output: hold the screen until the application ends
-        // the update, at most SYNC_TIMEOUT.
-        let held = if g.term.is_synchronized() {
-            let since = *self.sync_since.get_or_insert_with(|| {
-                self.timers.at(start + SYNC_TIMEOUT);
-                start
-            });
-            start < since + SYNC_TIMEOUT
-        } else {
-            self.sync_since = None;
-            false
-        };
+        // the update, at most SYNC_TIMEOUT per update. A new size is drawn
+        // regardless (the last frame would be the wrong size).
+        let (held, deadline) = self.sync.held(start, g.term.is_synchronized(), g.term.sync_updates());
+        if let Some(d) = deadline {
+            self.timers.at(d);
+        }
+        let resized = self.drawn_viewport != self.viewport;
+        let held = held && !resized;
 
         // Cursor blink (when configured and asked for).
         let c = g.term.cursor();
@@ -520,19 +604,20 @@ impl App for Term {
         } else {
             true
         };
-        let mut opts = *self.builder.options();
-        let cursor_changed = opts.cursor_on != cursor_on;
-        if cursor_changed {
-            opts.cursor_on = cursor_on;
-            self.builder.set_options(opts);
-        }
+        let cursor_changed = self.builder.options().cursor_on != cursor_on;
 
-        let mut g = g;
         let damaged = !held && !g.term.take_damage().is_empty();
-        let rebuild = !held && (damaged || self.dirty || cursor_changed);
+        let rebuild = !held && (damaged || self.dirty || cursor_changed || resized);
         let mut built = false;
         if rebuild {
+            if cursor_changed {
+                // Only here: a blink change while held is drawn when the hold ends.
+                let mut opts = *self.builder.options();
+                opts.cursor_on = cursor_on;
+                self.builder.set_options(opts);
+            }
             self.dirty = false;
+            self.drawn_viewport = self.viewport;
             let frame = self.builder.build(&g.term, &mut self.fonts, self.viewport, &Overlays::default());
             drop(g);
             render(&frame, &mut self.renderer);
@@ -548,6 +633,82 @@ impl App for Term {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Steps never jump to a clamp outside the accepted range, and reset
+    /// returns to the size patter started with.
+    #[test]
+    fn font_size_steps() {
+        assert_eq!(next_points(Action::FontBigger, 300.0, 300.0), 301.0);
+        assert_eq!(next_points(Action::FontBigger, 500.0, 300.0), 500.0);
+        assert_eq!(next_points(Action::FontSmaller, 1.5, 12.0), 1.0);
+        assert_eq!(next_points(Action::FontSmaller, 0.5, 12.0), 0.5);
+        assert_eq!(next_points(Action::FontReset, 20.0, 7.5), 7.5);
+    }
+
+    /// The end of output does not mean the child exited (on Linux a child
+    /// that closes the terminal and keeps running gives EOF): the window must
+    /// not wait for it (`--hold` once called the blocking `wait`).
+    #[test]
+    fn exit_title_does_not_wait_for_the_child() {
+        use std::io::Read;
+        let cfg = patter_pty::PtyConfig::command("sh", ["-c", "echo up; sleep 2"], WinSize::new(20, 5));
+        let pty = Pty::spawn(&cfg).unwrap();
+        let mut r = pty.reader().unwrap();
+        let mut buf = [0u8; 256];
+        let _ = r.read(&mut buf);
+        let reader = std::thread::spawn(move || while matches!(r.read(&mut buf), Ok(n) if n > 0) {});
+        let t = Instant::now();
+        assert_eq!(exit_title("x", &pty), None);
+        assert!(t.elapsed() < Duration::from_millis(500), "blocked {:?}", t.elapsed());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let title = loop {
+            if let Some(t) = exit_title("x", &pty) {
+                break t;
+            }
+            assert!(Instant::now() < deadline, "child never exited");
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        assert!(title.starts_with("x [exited: "), "{title}");
+        reader.join().unwrap();
+    }
+
+    /// Every frame of an application that wraps each update in mode 2026
+    /// may land inside an update; each update still gets its own timeout
+    /// (once the first one's ran for all of them, then torn frames showed).
+    #[test]
+    fn each_synchronized_update_gets_its_own_timeout() {
+        let t0 = Instant::now();
+        let ms = |n| t0 + Duration::from_millis(n);
+        let mut h = SyncHold::default();
+        assert_eq!(h.held(ms(0), true, 1), (true, Some(ms(150))));
+        assert_eq!(h.held(ms(140), true, 1), (true, None));
+        // Update 1 ended and update 2 began between frames.
+        assert_eq!(h.held(ms(160), true, 2), (true, Some(ms(310))));
+        // An update that never ends is released after its timeout.
+        assert_eq!(h.held(ms(320), true, 2), (false, None));
+        assert_eq!(h.held(ms(330), false, 2), (false, None));
+        assert_eq!(h.held(ms(340), true, 3), (true, Some(ms(490))));
+    }
+
+    /// A window sized for 80x24 at scale 2 holds 80x24 at every font size
+    /// (it was sized from scale-1 metrics: 11 pt gave 86x24, 9 pt 72x25).
+    #[test]
+    fn the_window_holds_the_requested_grid() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fonts");
+        let font = patter_font::FontData::load(dir.join("DejaVuSansMono.ttf")).unwrap();
+        for scale in [1.0f32, 1.5, 2.0] {
+            for tenths in (60..=240).step_by(5) {
+                let pt = tenths as f32 / 10.0;
+                let m = Fonts::new(patter_font::FontConfig::new(font.clone(), pixel_size(pt, scale))).metrics();
+                let (w, h) = window_size(m, (80, 24), 2, scale);
+                // The framebuffer: the logical size times the scale, rounded.
+                let fb = Size::new((w as f32 * scale).round() as u32, (h as f32 * scale).round() as u32);
+                let cfg = Config { padding: 2, ..Config::default() };
+                let b = FrameBuilder::new(frame_options(&cfg, scale));
+                assert_eq!(b.grid_size(fb, m), (80, 24), "{pt} pt at scale {scale}");
+            }
+        }
+    }
 
     #[test]
     fn percent_decoding() {

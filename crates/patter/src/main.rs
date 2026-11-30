@@ -54,12 +54,12 @@ fn main() {
     let points = cli.font_size.unwrap_or(cfg.font_size);
     let fontset = fonts::load_set(&cfg, cli.font.as_deref()).unwrap_or_else(|e| fail(e));
 
-    // The window's size in logical pixels, from the cell size at scale 1
-    // (the real grid follows from the framebuffer once the window exists).
+    // The window's size in logical pixels, from the cells at the scale the
+    // window will most likely have (corrected once it exists if not).
     let (cols, rows) = cli.geometry.unwrap_or((80, 24));
-    let m = patter_font::Fonts::new(fontset.config(fonts::pixel_size(points, 1.0), &cfg)).metrics();
-    let pad = cfg.padding * 2;
-    let (win_w, win_h) = (cols as u32 * m.width + pad, rows as u32 * m.height + pad);
+    let scale = patter_platform::initial_scale();
+    let m = patter_font::Fonts::new(fontset.config(fonts::pixel_size(points, scale), &cfg)).metrics();
+    let (win_w, win_h) = app::window_size(m, (cols, rows), cfg.padding, scale);
 
     let opts = TermOptions {
         scrollback_lines: cfg.scrollback_lines,

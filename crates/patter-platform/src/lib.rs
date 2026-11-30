@@ -250,6 +250,18 @@ pub trait Platform {
     fn clipboard(&mut self) -> &mut dyn Clipboard;
     /// Opens a URL in the user's browser.
     fn open_url(&mut self, url: &str);
+    /// Resizes the window so its content is `width` × `height` framebuffer
+    /// pixels (best effort; a resize event follows if it changed).
+    fn set_content_size(&mut self, width: u32, height: u32);
+}
+
+/// The scale factor a new window will most likely have (the main screen's
+/// on macOS; 1 elsewhere, where it is only known once the window exists).
+pub fn initial_scale() -> f32 {
+    #[cfg(target_os = "macos")]
+    return apple::main_screen_scale();
+    #[cfg(not(target_os = "macos"))]
+    1.0
 }
 
 /// The application, driven by the platform.
