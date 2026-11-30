@@ -330,6 +330,25 @@ impl Parser {
                 i += self.ground(&bytes[i..], p);
             } else {
                 let start = i;
+                // Parameter bytes of a CSI in a tight loop: the same as `byte`
+                // does for them, without the state dispatch per byte.
+                if matches!(self.state, State::CsiEntry | State::CsiParam) {
+                    let mut j = i;
+                    while j < bytes.len() {
+                        match bytes[j] {
+                            d @ b'0'..=b'9' => self.params.digit(d),
+                            b';' => self.params.next_param(),
+                            b':' => self.params.next_subparam(),
+                            _ => break,
+                        }
+                        j += 1;
+                    }
+                    if j > i {
+                        self.state = State::CsiParam;
+                        i = j;
+                        continue;
+                    }
+                }
                 // Bulk-collect string payloads; the common byte needs no state change.
                 if matches!(self.state, State::OscString | State::DcsPassthrough | State::TitleString) {
                     let n = bytes[i..].iter().position(|&b| b < 0x20).unwrap_or(bytes.len() - i);
