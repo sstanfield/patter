@@ -51,7 +51,10 @@ fuzz_target!(|data: &[u8]| {
                 i += 2;
                 start = i;
             }
-            _ => i += 1,
+            _ => {
+                i += 1;
+                continue;
+            }
         }
         check(&t);
     }

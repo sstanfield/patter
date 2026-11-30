@@ -36,9 +36,8 @@ things stand. Last updated 2026-11-30 (M0 and M1 implemented).*
   random streams (`crates/patter-vt/tests/parser_diff.rs`; differences D-17).
 - Fuzzing: 30 minutes of `tests/fuzz.rs` `long_fuzz` without failure, in the
   `fuzz` profile (release speed with overflow checks and debug assertions),
-  checking the invariants after every step (see "Measurements"). The cargo-fuzz
-  target `crates/patter-vt/fuzz` builds; it was not run (cargo-fuzz is not
-  installed on the development machine).
+  checking the invariants after every step, and 30 minutes of the cargo-fuzz
+  target without a crash (see "Measurements").
 - Throughput (3.8): met after a throughput pass following M1: plain ASCII 502
   to 1110 MB/s depending on line length, SGR-heavy 224 MB/s (see
   "Measurements"). No allocation per byte or per cell:
@@ -243,7 +242,14 @@ Unicode, per-code-point width and segmentation work: candidates for M8.
 
 Fuzzing: `FUZZ_SECS=1800 cargo test --profile fuzz -p patter-vt --test fuzz
 -- --ignored` (2026-11-30, after the review fixes): 214,908 runs of 5,000 steps
-(about 1.07 billion steps) in 30 minutes, no failure.
+(about 1.07 billion steps) in 30 minutes, no failure. After the throughput
+pass: 218,326 runs (about 1.09 billion steps) in 30 minutes, no failure.
+
+cargo-fuzz (`cargo +nightly fuzz run advance -- -max_len=4096`, seeded with
+`tests/corpus`, 2026-11-30, after the throughput pass): 7.4 million inputs in
+30 minutes (4,100 per second, coverage 3,096 edges), no crash. The target first
+checked the invariants after every input byte, which made it 35 inputs per
+second; it now checks after each chunk and command.
 
 ## Decided after M1
 

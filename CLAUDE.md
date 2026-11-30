@@ -44,7 +44,7 @@ cargo run --release -p patter-vtreplay -- --bench --synthetic ascii --synthetic 
 cargo run -p patter-vtreplay -- --stats tests/corpus/vim.bin   # final screen + ignored sequences
 BLESS=1 cargo test -p patter-vt --test corpus                # rewrite tests/corpus/*.snap (then LOOK at them)
 FUZZ_SECS=1800 cargo test --profile fuzz -p patter-vt --test fuzz -- --ignored --nocapture   # release + overflow checks
-cargo +nightly fuzz run advance                              # in crates/patter-vt/fuzz, needs cargo-fuzz
+cargo +nightly fuzz run advance -- -max_len=4096             # in crates/patter-vt/fuzz; seed corpus/advance from tests/corpus
 ```
 
 ## Rules

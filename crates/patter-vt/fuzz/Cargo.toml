@@ -2,7 +2,11 @@
 # Cargo.toml excludes this directory). Run with a nightly toolchain:
 #
 #   cargo install cargo-fuzz
-#   cargo +nightly fuzz run advance
+#   cargo +nightly fuzz run advance -- -max_len=4096
+#
+# (The invariants are checked after each chunk between commands, so long
+# inputs are slow; the recordings in the corpus are longer than 4 KiB and are
+# used as seeds, truncated.)
 #
 # Seed the corpus with the recordings for much better coverage:
 #
