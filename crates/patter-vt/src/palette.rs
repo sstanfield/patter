@@ -116,7 +116,7 @@ pub fn parse_color_spec(spec: &[u8]) -> Option<Rgb> {
         return Some(Rgb::new(ch[0], ch[1], ch[2]));
     }
     if let Some(rest) = spec.strip_prefix(b"#") {
-        if rest.is_empty() || rest.len() % 3 != 0 || rest.len() > 12 {
+        if rest.is_empty() || !rest.len().is_multiple_of(3) || rest.len() > 12 {
             return None;
         }
         let n = rest.len() / 3;

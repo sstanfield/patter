@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # The toolchain pinned in rust-toolchain.toml; keep the two in step.
-      - uses: dtolnay/rust-toolchain@1.94
+      - uses: dtolnay/rust-toolchain@1.100
         with:
           components: rustfmt, clippy
           targets: thumbv7em-none-eabihf, x86_64-pc-windows-gnu
@@ -35,5 +35,5 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.86
-      - run: cargo +1.86 check --workspace --all-targets
+      - uses: dtolnay/rust-toolchain@1.96
+      - run: cargo +1.96 check --workspace --all-targets

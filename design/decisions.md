@@ -238,5 +238,13 @@ Fuzzing: `FUZZ_SECS=1800 cargo test --profile fuzz -p patter-vt --test fuzz
 licence (`LICENSE-MIT`, `LICENSE-APACHE`, `license` in every manifest). The
 generated Unicode tables carry the Unicode License v3 notice.
 
+**D-25 MSRV: the release from about six months back** (Steve, 2026-11-30).
+Replaces the plan's "MSRV equal to Turbo Ferret's (1.86)": recent language and
+library features without the bleeding edge. Now MSRV 1.96 (May 2026), pinned
+toolchain 1.100 (latest stable, November 2026). Move both up from time to time;
+a newer MSRV only when a feature needs it. Let-chains (stable since 1.88) are
+now allowed. Turbo Ferret's lower MSRV is no constraint: a dependent may
+require a newer compiler than its dependencies.
+
 **D-16 confirmed** (Steve, 2026-11-30): cluster widths in the default mode
 follow `wcswidth`, as implemented.

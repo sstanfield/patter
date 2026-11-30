@@ -228,8 +228,7 @@ fn run(seed: u64, steps: usize) {
     let mut buf = Vec::new();
     for step in 0..steps {
         let what = rng.below(100);
-        let desc;
-        if what < 85 {
+        let desc = if what < 85 {
             buf.clear();
             for _ in 0..1 + rng.below(16) {
                 match rng.below(4) {
@@ -242,11 +241,11 @@ fn run(seed: u64, steps: usize) {
             let cut = rng.below(buf.len() as u64 + 1) as usize;
             t.advance(&buf[..cut], &mut Answering);
             t.advance(&buf[cut..], &mut NoHost);
-            desc = format!("step {step} seed {seed:#x}: advance {:?}", String::from_utf8_lossy(&buf));
+            format!("step {step} seed {seed:#x}: advance {:?}", String::from_utf8_lossy(&buf))
         } else if what < 92 {
             let size = GridSize::new(1 + rng.below(14) as u16, 1 + rng.below(9) as u16);
             t.resize(size);
-            desc = format!("step {step} seed {seed:#x}: resize {size:?}");
+            format!("step {step} seed {seed:#x}: resize {size:?}")
         } else if what < 96 {
             let n = rng.below(7) as isize - 3;
             let d = *rng.pick(&[
@@ -257,15 +256,15 @@ fn run(seed: u64, steps: usize) {
                 ScrollDelta::Bottom,
             ]);
             t.scroll_display(d);
-            desc = format!("step {step} seed {seed:#x}: scroll {d:?}");
+            format!("step {step} seed {seed:#x}: scroll {d:?}")
         } else {
             let _ = t.take_damage();
             let _ = debug::snapshot(&t);
             let mut out = Vec::new();
             input::encode_key(input::Key::Up, input::Mods::CTRL, t.modes(), &mut out);
             input::encode_paste("a\x1b[201~b\n", t.modes(), true, &mut out);
-            desc = format!("step {step} seed {seed:#x}: damage/snapshot");
-        }
+            format!("step {step} seed {seed:#x}: damage/snapshot")
+        };
         check_invariants(&t, &desc);
     }
 }

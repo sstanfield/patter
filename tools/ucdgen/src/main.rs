@@ -359,10 +359,10 @@ fn generate(ucd: &Path) -> Result<String, String> {
 
     // Hangul syllables: the table stores LV for the whole block and the lookup
     // derives LVT arithmetically. Verify the data agrees with that.
-    for cp in 0xAC00..=0xD7A3usize {
-        let expect = if (cp - 0xAC00) % 28 == 0 { GCB_LV } else { GCB_LVT };
-        if p.gcb[cp] != expect {
-            return Err(format!("Hangul syllable U+{cp:04X} has unexpected GCB {}", p.gcb[cp]));
+    for (cp, &gcb) in p.gcb.iter().enumerate().take(0xD7A3 + 1).skip(0xAC00) {
+        let expect = if (cp - 0xAC00).is_multiple_of(28) { GCB_LV } else { GCB_LVT };
+        if gcb != expect {
+            return Err(format!("Hangul syllable U+{cp:04X} has unexpected GCB {gcb}"));
         }
     }
 

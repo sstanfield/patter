@@ -156,7 +156,7 @@ pub fn props(c: char) -> Props {
     let k = tables::LEAF[(l << tables::LEAF_BITS) | (cp & ((1 << tables::LEAF_BITS) - 1))] as usize;
     let p = tables::PROPS[k];
     // The table stores LV for the whole Hangul syllable block; LVT is derived.
-    if (0xAC00..=0xD7A3).contains(&cp) && (cp - 0xAC00) % 28 != 0 {
+    if (0xAC00..=0xD7A3).contains(&cp) && !(cp - 0xAC00).is_multiple_of(28) {
         return Props((p & !(0xf << GCB_SHIFT)) | ((GraphemeBreak::LVT as u16) << GCB_SHIFT));
     }
     Props(p)

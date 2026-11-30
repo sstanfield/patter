@@ -239,10 +239,10 @@ impl Row {
             self.cells.truncate(cols);
             self.used = self.used.min(cols);
             // A wide character cut in half loses its first half too.
-            if let Some(last) = self.cells.last_mut() {
-                if last.is_wide() {
-                    *last = Cell::blank(last.bg);
-                }
+            if let Some(last) = self.cells.last_mut()
+                && last.is_wide()
+            {
+                *last = Cell::blank(last.bg);
             }
         } else {
             self.cells.resize(cols, blank);
@@ -289,10 +289,10 @@ impl Row {
 
     /// The side-table index (+1) for `e`, adding it if new. `e` must not be empty.
     pub(crate) fn intern_extra(&mut self, e: &CellExtra) -> u16 {
-        if let Some(side) = &self.side {
-            if let Some(i) = side.extras.iter().position(|x| x == e) {
-                return i as u16 + 1;
-            }
+        if let Some(side) = &self.side
+            && let Some(i) = side.extras.iter().position(|x| x == e)
+        {
+            return i as u16 + 1;
         }
         let limit = (self.cells.len() + 16).min(u16::MAX as usize - 1);
         if self.side.as_ref().is_some_and(|side| side.extras.len() >= limit) {

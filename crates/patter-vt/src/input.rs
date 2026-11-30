@@ -157,11 +157,9 @@ pub fn encode_key(key: Key, mods: Mods, modes: &Modes, out: &mut Vec<u8>) {
     match key {
         Key::Char(c) => {
             esc_prefix(out);
-            if ctrl {
-                if let Some(b) = ctrl_byte(c) {
-                    out.push(b);
-                    return;
-                }
+            if ctrl && let Some(b) = ctrl_byte(c) {
+                out.push(b);
+                return;
             }
             let mut buf = [0u8; 4];
             out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());

@@ -1,5 +1,6 @@
 [toolchain]
-# Pinned; bump deliberately. MSRV (1.86) is checked separately with `cargo +1.86 check`.
-channel = "1.94"
+# Pinned; bump deliberately (keep .github/workflows/ci.yml in step). The MSRV,
+# rust-version in Cargo.toml, is checked separately with `cargo +1.96 check`.
+channel = "1.100"
 components = ["rustfmt", "clippy"]
 targets = ["thumbv7em-none-eabihf"]

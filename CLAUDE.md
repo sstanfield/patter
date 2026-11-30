@@ -30,7 +30,7 @@ Every change ends with all of these passing:
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-cargo +1.86 check --workspace --all-targets                 # MSRV
+cargo +1.96 check --workspace --all-targets                 # MSRV
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 cargo build -p patter-unicode -p patter-vt -p patter-font -p patter-render --target thumbv7em-none-eabihf   # no_std stays honest
 cargo run -p patter-ucdgen -- --check                       # tables match the generator (needs the UCD files, see below)
@@ -49,8 +49,9 @@ cargo +nightly fuzz run advance                              # in crates/patter-
 
 ## Rules
 
-- **Rust:** edition 2024, toolchain pinned in `rust-toolchain.toml`, MSRV 1.86
-  (no let-chains). `rustfmt.toml`: width 120.
+- **Rust:** edition 2024, toolchain pinned in `rust-toolchain.toml` (1.100),
+  MSRV 1.96 (D-25: the release from about six months back, moved up as time
+  passes unless a feature needs more). `rustfmt.toml`: width 120.
 - **Dependencies:** as few as possible; `PLAN.md` section 12 is the complete
   allowed list. A new runtime dependency needs a numbered entry in
   `design/decisions.md` and Steve's agreement. Dev-dependencies (test oracles:

@@ -386,7 +386,7 @@ impl Terminal {
 }
 
 fn default_tabs(cols: usize) -> Vec<bool> {
-    (0..cols).map(|c| c % 8 == 0 && c != 0).collect()
+    (0..cols).map(|c| c.is_multiple_of(8) && c != 0).collect()
 }
 
 // ----------------------------------------------------------------------------
@@ -1076,8 +1076,8 @@ impl State {
         }
         let old_cols = self.tabs.len();
         self.tabs.resize(cols, false);
-        for c in old_cols..cols {
-            self.tabs[c] = c % 8 == 0;
+        for (c, tab) in self.tabs.iter_mut().enumerate().skip(old_cols) {
+            *tab = c.is_multiple_of(8);
         }
         self.top = 0;
         self.bottom = lines - 1;
@@ -1622,11 +1622,11 @@ impl Handler<'_> {
                 }
             }
             23 => {
-                if matches!(params.value(1), 0 | 2) {
-                    if let Some(t) = self.st.title_stack.pop() {
-                        self.host.set_title(&t);
-                        self.st.title = t;
-                    }
+                if matches!(params.value(1), 0 | 2)
+                    && let Some(t) = self.st.title_stack.pop()
+                {
+                    self.host.set_title(&t);
+                    self.st.title = t;
                 }
             }
             n => self.st.ignored(|| format!("CSI {n} t")),
@@ -1998,7 +1998,7 @@ pub(crate) fn base64_decode(data: &[u8]) -> Option<Vec<u8>> {
 }
 
 fn hex_decode(s: &[u8]) -> Option<Vec<u8>> {
-    if s.len() % 2 != 0 {
+    if !s.len().is_multiple_of(2) {
         return None;
     }
     s.chunks(2)
