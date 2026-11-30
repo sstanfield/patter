@@ -12,3 +12,5 @@ patter-unicode.workspace = true
 
 [dev-dependencies]
 vte = "=0.15.0"
+# For the `shim` example and its tests (a terminal without a window).
+patter-pty = { path = "../patter-pty" }

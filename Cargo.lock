@@ -67,6 +67,7 @@ dependencies = [
 name = "patter-vt"
 version = "0.1.0"
 dependencies = [
+ "patter-pty",
  "patter-unicode",
  "vte",
 ]
