@@ -16,6 +16,10 @@ jobs:
         with:
           components: rustfmt, clippy
           targets: thumbv7em-none-eabihf, x86_64-pc-windows-gnu
+      # The shim tests run vim and less (they skip with a note if missing).
+      - name: Programs for the shim tests
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y vim less
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
@@ -30,7 +34,7 @@ jobs:
       - name: Unicode tables match the generator
         run: cargo run -p patter-ucdgen -- --fetch --check
       - name: Windows check (platform-independent crates)
-        run: cargo check -p patter-unicode -p patter-vt -p patter-font -p patter-render --target x86_64-pc-windows-gnu
+        run: cargo check -p patter-unicode -p patter-vt -p patter-pty -p patter-font -p patter-render --target x86_64-pc-windows-gnu
   msrv:
     runs-on: ubuntu-latest
     steps:

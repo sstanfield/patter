@@ -1,7 +1,8 @@
 # patter: codebase guide
 
 How the code works, how to change it, and what bites. Covers what exists
-(M0, M1): `patter-unicode`, `patter-vt`, `tools/ucdgen`, `tools/vtreplay`. The
+(M0 to M2): `patter-unicode`, `patter-vt`, `patter-pty`, the `shim` example,
+`tools/ucdgen`, `tools/vtreplay`. The
 architecture of the whole terminal is `PLAN.md` section 2.
 
 ## patter-unicode
@@ -152,6 +153,66 @@ overwriting `[a, b)` (or splitting at `a == b`), then mutate through
 - `tests/corpus.rs`: replays `tests/corpus/*.bin` at 80×24 and compares with
   `*.snap` (for full-screen programs, the screen just before they leave the
   alternate screen). `BLESS=1` rewrites; look at the result.
+
+## patter-pty
+
+The only crate with `unsafe` so far (every block has a `// SAFETY:` comment,
+enforced by `clippy::undocumented_unsafe_blocks`). `src/lib.rs` is the public,
+platform-neutral API; `src/unix.rs` the implementation; `src/unsupported.rs`
+compiles on other targets and fails `spawn` with `Unsupported` (ConPTY later).
+
+`Pty::spawn`:
+
+1. In the parent, before anything else: the environment (inherited, minus
+   `LINES`/`COLUMNS`, plus `TERM` (default `xterm-256color`), `COLORTERM`,
+   `TERM_PROGRAM(_VERSION)`, plus `PtyConfig::env`), the program's path (a
+   `PATH` search; we call `execve`, not `execvp`, because the child may not
+   allocate), argv (with `-name` as `argv[0]` for a login shell), envp and the
+   working directory as C strings.
+2. `posix_openpt` + `grantpt` + `unlockpt`; the slave name (`ptsname_r` on
+   Linux, `ptsname` under a lock elsewhere); the slave opened with `O_NOCTTY`;
+   the size set with `TIOCSWINSZ`. All descriptors close-on-exec.
+3. A close-on-exec pipe for exec errors, then `fork`. The child (`child()`):
+   `setsid`, `TIOCSCTTY` on the slave (its controlling terminal), `dup2` to
+   0/1/2, closes everything else (`close_range` on glibc, else a loop),
+   resets all signal dispositions and the mask (Rust ignores SIGPIPE, and an
+   ignored signal survives exec), `chdir` (failure ignored), `execve`. On
+   failure it writes errno to the pipe and `_exit(127)`s.
+4. The parent reads the pipe: nothing means exec succeeded; four bytes are the
+   errno, returned as the error (after reaping the child).
+
+Readers and writers are `try_clone`s of the master (`File`s); the reader turns
+Linux's `EIO` at the end into EOF. `child_exited`/`wait` use `waitpid` and
+cache the status. `has_foreground_process` compares the terminal's foreground
+process group (`tcgetpgrp`) with the child's pid (the child is a session and
+group leader). `foreground_cwd`: `/proc/<pid>/cwd` on Linux, `proc_pidinfo` on
+macOS. `Drop` sends SIGHUP to the child's group (the master may still be open
+through a reader) and reaps it on a thread.
+
+**macOS:** a process cannot finish exiting while output it wrote to the
+terminal is unread; `wait` blocks until someone reads. The tests keep a
+draining thread (`drain` in `tests/pty.rs`).
+
+Tests (`tests/pty.rs`) run real children. Descriptor leaks are checked by
+having the child exec the test binary itself (`fd_probe_helper`), which lists
+its descriptors with `fcntl`: shells and `ls` open their own descriptors and
+cannot be used for that.
+
+## The shim (`crates/patter-vt/examples/shim`)
+
+`run.rs` is the runner, `main.rs` the command line; `tests/shim.rs` includes
+`run.rs` with `#[path]`. A reader thread sends the PTY output over a channel;
+the main thread advances the `Terminal` (its `Host` writes replies such as DA
+and DSR straight back to the program, which matters: vim and neovim wait for
+them) and runs the steps: `Send`, `Sleep`, `WaitFor(text)` (until
+`debug::screen_text` contains it, or the timeout), `Resize`, `Dump`. After the
+steps it reads until the program closes the terminal, then waits for the exit
+status. Dumps are `debug::snapshot` or `debug::ansi`.
+
+The shim tests compare our own scripts' screens exactly, vim's text with a
+checked-in snapshot (`tests/shim/*.snap`; attributes differ between vim
+versions), and less by properties (where the prompt lands differs between less
+versions). Missing programs skip with a note.
 
 ## tools
 

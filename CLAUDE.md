@@ -2,7 +2,8 @@
 
 A small, fast GPU terminal emulator for Unix-like systems, in Rust. The plan
 is `PLAN.md` (the brief; section 15 is the milestone order). Done so far: **M0**
-(workspace, Unicode tables) and **M1** (the terminal core, headless). Status,
+(workspace, Unicode tables), **M1** (the terminal core, headless) and **M2**
+(PTY and the headless shim). Status,
 decisions and deviations from the plan are in `design/decisions.md`.
 
 **Read before changing anything substantial:** `design/codebase-guide.md` (how
@@ -16,7 +17,9 @@ test, are in `design/escape-sequences.md`.
 | `crates/patter-unicode` | Width and grapheme-cluster tables (generated) and the UAX #29 segmenter. `no_std`, no dependencies |
 | `crates/patter-vt` | The terminal core: parser, grid, scrollback, modes, damage, input encoding. `no_std` + `alloc`, depends only on `patter-unicode` |
 | `crates/patter-vt/fuzz` | cargo-fuzz target (not a workspace member) |
-| `crates/patter-pty`, `patter-font`, `patter-render`, `patter-render-soft`, `patter-render-miniquad`, `patter-platform`, `patter` | Placeholders for M2 to M4 |
+| `crates/patter-vt/examples/shim` | `shim`: runs a program headless and prints the screen (runner in `run.rs`, shared with `tests/shim.rs`) |
+| `crates/patter-pty` | Pseudo-terminal and child process (Unix; other targets return `Unsupported`). The only crate with `unsafe` so far. Example `cat-pty` |
+| `crates/patter-font`, `patter-render`, `patter-render-soft`, `patter-render-miniquad`, `patter-platform`, `patter` | Placeholders for M3 and M4 |
 | `tools/ucdgen` | Generates `patter-unicode/src/tables.rs` from the UCD (not published) |
 | `tools/vtreplay` | Replays recorded output into the core: final screen, or MB/s (not published) |
 | `tests/corpus` | Recorded output of ls, git, vim, nvim, less, tmux (`*.bin`) and the screens they produce (`*.snap`) |
@@ -40,6 +43,9 @@ Other useful ones:
 
 ```sh
 cargo run -p patter-ucdgen -- --fetch                       # download UCD 17.0.0 into target/ucd, verify, regenerate
+cargo run -p patter-pty --example cat-pty -- -v ls --color   # raw PTY output, escapes visible
+cargo run -p patter-vt --example shim -- --wait-for '~' --dump --send ':q\r' -- vim -u NONE   # headless run
+BLESS=1 cargo test -p patter-vt --test shim                  # rewrite tests/shim/*.snap (then LOOK at them)
 cargo run --release -p patter-vtreplay -- --bench --synthetic ascii --synthetic sgr tests/corpus/*.bin
 cargo run -p patter-vtreplay -- --stats tests/corpus/vim.bin   # final screen + ignored sequences
 BLESS=1 cargo test -p patter-vt --test corpus                # rewrite tests/corpus/*.snap (then LOOK at them)
@@ -58,7 +64,8 @@ cargo +nightly fuzz run advance -- -max_len=4096             # in crates/patter-
   `vte`, `unicode-width`, `unicode-segmentation`) are pinned with `=`.
 - **`unsafe`:** forbidden in `patter-vt`, `patter-unicode`, `patter-font`,
   `patter-render` (`#![forbid(unsafe_code)]`). Allowed only in `patter-pty` and
-  `patter-platform`, each block with a `// SAFETY:` comment. (Tools may use it
+  `patter-platform`, each block with a `// SAFETY:` comment (enforced with
+  `#![deny(clippy::undocumented_unsafe_blocks)]`). (Tools may use it
   for test harnesses, e.g. the counting allocator in `tools/vtreplay/tests`.)
 - **`no_std`:** `patter-vt` and `patter-unicode` are `#![no_std]` + `alloc`.
   The thumbv7em build above keeps that honest.
@@ -95,6 +102,11 @@ cargo +nightly fuzz run advance -- -max_len=4096             # in crates/patter-
 4. **Any non-print action ends the current grapheme cluster**
    (`State::break_cluster`); SGR does not. A combining mark after a cursor move
    is dropped, not attached to whatever is under the cursor.
-5. **The ASCII fast path** (`State::print_ascii`) skips segmentation and width
+5. **Between `fork` and `execve`** (`patter-pty/src/unix.rs`, `child`) only
+   async-signal-safe calls: no allocation, no locks, no Rust I/O. Prepare
+   everything before the fork.
+6. **On macOS a child cannot finish exiting while its terminal output is
+   unread.** Whoever waits for a child must keep reading (`Pty::wait` docs).
+7. **The ASCII fast path** (`State::print_ascii`) skips segmentation and width
    lookups. Anything it cannot handle (charsets, insert mode, a pending Prepend)
    must fall back to `State::print`.

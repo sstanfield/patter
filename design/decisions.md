@@ -1,7 +1,7 @@
 # patter: decisions and status
 
 *The record of what was decided, what departs from `PLAN.md` and why, and where
-things stand. Last updated 2026-11-30 (M0 and M1 implemented).*
+things stand. Last updated 2026-11-30 (M0 to M2 implemented).*
 
 ## Status
 
@@ -9,7 +9,8 @@ things stand. Last updated 2026-11-30 (M0 and M1 implemented).*
 |---|---|---|
 | M0 Workspace and foundations | Done 2026-11-30 | All acceptance criteria met locally; CI workflow written but not yet run (no remote) |
 | M1 Terminal core, headless | Done 2026-11-30 | Throughput targets met after a short optimization pass (see "Measurements") |
-| M2 to M9 | Not started | |
+| M2 PTY and headless shim | Done 2026-11-30 | Linux not yet run (no CI run yet); macOS passes |
+| M3 to M9 | Not started | |
 
 ### M0 acceptance
 
@@ -43,6 +44,28 @@ things stand. Last updated 2026-11-30 (M0 and M1 implemented).*
   "Measurements"). No allocation per byte or per cell:
   `tools/vtreplay/tests/no_alloc.rs`.
 - `no_std` build passes.
+
+### M2 acceptance
+
+- PTY integration tests (`crates/patter-pty/tests/pty.rs`, 17 tests: output
+  and exit status, size and resize, input, environment, working directory,
+  login `argv[0]`, missing and non-executable programs, signal reset, no
+  inherited descriptors, controlling terminal, foreground job detection,
+  foreground cwd, hang-up on drop, large output) pass on macOS, stable over
+  repeated parallel runs. **Linux: not run yet** (no CI run); the Linux-only
+  paths are `ptsname_r`, `close_range` and `/proc/<pid>/cwd`.
+- `shim` runs match: our own scripts exactly (colors, wide characters, tabs),
+  vim's screen against `crates/patter-vt/tests/shim/vim-echo.snap` (text;
+  attributes differ between vim versions), less by its essentials (D-28);
+  scripted input, resize, exit status and signals, terminal replies (DSR)
+  reaching the program (`crates/patter-vt/tests/shim.rs`). neovim also runs
+  correctly by hand.
+- Child exit (EOF, then status) and resize (`stty size` before and after)
+  behave as specified.
+- No `unsafe` outside `patter-pty` (except the counting allocator in a tool
+  test, D-23); `patter-pty` denies undocumented unsafe blocks.
+- The non-Unix fallback compiles (checked by building it with the `cfg`s
+  flipped; CI checks it for `x86_64-pc-windows-gnu`).
 
 ## Decisions accepted by Steve (PLAN.md section 16)
 
@@ -267,3 +290,40 @@ require a newer compiler than its dependencies.
 
 **D-16 confirmed** (Steve, 2026-11-30): cluster widths in the default mode
 follow `wcswidth`, as implemented.
+
+## M2 decisions
+
+**D-26 PTY API additions** (2026-11-30). `PtyConfig` has `login: bool`
+(`argv[0]` = `-name`, the macOS convention; `PtyConfig::shell` sets it on macOS
+only) and constructors `command` and `shell`; `Pty` has `wait()` (blocking)
+and `pid()`. `TERM` defaults to `xterm-256color` in the PTY crate; the
+application overrides it through `PtyConfig::env` (D-5 is decided there, at
+M4, once the terminfo entry exists).
+
+**D-27 Spawning details** (2026-11-30). The program is looked up in `PATH` by
+the parent and started with `execve` (not `execvp`), so that the child does
+no allocation after `fork`; exec errors come back through a close-on-exec
+pipe as a proper `io::Error` (not-found and permission-denied are tested).
+The slave is opened in the parent (`O_NOCTTY`) and made the controlling
+terminal in the child with `TIOCSCTTY` (missing from `libc` for Apple, so
+defined locally). Descriptors are closed with `close_range` on glibc, else a
+loop up to `getdtablesize()` (capped at 65,536). `Drop` sends SIGHUP to the
+child's process group before reaping on a thread, because a reader thread may
+keep the master open. A missing working directory is not an error (the
+shell starts in the current one).
+
+**D-28 External programs in shim tests** (2026-11-30). The plan asks for
+checked-in snapshots of vim and less runs. Attributes and layout of these
+programs differ between versions (macOS and Ubuntu ship different ones), so
+vim is compared by text with a snapshot and less by properties (the file's
+lines at the top, the `five.txt (END)` prompt in inverse video). Our own
+scripts are compared exactly. A missing program skips its test with a note;
+CI installs both on Linux.
+
+**D-29 The shim lives in `patter-vt`'s examples** (2026-11-30), as the plan
+says, so `patter-vt` has `patter-pty` as a dev-dependency (only examples and
+tests use it; the library stays `no_std` without it). Its runner is a module
+shared with the tests by `#[path]`. `debug::ansi` (screen as text with SGR)
+and `debug::screen_text` were added to the core for it; `ansi` round-trips on
+every corpus screen (`tests/corpus.rs`).
+
