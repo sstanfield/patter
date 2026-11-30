@@ -1,0 +1,13 @@
+[package]
+name = "patter-ucdgen"
+description = "Generates patter-unicode's lookup tables from the Unicode Character Database."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[[bin]]
+name = "ucdgen"
+path = "src/main.rs"
+
+[dependencies]

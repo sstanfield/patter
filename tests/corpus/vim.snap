@@ -1,0 +1,72 @@
+| 42 - **Tests:** every fix comes with a test that fails without it. Anything a u|\
+|    ser sees gets a screen-snapshot test (core) or a golden image (rendering), a|\
+|    nd the implementer looks at the image.······································|
+| 43 - **Every change ends with:** `cargo fmt --check`, `cargo clippy --workspace|\
+|    ·--all-targets -- -D warnings`, `cargo test --workspace`, MSRV check, `cargo|\
+|     doc` with `-D warnings`.···················································|
+| 44 - **Documents stay current:** `CLAUDE.md`, `design/codebase-guide.md`, `desi|\
+|    gn/decisions.md` (numbered decisions and deviations from this plan, with dat|\
+|    es). When the code departs from this plan, add a numbered entry saying why.·|
+| 45 - **Commits:** small, described by what changed and why.····················|
+| 46 ············································································|
+| 47 ---·········································································|
+| 48 ············································································|
+| 49 ## 2. Architecture at a glance··············································|
+| 50 ············································································|
+| 51 ```·········································································|
+| 52                 ┌───────────────────────────────────────────────────────────|\
+|    ┐···········································································|
+| 53                 │  patter (the app binary)                                  |\
+|    │···········································································|
+| 54                 │  config · keybindings · input encoding · selection ·      |\
+|    │···········································································|
+|../../PLAN.md                                                                   |
+|················································································|
+cursor 0,23 hidden block
+attrs  r0 c0-4 fg=11
+attrs  r0 c6-15 bold
+attrs  r1 c0-3 fg=11
+attrs  r2 c0-3 fg=11
+attrs  r3 c0-4 fg=11
+attrs  r3 c6-32 bold
+attrs  r3 c34 fg=224
+attrs  r3 c52 fg=224
+attrs  r3 c55 fg=224
+attrs  r4 c0-3 fg=11
+attrs  r4 c33 fg=224
+attrs  r4 c36 fg=224
+attrs  r4 c59 fg=224
+attrs  r4 c74 fg=224
+attrs  r5 c0-3 fg=11
+attrs  r5 c8 fg=224
+attrs  r5 c15 fg=224
+attrs  r5 c27 fg=224
+attrs  r6 c0-4 fg=11
+attrs  r6 c6-32 bold
+attrs  r6 c34 fg=224
+attrs  r6 c44 fg=224
+attrs  r6 c47 fg=224
+attrs  r6 c72 fg=224
+attrs  r6 c75 fg=224
+attrs  r7 c0-3 fg=11
+attrs  r7 c19 fg=224
+attrs  r8 c0-3 fg=11
+attrs  r9 c0-4 fg=11
+attrs  r9 c6-17 bold
+attrs  r10 c0-3 fg=11
+attrs  r11 c0-3 fg=11
+attrs  r11 c4-6 fg=81
+attrs  r12 c0-3 fg=11
+attrs  r13 c0-3 fg=11
+attrs  r13 c4-6 fg=224
+attrs  r13 c7-33 fg=225
+attrs  r14 c0-3 fg=11
+attrs  r15 c0-3 fg=11
+attrs  r15 c4-6 fg=224
+attrs  r16 c0-3 fg=11
+attrs  r17 c0-3 fg=11
+attrs  r18 c0-3 fg=11
+attrs  r19 c0-3 fg=11
+attrs  r20 c0-3 fg=11
+attrs  r21 c0-3 fg=11
+attrs  r22 c0-79 bold inverse

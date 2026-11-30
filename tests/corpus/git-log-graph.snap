@@ -1,0 +1,86 @@
+||\ \ \  ········································································|
+|| * | | 7c9dd47 Hand-rolled PNG decoder behind the `png` feature················|
+|* | | | edb8335 M3 (part): skin elements, conditions, loading, painting; paint w|\
+|alk and PaintCtx································································|
+|* | | | 86eecf7 M2: layout and inflation········································|
+|| |/ /  ········································································|
+||/| |   ········································································|
+|* | |   e27581f Merge resource parser (res, lang)·······························|
+||\ \ \  ········································································|
+|| * | | ef0275f M0: TB resource text format parser, ResNode, ref trees and langu|\
+|age·············································································|
+|| |/ /  ········································································|
+|* | / 7efcd11 WIP: dimension converter and stack layout (not wired yet)·········|
+|| |/  ··········································································|
+||/|   ··········································································|
+|* | 61acfc8 Ignore .claude/ (agent worktrees)···································|
+|* |   536ad78 Merge branch 'worktree-agent-ac3f9daa1ee2b3bf9'···················|
+||\ \  ··········································································|
+|| * | 7366557 Atlas, painter, software renderer and golden-image harness········|
+|| |/  ··········································································|
+|* / ae06579 M1: tree, dispatch, input, focus, messages and value binding········|
+||/  ············································································|
+|* 8a6e323 Workspace skeleton and M0 foundation types····························|
+|················································································|
+cursor 0,23 visible block
+attrs  r0 c0 fg=6
+attrs  r0 c1 bold fg=1
+attrs  r0 c3 fg=5
+attrs  r0 c5 fg=3
+attrs  r1 c0 fg=6
+attrs  r1 c4 fg=5
+attrs  r1 c6 fg=3
+attrs  r1 c8-14 fg=3
+attrs  r2 c2 bold fg=1
+attrs  r2 c4 fg=5
+attrs  r2 c6 fg=3
+attrs  r2 c8-14 fg=3
+attrs  r4 c2 bold fg=1
+attrs  r4 c4 fg=5
+attrs  r4 c6 fg=3
+attrs  r4 c8-14 fg=3
+attrs  r5 c0 fg=5
+attrs  r5 c2 bold fg=1
+attrs  r5 c3 fg=5
+attrs  r5 c5 fg=3
+attrs  r6 c0-1 fg=5
+attrs  r6 c2 bold fg=1
+attrs  r6 c4 fg=3
+attrs  r7 c2 bold fg=1
+attrs  r7 c4 fg=3
+attrs  r7 c8-14 fg=3
+attrs  r8 c0 bold fg=2
+attrs  r8 c1 bold fg=3
+attrs  r8 c3 bold fg=1
+attrs  r8 c5 fg=3
+attrs  r9 c0 bold fg=2
+attrs  r9 c4 bold fg=1
+attrs  r9 c6 fg=3
+attrs  r9 c8-14 fg=3
+attrs  r11 c0 bold fg=2
+attrs  r11 c2-3 bold fg=1
+attrs  r11 c5 fg=3
+attrs  r12 c2 bold fg=1
+attrs  r12 c4 fg=3
+attrs  r12 c6-12 fg=3
+attrs  r13 c0 fg=3
+attrs  r13 c2 bold fg=1
+attrs  r13 c3 fg=3
+attrs  r14 c0-1 fg=3
+attrs  r14 c2 bold fg=1
+attrs  r15 c2 bold fg=1
+attrs  r15 c4-10 fg=3
+attrs  r16 c2 bold fg=1
+attrs  r16 c6-12 fg=3
+attrs  r17 c0 bold fg=4
+attrs  r17 c1 bold fg=5
+attrs  r17 c3 bold fg=1
+attrs  r18 c0 bold fg=4
+attrs  r18 c4 bold fg=1
+attrs  r18 c6-12 fg=3
+attrs  r19 c0 bold fg=4
+attrs  r19 c2-3 bold fg=1
+attrs  r20 c2 bold fg=1
+attrs  r20 c4-10 fg=3
+attrs  r21 c0-1 bold fg=1
+attrs  r22 c2-8 fg=3

@@ -1,0 +1,13 @@
+[package]
+name = "patter-vt"
+description = "The terminal emulation core of patter: parser, screen, scrollback, modes, input encoding (no_std)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+patter-unicode.workspace = true
+
+[dev-dependencies]
+vte = "=0.15.0"

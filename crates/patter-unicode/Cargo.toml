@@ -1,0 +1,16 @@
+[package]
+name = "patter-unicode"
+description = "Character width and grapheme cluster segmentation for terminals (no_std, no dependencies)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[features]
+default = []
+
+[dependencies]
+
+[dev-dependencies]
+unicode-width = { version = "=0.2.2", default-features = false, features = ["cjk"] }
+unicode-segmentation = "=1.13.2"

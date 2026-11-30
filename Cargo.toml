@@ -1,0 +1,38 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/patter-unicode",
+    "crates/patter-vt",
+    "crates/patter-pty",
+    "crates/patter-font",
+    "crates/patter-render",
+    "crates/patter-render-miniquad",
+    "crates/patter-render-soft",
+    "crates/patter-platform",
+    "crates/patter",
+    "tools/ucdgen",
+    "tools/vtreplay",
+]
+exclude = ["crates/patter-vt/fuzz"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.86"
+
+[workspace.dependencies]
+patter-unicode = { path = "crates/patter-unicode", version = "0.1.0", default-features = false }
+patter-vt = { path = "crates/patter-vt", version = "0.1.0", default-features = false }
+
+[profile.release]
+debug = "line-tables-only"
+
+[profile.bench]
+debug = true
+
+# For long fuzz runs: release speed, but integer overflow and debug assertions
+# still panic (`cargo test --profile fuzz -p patter-vt --test fuzz -- --ignored`).
+[profile.fuzz]
+inherits = "release"
+overflow-checks = true
+debug-assertions = true

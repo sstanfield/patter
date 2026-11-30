@@ -1,0 +1,9 @@
+[package]
+name = "patter-render"
+description = "Backend-independent frame builder and the Renderer trait for patter."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]

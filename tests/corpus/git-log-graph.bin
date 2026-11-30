@@ -1,0 +1,60 @@
+* [33ma37cb83[m Replace Turbo Badger's bitmap fonts with ones made from DejaVu Sans
+* [33m87728a2[m Agent guide: CLAUDE.md and design/codebase-guide.md
+* [33m00e8ad1[m Built-in font: DejaVu Sans as bitmaps, on by default
+* [33m32d8b7c[m Status doc: count of review findings
+* [33m364ec9c[m Review fixes: TrueType, bitmap fonts, blur, fontgen, debug, clipboard; status doc
+* [33m4fdf97c[m Review fixes: resources, reader, layout, skin
+* [33m2436109[m Review fixes: text editing
+* [33m757cf92[m Review fixes: core tree, dispatch, messages, animations
+* [33mc5c6b0d[m Review fixes: widgets
+* [33m51a696c[m miniquad input adapter: AltGr, paired modifier keys, chord key-ups, web modifiers
+* [33m5671a28[m Demo: the layout test window's position dropdown and axis button work
+* [33md80415f[m Demo: Turbo Ferret texts, touch emulation, skin reload timing, frame counter
+* [33m9055352[m M8: demo (TrueType font, image window, debug window), status doc, CI
+* [33m0b38179[m M8: debug overlay and settings window (feature debug); popup target while busy
+* [33m8d95c9c[m M8: image manager and ImageWidget
+* [33mfb38259[m M8: font blur effect, glyph tables for bitmap fonts, fontgen tool
+* [33m5d262f7[m M8: TrueType backend (turbo-ferret-ttf)
+* [33m90cdd9d[m Fix paste in the miniquad demo on macOS
+* [33m52bdb99[m M7: demo text window, list filters, resource editor; edit field golden; status doc
+* [33mf990828[m M7: EditField widget, clipboard service; message window and inline select use it
+* [33mdfc99dc[m M7: StyleEdit (text model, layout, caret, selection, undo/redo)
+* [33m86c8ff5[m M6: item sources, select list and dropdown, popup, menu and message windows, inline select
+* [33m01ad71e[m M5: golden images, pan speed per time stamp, status doc
+* [33me438636[m M5: kinetic scroller, scroll/tab/toggle containers, sections, layout fade-out
+* [33m5fdd6d3[m Demo: strip WindowInfo before inflating; report last-frame stats
+* [33mc6c5ed8[m M4: windowed demo on miniquad; merge miniquad backend
+*   [33m3920141[m Merge branch 'worktree-agent-acfd796efb3d7802a'
+[32m|[m[33m\[m  
+[32m|[m * [33m0e2d833[m miniquad backend: renderer, input adapter and painter example
+* [33m|[m [33mb1b421b[m Demo: second headless screenshot with TB test windows
+* [33m|[m [33mf82ae86[m Docs: READMEs (crediting Turbo Badger), implementation status and deviations
+* [33m|[m [33mef74e74[m M4: demo library and headless screenshot; window title padding fix
+* [33m|[m [33m7d66747[m Wire fonts into Ui and paint; widget golden images (widgets, window, button)
+* [33m|[m   [33m68b9342[m Merge branch 'worktree-agent-acae1ae848ab5f391'
+[34m|[m[35m\[m [33m\[m  
+[34m|[m * [33m|[m [33m2c2fc8e[m Fonts: TBBF backend, glyph cache and font manager
+* [35m|[m [33m|[m [33m8181073[m M4: widgets and animation
+* [35m|[m [33m|[m [33mf8aa08a[m M3: skin loading and painting tests; golden skin scene; context-loss round trip
+* [35m|[m [33m|[m   [33m42fd14f[m Merge branch 'worktree-agent-ab848e58f876363ae'
+[36m|[m[1;31m\[m [35m\[m [33m\[m  
+[36m|[m * [35m|[m [33m|[m [33m7c9dd47[m Hand-rolled PNG decoder behind the `png` feature
+* [1;31m|[m [35m|[m [33m|[m [33medb8335[m M3 (part): skin elements, conditions, loading, painting; paint walk and PaintCtx
+* [1;31m|[m [35m|[m [33m|[m [33m86eecf7[m M2: layout and inflation
+[35m|[m [1;31m|[m[35m/[m [33m/[m  
+[35m|[m[35m/[m[1;31m|[m [33m|[m   
+* [1;31m|[m [33m|[m   [33me27581f[m Merge resource parser (res, lang)
+[1;32m|[m[1;33m\[m [1;31m\[m [33m\[m  
+[1;32m|[m * [1;31m|[m [33m|[m [33mef0275f[m M0: TB resource text format parser, ResNode, ref trees and language
+[1;32m|[m [1;31m|[m[1;31m/[m [33m/[m  
+* [1;31m|[m [33m/[m [33m7efcd11[m WIP: dimension converter and stack layout (not wired yet)
+[33m|[m [1;31m|[m[33m/[m  
+[33m|[m[33m/[m[1;31m|[m   
+* [1;31m|[m [33m61acfc8[m Ignore .claude/ (agent worktrees)
+* [1;31m|[m   [33m536ad78[m Merge branch 'worktree-agent-ac3f9daa1ee2b3bf9'
+[1;34m|[m[1;35m\[m [1;31m\[m  
+[1;34m|[m * [1;31m|[m [33m7366557[m Atlas, painter, software renderer and golden-image harness
+[1;34m|[m [1;31m|[m[1;31m/[m  
+* [1;31m/[m [33mae06579[m M1: tree, dispatch, input, focus, messages and value binding
+[1;31m|[m[1;31m/[m  
+* [33m8a6e323[m Workspace skeleton and M0 foundation types

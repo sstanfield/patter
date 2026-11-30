@@ -1,0 +1,9 @@
+[package]
+name = "patter-pty"
+description = "Pseudo-terminal and child process for patter (Unix now, Windows later)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]

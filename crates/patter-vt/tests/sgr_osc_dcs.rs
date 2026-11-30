@@ -1,0 +1,266 @@
+//! SGR (`PLAN.md` 6.5), OSC (6.6) and DCS (6.7).
+
+mod common;
+use common::*;
+use patter_vt::debug::snapshot;
+use patter_vt::{ClipboardKind, Osc52, Rgb, TermOptions};
+
+#[test]
+fn sgr_attributes() {
+    check(
+        snap(
+            b"\x1b[1ma\x1b[2mb\x1b[22;3mc\x1b[23;4md\x1b[24;5me\x1b[25;7mf\x1b[27;8mg\x1b[28;9mh\x1b[29;53mi\x1b[55mj",
+            10,
+            1,
+        ),
+        "
+        |abcdefghij|
+        cursor 9,0 visible block pending
+        attrs  r0 c0 bold
+        attrs  r0 c1 bold dim
+        attrs  r0 c2 italic
+        attrs  r0 c3 underline
+        attrs  r0 c4 blink
+        attrs  r0 c5 inverse
+        attrs  r0 c6 hidden
+        attrs  r0 c7 strike
+        attrs  r0 c8 overline
+        ",
+    );
+}
+
+#[test]
+fn sgr_rapid_blink_and_reset() {
+    check(
+        snap(b"\x1b[1;6;31ma\x1b[0mb\x1b[1mc\x1b[md", 4, 1),
+        "|abcd|\ncursor 3,0 visible block pending\nattrs  r0 c0 bold blink fg=1\nattrs  r0 c2 bold",
+    );
+}
+
+#[test]
+fn sgr_underline_styles() {
+    check(
+        snap(b"\x1b[4:0ma\x1b[4:1mb\x1b[4:2mc\x1b[4:3md\x1b[4:4me\x1b[4:5mf\x1b[21mg\x1b[24mh", 8, 1),
+        "
+        |abcdefgh|
+        cursor 7,0 visible block pending
+        attrs  r0 c1 underline
+        attrs  r0 c2 underline=double
+        attrs  r0 c3 underline=curly
+        attrs  r0 c4 underline=dotted
+        attrs  r0 c5 underline=dashed
+        attrs  r0 c6 underline=double
+        ",
+    );
+}
+
+#[test]
+fn sgr_basic_and_bright_colors() {
+    check(
+        snap(b"\x1b[31;42ma\x1b[39mb\x1b[49;97mc\x1b[105md\x1b[39;49me", 5, 1),
+        "
+        |abcde|
+        cursor 4,0 visible block pending
+        attrs  r0 c0 fg=1 bg=2
+        attrs  r0 c1 bg=2
+        attrs  r0 c2 fg=15
+        attrs  r0 c3 fg=15 bg=13
+        ",
+    );
+}
+
+#[test]
+fn sgr_extended_colors_semicolon_and_colon_forms() {
+    check(
+        snap(b"\x1b[38;5;123ma\x1b[38;2;1;2;3mb\x1b[38:5:200mc\x1b[38:2::4:5:6md\x1b[38:2:7:8:9me\x1b[48;5;17mf", 6, 1),
+        "
+        |abcdef|
+        cursor 5,0 visible block pending
+        attrs  r0 c0 fg=123
+        attrs  r0 c1 fg=#010203
+        attrs  r0 c2 fg=200
+        attrs  r0 c3 fg=#040506
+        attrs  r0 c4 fg=#070809
+        attrs  r0 c5 fg=#070809 bg=17
+        ",
+    );
+}
+
+#[test]
+fn sgr_extended_color_followed_by_more_attributes() {
+    check(snap(b"\x1b[38;5;1;1ma", 2, 1), "|a·|\ncursor 1,0 visible block\nattrs  r0 c0 bold fg=1");
+    check(snap(b"\x1b[38;2;1;2;3;4ma", 2, 1), "|a·|\ncursor 1,0 visible block\nattrs  r0 c0 underline fg=#010203");
+}
+
+#[test]
+fn sgr_malformed_extended_colors_are_ignored() {
+    check(
+        snap(b"\x1b[38;5ma\x1b[38;2;1;2mb\x1b[38;5;300mc\x1b[38:2:1mz", 4, 1),
+        "|abcz|\ncursor 3,0 visible block pending",
+    );
+}
+
+#[test]
+fn sgr_underline_color() {
+    check(
+        snap(b"\x1b[4;58;5;9ma\x1b[58:2::1:2:3mb\x1b[59mc", 3, 1),
+        "
+        |abc|
+        cursor 2,0 visible block pending
+        attrs  r0 c0 underline ul=9
+        attrs  r0 c1 underline ul=#010203
+        attrs  r0 c2 underline
+        ",
+    );
+}
+
+#[test]
+fn sgr_unknown_codes_are_ignored() {
+    check(snap(b"\x1b[1;73;31ma", 2, 1), "|a·|\ncursor 1,0 visible block\nattrs  r0 c0 bold fg=1");
+}
+
+#[test]
+fn osc_title() {
+    let mut t = term(4, 1);
+    let mut h = Rec::default();
+    t.advance(b"\x1b]0;one\x07\x1b]2;two\x1b\\\x1b]1;icon\x07\x1bkthree\x1b\\", &mut h);
+    assert_eq!(h.titles, ["one", "two", "three"]);
+    assert_eq!(t.title(), "three");
+    t.advance("\x1b]2;caf\u{e9}\x07".as_bytes(), &mut h);
+    assert_eq!(t.title(), "café");
+}
+
+#[test]
+fn osc_4_sets_queries_and_104_resets_the_palette() {
+    let mut t = term(4, 1);
+    let mut h = Rec::default();
+    t.advance(b"\x1b]4;1;rgb:12/34/56;2;#abcdef\x07", &mut h);
+    assert_eq!(t.palette().colors[1], Rgb::new(0x12, 0x34, 0x56));
+    assert_eq!(t.palette().colors[2], Rgb::new(0xab, 0xcd, 0xef));
+    assert_eq!(h.palette_changes, 1);
+    t.advance(b"\x1b]4;1;?\x07\x1b]4;2;?\x1b\\", &mut h);
+    assert_eq!(h.reply(), "^]4;1;rgb:1212/3434/5656\x07^]4;2;rgb:abab/cdcd/efef^[\\".replace("^]", "^[]"));
+    t.advance(b"\x1b]104;1\x07", &mut h);
+    assert_eq!(t.palette().colors[1], Rgb::new(0xcd, 0, 0));
+    assert_eq!(t.palette().colors[2], Rgb::new(0xab, 0xcd, 0xef));
+    t.advance(b"\x1b]104\x07", &mut h);
+    assert_eq!(t.palette().colors[2], Rgb::new(0, 0xcd, 0));
+}
+
+#[test]
+fn osc_10_11_12_and_resets() {
+    let mut t = term(4, 1);
+    let mut h = Rec::default();
+    t.advance(b"\x1b]11;?\x07", &mut h);
+    assert_eq!(h.reply(), "^[]11;rgb:0000/0000/0000\x07");
+    h.replies.clear();
+    t.advance(b"\x1b]10;#ffffff;#202020\x07\x1b]12;rgb:ff/00/00\x07", &mut h);
+    assert_eq!(t.palette().foreground, Rgb::new(255, 255, 255));
+    assert_eq!(t.palette().background, Rgb::new(0x20, 0x20, 0x20));
+    assert_eq!(t.palette().cursor, Some(Rgb::new(255, 0, 0)));
+    t.advance(b"\x1b]10;?;?\x1b\\", &mut h);
+    assert_eq!(h.reply(), "^[]10;rgb:ffff/ffff/ffff^[\\^[]11;rgb:2020/2020/2020^[\\");
+    t.advance(b"\x1b]110\x07\x1b]111\x07\x1b]112\x07", &mut h);
+    assert_eq!(*t.palette(), patter_vt::Palette::default());
+}
+
+#[test]
+fn osc_7_reports_the_working_directory() {
+    let mut t = term(4, 1);
+    let mut h = Rec::default();
+    t.advance(b"\x1b]7;file://host/home/me\x07", &mut h);
+    assert_eq!(h.cwd, ["file://host/home/me"]);
+}
+
+#[test]
+fn osc_8_hyperlinks() {
+    check(
+        snap(b"a\x1b]8;id=x;https://example.com\x1b\\bc\x1b[0md\x1b]8;;\x1b\\e", 5, 1),
+        "
+        |abcde|
+        cursor 4,0 visible block pending
+        attrs  r0 c1-3 link=https://example.com
+        ",
+    );
+}
+
+#[test]
+fn osc_52_sets_the_clipboard() {
+    let mut t = term(4, 1);
+    let mut h = Rec::default();
+    t.advance(b"\x1b]52;c;aGVsbG8=\x07\x1b]52;p;d29ybGQ=\x1b\\\x1b]52;;YQ==\x07", &mut h);
+    assert_eq!(
+        h.clipboard,
+        [
+            (ClipboardKind::Clipboard, b"hello".to_vec()),
+            (ClipboardKind::Primary, b"world".to_vec()),
+            (ClipboardKind::Clipboard, b"a".to_vec())
+        ]
+    );
+    // Invalid base64 is ignored.
+    t.advance(b"\x1b]52;c;!!!\x07", &mut h);
+    assert_eq!(h.clipboard.len(), 3);
+}
+
+#[test]
+fn osc_52_query_is_off_by_default() {
+    let mut t = term(4, 1);
+    let mut h = Rec { clipboard_content: Some(b"secret".to_vec()), ..Default::default() };
+    t.advance(b"\x1b]52;c;?\x07", &mut h);
+    assert_eq!(h.reply(), "");
+
+    let opts = TermOptions { osc52: Osc52::CopyPaste, ..Default::default() };
+    let mut t = term_with(4, 1, opts);
+    t.advance(b"\x1b]52;c;?\x07", &mut h);
+    assert_eq!(h.reply(), "^[]52;c;c2VjcmV0\x07");
+
+    let opts = TermOptions { osc52: Osc52::Off, ..Default::default() };
+    let mut t = term_with(4, 1, opts);
+    let mut h = Rec::default();
+    t.advance(b"\x1b]52;c;aGVsbG8=\x07", &mut h);
+    assert!(h.clipboard.is_empty());
+}
+
+#[test]
+fn osc_52_accepts_large_payloads() {
+    let mut t = term(4, 1);
+    let mut h = Rec::default();
+    let payload = vec![b'A'; 400_000];
+    let mut s = b"\x1b]52;c;".to_vec();
+    s.extend_from_slice(&payload);
+    s.push(7);
+    t.advance(&s, &mut h);
+    assert_eq!(h.clipboard.len(), 1);
+    assert_eq!(h.clipboard[0].1.len(), 300_000);
+}
+
+#[test]
+fn unknown_osc_is_ignored() {
+    let mut t = term(4, 1);
+    t.advance(b"\x1b]9;notify\x07\x1b]777;x\x07a", &mut Rec::default());
+    check(snapshot(&t), "|a···|\ncursor 1,0 visible block");
+    assert!(t.stats().ignored_kinds.contains_key("OSC 9"));
+}
+
+#[test]
+fn decrqss() {
+    assert_eq!(replies(b"\x1b[1;4:3;38;2;1;2;3;44m\x1bP$qm\x1b\\"), "^[P1$r0;1;4:3;38;2;1;2;3;44m^[\\");
+    assert_eq!(replies(b"\x1b[91;100m\x1bP$qm\x1b\\"), "^[P1$r0;91;100m^[\\");
+    assert_eq!(replies(b"\x1bP$qm\x1b\\"), "^[P1$r0m^[\\");
+    assert_eq!(replies(b"\x1b[2;3r\x1bP$qr\x1b\\"), "^[P1$r2;3r^[\\");
+    assert_eq!(replies(b"\x1b[5 q\x1bP$q q\x1b\\"), "^[P1$r5 q^[\\");
+    assert_eq!(replies(b"\x1bP$qx\x1b\\"), "^[P0$r^[\\");
+}
+
+#[test]
+fn xtgettcap() {
+    // "TN" = 544E, "Co" = 436F, "RGB" = 524742, "xx" = 7878.
+    assert_eq!(replies(b"\x1bP+q544E\x1b\\"), "^[P1+r544E=706174746572^[\\");
+    assert_eq!(replies(b"\x1bP+q436F;524742\x1b\\"), "^[P1+r436F=323536^[\\^[P1+r524742=382F382F38^[\\");
+    assert_eq!(replies(b"\x1bP+q7878\x1b\\"), "^[P0+r7878^[\\");
+}
+
+#[test]
+fn other_dcs_is_consumed() {
+    check(snap(b"\x1bPq#0;2;0;0;0#0~~@@vv\x1b\\x", 3, 1), "|x··|\ncursor 1,0 visible block");
+}

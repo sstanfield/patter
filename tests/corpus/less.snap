@@ -1,0 +1,27 @@
+|### 3.4 Unicode handling (grapheme clusters and width)··························|
+|················································································|
+|Implemented with tables from `patter-unicode` (section 7). The rules:···········|
+|················································································|
+|1. Every printed code point goes through grapheme segmentation (UAX #29 extended|\
+| grapheme clusters). The core keeps "the last cell written and its cluster state|\
+|"; if the new code point continues the cluster (combining mark, ZWJ continuation|\
+|, variation selector, regional-indicator pair, Hangul jamo sequence, emoji modif|\
+|ier), it is appended to that cell instead of advancing the cursor.··············|
+|2. **Width of a cluster**, two policies:········································|
+|   - **Default (compatible):** width is the `wcwidth`-style width of the first c|\
+|ode point (0, 1 or 2), with the single exception that an emoji presentation sequ|\
+|ence (base + VS16, U+FE0F) is width 2. This is what shells, readline and most pr|\
+|ograms assume today, so cursors line up.········································|
+|   - **Mode 2027 (grapheme cluster mode)**, set by the application with `CSI ? 2|\
+|027 h`: width comes from the whole cluster (any emoji presentation in the cluste|\
+|r, regional-indicator pairs, etc. make it 2). Report support via DECRQM. This is|\
+| the emerging convention (Contour's proposal, implemented by foot, WezTerm, Ghos|\
+|tty, and others).·······························································|
+|3. **Zero-width code points that do not attach** (a combining mark at the start |\
+|of a line, U+200B) are dropped, not given a cell.·······························|
+|4. **East Asian Ambiguous** width defaults to 1, configurable to 2.·············|
+|5. Unicode version is pinned by the generated tables and recorded in `design/dec|\
+|················································································|
+cursor 0,23 visible block
+attrs  r0 c8-14 inverse
+attrs  r22 c3-9 inverse

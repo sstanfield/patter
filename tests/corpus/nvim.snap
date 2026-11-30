@@ -1,0 +1,49 @@
+|- **`no_std`:** `patter-vt` and `patter-unicode` are `#![no_std]` + `alloc` (a s|\
+|him on an embedded or WASM target is plausible, and it keeps I/O out of the core|\
+| by construction). `patter-font` and `patter-render` are `no_std` too if it cost|\
+|s nothing; otherwise std is fine.                                               |
+|- **Tests:** every fix comes with a test that fails without it. Anything a user |\
+|sees gets a screen-snapshot test (core) or a golden image (rendering), and the i|\
+|mplementer looks at the image.                                                  |
+|- **Every change ends with:** `cargo fmt --check`, `cargo clippy --workspace --a|\
+|ll-targets -- -D warnings`, `cargo test --workspace`, MSRV check, `cargo doc` wi|\
+|th `-D warnings`.                                                               |
+|- **Documents stay current:** `CLAUDE.md`, `design/codebase-guide.md`, `design/d|\
+|ecisions.md` (numbered decisions and deviations from this plan, with dates). Whe|\
+|n the code departs from this plan, add a numbered entry saying why.             |\
+|- **Commits:** small, described by what changed and why.                        |\
+|                                                                                |
+|---                                                                             |
+|                                                                                |
+|## 2. Architecture at a glance                                                  |\
+|                                                                                |
+|```                                                                             |\
+|                ┌───────────────────────────────────────────────────────────┐   |
+|                │  patter (the app binary)                                  │   |
+|../../PLAN.md                                                 46,0-1          4%|
+|:qa!                                                                            |
+cursor 0,23 hidden block
+attrs  r0 c0-79 fg=#e0e2ea bg=#14161b
+attrs  r1 c0-79 fg=#e0e2ea bg=#14161b
+attrs  r2 c0-79 fg=#e0e2ea bg=#14161b
+attrs  r3 c0-79 fg=#e0e2ea bg=#14161b
+attrs  r4 c0-79 fg=#e0e2ea bg=#14161b
+attrs  r5 c0-79 fg=#e0e2ea bg=#14161b
+attrs  r6 c0-79 fg=#e0e2ea bg=#14161b
+attrs  r7 c0-79 fg=#e0e2ea bg=#14161b
+attrs  r8 c0-79 fg=#e0e2ea bg=#14161b
+attrs  r9 c0-79 fg=#e0e2ea bg=#14161b
+attrs  r10 c0-79 fg=#e0e2ea bg=#14161b
+attrs  r11 c0-79 fg=#e0e2ea bg=#14161b
+attrs  r12 c0-79 fg=#e0e2ea bg=#14161b
+attrs  r13 c0-79 fg=#e0e2ea bg=#14161b
+attrs  r14 c0-79 fg=#e0e2ea bg=#14161b
+attrs  r15 c0-79 fg=#e0e2ea bg=#14161b
+attrs  r16 c0-79 fg=#e0e2ea bg=#14161b
+attrs  r17 c0-79 fg=#e0e2ea bg=#14161b
+attrs  r18 c0-79 fg=#e0e2ea bg=#14161b
+attrs  r19 c0-79 fg=#e0e2ea bg=#14161b
+attrs  r20 c0-79 fg=#e0e2ea bg=#14161b
+attrs  r21 c0-79 fg=#e0e2ea bg=#14161b
+attrs  r22 c0-79 fg=#e0e2ea bg=#4f5258
+attrs  r23 c0-79 fg=#e0e2ea bg=#14161b

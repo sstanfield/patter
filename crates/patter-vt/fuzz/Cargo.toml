@@ -1,0 +1,37 @@
+# Fuzz targets for the terminal core. Not a workspace member (the root
+# Cargo.toml excludes this directory). Run with a nightly toolchain:
+#
+#   cargo install cargo-fuzz
+#   cargo +nightly fuzz run advance
+#
+# Seed the corpus with the recordings for much better coverage:
+#
+#   mkdir -p corpus/advance && cp ../../../tests/corpus/*.bin corpus/advance/
+#
+# The same invariants are checked without cargo-fuzz by
+# `cargo test --release -p patter-vt --test fuzz -- --ignored`.
+
+[package]
+name = "patter-vt-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+# Its own workspace root: Cargo treats anything under a member's directory
+# (crates/patter-vt) as a member otherwise.
+[workspace]
+members = ["."]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+patter-vt = { path = ".." }
+
+[[bin]]
+name = "advance"
+path = "fuzz_targets/advance.rs"
+test = false
+doc = false
+bench = false

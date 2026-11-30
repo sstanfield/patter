@@ -1,0 +1,232 @@
+//! Resize (`PLAN.md` 3.7), scrollback (3.3) and damage (3.5).
+
+mod common;
+use common::*;
+use patter_vt::debug::{scrollback_text, snapshot};
+use patter_vt::{GridSize, ScrollDelta, TermOptions};
+
+#[test]
+fn resize_narrower_truncates_and_wider_pads() {
+    let mut t = term(5, 2);
+    t.advance(b"abcde\r\nfg", &mut Rec::default());
+    t.resize(GridSize::new(3, 2));
+    check(snapshot(&t), "|abc|\n|fg·|\ncursor 2,1 visible block");
+    t.resize(GridSize::new(6, 2));
+    check(snapshot(&t), "|abc···|\n|fg····|\ncursor 2,1 visible block");
+}
+
+#[test]
+fn resize_cutting_a_wide_character_clears_it() {
+    let mut t = term(4, 1);
+    t.advance("a中b".as_bytes(), &mut Rec::default());
+    t.resize(GridSize::new(2, 1));
+    check(snapshot(&t), "|a·|\ncursor 1,0 visible block");
+}
+
+#[test]
+fn shrinking_height_keeps_the_cursor_row_by_moving_rows_to_scrollback() {
+    let mut t = term(3, 4);
+    t.advance(b"1\r\n2\r\n3\r\n4", &mut Rec::default());
+    t.resize(GridSize::new(3, 2));
+    check(snapshot(&t), "|3··|\n|4··|\ncursor 1,1 visible block");
+    assert_eq!(scrollback_text(&t), "1\n2\n");
+}
+
+#[test]
+fn shrinking_height_with_the_cursor_at_the_top_drops_bottom_rows() {
+    let mut t = term(3, 4);
+    t.advance(b"1\r\n2\r\n3\r\n4\x1b[H", &mut Rec::default());
+    t.resize(GridSize::new(3, 2));
+    check(snapshot(&t), "|1··|\n|2··|\ncursor 0,0 visible block");
+    assert_eq!(scrollback_text(&t), "");
+}
+
+#[test]
+fn growing_height_adds_blank_rows_at_the_bottom() {
+    let mut t = term(3, 2);
+    t.advance(b"1\r\n2", &mut Rec::default());
+    t.resize(GridSize::new(3, 3));
+    check(snapshot(&t), "|1··|\n|2··|\n|···|\ncursor 1,1 visible block");
+}
+
+#[test]
+fn resize_resets_the_scroll_region_and_clamps_the_cursor() {
+    let mut t = term(10, 10);
+    t.advance(b"\x1b[2;5r\x1b[10;10H", &mut Rec::default());
+    t.resize(GridSize::new(4, 3));
+    assert_eq!(t.scroll_region(), (0, 2));
+    let c = t.cursor();
+    assert_eq!((c.col, c.row), (3, 2));
+}
+
+#[test]
+fn resize_extends_tab_stops() {
+    let mut t = term(8, 1);
+    t.resize(GridSize::new(20, 1));
+    t.advance(b"\t\tx", &mut Rec::default());
+    check(snapshot(&t), "|················x···|\ncursor 17,0 visible block");
+}
+
+#[test]
+fn resize_on_the_alternate_screen_and_back() {
+    let mut t = term(4, 3);
+    t.advance(b"a\r\nb\r\nc\x1b[?1049h\x1b[3;1Hz", &mut Rec::default());
+    t.resize(GridSize::new(4, 2));
+    check(snapshot(&t), "|····|\n|z···|\ncursor 1,1 visible block");
+    t.advance(b"\x1b[?1049l", &mut Rec::default());
+    // The primary screen kept its cursor row: "a" moved into scrollback.
+    check(snapshot(&t), "|b···|\n|c···|\ncursor 1,1 visible block");
+    assert_eq!(scrollback_text(&t), "a\n");
+}
+
+#[test]
+fn zero_size_is_clamped() {
+    let mut t = term(0, 0);
+    t.advance(b"abc", &mut Rec::default());
+    t.resize(GridSize::new(0, 0));
+    assert_eq!(t.size(), GridSize::new(1, 1));
+}
+
+#[test]
+fn scrollback_keeps_soft_wraps_and_row_width() {
+    let mut t = term(4, 1);
+    t.advance(b"abcdef\r\ngh  \r\nx", &mut Rec::default());
+    assert_eq!(scrollback_text(&t), "abcd\\\nef\ngh\n");
+    // Rows keep the width they had when they scrolled off (decision D-14).
+    let row = t.screen().scrollback().row(1).unwrap();
+    assert_eq!(row.len(), 4);
+}
+
+#[test]
+fn scrollback_limit() {
+    let opts = TermOptions { scrollback_lines: 3, ..Default::default() };
+    let mut t = term_with(2, 1, opts);
+    for i in 0..10 {
+        t.advance(format!("{i}\r\n").as_bytes(), &mut Rec::default());
+    }
+    assert_eq!(scrollback_text(&t), "7\n8\n9\n");
+    let opts = TermOptions { scrollback_lines: 0, ..Default::default() };
+    let mut t = term_with(2, 1, opts);
+    t.advance(b"1\r\n2\r\n", &mut Rec::default());
+    assert_eq!(scrollback_text(&t), "");
+}
+
+#[test]
+fn partial_scroll_region_does_not_feed_scrollback() {
+    let mut t = term(2, 3);
+    t.advance(b"\x1b[1;2r\x1b[2;1H1\n2\n3", &mut Rec::default());
+    assert_eq!(scrollback_text(&t), "");
+}
+
+#[test]
+fn display_offset_views_scrollback() {
+    let mut t = term(2, 2);
+    t.advance(b"1\r\n2\r\n3\r\n4", &mut Rec::default());
+    t.scroll_display(ScrollDelta::Lines(1));
+    assert_eq!(t.display_offset(), 1);
+    let rows: Vec<String> = (0..2).map(|i| t.display_row(i).to_text()).collect();
+    assert_eq!(rows, ["2", "3"]);
+    t.scroll_display(ScrollDelta::Top);
+    assert_eq!(t.display_offset(), 2);
+    t.scroll_display(ScrollDelta::Lines(10));
+    assert_eq!(t.display_offset(), 2);
+    t.scroll_display(ScrollDelta::PageDown);
+    assert_eq!(t.display_offset(), 0);
+    t.scroll_display(ScrollDelta::PageUp);
+    assert_eq!(t.display_offset(), 2);
+    t.scroll_display(ScrollDelta::Bottom);
+    assert_eq!(t.display_offset(), 0);
+}
+
+#[test]
+fn new_output_keeps_a_scrolled_back_view_anchored() {
+    let mut t = term(2, 2);
+    t.advance(b"1\r\n2\r\n3\r\n4", &mut Rec::default());
+    t.scroll_display(ScrollDelta::Lines(1));
+    t.advance(b"\r\n5", &mut Rec::default());
+    assert_eq!(t.display_offset(), 2);
+    let rows: Vec<String> = (0..2).map(|i| t.display_row(i).to_text()).collect();
+    assert_eq!(rows, ["2", "3"]);
+}
+
+#[test]
+fn damage_tracks_changed_rows_and_the_cursor() {
+    let mut t = term(4, 3);
+    let d = t.take_damage();
+    assert!(d.all);
+    assert!(t.take_damage().is_empty());
+    t.advance(b"\x1b[2;1Hx", &mut Rec::default());
+    let d = t.take_damage();
+    assert!(!d.all);
+    assert_eq!(d.rows.iter().collect::<Vec<_>>(), [1]);
+    assert!(d.cursor);
+    t.advance(b"\x1b[3;1H", &mut Rec::default());
+    let d = t.take_damage();
+    assert!(d.rows.is_empty() && d.cursor);
+    // Writing the same content still counts (no content comparison).
+    t.advance(b"\x1b[2;1Hx\x1b[3;1H", &mut Rec::default());
+    assert_eq!(t.take_damage().rows.iter().collect::<Vec<_>>(), [1]);
+}
+
+#[test]
+fn damage_after_scroll_reports_moved_rows_but_keeps_their_ids() {
+    let mut t = term(2, 3);
+    t.advance(b"a\r\nb\r\nc", &mut Rec::default());
+    t.take_damage();
+    let ids: Vec<_> = t.screen().rows().map(|r| (r.id(), r.seq())).collect();
+    t.advance(b"\r\nd", &mut Rec::default());
+    let d = t.take_damage();
+    assert_eq!(d.rows.count(), 3);
+    let now: Vec<_> = t.screen().rows().map(|r| (r.id(), r.seq())).collect();
+    // Rows "b" and "c" moved up unchanged: same id and seq (renderer cache hits).
+    assert_eq!(now[0], ids[1]);
+    assert_eq!(now[1], ids[2]);
+    assert_ne!(now[2].0, ids[0].0);
+}
+
+#[test]
+fn damage_all_on_palette_change_resize_screen_switch_and_view_change() {
+    let mut t = term(2, 2);
+    t.take_damage();
+    t.advance(b"\x1b]4;1;#000000\x07", &mut Rec::default());
+    assert!(t.take_damage().all);
+    t.resize(GridSize::new(3, 2));
+    assert!(t.take_damage().all);
+    t.advance(b"\x1b[?1049h", &mut Rec::default());
+    assert!(t.take_damage().all);
+    t.advance(b"\x1b[?1049l1\r\n2\r\n3", &mut Rec::default());
+    t.take_damage();
+    t.scroll_display(ScrollDelta::Lines(1));
+    assert!(t.take_damage().all);
+}
+
+#[test]
+fn row_seq_changes_on_every_edit() {
+    let mut t = term(4, 1);
+    let s0 = t.screen().row(0).seq();
+    t.advance(b"a", &mut Rec::default());
+    let s1 = t.screen().row(0).seq();
+    assert_ne!(s0, s1);
+    t.advance(b"\x1b[K", &mut Rec::default());
+    assert_ne!(s1, t.screen().row(0).seq());
+}
+
+#[test]
+fn resize_moves_the_active_screens_saved_cursor_with_its_rows() {
+    // Regression: only the inactive screen's saved cursor was shifted.
+    let mut t = term(10, 24);
+    t.advance(b"\x1b[21;1HSAVED\x1b[21;3H\x1b7\x1b[24;1H", &mut Rec::default());
+    t.resize(GridSize::new(10, 10));
+    t.advance(b"\x1b8x", &mut Rec::default());
+    assert_eq!(t.screen().row(6).to_text(), "SAxED");
+}
+
+#[test]
+fn extreme_scroll_deltas_saturate() {
+    let mut t = term(2, 2);
+    t.advance(b"1\r\n2\r\n3", &mut Rec::default());
+    t.scroll_display(ScrollDelta::Lines(isize::MAX));
+    assert_eq!(t.display_offset(), 1);
+    t.scroll_display(ScrollDelta::Lines(isize::MIN));
+    assert_eq!(t.display_offset(), 0);
+}

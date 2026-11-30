@@ -1,0 +1,290 @@
+//! CSI sequences (`PLAN.md` 6.2).
+
+mod common;
+use common::*;
+use patter_vt::debug::snapshot;
+
+#[test]
+fn ich_inserts_blanks() {
+    check(snap(b"abcdef\x1b[3G\x1b[2@", 6, 1), "|ab··cd|\ncursor 2,0 visible block");
+    check(snap(b"abc\x1b[2G\x1b[@x", 4, 1), "|axbc|\ncursor 2,0 visible block");
+}
+
+#[test]
+fn dch_deletes_cells() {
+    check(snap(b"abcdef\x1b[2G\x1b[2P", 6, 1), "|adef··|\ncursor 1,0 visible block");
+    check(snap(b"abc\x1b[1G\x1b[9P", 3, 1), "|···|\ncursor 0,0 visible block");
+}
+
+#[test]
+fn ech_erases_without_moving() {
+    check(snap(b"abcdef\x1b[2G\x1b[3X", 6, 1), "|a···ef|\ncursor 1,0 visible block");
+    check(snap(b"abc\x1b[2G\x1b[X", 3, 1), "|a·c|\ncursor 1,0 visible block");
+}
+
+#[test]
+fn cursor_up_down_forward_back() {
+    check(
+        snap(b"\x1b[3;3H\x1b[Aa\x1b[2Db\x1b[Bc\x1b[Cd", 6, 4),
+        "|······|\n|·ba···|\n|··c·d·|\n|······|\ncursor 5,2 visible block",
+    );
+}
+
+#[test]
+fn cursor_motion_clamps_at_edges() {
+    check(
+        snap(b"\x1b[99A\x1b[99Dx\x1b[99B\x1b[99Cy", 4, 3),
+        "|x···|\n|····|\n|···y|\ncursor 3,2 visible block pending",
+    );
+}
+
+#[test]
+fn cnl_cpl_move_lines_and_return() {
+    check(snap(b"ab\x1b[2Ec\x1b[Fd", 4, 3), "|ab··|\n|d···|\n|c···|\ncursor 1,1 visible block");
+}
+
+#[test]
+fn cha_hpa_hpr() {
+    check(snap(b"\x1b[3Ga\x1b[1`b\x1b[2ac", 6, 1), "|b·ac··|\ncursor 4,0 visible block");
+}
+
+#[test]
+fn cup_hvp_vpa_vpr() {
+    check(
+        snap(b"\x1b[2;3Ha\x1b[1;1fb\x1b[3dc\x1b[ed", 5, 4),
+        "|b····|\n|··a··|\n|·c···|\n|··d··|\ncursor 3,3 visible block",
+    );
+    // Missing and zero parameters mean 1.
+    check(snap(b"x\x1b[;2Hy\x1b[0;0Hz", 3, 2), "|zy·|\n|···|\ncursor 1,0 visible block");
+}
+
+#[test]
+fn cht_cbt() {
+    check(snap(b"\x1b[2Ia\x1b[2Zb\x1b[3Zc", 20, 1), "|c·······b·······a···|\ncursor 1,0 visible block");
+}
+
+#[test]
+fn ed_erases_display() {
+    let base = b"aaa\r\nbbb\r\nccc\x1b[2;2H";
+    let mut s = base.to_vec();
+    s.extend_from_slice(b"\x1b[J");
+    check(snap(&s, 3, 3), "|aaa|\n|b··|\n|···|\ncursor 1,1 visible block");
+    let mut s = base.to_vec();
+    s.extend_from_slice(b"\x1b[1J");
+    check(snap(&s, 3, 3), "|···|\n|··b|\n|ccc|\ncursor 1,1 visible block");
+    let mut s = base.to_vec();
+    s.extend_from_slice(b"\x1b[2J");
+    check(snap(&s, 3, 3), "|···|\n|···|\n|···|\ncursor 1,1 visible block");
+    // DECSED is treated as ED.
+    let mut s = base.to_vec();
+    s.extend_from_slice(b"\x1b[?J");
+    check(snap(&s, 3, 3), "|aaa|\n|b··|\n|···|\ncursor 1,1 visible block");
+}
+
+#[test]
+fn ed3_clears_scrollback_only() {
+    let mut t = term(3, 2);
+    t.advance(b"1\r\n2\r\n3\r\n4", &mut Rec::default());
+    assert_eq!(patter_vt::debug::scrollback_text(&t), "1\n2\n");
+    t.advance(b"\x1b[3J", &mut Rec::default());
+    assert_eq!(patter_vt::debug::scrollback_text(&t), "");
+    check(snapshot(&t), "|3··|\n|4··|\ncursor 1,1 visible block");
+}
+
+#[test]
+fn el_erases_line() {
+    check(snap(b"abcde\x1b[3G\x1b[K", 5, 1), "|ab···|\ncursor 2,0 visible block");
+    check(snap(b"abcde\x1b[3G\x1b[1K", 5, 1), "|···de|\ncursor 2,0 visible block");
+    check(snap(b"abcde\x1b[3G\x1b[2K", 5, 1), "|·····|\ncursor 2,0 visible block");
+    check(snap(b"abcde\x1b[3G\x1b[?K", 5, 1), "|ab···|\ncursor 2,0 visible block");
+}
+
+#[test]
+fn erase_uses_the_current_background() {
+    check(
+        snap(b"abc\x1b[44m\x1b[2G\x1b[K", 4, 1),
+        "
+        |a···|
+        cursor 1,0 visible block
+        attrs  r0 c1-3 bg=4
+        ",
+    );
+}
+
+#[test]
+fn il_dl_inside_the_scroll_region() {
+    let rows = b"1\r\n2\r\n3\r\n4\r\n5";
+    let mut s = rows.to_vec();
+    s.extend_from_slice(b"\x1b[2;4r\x1b[3;2H\x1b[L");
+    check(snap(&s, 2, 5), "|1·|\n|2·|\n|··|\n|3·|\n|5·|\ncursor 0,2 visible block");
+    let mut s = rows.to_vec();
+    s.extend_from_slice(b"\x1b[2;4r\x1b[2;1H\x1b[2M");
+    check(snap(&s, 2, 5), "|1·|\n|4·|\n|··|\n|··|\n|5·|\ncursor 0,1 visible block");
+    // Outside the region: nothing happens.
+    let mut s = rows.to_vec();
+    s.extend_from_slice(b"\x1b[2;4r\x1b[5;1H\x1b[L");
+    check(snap(&s, 2, 5), "|1·|\n|2·|\n|3·|\n|4·|\n|5·|\ncursor 0,4 visible block");
+}
+
+#[test]
+fn su_sd_scroll_the_region() {
+    let rows = b"1\r\n2\r\n3\r\n4";
+    let mut s = rows.to_vec();
+    s.extend_from_slice(b"\x1b[2S");
+    check(snap(&s, 2, 4), "|3·|\n|4·|\n|··|\n|··|\ncursor 1,3 visible block");
+    let mut s = rows.to_vec();
+    s.extend_from_slice(b"\x1b[2;3r\x1b[T");
+    check(snap(&s, 2, 4), "|1·|\n|··|\n|2·|\n|4·|\ncursor 0,0 visible block");
+}
+
+#[test]
+fn su_on_the_full_screen_feeds_scrollback() {
+    let mut t = term(2, 2);
+    t.advance(b"1\r\n2\x1b[S", &mut Rec::default());
+    assert_eq!(patter_vt::debug::scrollback_text(&t), "1\n");
+}
+
+#[test]
+fn rep_repeats_the_last_character() {
+    check(snap(b"ab\x1b[3b", 6, 1), "|abbbb·|\ncursor 5,0 visible block");
+    check(snap(b"\x1b[3b", 4, 1), "|····|\ncursor 0,0 visible block");
+    check(snap("中\x1b[2b".as_bytes(), 6, 1), "|中›中›中›|\ncursor 5,0 visible block pending");
+}
+
+#[test]
+fn da1_da2() {
+    assert_eq!(replies(b"\x1b[c"), "^[[?62;22c");
+    assert_eq!(replies(b"\x1b[0c"), "^[[?62;22c");
+    assert_eq!(replies(b"\x1b[>c"), "^[[>1;100;0c");
+}
+
+#[test]
+fn tbc_clears_tab_stops() {
+    check(snap(b"\x1b[9G\x1b[g\r\tx", 20, 1), "|················x···|\ncursor 17,0 visible block");
+    check(snap(b"\x1b[3g\r\tx", 20, 1), "|···················x|\ncursor 19,0 visible block pending");
+}
+
+#[test]
+fn irm_inserts() {
+    check(snap(b"abc\r\x1b[4hxy\x1b[4lz", 6, 1), "|xyzbc·|\ncursor 3,0 visible block");
+}
+
+#[test]
+fn irm_pushes_text_off_the_edge() {
+    check(snap(b"abcd\r\x1b[4hxy", 4, 1), "|xyab|\ncursor 2,0 visible block");
+}
+
+#[test]
+fn dsr_status_and_cursor_position() {
+    assert_eq!(replies(b"\x1b[5n"), "^[[0n");
+    assert_eq!(replies(b"\x1b[2;3H\x1b[6n"), "^[[2;3R");
+    assert_eq!(replies(b"\x1b[2;3H\x1b[?6n"), "^[[?2;3;1R");
+    // With origin mode the row is relative to the region.
+    assert_eq!(replies(b"\x1b[2;4r\x1b[?6h\x1b[2;3H\x1b[6n"), "^[[2;3R");
+}
+
+#[test]
+fn decstbm_sets_region_and_homes() {
+    let mut t = term(4, 5);
+    t.advance(b"\x1b[3;3H\x1b[2;4r", &mut Rec::default());
+    assert_eq!(t.scroll_region(), (1, 3));
+    assert_eq!((t.cursor().row, t.cursor().col), (0, 0));
+    // Invalid (top >= bottom) is ignored.
+    t.advance(b"\x1b[4;4r", &mut Rec::default());
+    assert_eq!(t.scroll_region(), (1, 3));
+    // No parameters: the whole screen.
+    t.advance(b"\x1b[r", &mut Rec::default());
+    assert_eq!(t.scroll_region(), (0, 4));
+}
+
+#[test]
+fn origin_mode_addresses_inside_the_region() {
+    check(snap(b"\x1b[2;3r\x1b[?6h\x1b[Ha\x1b[9;1Hb", 3, 4), "|···|\n|a··|\n|b··|\n|···|\ncursor 1,2 visible block");
+}
+
+#[test]
+fn scosc_scorc() {
+    check(snap(b"\x1b[2;2H\x1b[s\x1b[Hx\x1b[uy", 3, 2), "|x··|\n|·y·|\ncursor 2,1 visible block");
+}
+
+#[test]
+fn xtwinops_size_reports_and_title_stack() {
+    assert_eq!(replies(b"\x1b[18t"), "^[[8;4;10t");
+    let mut t = term(10, 4);
+    let mut h = Rec { px: Some((800, 600)), ..Default::default() };
+    t.advance(b"\x1b[14t", &mut h);
+    assert_eq!(h.reply(), "^[[4;600;800t");
+
+    t.advance(b"\x1b]2;one\x07\x1b[22;0t\x1b]2;two\x07", &mut h);
+    assert_eq!(t.title(), "two");
+    t.advance(b"\x1b[23;0t", &mut h);
+    assert_eq!(t.title(), "one");
+    assert_eq!(h.titles.last().map(String::as_str), Some("one"));
+    // Window manipulation is refused.
+    t.advance(b"\x1b[3;0;0t\x1b[8;50;100t", &mut h);
+    assert_eq!(t.size(), patter_vt::GridSize::new(10, 4));
+}
+
+#[test]
+fn decscusr_sets_cursor_shape() {
+    for (seq, shape, blink) in [
+        (&b"\x1b[0 q"[..], "block", true),
+        (b"\x1b[2 q", "block", false),
+        (b"\x1b[3 q", "underline", true),
+        (b"\x1b[4 q", "underline", false),
+        (b"\x1b[5 q", "bar", true),
+        (b"\x1b[6 q", "bar", false),
+    ] {
+        let mut t = term(2, 1);
+        t.advance(seq, &mut Rec::default());
+        assert!(snapshot(&t).contains(shape), "{seq:?}");
+        assert_eq!(t.cursor().blinking, blink, "{seq:?}");
+    }
+}
+
+#[test]
+fn xtversion() {
+    assert_eq!(replies(b"\x1b[>q"), format!("^[P>|patter {}^[\\", patter_vt::VERSION));
+}
+
+#[test]
+fn decstr_soft_reset() {
+    let mut t = term(4, 3);
+    t.advance(b"\x1b[?25l\x1b[4h\x1b[?6h\x1b[?7l\x1b[?1h\x1b[2;3r\x1b[1;31m\x1b(0", &mut Rec::default());
+    t.advance(b"\x1b[!p", &mut Rec::default());
+    let m = t.modes();
+    assert!(m.cursor_visible && !m.insert && !m.origin && m.autowrap && !m.app_cursor);
+    assert_eq!(t.scroll_region(), (0, 2));
+    t.advance(b"\x1b[Hq", &mut Rec::default());
+    check(snapshot(&t), "|q···|\n|····|\n|····|\ncursor 1,0 visible block");
+}
+
+#[test]
+fn kitty_keyboard_queries_get_no_reply() {
+    assert_eq!(replies(b"\x1b[?u\x1b[>1u\x1b[<u\x1b[=1;1u"), "");
+}
+
+#[test]
+fn xterm_modify_other_keys_is_not_sgr() {
+    check(snap(b"\x1b[>4;2mx", 2, 1), "|x·|\ncursor 1,0 visible block");
+}
+
+#[test]
+fn unknown_csi_is_ignored_and_counted() {
+    let mut t = term(3, 1);
+    t.advance(b"\x1b[5yx\x1b[?1005h", &mut Rec::default());
+    check(snapshot(&t), "|x··|\ncursor 1,0 visible block");
+    assert!(t.stats().ignored_kinds.contains_key("CSI y"), "{:?}", t.stats().ignored_kinds);
+    assert!(t.stats().ignored_kinds.contains_key("CSI ? 1005 h"), "{:?}", t.stats().ignored_kinds);
+}
+
+#[test]
+fn scrolling_a_whole_region_that_starts_at_the_top() {
+    // Regression: a partial region starting at row 1 scrolled by its full height underflowed.
+    let rows = b"1\r\n2\r\n3\r\n4";
+    for cmd in [&b"\x1b[1;3r\x1b[3S"[..], b"\x1b[1;3r\x1b[9S", b"\x1b[1;3r\x1b[H\x1b[3M", b"\x1b[1;3r\x1b[H\x1b[9L"] {
+        let mut s = rows.to_vec();
+        s.extend_from_slice(cmd);
+        check(snap(&s, 2, 4), "|··|\n|··|\n|··|\n|4·|\ncursor 0,0 visible block");
+    }
+}

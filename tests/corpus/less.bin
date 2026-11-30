@@ -1,0 +1,91 @@
+^D  /Unicode
+nq[?1049h[?1h=# Patter: implementation plan for a small, fast GPU terminal
+
+*Plan for Claude Code to implement. Written 2026-11-29, revised 2026-11-30. The  name "patter" is confirmed by Steve for now; it appears in crate names, `TERM`,  config paths. The recommendations in section 16 were accepted by Steve on 2026-1 1-29.*
+
+This document is the brief. Read it top to bottom before writing code. Section 1 5 is the milestone order; each milestone has acceptance criteria that must pass  before the next one starts. Section 16 lists the decisions made; they are accept ed, and should be copied into `design/decisions.md` at M0.
+
+---
+
+## 0. Goals and non-goals
+
+**Goals**
+
+1. A terminal emulator for Unix-like systems (X11, macOS, Wayland best effort),  in Rust, GPU-rendered, that feels instant: no dropped frames while scrolling, mi nimal key-to-screen latency, zero CPU when idle.
+2. Small. Few dependencies, small code base, one window per process, st's attitu de to features.
+[7m../../PLAN.md[27m[K[K3. Modern-terminal correctness where it matters: full UTF-8, grapheme clusters,  wide characters, truecolor, the escape sequences that current software (shells,  vim/neovim, tmux, less, htop, fzf, git) actually sends.
+4. Consistent cut/copy/paste across platforms (section 10).
+5. A clean architecture so that:
+   - the terminal emulation core is a library others can use (a headless "shim",  a tmux-like multiplexer, a test harness) with no GUI, font or PTY code in it;
+   - the renderer is a trait with miniquad as the first backend, replaceable lat er by a platform-specific one (Metal, a hand-written GL or Vulkan path);
+   - platform support is a thin, explicit layer present from day one, so Windows  can be added later without restructuring.
+
+:[K[K**Non-goals (v1)**
+
+- Emulating every terminal ever made. No VT52, no Tektronix, no DECCOLM 132-colu mn switching, no printer controls, no 8-bit C1 control *output*, no national rep lacement character sets.
+- Tabs, splits, multiple windows in one process (st spirit: run another instance , or use tmux or an app built on the core crate).
+- Ligatures and complex-script shaping (Arabic, Indic). The design leaves a seam  for a shaper (section 8.6) but v1 does not ship one.
+- Inline images (sixel, kitty graphics). Deferred; the cell model reserves room  for it (section 5.2).
+- Windows. Kept in mind in every interface (sections 4 and 9), not implemented.
+
+**What the references are for.** st (`git.suckless.org/st`, files `st.c`, `x.c`,  `config.def.h`) is the reference for which escape sequences matter and how simp le their handling can be. rterm (`github.com/mechpen/rterm`) shows the same desi gn in Rust (and what not to copy: it is an X11-only port with globals, uses the  `vte` crate and fontconfig, and lacks wide-character support). Turbo Ferret (`gi thub.com/sstanfield/turbo-ferret`) is Steve's UI toolkit and is a dependency her e, and its repository is also the model for how this project is run: `CLAUDE.md` , `design/` documents, numbered decisions, golden-image tests, a software render er next to the GPU one. None of these is to be ported; read them as documentatio n.
+:[K[K
+---
+
+## 1. Ground rules for the implementer
+
+These go into the repository's `CLAUDE.md` at M0.
+
+- **Rust edition 2024**, a pinned toolchain in `rust-toolchain.toml`, MSRV equal  to Turbo Ferret's (1.86 at the time of writing; no let-chains).
+- **Dependencies:** as few as possible (section 12 is the complete allowed list) . A new runtime dependency needs a written justification in `design/decisions.md ` and Steve's agreement. Dev-dependencies (test oracles) are less strict.
+- **`unsafe`:** forbidden in `patter-vt`, `patter-unicode`, `patter-font` and `p atter-render` (`#![forbid(unsafe_code)]`). Allowed only in `patter-pty` and `pat ter-platform`, each block with a `// SAFETY:` comment.
+- **`no_std`:** `patter-vt` and `patter-unicode` are `#![no_std]` + `alloc` (a s him on an embedded or WASM target is plausible, and it keeps I/O out of the core  by construction). `patter-font` and `patter-render` are `no_std` too if it cost s nothing; otherwise std is fine.
+- **Tests:** every fix comes with a test that fails without it. Anything a user  sees gets a screen-snapshot test (core) or a golden image (rendering), and the i mplementer looks at the image.
+- **Every change ends with:** `cargo fmt --check`, `cargo clippy --workspace --a :[K[K/[KUU[Knn[Kii[Kcc[Koo[Kdd[Kee[K[1;1H
+[2;1H---
+[3;1H
+[4;1H## 1. Ground rules for the implementer
+[5;1H
+[6;1HThese go into the repository's `CLAUDE.md` at M0.
+[7;1H
+[8;1H- **Rust edition 2024**, a pinned toolchain in `rust-toolchain.toml`, MSRV equal [9;1H to Turbo Ferret's (1.86 at the time of writing; no let-chains).
+[10;1H- **Dependencies:** as few as possible (section 12 is the complete allowed list) [11;1H. A new runtime dependency needs a written justification in `design/decisions.md [12;1H` and Steve's agreement. Dev-dependencies (test oracles) are less strict.
+[13;1H- **`unsafe`:** forbidden in `patter-vt`, `patter-unicode`, `patter-font` and `p [14;1Hatter-render` (`#![forbid(unsafe_code)]`). Allowed only in `patter-pty` and `pat [15;1Hter-platform`, each block with a `// SAFETY:` comment.
+[16;1H- **`no_std`:** `patter-vt` and `patter-unicode` are `#![no_std]` + `alloc` (a s [17;1Hhim on an embedded or WASM target is plausible, and it keeps I/O out of the core [18;1H by construction). `patter-font` and `patter-render` are `no_std` too if it cost [19;1Hs nothing; otherwise std is fine.
+[20;1H- **Tests:** every fix comes with a test that fails without it. Anything a user  [21;1Hsees gets a screen-snapshot test (core) or a golden image (rendering), and the i [22;1Hmplementer looks at the image.
+[23;1H- **Every change ends with:** `cargo fmt --check`, `cargo clippy --workspace --a [24;1H[1;1H
+[2;1H---
+[3;1H
+[4;1H## 1. Ground rules for the implementer
+[5;1H
+[6;1HThese go into the repository's `CLAUDE.md` at M0.
+[7;1H
+[8;1H- **Rust edition 2024**, a pinned toolchain in `rust-toolchain.toml`, MSRV equal [9;1H to Turbo Ferret's (1.86 at the time of writing; no let-chains).
+[10;1H- **Dependencies:** as few as possible (section 12 is the complete allowed list) [11;1H. A new runtime dependency needs a written justification in `design/decisions.md [12;1H` and Steve's agreement. Dev-dependencies (test oracles) are less strict.
+[13;1H- **`unsafe`:** forbidden in `patter-vt`, `patter-unicode`, `patter-font` and `p [14;1Hatter-render` (`#![forbid(unsafe_code)]`). Allowed only in `patter-pty` and `pat [15;1Hter-platform`, each block with a `// SAFETY:` comment.
+[16;1H- **`no_std`:** `patter-vt` and `patter-unicode` are `#![no_std]` + `alloc` (a s [17;1Hhim on an embedded or WASM target is plausible, and it keeps I/O out of the core [18;1H by construction). `patter-font` and `patter-render` are `no_std` too if it cost [19;1Hs nothing; otherwise std is fine.
+[20;1H- **Tests:** every fix comes with a test that fails without it. Anything a user  [21;1Hsees gets a screen-snapshot test (core) or a golden image (rendering), and the i [22;1Hmplementer looks at the image.
+[23;1H- **Every change ends with:** `cargo fmt --check`, `cargo clippy --workspace --a [24;1H...skipping...
+- **UTF-8 decoding is part of the ground state.** Bytes ≥ 0x80 in ground state a re UTF-8, decoded incrementally across `advance` calls. Invalid sequences produc e U+FFFD (one per maximal invalid subpart, as the [7mUnicode[27m standard recommends).  8-bit C1 controls (0x80–0x9F as raw bytes) are *not* interpreted as controls, si nce in a UTF-8 terminal they are continuation bytes. This matches st's default.
+- **ASCII fast path.** In ground state, scan for the longest run of printable AS CII (0x20–0x7E) and hand the whole run to the screen in one call. Most terminal  traffic is this, and it is where throughput comes from. A similar path for valid  multi-byte UTF-8 runs is a later optimization.
+- **Parameters:** up to 32 parameters, each with up to 8 colon-separated sub-par ameters (needed for `38:2::r:g:b`, `4:3`, `58:5:n`). Values saturate at 65535. E xcess parameters are ignored, not an error.
+- **Strings (OSC, DCS, APC, PM, SOS):** collected into a buffer with a hard limi t (default 1 MiB for OSC 52, 4 KiB for others; configurable). Over the limit, th e string is dropped. Terminated by BEL or ST (`ESC \`). APC/PM/SOS are consumed  and ignored.
+- **CAN/SUB abort sequences, ESC restarts them**, per the diagram.
+
+### 3.3 Grid and cells
+
+```rust
+#[repr(C)]
+pub struct Cell {            // 16 bytes; keep it there (static assert)
+:[K[K/[K...skipping...
+### 3.4 [7mUnicode[27m handling (grapheme clusters and width)
+
+Implemented with tables from `patter-unicode` (section 7). The rules:
+
+1. Every printed code point goes through grapheme segmentation (UAX #29 extended  grapheme clusters). The core keeps "the last cell written and its cluster state "; if the new code point continues the cluster (combining mark, ZWJ continuation , variation selector, regional-indicator pair, Hangul jamo sequence, emoji modif ier), it is appended to that cell instead of advancing the cursor.
+2. **Width of a cluster**, two policies:
+   - **Default (compatible):** width is the `wcwidth`-style width of the first c ode point (0, 1 or 2), with the single exception that an emoji presentation sequ ence (base + VS16, U+FE0F) is width 2. This is what shells, readline and most pr ograms assume today, so cursors line up.
+   - **Mode 2027 (grapheme cluster mode)**, set by the application with `CSI ? 2 027 h`: width comes from the whole cluster (any emoji presentation in the cluste r, regional-indicator pairs, etc. make it 2). Report support via DECRQM. This is  the emerging convention (Contour's proposal, implemented by foot, WezTerm, Ghos tty, and others).
+3. **Zero-width code points that do not attach** (a combining mark at the start  of a line, U+200B) are dropped, not given a cell.
+4. **East Asian Ambiguous** width defaults to 1, configurable to 2.
+5. [7mUnicode[27m version is pinned by the generated tables and recorded in `design/dec :[K[K[?1l>[?1049l

@@ -1,0 +1,9 @@
+[package]
+name = "patter"
+description = "A small, fast GPU terminal emulator."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]

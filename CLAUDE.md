@@ -1,0 +1,97 @@
+# patter
+
+A small, fast GPU terminal emulator for Unix-like systems, in Rust. The plan
+is `PLAN.md` (the brief; section 15 is the milestone order). Done so far: **M0**
+(workspace, Unicode tables) and **M1** (the terminal core, headless). Status,
+decisions and deviations from the plan are in `design/decisions.md`.
+
+**Read before changing anything substantial:** `design/codebase-guide.md` (how
+the code works, recipes, traps). The supported escape sequences, each with its
+test, are in `design/escape-sequences.md`.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `crates/patter-unicode` | Width and grapheme-cluster tables (generated) and the UAX #29 segmenter. `no_std`, no dependencies |
+| `crates/patter-vt` | The terminal core: parser, grid, scrollback, modes, damage, input encoding. `no_std` + `alloc`, depends only on `patter-unicode` |
+| `crates/patter-vt/fuzz` | cargo-fuzz target (not a workspace member) |
+| `crates/patter-pty`, `patter-font`, `patter-render`, `patter-render-soft`, `patter-render-miniquad`, `patter-platform`, `patter` | Placeholders for M2 to M4 |
+| `tools/ucdgen` | Generates `patter-unicode/src/tables.rs` from the UCD (not published) |
+| `tools/vtreplay` | Replays recorded output into the core: final screen, or MB/s (not published) |
+| `tests/corpus` | Recorded output of ls, git, vim, nvim, less, tmux (`*.bin`) and the screens they produce (`*.snap`) |
+| `design` | Decisions, codebase guide, escape-sequence table |
+
+## Commands
+
+Every change ends with all of these passing:
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo +1.86 check --workspace --all-targets                 # MSRV
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
+cargo build -p patter-unicode -p patter-vt -p patter-font -p patter-render --target thumbv7em-none-eabihf   # no_std stays honest
+cargo run -p patter-ucdgen -- --check                       # tables match the generator (needs the UCD files, see below)
+```
+
+Other useful ones:
+
+```sh
+cargo run -p patter-ucdgen -- --fetch                       # download UCD 17.0.0 into target/ucd, verify, regenerate
+cargo run --release -p patter-vtreplay -- --bench --synthetic ascii --synthetic sgr tests/corpus/*.bin
+cargo run -p patter-vtreplay -- --stats tests/corpus/vim.bin   # final screen + ignored sequences
+BLESS=1 cargo test -p patter-vt --test corpus                # rewrite tests/corpus/*.snap (then LOOK at them)
+FUZZ_SECS=1800 cargo test --profile fuzz -p patter-vt --test fuzz -- --ignored --nocapture   # release + overflow checks
+cargo +nightly fuzz run advance                              # in crates/patter-vt/fuzz, needs cargo-fuzz
+```
+
+## Rules
+
+- **Rust:** edition 2024, toolchain pinned in `rust-toolchain.toml`, MSRV 1.86
+  (no let-chains). `rustfmt.toml`: width 120.
+- **Dependencies:** as few as possible; `PLAN.md` section 12 is the complete
+  allowed list. A new runtime dependency needs a numbered entry in
+  `design/decisions.md` and Steve's agreement. Dev-dependencies (test oracles:
+  `vte`, `unicode-width`, `unicode-segmentation`) are pinned with `=`.
+- **`unsafe`:** forbidden in `patter-vt`, `patter-unicode`, `patter-font`,
+  `patter-render` (`#![forbid(unsafe_code)]`). Allowed only in `patter-pty` and
+  `patter-platform`, each block with a `// SAFETY:` comment. (Tools may use it
+  for test harnesses, e.g. the counting allocator in `tools/vtreplay/tests`.)
+- **`no_std`:** `patter-vt` and `patter-unicode` are `#![no_std]` + `alloc`.
+  The thumbv7em build above keeps that honest.
+- **Tests:** every fix comes with a test that fails without it. Anything a user
+  sees gets a screen-snapshot test (core) or a golden image (rendering), and you
+  look at the result. Expected snapshots are written by hand from the spec, not
+  blessed from the output.
+- **Generated files:** `patter-unicode/src/tables.rs` and
+  `patter-unicode/tests/data/GraphemeBreakTest.txt` come from `tools/ucdgen`;
+  never edit them by hand.
+- **Documents stay current:** this file, `design/codebase-guide.md`,
+  `design/decisions.md` and `design/escape-sequences.md`. When the code departs
+  from `PLAN.md`, add a numbered entry to `design/decisions.md` saying why.
+- **Commits:** small, described by what changed and why. End the message with
+  the `Co-Authored-By` line the session gives you.
+
+## The things that bite
+
+1. **Wide characters are two cells** (`WIDE` + `WIDE_SPACER`). Anything that
+   overwrites, erases, inserts or deletes part of a pair must clear both halves:
+   call `State::split_wide_around(row, a, b)` before touching `[a, b)`. The fuzz
+   test checks the pairing invariant after every step.
+2. **Every row mutation goes through `Row::cells_mut()` or
+   `Row::cells_mut_to(end)`.** They bump the row's `seq` (damage and renderer
+   caches depend on it) and maintain `used` (cells from `used` on are
+   `Cell::DEFAULT`, so clearing a recycled row is cheap). `cells_mut_to(end)`
+   promises that nothing at or after `end` becomes non-default.
+3. **Clusters and extras live in the row**, not globally: a cell's cluster
+   handle or `extra` index only means something in its own row. Never copy a
+   cell between rows without re-interning (there is no such operation yet; M8
+   reflow will need one).
+4. **Any non-print action ends the current grapheme cluster**
+   (`State::break_cluster`); SGR does not. A combining mark after a cursor move
+   is dropped, not attached to whatever is under the cursor.
+5. **The ASCII fast path** (`State::print_ascii`) skips segmentation and width
+   lookups. Anything it cannot handle (charsets, insert mode, a pending Prepend)
+   must fall back to `State::print`.

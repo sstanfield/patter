@@ -1,0 +1,9 @@
+[package]
+name = "patter-render-soft"
+description = "CPU renderer for patter: golden images and the reference for --check."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]

@@ -1,0 +1,79 @@
+^D40jzz:qa!
+[?1049h[?1h=[H[2J[?2004h[?69$p[?2026$p[?2027$p[?2031$p[?2048$p[?u[c]11;?[5n[?25h]11;?[5n[?25l(B[m[H                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                [1 q[?1002h[?1006h[H[?25h[?25l[?1004h[?25h[c[?25l(B[m[23B[J[93mE1568: Terminal did not respond to DSR request for 'background' color. Startup m[H(B[m[38;2;224;226;234m[48;2;20;22;27m# Patter: implementation plan for a small, fast GPU terminal                    
+                                                                                
+*Plan for Claude Code to implement. Written 2026-11-29, revised 2026-11-30. The name "patter" is confirmed by Steve for now; it appears in crate names, `TERM`, config paths. The recommendations in section 16 were accepted by Steve on 2026-11-29.*                                                                          
+                                                                                
+This document is the brief. Read it top to bottom before writing code. Section 15 is the milestone order; each milestone has acceptance criteria that must pass before the next one starts. Section 16 lists the decisions made; they are accepted, and should be copied into `design/decisions.md` at M0.                      
+                                                                                
+---                                                                             
+                                                                                
+## 0. Goals and non-goals                                                       
+                                                                                
+**Goals**                                                                       
+                                                                                
+1. A terminal emulator for Unix-like systems (X11, macOS, Wayland best effort), in Rust, GPU-rendered, that feels instant: no dropped frames while scrolling, minimal key-to-screen latency, zero CPU when idle.                                
+2. Small. Few dependencies, small code base, one window per process, st's attitu[22;78H(B[m[38;2;79;82;88m[48;2;20;22;27m@@@
+(B[m[38;2;224;226;234m[48;2;79;82;88m../../PLAN.md                                                 1,1            Top[1;22r[H(B[m[38;2;224;226;234m[48;2;20;22;27m[11M[r[11;78Hitude to features.                                                                 
+3. Modern-terminal correctness where it matters: full UTF-8, grapheme clusters, wide characters, truecolor, the escape sequences that current software (shells, vim/neovim, tmux, less, htop, fzf, git) actually sends.                         
+4. Consistent cut/copy/paste across platforms (section 10).                     
+5. A clean architecture so that:                                                
+   - the terminal emulation core is a library others can use (a headless "shim", a tmux-like multiplexer, a test harness) with no GUI, font or PTY code in it;  
+   - the renderer is a trait with miniquad as the first backend, replaceable later by a platform-specific one (Metal, a hand-written GL or Vulkan path);        
+   - platform support is a thin, explicit layer present from day one, so Windows[22;78H(B[m[38;2;79;82;88m[48;2;20;22;27m@@@[23;63H(B[m[38;2;224;226;234m[48;2;79;82;88m6,0-1           0%[H(B[m[38;2;224;226;234m[48;2;20;22;27m- **`no_std`:** `patter-vt` and `patter-unicode` are `#![no_std]` + `alloc` (a shim on an embedded or WASM target is plausible, and it keeps I/O out of the core by construction). `patter-font` and `patter-render` are `no_std` too if it costs nothing; otherwise std is fine.
+- **Tests:** every fix comes with a test that fails without it. Anything a user sees gets a screen-snapshot test (core) or a golden image (rendering), and the implementer looks at the image.
+- **Every change ends with:** `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, MSRV check, `cargo doc` with `-D warnings`.                               
+- **Documents stay current:** `CLAUDE.md`, `design/codebase-guide.md`, `design/decisions.md` (numbered decisions and deviations from this plan, with dates). When the code departs from this plan, add a numbered entry saying why.            
+- **Commits:** small, described by what changed and why.                       
+                                                       
+---                                                        
+                                
+## 2. Architecture at a glance                                                  [19;2H                                                                             
+```                                                                             
+                ┌[21;18H─[21;19H─[21;20H─[21;21H─[21;22H─[21;23H─[21;24H─[21;25H─[21;26H─[21;27H─[21;28H─[21;29H─[21;30H─[21;31H─[21;32H─[21;33H─[21;34H─[21;35H─[21;36H─[21;37H─[21;38H─[21;39H─[21;40H─[21;41H─[21;42H─[21;43H─[21;44H─[21;45H─[21;46H─[21;47H─[21;48H─[21;49H─[21;50H─[21;51H─[21;52H─[21;53H─[21;54H─[21;55H─[21;56H─[21;57H─[21;58H─[21;59H─[21;60H─[21;61H─[21;62H─[21;63H─[21;64H─[21;65H─[21;66H─[21;67H─[21;68H─[21;69H─[21;70H─[21;71H─[21;72H─[21;73H─[21;74H─[21;75H─[21;76H─[21;77H┐[22;4H             │[22;18H  patter (the app binary)                                  │[22;78H   [23;63H(B[m[38;2;224;226;234m[48;2;79;82;88m46,0-1          4(B[m[38;2;224;226;234m[48;2;20;22;27m
+                                                                                [24;1H:qa![2 q[2 q[?1002l[?1006l[H- **`no_std`:** `patter-vt` and `patter-unicode` are `#![no_std]` + `alloc` (a s
+him on an embedded or WASM target is plausible, and it keeps I/O out of the core
+ by construction). `patter-font` and `patter-render` are `no_std` too if it cost
+s nothing; otherwise std is fine.                                               
+- **Tests:** every fix comes with a test that fails without it. Anything a user 
+sees gets a screen-snapshot test (core) or a golden image (rendering), and the i
+mplementer looks at the image.                                                  
+- **Every change ends with:** `cargo fmt --check`, `cargo clippy --workspace --a
+ll-targets -- -D warnings`, `cargo test --workspace`, MSRV check, `cargo doc` wi
+th `-D warnings`.                                                               
+- **Documents stay current:** `CLAUDE.md`, `design/codebase-guide.md`, `design/d
+ecisions.md` (numbered decisions and deviations from this plan, with dates). Whe
+n the code departs from this plan, add a numbered entry saying why.             
+- **Commits:** small, described by what changed and why.                        
+                                                                                
+---                                                                             
+                                                                                
+## 2. Architecture at a glance                                                  
+                                                                                
+```                                                                             
+                ┌[21;18H─[21;19H─[21;20H─[21;21H─[21;22H─[21;23H─[21;24H─[21;25H─[21;26H─[21;27H─[21;28H─[21;29H─[21;30H─[21;31H─[21;32H─[21;33H─[21;34H─[21;35H─[21;36H─[21;37H─[21;38H─[21;39H─[21;40H─[21;41H─[21;42H─[21;43H─[21;44H─[21;45H─[21;46H─[21;47H─[21;48H─[21;49H─[21;50H─[21;51H─[21;52H─[21;53H─[21;54H─[21;55H─[21;56H─[21;57H─[21;58H─[21;59H─[21;60H─[21;61H─[21;62H─[21;63H─[21;64H─[21;65H─[21;66H─[21;67H─[21;68H─[21;69H─[21;70H─[21;71H─[21;72H─[21;73H─[21;74H─[21;75H─[21;76H─[21;77H┐[21;78H   
+                │[22;18H  patter (the app binary)                                  │[22;78H   
+(B[m[38;2;224;226;234m[48;2;79;82;88m../../PLAN.md                                                 46,0-1          4%
+(B[m[38;2;224;226;234m[48;2;20;22;27m:qa!                                                                            [24;1H[?25h[?25l[2 q[?1002h[?1006h[?25h[?25l[2 q[?1002l[?1006l(B[m[?25h[0 q[?1l>[>4;0m[?2004l[?1004l[c[?25h[?25l[?1049l[?25h

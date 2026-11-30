@@ -1,0 +1,21 @@
+# patter
+
+A small, fast GPU terminal emulator for Unix-like systems (X11, macOS, Wayland
+best effort), in Rust. Work in progress: the plan is [PLAN.md](PLAN.md).
+
+What exists today (milestones M0 and M1):
+
+- **`patter-vt`**, the terminal emulation core: a `no_std` library with no
+  dependencies besides `patter-unicode`. It parses what programs write
+  (st's escape-sequence set plus what current software relies on: truecolor,
+  styled underlines, synchronized output, grapheme cluster mode, OSC 52/8),
+  keeps the screen, scrollback and modes, reports damage for rendering, and
+  encodes keys, mouse, paste and focus. See
+  [design/escape-sequences.md](design/escape-sequences.md).
+- **`patter-unicode`**: character widths and grapheme clusters from generated
+  Unicode 17 tables (14.5 KB), passing the official conformance tests.
+- **`tools/vtreplay`**: replays recorded terminal output into the core, prints
+  the final screen or measures throughput.
+
+There is no window yet (M4). For contributors and coding agents: start with
+[CLAUDE.md](CLAUDE.md).

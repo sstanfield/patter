@@ -1,0 +1,9 @@
+[package]
+name = "patter-platform"
+description = "Platform layer for patter: window, events, clipboard, DPI, wakeups."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
