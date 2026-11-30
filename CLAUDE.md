@@ -84,8 +84,10 @@ cargo +nightly fuzz run advance                              # in crates/patter-
 2. **Every row mutation goes through `Row::cells_mut()` or
    `Row::cells_mut_to(end)`.** They bump the row's `seq` (damage and renderer
    caches depend on it) and maintain `used` (cells from `used` on are
-   `Cell::DEFAULT`, so clearing a recycled row is cheap). `cells_mut_to(end)`
-   promises that nothing at or after `end` becomes non-default.
+   `Cell::DEFAULT`, so clearing a recycled row is cheap, and the ASCII fast
+   path writes only the character there). `cells_mut_to(end)` promises that
+   nothing at or after `end` becomes non-default: break that and stale colors
+   show up in printed text.
 3. **Clusters and extras live in the row**, not globally: a cell's cluster
    handle or `extra` index only means something in its own row. Never copy a
    cell between rows without re-interning (there is no such operation yet; M8

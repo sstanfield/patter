@@ -8,7 +8,7 @@ things stand. Last updated 2026-11-30 (M0 and M1 implemented).*
 | Milestone | Status | Notes |
 |---|---|---|
 | M0 Workspace and foundations | Done 2026-11-30 | All acceptance criteria met locally; CI workflow written but not yet run (no remote) |
-| M1 Terminal core, headless | Done 2026-11-30 | Plain-ASCII throughput below the 500 MB/s target on short lines: gap recorded with a profile under "Measurements" |
+| M1 Terminal core, headless | Done 2026-11-30 | Throughput targets met after a short optimization pass (see "Measurements") |
 | M2 to M9 | Not started | |
 
 ### M0 acceptance
@@ -39,8 +39,8 @@ things stand. Last updated 2026-11-30 (M0 and M1 implemented).*
   checking the invariants after every step (see "Measurements"). The cargo-fuzz
   target `crates/patter-vt/fuzz` builds; it was not run (cargo-fuzz is not
   installed on the development machine).
-- Throughput (3.8): SGR-heavy output met (≥ 100 MB/s); plain ASCII 390 to
-  550 MB/s depending on line length, below 500 for short lines (see
+- Throughput (3.8): met after a throughput pass following M1: plain ASCII 502
+  to 1110 MB/s depending on line length, SGR-heavy 224 MB/s (see
   "Measurements"). No allocation per byte or per cell:
   `tools/vtreplay/tests/no_alloc.rs`.
 - `no_std` build passes.
@@ -204,29 +204,42 @@ the `fuzz` profile, and finds 1 within a second when the fix is reverted.
 
 ## Measurements
 
-Release build, Apple M1 Max, 80×24, scrollback 10,000, `vtreplay --bench`
-(2026-11-30):
+Release build (toolchain 1.100), Apple M1 Max, 80×24, scrollback 10,000,
+`vtreplay --bench`, best of three (2026-11-30, after the throughput pass):
 
-| Input | MB/s | Target |
-|---|---|---|
-| synthetic ascii (random printable lines of 0 to 100 characters, CR LF) | 440 | 500 |
-| `cat` of 16 MB of Rust source (38 bytes per line on average) | 390 | 500 |
-| 50-character lines | 550 | 500 |
-| one long line (wrapping every 80) | 720 | 500 |
-| synthetic sgr (a color change every few characters) | 206 | 100 |
-| synthetic unicode (CJK, accents, emoji, flags) | 99 | none |
-| corpus: less 446, nvim 418, vim 265, ls 251, git log 207, tmux 125 | | |
+| Input | MB/s | At M1 | Target |
+|---|---|---|---|
+| synthetic ascii (random printable lines of 0 to 100 characters, CR LF) | 582 | 440 | 500 |
+| `cat` of 16 MB of Rust source (38 bytes per line on average) | 502 | 390 | 500 |
+| 50-character lines | 835 | 550 | 500 |
+| one long line (wrapping every 80) | 1110 | 720 | 500 |
+| empty lines (CR LF only) | 130 | 43 | none |
+| synthetic sgr (a color change every few characters) | 224 | 206 | 100 |
+| synthetic unicode (CJK, accents, emoji, flags) | 116 | 99 | none |
+| corpus: less 664, nvim 520, ls 442, git log 334, vim 304, tmux 129 | | | |
 
-**The gap on short plain lines**, from `sample` profiles: per line there is a
-fixed cost of about 17 ns (CR and LF dispatch, recycling the scrollback row) on
-top of about 1 ns per byte (scan plus writing a 16-byte cell). With scrollback
-off, `cat` of Rust source reaches 449 MB/s: the remaining ~13% is writing into
-recycled rows that are cold in cache (10,000 rows × 80 cells × 16 bytes =
-12.8 MB). What was done in M1: removed the trim scan (D-14, +40%), lazy row
-clearing via `used` (empty lines 2.7× faster), an 8-bytes-at-a-time scan for
-printable runs. Ideas for M8: a packed representation for scrollback rows
-(fewer bytes written per line), a byte fast path for CR LF in the ground state,
-writing cells with fewer stores.
+All targets of `PLAN.md` 3.8 are met. What made the difference, in order of
+effect (each a commit with its numbers):
+
+1. No trim scan when a row enters scrollback (D-14): +40% on `cat`.
+2. `Row::used` (cells from there on are default): recycled rows clear only
+   what was written, so empty lines are 2.7× faster.
+3. With a default pen, printing ASCII on cells at or after `used` stores only
+   the character (one 32-bit store instead of four partial ones): +18% on
+   `cat`, +35% on 50-character lines. Tests prove nothing carries over from
+   recycled or colored cells.
+4. The end of a printable run comes from the SWAR mask (`trailing_zeros`)
+   rather than a byte loop with an unpredictable exit; the per-line path is
+   inlined with rare branches in cold functions: +6%.
+5. CSI parameter bytes are consumed in a tight loop: +9% on SGR-heavy output.
+6. Complete UTF-8 sequences are decoded in one step: +6% on Unicode text.
+
+Tried and dropped: writing a run as a whole-cell fill followed by a character
+pass (slower: two passes over memory); touching the next recycled row early to
+start its cache miss (no gain: the hardware prefetcher already follows the
+recycling order, and with scrollback that fits in cache `cat` is only 2%
+faster). What is left is mostly per-line dispatch (CR, LF, scroll) and, for
+Unicode, per-code-point width and segmentation work: candidates for M8.
 
 Fuzzing: `FUZZ_SECS=1800 cargo test --profile fuzz -p patter-vt --test fuzz
 -- --ignored` (2026-11-30, after the review fixes): 214,908 runs of 5,000 steps

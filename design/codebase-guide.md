@@ -61,7 +61,8 @@ regenerate, and list any new difference from `unicode-width` in
 
 `Terminal::advance(bytes, host)` builds a `Handler { st, host }` and runs
 `Parser::advance`. The parser calls `print_ascii` for runs of printable ASCII
-(found eight bytes at a time), `print` for other characters, `execute` for C0,
+(found eight bytes at a time), `print` for other characters (complete UTF-8
+sequences are decoded in one step), `execute` for C0,
 and `csi_dispatch` / `esc_dispatch` / `osc_dispatch` / `dcs_dispatch` /
 `title_dispatch` with complete sequences. `Handler` matches on
 `(intermediates, final)` and calls `State` methods. Replies go straight to
@@ -101,7 +102,9 @@ and `csi_dispatch` / `esc_dispatch` / `osc_dispatch` / `dcs_dispatch` /
   to are dropped.
 - `State::print_ascii(bytes)`: the fast path. Per row segment: one pen
   extra lookup, one wide-pair check at the edges, a tight loop writing cells,
-  one cursor update. Falls back to `print` for charsets, insert mode, or a
+  one cursor update. With a default pen, cells at or after the row's `used`
+  get only their character stored (they are already `Cell::DEFAULT`), which is
+  most of `cat`. Falls back to `print` for charsets, insert mode, or a
   pending Prepend code point.
 - `last` is the cell of the current cluster; `break_cluster()` (any action but
   print and SGR) clears it and resets the segmenter.
