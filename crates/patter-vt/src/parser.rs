@@ -384,14 +384,18 @@ impl Parser {
                 1
             }
             0x7F => 1,
-            _ => {
-                self.utf8_start(b, p);
-                1
-            }
+            _ => self.utf8_start(bytes, p),
         }
     }
 
-    fn utf8_start<P: Perform + ?Sized>(&mut self, b: u8, p: &mut P) {
+    /// A UTF-8 lead byte (or an invalid byte) at `bytes[0]`. Decodes the whole
+    /// sequence at once when it is in `bytes`, else starts the incremental
+    /// decoder. Returns the bytes consumed; on an invalid continuation byte
+    /// that byte is not consumed (it is processed again from the ground state),
+    /// exactly as the incremental decoder does.
+    #[inline]
+    fn utf8_start<P: Perform + ?Sized>(&mut self, bytes: &[u8], p: &mut P) -> usize {
+        let b = bytes[0];
         let (need, cp, lo, hi) = match b {
             0xC2..=0xDF => (1, b & 0x1F, 0x80, 0xBF),
             0xE0 => (2, b & 0x0F, 0xA0, 0xBF),
@@ -402,14 +406,40 @@ impl Parser {
             0xF4 => (3, b & 0x07, 0x80, 0x8F),
             _ => {
                 p.print(char::REPLACEMENT_CHARACTER);
-                return;
+                return 1;
             }
         };
+        if bytes.len() > need as usize {
+            let mut cp = cp as u32;
+            for (k, &c) in bytes[1..=need as usize].iter().enumerate() {
+                let (lo, hi) = if k == 0 { (lo, hi) } else { (0x80, 0xBF) };
+                if c < lo || c > hi {
+                    p.print(char::REPLACEMENT_CHARACTER);
+                    return k + 1;
+                }
+                cp = (cp << 6) | (c & 0x3F) as u32;
+            }
+            self.dispatch_decoded(cp, p);
+            return need as usize + 1;
+        }
         self.utf8_need = need;
         self.utf8_have = 1;
         self.utf8_cp = cp as u32;
         self.utf8_lo = lo;
         self.utf8_hi = hi;
+        1
+    }
+
+    /// A complete code point from the decoder: C1 code points execute.
+    #[inline]
+    fn dispatch_decoded<P: Perform + ?Sized>(&mut self, cp: u32, p: &mut P) {
+        // The lead/continuation ranges exclude surrogates and overlong forms.
+        let c = char::from_u32(cp).unwrap_or(char::REPLACEMENT_CHARACTER);
+        if (0x80..=0x9F).contains(&cp) {
+            p.execute(cp as u8);
+        } else {
+            p.print(c);
+        }
     }
 
     /// Returns the number of bytes consumed (0 if `b` ended an invalid
@@ -426,13 +456,7 @@ impl Parser {
         self.utf8_need -= 1;
         self.utf8_have += 1;
         if self.utf8_need == 0 {
-            // The ranges above exclude surrogates and overlong forms.
-            let c = char::from_u32(self.utf8_cp).unwrap_or(char::REPLACEMENT_CHARACTER);
-            if (0x80..=0x9F).contains(&self.utf8_cp) {
-                p.execute(self.utf8_cp as u8);
-            } else {
-                p.print(c);
-            }
+            self.dispatch_decoded(self.utf8_cp, p);
         }
         1
     }
