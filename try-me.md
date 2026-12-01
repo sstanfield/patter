@@ -24,9 +24,16 @@ compiles the shaders (cached after that). Nothing to report there.
       without clicking.
 - [ ] The title follows the shell, and `printf '\e]2;hello\a'` sets it.
 - [ ] Move the window, then type: it keeps taking input (the M4 bug).
-- [ ] Resize by dragging an edge or corner. The text stays anchored top
-      left, rows and columns follow, and there's no stretching, smearing or
-      lag behind the edge (D-55). `stty size` agrees afterwards.
+- [ ] Resize by dragging an edge or corner. Rows and columns follow, and
+      there's no stretching, smearing or lag behind the edge (D-55).
+      `stty size` agrees afterwards.
+- [ ] Reflow (M8, D-69, new): `ls -l /usr/bin | head -40` or a long
+      `git log`, then narrow the window: long lines wrap onto the next row
+      instead of being cut; widen it again and they join back, scrollback
+      included (scroll up to check). Making the window taller brings back
+      lines from scrollback. The prompt and cursor stay where your typing
+      was. Full-screen programs (vim, htop) just redraw. A drag stays smooth
+      with a full scrollback (10,000 lines)?
 - [ ] Green button / full screen and back.
 - [ ] Drag the window between a Retina screen and a non-Retina one (if you
       have both). The text changes pixel size but keeps its look, and the

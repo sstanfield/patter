@@ -267,6 +267,28 @@ impl Row {
         self.touch();
     }
 
+    /// Writes `cell`, taken from row `src`, at `col`, interning its cluster
+    /// and extra in this row (a cell's handles mean something only in its own
+    /// row: CLAUDE.md trap 3). Nothing after `col` changes.
+    pub(crate) fn put_from(&mut self, col: usize, src: &Row, mut cell: Cell) {
+        if cell.ch.cluster_handle().is_some() {
+            cell.ch = match src.text_of(cell.ch) {
+                CellText::Cluster(s) => CellChar::cluster(self.add_cluster(String::from(s))),
+                CellText::Char(c) => CellChar::from_char(c),
+                CellText::Empty => CellChar::EMPTY,
+            };
+        }
+        if cell.extra != 0 {
+            cell.extra = match src.extra(&cell) {
+                Some(e) if !e.is_empty() => self.intern_extra(&e.clone()),
+                _ => 0,
+            };
+        }
+        if let Some(slot) = self.cells_mut_to(col + 1).get_mut(col) {
+            *slot = cell;
+        }
+    }
+
     /// Appends `c` to the cluster in cell `col`. Returns false if the cluster
     /// is full and `c` was dropped.
     pub(crate) fn push_to_cluster(&mut self, col: usize, c: char) -> bool {

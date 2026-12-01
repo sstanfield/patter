@@ -105,9 +105,13 @@ impl Attrs {
     pub const WIDE: u16 = 1 << 11;
     /// The second cell of a wide character.
     pub const WIDE_SPACER: u16 = 1 << 12;
+    /// The empty last cell of a row that a wide character left when it did
+    /// not fit and wrapped to the next row: layout, not text (reflow drops
+    /// it, copy skips it).
+    pub const WRAP_PAD: u16 = 1 << 13;
 
-    /// The flags that SGR sets (everything except the wide-character layout bits).
-    pub const SGR_MASK: u16 = !(Self::WIDE | Self::WIDE_SPACER);
+    /// The flags that SGR sets (everything except the layout bits).
+    pub const SGR_MASK: u16 = !(Self::WIDE | Self::WIDE_SPACER | Self::WRAP_PAD);
 
     /// True if all bits of `flag` are set.
     #[inline]

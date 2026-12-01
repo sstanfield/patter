@@ -12,6 +12,7 @@ use crate::cell::{Attrs, Cell, CellChar, Color, ColorKind, UnderlineStyle};
 use crate::modes::{BitSet, CursorShape, CursorView, Damage, Modes, MouseEncoding, MouseTracking};
 use crate::palette::{Palette, Rgb, parse_color_spec};
 use crate::parser::{Limits, Params, Parser, Perform};
+use crate::reflow::{self, Point};
 use crate::row::{CellExtra, CellText, Hyperlink, Row, RowId};
 use crate::screen::{Screen, next_id};
 
@@ -782,6 +783,12 @@ impl State {
                 return false;
             }
             // Nothing fits in the last column; xterm leaves it as is and wraps.
+            // An empty last cell is marked as padding (reflow drops it).
+            let (r, last) = (self.cur.row, cols - 1);
+            let row = self.row_mut(r);
+            if row.cell(last).ch.is_empty() {
+                row.cells_mut_to(last + 1)[last].attrs.set(Attrs::WRAP_PAD, true);
+            }
             self.wrap();
         }
         let (r, c) = (self.cur.row, self.cur.col);
@@ -1107,8 +1114,15 @@ impl State {
         }
         self.break_cluster();
         let old_lines = self.lines;
+        // The primary screen (with its scrollback) is reflowed and placed
+        // again; the alternate screen gets st's resize.
+        let reflowed = true;
+        self.reflow_primary(cols, lines);
         // Keep the cursor row on screen: move rows off the top.
         for alt in [false, true] {
+            if !alt && reflowed {
+                continue;
+            }
             let active = alt == self.modes.alt_screen;
             let cursor_row = if active {
                 self.cur.row
@@ -1137,11 +1151,18 @@ impl State {
         let old_cols = self.cols;
         self.cols = cols;
         self.lines = lines;
+        // Reflowed positions are placed already.
+        let primary_active = !self.modes.alt_screen;
         self.cur.row = self.cur.row.min(lines - 1);
-        (self.cur.col, self.cur.wrap_pending) = resized_col(self.cur.col, self.cur.wrap_pending, old_cols, cols);
-        for s in [&mut self.saved_primary, &mut self.saved_alt].into_iter().flatten() {
+        if !(reflowed && primary_active) {
+            (self.cur.col, self.cur.wrap_pending) = resized_col(self.cur.col, self.cur.wrap_pending, old_cols, cols);
+        }
+        let saved = [(&mut self.saved_primary, reflowed), (&mut self.saved_alt, false)];
+        for (s, placed) in saved.into_iter().filter_map(|(s, placed)| Some((s.as_mut()?, placed))) {
             s.row = s.row.min(lines - 1);
-            (s.col, s.wrap_pending) = resized_col(s.col, s.wrap_pending, old_cols, cols);
+            if !placed {
+                (s.col, s.wrap_pending) = resized_col(s.col, s.wrap_pending, old_cols, cols);
+            }
         }
         let old_cols = self.tabs.len();
         self.tabs.resize(cols, false);
@@ -1152,6 +1173,54 @@ impl State {
         self.bottom = lines - 1;
         self.display_offset = self.display_offset.min(self.screen().scrollback.len());
         self.damage_all = true;
+    }
+}
+
+impl State {
+    /// Reflows the primary screen and its scrollback to `cols` columns and
+    /// places the result in `lines` rows (`reflow.rs` has the rules): the
+    /// grid shows the last rows, the primary screen's cursor kept on it
+    /// (the cursor if the primary screen is active, else its saved cursor);
+    /// rows above go to scrollback (within its limit), rows below a cursor
+    /// at the top are dropped. Growing (wider or taller) brings rows back
+    /// from scrollback, as kitty, alacritty and macOS Terminal do. The
+    /// cursor and saved cursor keep their place in the text.
+    fn reflow_primary(&mut self, cols: usize, lines: usize) {
+        let active = !self.modes.alt_screen;
+        let screen = &mut self.primary;
+        let mut rows = screen.scrollback.take_rows();
+        let above = rows.len();
+        rows.extend(screen.grid.take_rows());
+        let mut points = Vec::new();
+        if active {
+            points.push(Point { row: above + self.cur.row, col: self.cur.col, pending: self.cur.wrap_pending });
+        }
+        if let Some(s) = &self.saved_primary {
+            points.push(Point { row: above + s.row, col: s.col, pending: s.wrap_pending });
+        }
+        // Blank rows below the content (and any cursor) are not text.
+        let content = rows.iter().rposition(|r| r.wrapped() || r.cells().iter().any(|c| *c != Cell::DEFAULT));
+        let keep = points.iter().map(|p| p.row + 1).chain(content.map(|i| i + 1)).max().unwrap_or(0);
+        rows.truncate(keep);
+        let mut new = reflow::reflow(rows, cols, &mut points, &mut self.ids);
+        let mut top = new.len().saturating_sub(lines);
+        if let Some(p) = points.first() {
+            top = top.min(p.row);
+        }
+        let mut grid: Vec<Row> = new.drain(top..).take(lines).collect();
+        while grid.len() < lines {
+            grid.push(Row::new(cols, Cell::DEFAULT, next_id(&mut self.ids)));
+        }
+        screen.grid.set_rows(grid, cols);
+        screen.scrollback.set_rows(new);
+        let on_grid = |p: &Point| (p.row.saturating_sub(top).min(lines - 1), p.col.min(cols - 1), p.pending);
+        let mut it = points.iter();
+        if active && let Some(p) = it.next() {
+            (self.cur.row, self.cur.col, self.cur.wrap_pending) = on_grid(p);
+        }
+        if let (Some(s), Some(p)) = (&mut self.saved_primary, it.next()) {
+            (s.row, s.col, s.wrap_pending) = on_grid(p);
+        }
     }
 }
 

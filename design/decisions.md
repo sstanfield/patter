@@ -17,7 +17,8 @@ things stand. Last updated 2026-11-30 (M0 to M3 implemented).*
 | M6 Popups with Turbo Ferret | Implemented 2026-12-01, awaiting Steve's checklist (`try-me.md`) | UI drawn by patter's own renderers, identical on soft/Metal/GL; golden images of the menu, search bar and a message window |
 | Turbo Ferret font work (D-65) | Done 2026-12-01 | Pinned at `7c44927`: `.ttc` faces, CFF fonts, lazy fallbacks, UI fallback fonts. Color glyphs are in TF and wait for M7 |
 | M7 Unicode and emoji completeness | Implemented 2026-12-01, awaiting Steve's checklist (`try-me.md`) | Color emoji (D-66), sequences (D-67), the Unicode test page (D-68), identical on soft/Metal/GL; Linux (Noto Color Emoji) to check on Steve's X11 machine. See "M7 acceptance" |
-| M8, M9 | Not started | |
+| M8 Reflow and performance | In progress (2026-12-01) | Reflow done (D-69); the performance pass next |
+| M9 | Not started | |
 
 ### M0 acceptance
 
@@ -1119,6 +1120,64 @@ emoji). Not shaping (`PLAN.md` 8.6 stands): nothing else goes through it.
 Not done: shaping for Indic and other complex scripts (by design, `PLAN.md`
 8.6); Apple's composed families (`GPOS`); COLR layers in the text color
 (drawn black); memory of large fonts (T-7).
+
+## M8 decisions
+
+**D-69 Reflow on resize** (2026-12-01; `PLAN.md` 3.7). `patter-vt`'s
+`reflow.rs`; `State::reflow_primary` places the result.
+
+- **What is reflowed:** the primary screen with its scrollback, on every
+  size change (also height alone: see placement). The alternate screen
+  keeps st's resize (full-screen programs redraw on SIGWINCH).
+- **Logical lines** are runs of rows each `wrapped` into the next, cut
+  after the last row with text or a cursor (blank rows below are not
+  text). Trailing blank cells of a line (no character, no attributes) are
+  not text whatever their background (erasing or scrolling with a
+  background color makes whole rows of them); their color becomes the
+  line's fill, painted to the end of its new last row. A fill is lost when
+  the text ends exactly at a row's end.
+- **Wide characters never split.** The empty cell a wide character leaves
+  when it does not fit at a row's end is now marked (`Attrs::WRAP_PAD`, a
+  new layout bit next to `WIDE` and `WIDE_SPACER`): reflow drops exactly
+  those cells and marks the ones it leaves; copy skips them (it used to
+  guess from "empty and the next row starts wide", which the property test
+  showed is ambiguous with a real empty cell). In a one-column grid a wide
+  character becomes a blank (as st).
+- **Positions:** the cursor (primary screen active) and the primary
+  screen's saved cursor keep their place in the text; a pending wrap stays
+  pending if the position is again at a full row's end. A position past
+  its line's text (after an erase, or a cursor moved right) stays on the
+  line's last row with its column clamped: no rows are made of blank
+  space (st clamps too).
+- **Placement:** the grid shows the last rows with the primary screen's
+  cursor on it; earlier rows go to scrollback (within its limit); rows
+  below a cursor near the top that do not fit are dropped (as st's height
+  shrink). Growing (wider, or taller) brings rows back from scrollback, as
+  kitty, alacritty and macOS Terminal do (st added blank rows at the
+  bottom; height changes now follow the same placement, so a window
+  getting taller shows more history).
+- **Clusters and extras** are interned in the new rows
+  (`Row::put_from`, CLAUDE.md trap 3).
+- **Speed:** a one-row line whose text fits the new width is resized in
+  place and keeps its `RowId` (the renderer's row cache survives); longer
+  lines are rebuilt. With 10,000 rows of scrollback (release, M1 Max,
+  `vtreplay --bench-resize`): 1.1 to 2.8 ms per resize at 80 columns, 3 to
+  4 ms at 200 (rebuilding every row: 6 ms at 80). A window drag resizes
+  once per frame.
+- **The view and the selection:** a resize changes every row (the
+  selection is dropped, as before); a view scrolled into scrollback keeps
+  its offset clamped, so it may show other lines after a reflow.
+- **Tests** (`crates/patter-vt/tests/reflow.rs`, `screen.rs`): the M8
+  property, shrink then grow gives back every logical line cell for cell
+  (text, colors, attributes, links, underline colors) and the cursor, on
+  random text with wide characters, clusters, emoji, colors, links,
+  background erases and line breaks (400 runs in the suite; 200,000 in
+  release without a failure); the cursor keeping its place at a prompt;
+  the alternate screen left alone while the primary behind it is reflowed
+  with its saved cursor; wide characters not split; rows that fit keeping
+  their identity. The core fuzz test (random sequences and resizes, the
+  pairing invariant after every step) ran 4 minutes without a failure.
+  Two st-era tests changed (narrowing now rewraps instead of cutting).
 
 ## Full code review (2026-11-30, after M5)
 

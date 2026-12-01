@@ -47,6 +47,18 @@ impl Scrollback {
         self.rows.clear();
     }
 
+    /// Takes every row out, oldest first.
+    pub(crate) fn take_rows(&mut self) -> Vec<Row> {
+        self.rows.drain(..).collect()
+    }
+
+    /// Replaces the rows (oldest first), keeping the newest `limit`.
+    pub(crate) fn set_rows(&mut self, mut rows: Vec<Row>) {
+        let excess = rows.len().saturating_sub(self.limit);
+        rows.drain(..excess);
+        self.rows = rows.into();
+    }
+
     /// Adds `row` at the bottom. Returns the row evicted from the top, if
     /// the limit was reached, for reuse.
     pub(crate) fn push(&mut self, row: Row) -> Option<Row> {
@@ -148,6 +160,20 @@ impl Grid {
         while self.rows.len() < lines {
             self.rows.push(Row::new(cols, Cell::DEFAULT, next_id(ids)));
         }
+        self.cols = cols;
+    }
+
+    /// Takes every row out, top first (the grid is empty until
+    /// [`set_rows`](Self::set_rows)).
+    pub(crate) fn take_rows(&mut self) -> Vec<Row> {
+        self.normalize();
+        core::mem::take(&mut self.rows)
+    }
+
+    /// Replaces the rows (top first; each `cols` wide).
+    pub(crate) fn set_rows(&mut self, rows: Vec<Row>, cols: usize) {
+        self.rows = rows;
+        self.top = 0;
         self.cols = cols;
     }
 

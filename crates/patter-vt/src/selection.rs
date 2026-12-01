@@ -209,11 +209,11 @@ impl Selection {
 }
 
 /// True if `line` wrapped because a wide character did not fit in its last
-/// column: the last cell is empty and the next line starts with a wide one.
+/// column: that cell is marked `WRAP_PAD`.
 fn skipped_last_cell(term: &Terminal, line: usize) -> bool {
-    let (Some(row), Some(next)) = (term.line(line), term.line(line + 1)) else { return false };
+    let Some(row) = term.line(line) else { return false };
     let cols = term.size().cols as usize;
-    row.wrapped() && cols > 0 && row.cell(cols - 1) == crate::Cell::DEFAULT && next.cell(0).is_wide()
+    row.wrapped() && cols > 0 && row.cell(cols - 1).attrs.has(crate::Attrs::WRAP_PAD)
 }
 
 /// The text of cells `[c0, c1)`: spacers skipped, empty cells as spaces.

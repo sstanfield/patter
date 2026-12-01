@@ -4,6 +4,7 @@
 //! vtreplay [options] FILE...             print the final screen of each file
 //! vtreplay --bench [options] FILE...     parse throughput in MB/s
 //! vtreplay --bench --synthetic ascii     built-in corpora: ascii, sgr, unicode
+//! vtreplay --bench-resize FILE...        time of a resize (reflow) with full scrollback
 //!
 //! options: --cols N (80) --rows N (24) --scrollback N (10000) --chunk N (65536)
 //!          --secs S (bench time per input, 2) --stats (ignored-sequence counts)
@@ -24,6 +25,7 @@ struct Opts {
     chunk: usize,
     secs: f64,
     bench: bool,
+    bench_resize: bool,
     stats: bool,
     synthetic: Vec<String>,
     files: Vec<String>,
@@ -37,6 +39,7 @@ fn parse_args() -> Result<Opts, String> {
         chunk: 65536,
         secs: 2.0,
         bench: false,
+        bench_resize: false,
         stats: false,
         synthetic: Vec::new(),
         files: Vec::new(),
@@ -53,6 +56,7 @@ fn parse_args() -> Result<Opts, String> {
             "--chunk" => o.chunk = (num("--chunk")? as usize).max(1),
             "--secs" => o.secs = num("--secs")?,
             "--bench" => o.bench = true,
+            "--bench-resize" => o.bench_resize = true,
             "--stats" => o.stats = true,
             "--synthetic" => o.synthetic.push(it.next().ok_or("--synthetic needs a name")?),
             "-h" | "--help" => {
@@ -99,7 +103,9 @@ fn main() -> ExitCode {
         }
     }
     for (name, data) in &inputs {
-        if o.bench {
+        if o.bench_resize {
+            bench_resize(&o, name, data);
+        } else if o.bench {
             bench(&o, name, data);
         } else {
             replay(&o, name, data);
@@ -161,6 +167,39 @@ fn bench(o: &Opts, name: &str, data: &[u8]) {
     if o.stats {
         print_stats(&t);
     }
+}
+
+/// Fills the terminal (and its scrollback, repeating the input), then
+/// resizes back and forth by a few columns, as a window drag does: each
+/// resize reflows every row (M8).
+fn bench_resize(o: &Opts, name: &str, data: &[u8]) {
+    let mut t = new_term(o);
+    while t.primary_screen().scrollback().len() < o.scrollback && !data.is_empty() {
+        let before = t.primary_screen().scrollback().len();
+        t.advance(data, &mut NoHost);
+        if t.primary_screen().scrollback().len() == before {
+            break;
+        }
+    }
+    let rows = t.primary_screen().scrollback().len() + o.rows as usize;
+    let budget = Duration::from_secs_f64(o.secs);
+    let start = Instant::now();
+    let (mut n, mut worst) = (0u32, Duration::ZERO);
+    while start.elapsed() < budget {
+        let w = o.cols - (n % 7) as u16 - 1;
+        let t0 = Instant::now();
+        t.resize(GridSize::new(w.max(2), o.rows));
+        worst = worst.max(t0.elapsed());
+        n += 1;
+    }
+    let per = start.elapsed().as_secs_f64() / n.max(1) as f64;
+    println!(
+        "{name:<32} {:>7.2} ms per resize, worst {:.2} ms  ({n} resizes, {rows} rows, {}x{})",
+        per * 1e3,
+        worst.as_secs_f64() * 1e3,
+        o.cols,
+        o.rows
+    );
 }
 
 /// A small deterministic generator, so corpora are the same on every run.

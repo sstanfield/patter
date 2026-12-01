@@ -38,7 +38,11 @@ commit locally, never push (give him the command if asked). Run
   goldens and live on macOS. Awaiting Steve's checklist, including the
   Linux half (Noto Color Emoji on X11). Open: memory of big fonts
   (tf-updates.md T-7).
-- **Next milestone:** M8 (reflow and performance pass, `PLAN.md` 15).
+- **M8 (reflow and performance) in progress:** reflow on resize is done
+  (D-69: `patter-vt`'s `reflow.rs`, the round-trip property test in
+  `tests/reflow.rs`), and frames allocate nothing in steady state (D-70).
+  Left: profiling and the benchmarks (numbers against st, alacritty and
+  kitty need those installed: ask Steve).
 - **Known gaps (by design for now):** each milestone's "Not done" lists in
   `design/decisions.md` (M6: no match count in the search bar, unavailable
   menu items omitted, Reload Config waits for M9). X11/Wayland idle CPU waits
@@ -160,8 +164,8 @@ cargo +nightly fuzz run advance -- -max_len=4096             # in crates/patter-
    show up in printed text.
 3. **Clusters and extras live in the row**, not globally: a cell's cluster
    handle or `extra` index only means something in its own row. Never copy a
-   cell between rows without re-interning (there is no such operation yet; M8
-   reflow will need one).
+   cell between rows without re-interning: `Row::put_from(col, src, cell)`
+   does it (reflow uses it).
 4. **Any non-print action ends the current grapheme cluster**
    (`State::break_cluster`); SGR does not. A combining mark after a cursor move
    is dropped, not attached to whatever is under the cursor.

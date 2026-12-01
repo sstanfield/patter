@@ -475,8 +475,6 @@ Environment variables patter reads:
 
 These are planned (see PLAN.md section 15):
 
-- **Resizing (M8):** rewrapping lines when the window is resized. Until
-  then, narrowing the window cuts long lines instead of rewrapping them.
 - **M9:** the kitty keyboard protocol, prompt marks (OSC 133), opening
   URLs and hyperlinks, a macOS app bundle, a `.desktop` file, configuration
   reload, and a man page.

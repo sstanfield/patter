@@ -30,6 +30,7 @@ pub mod input;
 mod modes;
 mod palette;
 pub mod parser;
+mod reflow;
 mod row;
 mod screen;
 pub mod search;

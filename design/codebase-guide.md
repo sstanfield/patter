@@ -55,6 +55,7 @@ regenerate, and list any new difference from `unicode-width` in
 | `cell.rs` | `Cell` (16 bytes, 16-aligned), `Color`, `Attrs`, `CellChar`, `UnderlineStyle` |
 | `row.rs` | `Row`: cells, `wrapped`, `seq`, `RowId`, `used`, the side table (clusters, `CellExtra`) |
 | `screen.rs` | `Grid` (ring of rows), `Scrollback` (`VecDeque` of rows), `Screen` (both) |
+| `reflow.rs` | Reflow on resize (D-69): logical lines re-wrapped at a new width, positions carried along (`Point`) |
 | `term.rs` | `Terminal` (public API), `State` (all emulation state and operations), `Handler` (the `Perform` impl: dispatch of every sequence), `Host`, `TermOptions` |
 | `modes.rs` | `Modes`, `CursorView`, `Damage`, `BitSet` |
 | `palette.rs` | `Palette`, `Rgb`, X11 color-spec parsing |
@@ -113,6 +114,19 @@ and `csi_dispatch` / `esc_dispatch` / `osc_dispatch` / `dcs_dispatch` /
   pending Prepend code point.
 - `last` is the cell of the current cluster; `break_cluster()` (any action but
   print and SGR) clears it and resets the segmenter.
+
+### Resize and reflow (D-69)
+
+`State::resize` reflows the primary screen and places it again on any size
+change (`reflow_primary`); the alternate screen gets st's resize (truncate
+or pad, rows off the top to keep the cursor row). `reflow::reflow` takes the
+rows (scrollback then grid, cut after the last text or cursor) and the
+positions to carry (`Point`: the cursor if the primary screen is active, its
+saved cursor), joins soft wraps into logical lines, drops `WRAP_PAD` cells,
+trims trailing blanks into a fill color, and wraps again; a one-row line
+that fits is resized in place (keeps its `RowId`). Placement: the grid gets
+the last rows with the primary cursor kept on it; earlier rows go to
+scrollback (within its limit).
 
 ### Damage
 
@@ -558,9 +572,12 @@ after any shader change, on X11 (and on macOS with the fallback).
   32 (`Params::truncated()` tells).
 - **OSC strings** are collected even when they will be ignored; the 4 KiB limit
   applies unless the string starts with `52;`.
-- **Scrollback rows can be longer or shorter than the screen** after a resize
-  (they are never re-wrapped before M8); use `Row::cell(col)`, which returns a
-  default cell beyond the end, not indexing.
+- **Scrollback rows are as wide as the screen** since reflow (D-69), but
+  use `Row::cell(col)` anyway (it returns a default cell beyond the end), not
+  indexing: a row is only resized when the screen is.
+- **`Attrs::WRAP_PAD`** marks the empty last cell a wide character left when
+  it wrapped early. It is layout, not text: reflow drops it, copy skips it,
+  and SGR comparisons ignore it (`SGR_MASK`).
 - **The display offset** (`scroll_display`) only changes what `display_row`
   returns; the emulated state is unaffected, and new output keeps the view
   anchored (the offset grows with each row pushed into scrollback).

@@ -5,22 +5,33 @@ use common::*;
 use patter_vt::debug::{scrollback_text, snapshot};
 use patter_vt::{GridSize, ScrollDelta, TermOptions};
 
+/// M8: narrowing rewraps lines (the start of the first goes to
+/// scrollback, soft-wrapped); widening joins them again.
 #[test]
-fn resize_narrower_truncates_and_wider_pads() {
+fn narrowing_rewraps_and_widening_joins_again() {
     let mut t = term(5, 2);
     t.advance(b"abcde\r\nfg", &mut Rec::default());
     t.resize(GridSize::new(3, 2));
-    check(snapshot(&t), "|abc|\n|fg·|\ncursor 2,1 visible block");
+    check(snapshot(&t), "|de·|\n|fg·|\ncursor 2,1 visible block");
+    assert_eq!(scrollback_text(&t), "abc\\\n");
     t.resize(GridSize::new(6, 2));
-    check(snapshot(&t), "|abc···|\n|fg····|\ncursor 2,1 visible block");
+    check(snapshot(&t), "|abcde·|\n|fg····|\ncursor 2,1 visible block");
+    assert_eq!(scrollback_text(&t), "");
 }
 
+/// A wide character that does not fit in what is left of a row starts the
+/// next one; it is never split.
 #[test]
-fn resize_cutting_a_wide_character_clears_it() {
+fn reflow_never_splits_a_wide_character() {
     let mut t = term(4, 1);
     t.advance("a中b".as_bytes(), &mut Rec::default());
     t.resize(GridSize::new(2, 1));
-    check(snapshot(&t), "|a·|\ncursor 1,0 visible block");
+    check(snapshot(&t), "|b·|\ncursor 1,0 visible block");
+    assert_eq!(scrollback_text(&t), "a\\\n中\\\n");
+    // Back to four columns: the padding after "a" is not text, and the
+    // cursor is where printing left it (after "b", a wrap pending).
+    t.resize(GridSize::new(4, 1));
+    check(snapshot(&t), "|a中›b|\ncursor 3,0 visible block pending");
 }
 
 /// Widening while a wrap is pending: the next character goes after the
