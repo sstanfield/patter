@@ -9,17 +9,23 @@
 //! [`UiEvent`]s ([`Popups::take_events`]), handled by the application after
 //! the UI call returned (Turbo Ferret must not be re-entered from its own
 //! handlers).
+//!
+//! UI text uses the terminal's font, with the terminal's fallback fonts
+//! added to the UI as its text needs them ([`Popups::cover`]): a CJK font is
+//! tens of megabytes, copied into the UI only once a search or a message
+//! has a character the main font lacks.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use patter_font::{Fallback, FontData};
 use patter_platform::{KeyCode, Mods};
 use patter_render::{UiFrame, UiLayer};
 use patter_vt::Rgb;
 use turbo_ferret::render::Renderer as TfRenderer;
-use turbo_ferret::services::{Clipboard as TfClipboard, MemLoader, Services};
+use turbo_ferret::services::{Clipboard as TfClipboard, LoadError, MemLoader, ResourceLoader, Services};
 use turbo_ferret::widgets::{
     EditField, MenuWindow, MessageButtons, MessageSettings, PopupAlignment, SelectList, StringItem, StringItemSource,
 };
@@ -206,6 +212,27 @@ impl UiListener for Answers {
 
 const SKIN_PATH: &str = "patter-skin.tb.txt";
 const FONT_PATH: &str = "patter-ui.ttf";
+/// Fallback font `n` is loaded from this path followed by `n`.
+const FALLBACK_PATH: &str = "patter-fallback-";
+
+/// The UI's resources: the skin from memory, fonts from the terminal's
+/// [`FontData`] (copied when the UI loads them, not kept twice here).
+struct Loader {
+    mem: MemLoader,
+    main: FontData,
+    fallback: Rc<Vec<Fallback>>,
+}
+
+impl ResourceLoader for Loader {
+    fn load(&mut self, path: &str) -> Result<std::borrow::Cow<'static, [u8]>, LoadError> {
+        let font = match path.strip_prefix(FALLBACK_PATH) {
+            Some(n) => n.parse::<usize>().ok().and_then(|n| self.fallback.get(n)).and_then(Fallback::get),
+            None if path == FONT_PATH => Some(self.main.clone()),
+            None => return self.mem.load(path),
+        };
+        font.map(|f| f.file_bytes().to_vec().into()).ok_or_else(|| LoadError::NotFound(path.to_string()))
+    }
+}
 /// UI text size in logical pixels.
 const UI_FONT_PX: f32 = 13.0;
 
@@ -225,6 +252,11 @@ pub struct Popups {
     drawn: bool,
     /// Open popups without animation (tests, golden images).
     animate: bool,
+    /// The main font and the fallbacks (as the loader has them).
+    main: FontData,
+    fallback: Rc<Vec<Fallback>>,
+    /// Which fallbacks were added to the UI.
+    added: Vec<bool>,
 }
 
 fn hex(c: Rgb, a: u8) -> String {
@@ -312,12 +344,14 @@ fn special(k: KeyCode) -> Option<SpecialKey> {
 }
 
 impl Popups {
-    /// The UI with `font` (TrueType bytes; the terminal's own font) at
-    /// `scale`, for a window of `size` framebuffer pixels.
-    pub fn new(font: Vec<u8>, theme: Theme, scale: f32, size: (u32, u32)) -> Popups {
-        let mut loader = MemLoader::new();
-        loader.add_owned(FONT_PATH, font);
-        loader.add_owned(SKIN_PATH, skin(theme).into_bytes());
+    /// The UI with `font` (the terminal's own font) and its `fallback`
+    /// fonts at `scale`, for a window of `size` framebuffer pixels.
+    pub fn new(font: FontData, fallback: Vec<Fallback>, theme: Theme, scale: f32, size: (u32, u32)) -> Popups {
+        let added = vec![false; fallback.len()];
+        let fallback = Rc::new(fallback);
+        let mut mem = MemLoader::new();
+        mem.add_owned(SKIN_PATH, skin(theme).into_bytes());
+        let loader = Loader { mem, main: font.clone(), fallback: fallback.clone() };
         let clip = Rc::new(RefCell::new(ClipBridge::default()));
         let mut services = Services::with_loader(loader);
         services.clipboard = Box::new(ClipService(clip.clone()));
@@ -355,6 +389,9 @@ impl Popups {
             start: Instant::now(),
             drawn: false,
             animate: true,
+            main: font,
+            fallback,
+            added,
         };
         p.resize(size, scale);
         p
@@ -428,6 +465,7 @@ impl Popups {
         let root = self.ui.root();
         let f = self.open(|ui| ui.add(root, EditField::default()));
         self.ui.with_widget::<EditField, _>(f, |e, cx| e.set_placeholder(cx, "Find in scrollback"));
+        self.cover(text);
         self.ui.set_text(f, text);
         self.search_text = text.to_string();
         let q = self.events.clone();
@@ -475,6 +513,8 @@ impl Popups {
         self.ui.lang_mut().set("TBMessageWindow.cancel", cancel.unwrap_or("Cancel"));
         let buttons = if cancel.is_some() { MessageButtons::OkCancel } else { MessageButtons::Ok };
         let settings = MessageSettings { dimmer: true, ..MessageSettings::new(buttons, TbId::NONE) };
+        self.cover(title);
+        self.cover(message);
         let root = self.ui.root();
         let w = self.open(|ui| ui.show_message(root, d.id(), title, message, &settings));
         if let Some(w) = w {
@@ -512,6 +552,25 @@ impl Popups {
         r.h += self.ui.get::<EditField>(text).map_or(0, |e| e.overflow_y());
         let bounds = Rect::from_size(vp);
         self.ui.set_rect(win, r.center_in(&bounds).move_in(&bounds).clip(&bounds));
+    }
+
+    /// Adds to the UI the fallback fonts `text` needs (U-7): for each
+    /// character neither the main font nor an added fallback has, the first
+    /// fallback that has it. Turbo Ferret then measures every widget again.
+    pub fn cover(&mut self, text: &str) {
+        let fallback = self.fallback.clone();
+        for c in text.chars().filter(|c| !c.is_control() && !c.is_whitespace()) {
+            // A lazy fallback is loaded here as the terminal would load it.
+            let has = |i: usize| fallback[i].get().is_some_and(|f| f.has_glyph(c));
+            if self.main.has_glyph(c) || (0..fallback.len()).any(|i| self.added[i] && has(i)) {
+                continue;
+            }
+            let Some(i) = (0..fallback.len()).find(|&i| has(i)) else { continue };
+            self.added[i] = true;
+            let name = format!("UI fallback {i}");
+            let id = self.ui.add_font(&name, &format!("{FALLBACK_PATH}{i}"));
+            self.ui.add_font_fallback(tbid!("UI"), id);
+        }
     }
 
     /// The dialog that is open, if any.
@@ -663,8 +722,10 @@ impl Popups {
             && let Some(t) = self.ui.text(f)
             && t != self.search_text
         {
-            self.search_text = t.to_string();
-            self.events.borrow_mut().push_back(UiEvent::SearchText(t.to_string()));
+            let t = t.to_string();
+            self.cover(&t);
+            self.search_text = t.clone();
+            self.events.borrow_mut().push_back(UiEvent::SearchText(t));
         }
     }
 
@@ -726,9 +787,13 @@ impl Popups {
 mod tests {
     use super::*;
 
-    fn font() -> Vec<u8> {
+    fn test_font(name: &str) -> FontData {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fonts");
-        std::fs::read(dir.join("DejaVuSansMono.ttf")).unwrap()
+        FontData::load(dir.join(name)).unwrap()
+    }
+
+    fn font() -> FontData {
+        test_font("DejaVuSansMono.ttf")
     }
 
     fn theme() -> Theme {
@@ -740,7 +805,7 @@ mod tests {
     }
 
     fn popups() -> Popups {
-        let mut p = Popups::new(font(), theme(), 1.0, (400, 300));
+        let mut p = Popups::new(font(), vec![test_font("PatterTestCJK.ttf").into()], theme(), 1.0, (400, 300));
         p.set_animate(false);
         p
     }
@@ -846,6 +911,29 @@ mod tests {
         let mut p = popups();
         p.ask(Dialog::CloseRunning, "Close patter?", "A program is still running.", "Close", Some("Cancel"));
         golden("ui_message", &mut p);
+    }
+
+    /// U-7: UI text the terminal's font lacks is drawn from the terminal's
+    /// fallbacks, each added to the UI only once some text needs it (typed,
+    /// or in the initial search text or a message). Golden image: CJK in the
+    /// search bar (without the fallback it was left out).
+    #[test]
+    fn ui_text_uses_the_fallback_fonts_when_needed() {
+        let mut p = popups();
+        p.open_search("crates");
+        p.ask(Dialog::CloseRunning, "Close?", "A program is running.", "Close", Some("Cancel"));
+        assert_eq!(p.added, [false], "Latin text needs no fallback");
+        let mut p = popups();
+        p.open_search("ls");
+        p.text('中', Mods::default());
+        assert_eq!(p.added, [true], "typed CJK");
+        let mut p = popups();
+        p.ask(Dialog::CloseRunning, "日本語", "A program is running.", "Close", Some("Cancel"));
+        assert_eq!(p.added, [true], "a message's title");
+        let mut p = popups();
+        p.open_search("中文 字符");
+        assert_eq!(p.added, [true]);
+        golden("ui_search_cjk", &mut p);
     }
 
     /// A message window answers with the button pressed (Enter: the first,

@@ -141,7 +141,8 @@ pub struct Term {
     icon: CursorIcon,
     /// Modifiers last seen (key and mouse events).
     mods: Mods,
-    /// The popups (none if the UI font could not be read).
+    /// The popups (always present since they take the loaded fonts; still
+    /// an `Option` from when they read the font file again).
     popups: Option<Popups>,
     search: ui::Search,
     /// OSC 52 reads allowed for this window (asked once).
@@ -204,9 +205,10 @@ impl Term {
             foreground: s.cfg.colors.foreground,
             accent: s.cfg.colors.selection,
         };
-        // The UI uses the terminal's own font file (Turbo Ferret reads the
-        // first face of a collection).
-        let popups = std::fs::read(&s.fontset.regular_path).ok().map(|font| Popups::new(font, theme, scale, (w, h)));
+        // The UI uses the terminal's own fonts (Turbo Ferret reads the first
+        // face of a collection: for a regular face further in, the UI shows
+        // the file's first face).
+        let popups = Some(Popups::new(s.fontset.regular.clone(), s.fontset.fallback.clone(), theme, scale, (w, h)));
         let mut term = Term {
             keyboard: Keyboard::new(&s.cfg),
             cfg: s.cfg,
