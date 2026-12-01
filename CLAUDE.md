@@ -62,6 +62,10 @@ commit locally, never push (give him the command if asked). Run
 - **Perf vs kitty closed** ("Closing the CJK gap"): reading and parsing are
   separate threads (a macOS PTY holds 1 KiB); patter is level with kitty on
   CJK, 0.03 s behind with emoji (T-7), fastest elsewhere.
+- **Steve's first reports fixed** ("Steve's reports (2026-12-01, after
+  M9)" in `design/decisions.md`): emoji sequences are two cells in the
+  default mode (D-76), STIX Two Math in the fallbacks (⏺), glyph blending
+  in whole bytes so GPUs match exactly (D-77; Linux GL check to rerun).
 - **Known gaps (by design for now):** each milestone's "Not done" lists in
   `design/decisions.md` (M6: no match count in the search bar, unavailable
   menu items omitted). X11/Wayland idle CPU waits
