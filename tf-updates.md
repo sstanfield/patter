@@ -35,6 +35,7 @@ Open, most important first:
 | M-4 | Scale-factor change event | nothing (patter checks on resize) |
 | M-5, M-6 | PRIMARY / clipboard, IME preedit | nothing in patter now; Turbo Ferret's own use |
 | T-6 | Small font items (UI face in a `.ttc`, name language, copies) | nothing |
+| T-8 | Emoji ligatures (`GSUB`, `morx`) could move into `turbo-ferret-ttf` | nothing (patter has its own, D-67) |
 | U-1 to U-5 | Turbo Ferret UI papercuts | nothing (workarounds in `popups.rs`) |
 
 Done (kept here as one line each; the details are in Turbo Ferret's
@@ -164,6 +165,19 @@ when first needed (D-65), so a session without emoji does not pay.
 (`mmap` in `patter-platform`, which may use `unsafe`), and the system
 would page in only what is read. It also removes T-6's copies (one shared
 buffer for every face of a collection, and for the UI's copy).
+
+### T-8 Emoji ligatures (optional)
+
+patter follows a color font's ligatures for one emoji cluster
+(`crates/patter-font/src/seq.rs`, about 450 lines with tests): `GSUB`
+ligature lookups (types 4 and 7) for Noto Color Emoji and Twemoji, and
+`morx` state machines (non-contextual, ligature and contextual subtables)
+for Apple Color Emoji. It reads the tables from `Font::data()` with its own
+table directory reader. If Turbo Ferret wants emoji sequences in UI text
+(`TtfFace` draws one glyph per `char` today), this could move upstream as
+`Font::ligature(&[char]) -> Option<u16>`; patter would then drop its copy.
+Tested against fontTools' listing of a Noto subset and Apple's own glyph
+names (D-67).
 
 ### T-6 Small font items found while using T-2 to T-4 (not blocking)
 

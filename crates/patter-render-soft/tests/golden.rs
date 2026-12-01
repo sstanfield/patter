@@ -117,6 +117,13 @@ fn color_emoji() {
     check("emoji_colr");
 }
 
+/// Emoji sequences (flags, keycaps, skin tones, ZWJ, tags) in both width
+/// modes.
+#[test]
+fn emoji_sequences() {
+    check("emoji_sequences");
+}
+
 /// A fallback font with PostScript (CFF) outlines (`.otf`), cubic curves.
 #[test]
 fn cjk_from_a_cff_font() {

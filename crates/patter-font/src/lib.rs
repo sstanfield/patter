@@ -36,6 +36,7 @@ mod boxdraw;
 mod color;
 #[cfg(feature = "std")]
 pub mod discovery;
+mod seq;
 
 use alloc::collections::BTreeMap;
 use alloc::string::String;
@@ -637,6 +638,29 @@ impl Fonts {
         if let Some(r) = self.resolved.get(&key) {
             return *r;
         }
+        let found = self.resolve_uncached(c, style, emoji);
+        self.resolved.insert(key, found);
+        found
+    }
+
+    /// The face and glyph that draw `c` from outlines only (a color font's
+    /// glyph had no image: some exist only as parts of sequences).
+    fn resolve_outline(&mut self, c: char, style: Style) -> Option<(FaceRef, u16)> {
+        let key = (c, style as u8 | 8);
+        if let Some(r) = self.resolved.get(&key) {
+            return *r;
+        }
+        let styled = self.styles[style as usize];
+        let face = &self.faces[styled.face as usize];
+        let mut found = if face.has_color_glyphs() { None } else { face.glyph(c).map(|g| (styled, g)) };
+        if found.is_none() {
+            found = self.resolve_fallback(c, style, false);
+        }
+        self.resolved.insert(key, found);
+        found
+    }
+
+    fn resolve_uncached(&mut self, c: char, style: Style, emoji: bool) -> Option<(FaceRef, u16)> {
         let mut found = None;
         if emoji {
             found = self.resolve_fallback(c, style, true);
@@ -654,7 +678,6 @@ impl Fonts {
         if found.is_none() && !emoji {
             found = self.resolve_fallback(c, style, true);
         }
-        self.resolved.insert(key, found);
         found
     }
 
@@ -743,15 +766,31 @@ impl Fonts {
         }
         let (base_ref, base_glyph) = *parts.first()?;
         if base_ref.color {
-            // An emoji is one image: the base's (sequences: see below).
-            if let Some(slot) = self.rasterize_color(base_ref.face, base_glyph, span) {
+            // An emoji is one image: the sequence's ligature if the font
+            // has one (a flag, a skin tone, a ZWJ sequence, a keycap), else
+            // the base's.
+            let glyph = match key {
+                GlyphKey::Cluster(t, _, _) => {
+                    let f = &self.faces[base_ref.face as usize];
+                    seq::ligature(&f.font, f.index, t).unwrap_or(base_glyph)
+                }
+                GlyphKey::Char(..) => base_glyph,
+            };
+            if let Some(slot) = self.rasterize_color(base_ref.face, glyph, span) {
                 return Some(slot);
             }
-            // No color image for this glyph: its outline, if it has one.
-            parts.retain(|(r, _)| !r.color);
-            if parts.is_empty() {
-                let (r, g) = missing(self);
-                parts.push((r, g));
+            // No color image for this glyph: the text from outline fonts.
+            parts.clear();
+            let text: String = match key {
+                GlyphKey::Char(c, _, _) => String::from(*c),
+                GlyphKey::Cluster(t, _, _) => t.clone(),
+            };
+            for c in text.chars().filter(|c| !matches!(c, '\u{200D}' | '\u{FE00}'..='\u{FE0F}')) {
+                match self.resolve_outline(c, style) {
+                    Some(p) => parts.push(p),
+                    None if parts.is_empty() => parts.push(missing(self)),
+                    None => {}
+                }
             }
         }
         let (base_ref, base_glyph) = *parts.first()?;
@@ -1128,6 +1167,24 @@ mod tests {
         cfg.fallback.push(emoji_font("TFTestEmojiCBDT.ttf").into());
         let mut f = Fonts::new(cfg);
         assert!(f.glyph_cluster("\u{2764}\u{FE0E}", Style::Regular, 1).unwrap().color);
+    }
+
+    /// A color font's glyph without an image (Apple Color Emoji maps
+    /// U+2695 to a glyph used only inside sequences) is drawn from the
+    /// outline fonts, not as a missing-glyph box. macOS only (the font
+    /// cannot be checked in).
+    #[test]
+    fn imageless_color_glyphs_fall_back_to_text() {
+        extern crate std;
+        let Ok(apple) = FontData::load("/System/Library/Fonts/Apple Color Emoji.ttc") else { return };
+        assert!(dejavu().has_glyph('\u{2695}'), "the test needs DejaVu's U+2695");
+        let mut cfg = FontConfig::new(dejavu(), 16.0);
+        cfg.fallback.push(apple.into());
+        let mut f = Fonts::new(cfg);
+        let text = f.glyph_char('\u{2695}', Style::Regular, 2).unwrap();
+        let emoji = f.glyph_cluster("\u{2695}\u{FE0F}", Style::Regular, 2).unwrap();
+        assert!(!emoji.color);
+        assert_eq!((emoji.w, emoji.h, emoji.top), (text.w, text.h, text.top), "DejaVu's, not the .notdef box");
     }
 
     /// Lazy fallbacks marked as color fonts are loaded only by emoji

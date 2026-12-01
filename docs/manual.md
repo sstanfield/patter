@@ -378,6 +378,12 @@ every face of a `.ttc` collection):
   in the text colour, unless followed by U+FE0F (❤️); U+FE0E keeps an emoji
   as text where a text font has it. Emoji fonts listed in `fallback_fonts`
   are used the same way.
+- **Emoji sequences** (flags 🇺🇸, skin tones 👍🏽, ZWJ sequences 👨‍⚕️ ❤️‍🔥,
+  keycaps 1️⃣, tag flags 🏴󠁧󠁢󠁥󠁮󠁧󠁿) are drawn as one emoji when they occupy
+  one cell pair. By default a sequence takes the cells `wcwidth` gives it
+  (so 👍🏽 is a thumb and a skin-tone swatch, as shells expect); programs
+  that turn on mode 2027 (`printf '\e[?2027h'`) get each sequence as one
+  two-cell emoji.
 - **Box drawing, block elements, Braille and Powerline separators** are
   drawn by patter itself, so they line up exactly, whatever the font.
 - **Font names:** `patter --list-fonts` shows the families patter found,
@@ -392,8 +398,8 @@ every face of a `.ttc` collection):
 
 Not yet:
 
-- Emoji sequences: flags, skin tones, families and keycaps are drawn as
-  their first emoji for now (M7 is adding them).
+- Families of several people with Apple Color Emoji are drawn as their
+  first person (the font builds them from parts patter doesn't place).
 - Ligatures, which aren't planned.
 
 ## 7. What programs can use
@@ -463,7 +469,8 @@ Environment variables patter reads:
 
 These are planned (see PLAN.md section 15):
 
-- **Text (M7):** emoji sequences (flags, skin tones, families, keycaps).
+- **Text (M7):** the rest of M7 (a Unicode test page, checked by hand on
+  both platforms).
 - **Resizing (M8):** rewrapping lines when the window is resized. Until
   then, narrowing the window cuts long lines instead of rewrapping them.
 - **M9:** the kitty keyboard protocol, prompt marks (OSC 133), opening

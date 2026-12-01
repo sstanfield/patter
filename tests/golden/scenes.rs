@@ -178,6 +178,17 @@ fn scenes() -> Vec<Scene> {
         v.push(s);
     }
 
+    // Emoji sequences (M7) from a GSUB font: flags, keycap, skin tone, ZWJ
+    // sequences, a tag flag. First in the default width mode (a sequence
+    // wider than two cells by wcwidth is split, as shells count it), then in
+    // mode 2027 (each sequence one cluster of two cells).
+    let seqs = "\u{1F1FA}\u{1F1F8} \u{1F1EF}\u{1F1F5} 1\u{FE0F}\u{20E3} \u{1F44D}\u{1F3FD} \u{1F468}\u{200D}\u{2695}\u{FE0F} \u{2764}\u{FE0F}\u{200D}\u{1F525} \u{1F3F3}\u{FE0F}\u{200D}\u{1F308} \u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}|";
+    let text = format!("{seqs}\r\n\x1b[?2027h{seqs}");
+    let mut s = Scene::new("emoji_sequences", text, 34, 2);
+    s.faces = Faces::Emoji("PatterTestEmojiSeq.ttf");
+    s.px = 24.0;
+    v.push(s);
+
     // The same kind of text from a CFF (.otf) fallback: cubic outlines,
     // kana and Hangul (the CFF test font has them), bold synthesized.
     let text = "ab中文cd|\r\n日本語 漢字 你好世界\r\nあいう アイウ 한국\r\n\x1b[1m中文\x1b[3m字符\x1b[m 、。";

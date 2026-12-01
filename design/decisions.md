@@ -16,7 +16,7 @@ things stand. Last updated 2026-11-30 (M0 to M3 implemented).*
 | M5 Selection, clipboard, mouse | Implemented 2026-11-30, awaiting Steve's checklist (`try-me.md`) | Copy formatting and gestures unit tested; X11 PRIMARY tested under Xvfb in CI only |
 | M6 Popups with Turbo Ferret | Implemented 2026-12-01, awaiting Steve's checklist (`try-me.md`) | UI drawn by patter's own renderers, identical on soft/Metal/GL; golden images of the menu, search bar and a message window |
 | Turbo Ferret font work (D-65) | Done 2026-12-01 | Pinned at `7c44927`: `.ttc` faces, CFF fonts, lazy fallbacks, UI fallback fonts. Color glyphs are in TF and wait for M7 |
-| M7 Unicode and emoji completeness | In progress (2026-12-01) | Color emoji drawn (D-66), identical on soft/Metal/GL; sequences next |
+| M7 Unicode and emoji completeness | In progress (2026-12-01) | Color emoji (D-66) and sequences (D-67), identical on soft/Metal/GL; the Unicode test page next |
 | M8, M9 | Not started | |
 
 ### M0 acceptance
@@ -1018,8 +1018,39 @@ places it:
   text-presentation hearts, lazy color loading; the damaged-font test now
   includes the three emoji fonts (30,000 runs in release, no failure).
 
-Not done yet (next): sequences (flags, skin tones, ZWJ, keycaps) draw their
-first emoji only.
+**D-67 Emoji sequences** (2026-12-01). A flag, a skin tone, a ZWJ sequence,
+a keycap or a tag flag is one glyph in a color font, reached through its
+ligatures; `patter-font/src/seq.rs` follows them for one cluster at a time
+and uses the result only if a single glyph comes out (else the base
+emoji). Not shaping (`PLAN.md` 8.6 stands): nothing else goes through it.
+
+- **`GSUB`** (Noto Color Emoji, Twemoji): the ligature lookups (type 4, and
+  inside extension lookups) of `ccmp`, `liga`, `rlig`, `clig`, in lookup
+  order, with variation selectors left out of the input as HarfBuzz skips
+  default-ignorables (Noto's 3,887 ligatures contain no U+FE0F). Noto's
+  context lookups only handle invalid flag letters; not followed.
+- **`morx`** (Apple Color Emoji, which has no `GSUB`): Apple's extended
+  state machines, the subtable types its emoji chain enables by default:
+  non-contextual (4), ligature (2), contextual (1); the insertion and
+  rearrangement subtables sit behind features that are off by default.
+  Subtables are chosen by the chain's default flags. Families of several
+  people are assembled by `GPOS` from parts in Apple's font, so they come
+  out as several glyphs and draw as their first (the base); every sequence
+  with a glyph of its own works.
+- **Width is unchanged:** in the default mode a sequence wider than two
+  cells by wcwidth (👍🏽, 👨‍⚕️, ❤️‍🔥) is split into cells, as shells and
+  readline count it, and each cell draws its own part; in mode 2027 the
+  sequence is one cluster of two cells and draws as one emoji. Golden scene
+  `emoji_sequences` shows both.
+- **A glyph without an image** (Apple maps U+2695 to a glyph that exists
+  only inside sequences) is drawn from the outline fonts, not as a box.
+- **Tests:** `PatterTestEmojiSeq.ttf`, a Noto Color Emoji subset that keeps
+  its `GSUB` (made with `tests/fonts/make-emoji-seq-subset.py`), checked
+  against fontTools' listing of its ligatures; Apple's font on macOS
+  against its own glyph names (`u1F1FA_u1F1F8`, `u1F44D.3`, ...), ten
+  sequences; Apple's real `morx` damaged 5,000 times; the sequence font in
+  the damaged-font test (40,000 runs). Those needing Apple's font skip
+  where it is not installed (Linux CI).
 
 ## Full code review (2026-11-30, after M5)
 

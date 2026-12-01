@@ -77,7 +77,12 @@ compiles the shaders (cached after that). Nothing to report there.
 - [ ] Colour emoji (M7, D-66, new): `echo '😀 ❤️ 👍 🦀 🎉 ✅'` in colour;
       `echo '❤ ☺ ©'` stays text, in the text colour. On coloured and
       selected backgrounds they keep their colours. Sizes look right next
-      to text? (Sequences such as 🇺🇸 or 👍🏽 aren't done yet.)
+      to text?
+- [ ] Emoji sequences (D-67, new): `printf '\e[?2027h🇺🇸 👍🏽 👨‍⚕️ ❤️‍🔥 1️⃣ 🏳️‍🌈\n'`
+      shows six emoji, each two cells. Without the `\e[?2027h` (a new
+      shell), 👍🏽 is a thumb and a swatch and 👨‍⚕️ a man and a staff, and
+      the cursor still lines up after them (type after the output, and
+      edit a command line containing them in zsh).
 - [ ] Memory: Activity Monitor shows patter around 85 MB with Latin text,
       more only after CJK has been on screen (fallback fonts load when
       first needed). After an emoji, about 295 MB: the whole emoji font is

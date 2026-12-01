@@ -7,7 +7,8 @@ const MONO: &[u8] = include_bytes!("../../../tests/fonts/DejaVuSansMono.ttf");
 const BOLD: &[u8] = include_bytes!("../../../tests/fonts/DejaVuSansMono-Bold.ttf");
 const CJK: &[u8] = include_bytes!("../../../tests/fonts/PatterTestCJK.ttf");
 const CFF: &[u8] = include_bytes!("../../../tests/fonts/TFTestCJK.otf");
-const EMOJI: [&[u8]; 3] = [
+const EMOJI: [&[u8]; 4] = [
+    include_bytes!("../../../tests/fonts/PatterTestEmojiSeq.ttf"),
     include_bytes!("../../../tests/fonts/TFTestEmojiCBDT.ttf"),
     include_bytes!("../../../tests/fonts/TFTestEmojiSbix.ttf"),
     include_bytes!("../../../tests/fonts/TFTestEmojiCOLR.ttf"),
@@ -200,7 +201,16 @@ fn exercise(bytes: Vec<u8>) {
         }
     }
     let _ = fonts.glyph_cluster("e\u{301}", Style::Regular, 1);
-    let _ = fonts.glyph_cluster("\u{2764}\u{FE0F}", Style::Regular, 2);
+    for seq in [
+        "\u{2764}\u{FE0F}",
+        "\u{1F1FA}\u{1F1F8}",
+        "\u{1F44D}\u{1F3FD}",
+        "1\u{FE0F}\u{20E3}",
+        "\u{1F468}\u{200D}\u{2695}\u{FE0F}",
+        "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}",
+    ] {
+        let _ = fonts.glyph_cluster(seq, Style::Regular, 2);
+    }
     let _ = fonts.take_atlas_updates();
 }
 
@@ -209,7 +219,7 @@ fn damaged_fonts_never_panic() {
     let iterations = std::env::var("FONT_FUZZ_ITER").ok().and_then(|s| s.parse().ok()).unwrap_or(150);
     let mut r = Rng(0x1234_5678_9abc_def1);
     for i in 0..iterations {
-        let src = [CJK, MONO, CFF, EMOJI[0], EMOJI[1], EMOJI[2]][i % 6];
+        let src = [CJK, MONO, CFF, EMOJI[0], EMOJI[1], EMOJI[2], EMOJI[3], EMOJI[0]][i % 8];
         exercise(damage(&mut r, src));
     }
 }

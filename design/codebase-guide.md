@@ -243,6 +243,7 @@ git revision in the root `Cargo.toml`.
 | `lib.rs` | `FontData` (one parsed face, with its OS/2, post and names), `Fallback` (a face, or a `LazyFace` loaded when first needed), `FontConfig`, `CellMetrics`, `Fonts` (faces, resolution, the glyph cache, rasterization), `compute_metrics` |
 | `atlas.rs` | `Atlas`: square pages, shelf packing, 1 px padding, dirty rectangles (`take_updates`) |
 | `color.rs` | Color emoji: `wants_emoji` (which text asks for emoji presentation), `resample` (integer box filter on premultiplied RGBA) |
+| `seq.rs` | Emoji sequences: `ligature(font, face, cluster)` through `GSUB` ligature lookups or `morx` state machines (types 4, 2, 1); raw table access (`table`) |
 | `boxdraw.rs` | U+2500..U+259F, braille, Powerline, drawn to the cell size |
 | `discovery.rs` (`std`) | `FontIndex`: scan font directories, one `Entry` per face (path and face index), cache in `fonts.idx`; `read_file` lists one file's faces, `best_style` picks among them |
 
@@ -279,7 +280,9 @@ text; `resolve(c, style, emoji)` then looks in the color fallbacks first
 Turbo Ferret's `color_glyph` at the em size, scaled to fit the cells, into
 `color_atlas` (RGBA8, pages numbered from `COLOR_PAGE_BASE`), with
 `GlyphSlot::color` set. Every renderer draws coverage glyphs, then color
-glyphs.
+glyphs. For a cluster, `seq::ligature` first finds the sequence's own glyph
+in the same font (D-67); a glyph without an image falls back to
+`resolve_outline` (outline fonts only).
 
 **Atlas full:** everything (both atlases) is cleared and `generation`
 bumped (see the traps in CLAUDE.md). Pages are 1024² by default, at most
