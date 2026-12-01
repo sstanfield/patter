@@ -1179,6 +1179,17 @@ Not done: shaping for Indic and other complex scripts (by design, `PLAN.md`
   pairing invariant after every step) ran 4 minutes without a failure.
   Two st-era tests changed (narrowing now rewraps instead of cutting).
 
+**D-70 Allocation audit** (2026-12-01; M8). Steady-state output already
+allocated nothing in the core (`tools/vtreplay/tests/no_alloc.rs`, since
+M1). The frame builder did: 9 allocations per frame while output scrolled
+(the id index, a `taken` mask, the wanted list, the spare caches and a new
+row list, rebuilt each frame to match caches to rows). They are kept as
+scratch buffers in the builder now (`Scratch`), and
+`tools/vtreplay/tests/no_alloc_frame.rs` checks that 2,000 steps of
+scrolling colored text with a frame built after each line allocate nothing
+(18,000 allocations before). The GPU backends' per-frame bookkeeping is not
+counted (Objective-C and GL drivers allocate on their own).
+
 ## Full code review (2026-11-30, after M5)
 
 Four reviewers read the whole workspace, one area each (the core; platform

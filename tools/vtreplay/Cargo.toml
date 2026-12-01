@@ -13,3 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 patter-vt.workspace = true
+
+[dev-dependencies]
+patter-font = { workspace = true, features = ["std"] }
+patter-render.workspace = true

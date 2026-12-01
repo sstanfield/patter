@@ -55,8 +55,9 @@ fn main() {
     };
 
     let full = time("full-damage frame", 200, &mut || {
-        // Changing an option invalidates every row.
-        opts.font_gamma = if opts.font_gamma == 1.0 { 1.0001 } else { 1.0 };
+        // Changing an option rows depend on invalidates every row (gamma
+        // once did; it is applied per frame now, so it measured cache hits).
+        opts.dim = if opts.dim == 0.66 { 0.6601 } else { 0.66 };
         b.set_options(opts);
         let f = b.build(&term, &mut fonts, viewport, &ov);
         assert!(f.glyphs.len() > 10_000);

@@ -132,6 +132,19 @@ pub struct FrameBuilder {
     new_pages: Vec<(u8, AtlasFormat, u32)>,
     updates: Vec<AtlasUpdate>,
     stats: FrameStats,
+    /// Scratch for matching caches to rows, kept so a frame allocates
+    /// nothing in steady state (M8).
+    scratch: Scratch,
+}
+
+#[derive(Debug, Default)]
+struct Scratch {
+    by_id: Vec<(RowId, usize)>,
+    taken: Vec<bool>,
+    want: Vec<Option<usize>>,
+    spare: Vec<RowCache>,
+    /// The previous frame's row list, reused for the next one.
+    rows: Vec<RowCache>,
 }
 
 fn rgba(c: Rgb) -> Rgba {
@@ -286,33 +299,41 @@ impl FrameBuilder {
             // display index is still a hit. Unclaimed caches are reused as
             // buffers for rows that need building.
             let mut prev = core::mem::take(&mut self.rows);
-            let mut by_id: Vec<(RowId, usize)> =
-                prev.iter().enumerate().filter_map(|(j, c)| c.key.map(|(id, _)| (id, j))).collect();
-            by_id.sort_unstable();
-            let mut taken = alloc::vec![false; prev.len()];
-            let mut want: Vec<Option<usize>> = Vec::with_capacity(lines);
+            let sc = &mut self.scratch;
+            sc.by_id.clear();
+            sc.by_id.extend(prev.iter().enumerate().filter_map(|(j, c)| c.key.map(|(id, _)| (id, j))));
+            sc.by_id.sort_unstable();
+            sc.taken.clear();
+            sc.taken.resize(prev.len(), false);
+            sc.want.clear();
             for i in 0..lines {
                 let id = term.display_row(i).id();
-                let hit = by_id.binary_search_by_key(&id, |&(rid, _)| rid).ok().map(|k| by_id[k].1);
-                let hit = hit.filter(|&j| !taken[j]);
+                let hit = sc.by_id.binary_search_by_key(&id, |&(rid, _)| rid).ok().map(|k| sc.by_id[k].1);
+                let hit = hit.filter(|&j| !sc.taken[j]);
                 if let Some(j) = hit {
-                    taken[j] = true;
+                    sc.taken[j] = true;
                 }
-                want.push(hit);
+                sc.want.push(hit);
             }
-            let mut spare: Vec<RowCache> =
-                prev.iter_mut().zip(&taken).filter(|(_, t)| !**t).map(|(c, _)| core::mem::take(c)).collect();
-            self.rows = want
-                .into_iter()
-                .map(|hit| match hit {
+            sc.spare.clear();
+            for (c, _) in prev.iter_mut().zip(&sc.taken).filter(|(_, t)| !**t) {
+                sc.spare.push(core::mem::take(c));
+            }
+            let mut rows = core::mem::take(&mut sc.rows);
+            rows.clear();
+            for &hit in &sc.want {
+                rows.push(match hit {
                     Some(j) => core::mem::take(&mut prev[j]),
                     None => {
-                        let mut c = spare.pop().unwrap_or_default();
+                        let mut c = sc.spare.pop().unwrap_or_default();
                         c.key = None;
                         c
                     }
-                })
-                .collect();
+                });
+            }
+            self.rows = rows;
+            prev.clear();
+            sc.rows = prev;
             self.bg.clear();
             self.glyphs.clear();
             self.deco.clear();

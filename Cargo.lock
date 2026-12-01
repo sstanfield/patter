@@ -357,6 +357,8 @@ dependencies = [
 name = "patter-vtreplay"
 version = "0.1.0"
 dependencies = [
+ "patter-font",
+ "patter-render",
  "patter-vt",
 ]
 
