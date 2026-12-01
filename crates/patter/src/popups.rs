@@ -61,12 +61,14 @@ pub enum MenuItem {
     OpenLink,
     /// Another window.
     NewWindow,
+    /// Read the configuration file again.
+    ReloadConfig,
     /// A line between groups.
     Separator,
 }
 
 impl MenuItem {
-    const ALL: [(MenuItem, &'static str); 12] = [
+    const ALL: [(MenuItem, &'static str); 13] = [
         (MenuItem::Copy, "Copy"),
         (MenuItem::Paste, "Paste"),
         (MenuItem::PastePrimary, "Paste Selection"),
@@ -79,6 +81,7 @@ impl MenuItem {
         (MenuItem::FontReset, "Reset Font Size"),
         (MenuItem::OpenLink, "Open Link"),
         (MenuItem::NewWindow, "New Window"),
+        (MenuItem::ReloadConfig, "Reload Configuration"),
     ];
 
     fn id(self) -> TbId {
@@ -95,6 +98,7 @@ impl MenuItem {
             MenuItem::FontReset => tbid!("m.font_reset"),
             MenuItem::OpenLink => tbid!("m.open_link"),
             MenuItem::NewWindow => tbid!("m.new_window"),
+            MenuItem::ReloadConfig => tbid!("m.reload_config"),
             MenuItem::Separator => TbId::NONE,
         }
     }

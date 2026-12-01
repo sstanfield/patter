@@ -636,6 +636,71 @@ fn process_cwd(_pid: libc::pid_t) -> Option<PathBuf> {
     None
 }
 
+// ----- SIGUSR1 (configuration reload, `PLAN.md` 11.2) -----
+
+/// The write end of the SIGUSR1 pipe (-1 before `on_sigusr1`).
+static USR1_PIPE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+
+extern "C" fn usr1_handler(_: libc::c_int) {
+    let fd = USR1_PIPE.load(std::sync::atomic::Ordering::Relaxed);
+    if fd >= 0 {
+        // SAFETY: write is async-signal-safe; a one-byte buffer that lives
+        // for the call. A full pipe drops the byte: a reload is pending
+        // anyway. errno is saved and restored around it.
+        unsafe {
+            let saved = *errno_location();
+            libc::write(fd, b"r".as_ptr().cast(), 1);
+            *errno_location() = saved;
+        }
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+unsafe fn errno_location() -> *mut libc::c_int {
+    // SAFETY: the thread's errno, always valid.
+    unsafe { libc::__errno_location() }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+unsafe fn errno_location() -> *mut libc::c_int {
+    // SAFETY: the thread's errno, always valid.
+    unsafe { libc::__error() }
+}
+
+pub(crate) fn on_sigusr1(f: Box<dyn Fn() + Send>) -> io::Result<()> {
+    let (r, w) = cloexec_pipe()?;
+    // SAFETY: nonblocking, so the handler never blocks on a full pipe.
+    let flags = cvt(unsafe { libc::fcntl(w.as_raw_fd(), libc::F_GETFL) })?;
+    // SAFETY: as above.
+    cvt(unsafe { libc::fcntl(w.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK) })?;
+    // The write end lives as long as the process (the handler uses it).
+    let ordering = std::sync::atomic::Ordering::Relaxed;
+    if USR1_PIPE.compare_exchange(-1, w.as_raw_fd(), ordering, ordering).is_err() {
+        return Err(io::Error::other("SIGUSR1 is already handled"));
+    }
+    std::mem::forget(w);
+    // SAFETY: a plain sigaction installing an async-signal-safe handler;
+    // SA_RESTART so other threads' system calls are not interrupted.
+    unsafe {
+        let mut sa: libc::sigaction = std::mem::zeroed();
+        sa.sa_sigaction = usr1_handler as *const () as usize;
+        sa.sa_flags = libc::SA_RESTART;
+        libc::sigemptyset(&mut sa.sa_mask);
+        cvt(libc::sigaction(libc::SIGUSR1, &sa, std::ptr::null_mut()))?;
+    }
+    std::thread::Builder::new().name("patter-sigusr1".into()).spawn(move || {
+        let mut file = std::fs::File::from(r);
+        let mut buf = [0u8; 16];
+        while let Ok(n) = std::io::Read::read(&mut file, &mut buf) {
+            if n == 0 {
+                break;
+            }
+            f();
+        }
+    })?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

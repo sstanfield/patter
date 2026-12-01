@@ -132,6 +132,7 @@ impl Term {
             MenuItem::FontReset,
             MenuItem::Separator,
             MenuItem::NewWindow,
+            MenuItem::ReloadConfig,
         ]);
         self.menu_link = link;
         if let Some(p) = &mut self.popups {
@@ -175,6 +176,7 @@ impl Term {
             MenuItem::FontSmaller => Some(Action::FontSmaller),
             MenuItem::FontReset => Some(Action::FontReset),
             MenuItem::NewWindow => Some(Action::NewWindow),
+            MenuItem::ReloadConfig => Some(Action::ReloadConfig),
             MenuItem::ClearScrollback => {
                 self.feed(b"\x1b[3J");
                 None

@@ -18,7 +18,7 @@ things stand. Last updated 2026-11-30 (M0 to M3 implemented).*
 | Turbo Ferret font work (D-65) | Done 2026-12-01 | Pinned at `7c44927`: `.ttc` faces, CFF fonts, lazy fallbacks, UI fallback fonts. Color glyphs are in TF and wait for M7 |
 | M7 Unicode and emoji completeness | Implemented 2026-12-01, awaiting Steve's checklist (`try-me.md`) | Color emoji (D-66), sequences (D-67), the Unicode test page (D-68), identical on soft/Metal/GL; Linux (Noto Color Emoji) to check on Steve's X11 machine. See "M7 acceptance" |
 | M8 Reflow and performance | Implemented 2026-12-01 | Reflow (D-69), no allocation in steady-state frames (D-70), targets met; compared with Alacritty and kitty ("M8 measurements"); st and X11 numbers later |
-| M9 Modern extras and polish | In progress (2026-12-01) | Kitty keyboard protocol (D-71), prompt marks (D-72), links (D-73) |
+| M9 Modern extras and polish | In progress (2026-12-01) | Kitty keyboard protocol (D-71), prompt marks (D-72), links (D-73), configuration reload (D-74) |
 
 ### M0 acceptance
 
@@ -1301,6 +1301,25 @@ foreground color) and the pointer is a hand; a click opens it, before the
 program's mouse reporting (the modifier says what is meant). Only `http`,
 `https`, `mailto` and `file` open (as before for OSC 8). The context
 menu's Open Link takes plain URLs too. Golden scene `link_hover`.
+
+**D-74 Configuration reload** (2026-12-01; `PLAN.md` 11.2). From the
+context menu (Reload Configuration), the `reload_config` action (unbound
+by default) and SIGUSR1. `patter_pty::on_sigusr1` installs a handler that
+only writes a byte to a non-blocking self-pipe; a thread reading it calls
+back. The app installs it first thing in `main`, before the child starts:
+a signal before the window existed killed patter (the default action;
+found by the live check). The callback sets a flag and wakes the main
+thread, which reloads at its next frame. A reload reads the file again
+(`--config` if given), reloads fonts only if a font key changed, takes
+`font_size` only if it changed and `-s` was not given (a zoom survives
+otherwise), and hands the terminal new options through
+`Terminal::set_options`: a color or the cursor shape takes the new
+configured value only if it still had the old one, so what a program set
+(Steve's shell sets its palette with OSC 4) stays. The scrollback size
+and limits apply to new windows. Problems show as at start; an unreadable
+file changes nothing. Not reloaded: the popups' skin colors (built once).
+Checked live: a background color changed and SIGUSR1 sent from the child,
+the screenshot shows the new color.
 
 ## Review (2026-12-01, after M8)
 

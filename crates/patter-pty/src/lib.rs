@@ -37,6 +37,14 @@ mod unsupported;
 #[cfg(not(unix))]
 use unsupported as imp;
 
+/// Calls `f`, on a thread of its own, each time the process receives
+/// SIGUSR1 (st's "reload the configuration" convention; `PLAN.md` 11.2).
+/// The handler only writes to a pipe; `f` runs outside it. Once per
+/// process. Unsupported off Unix.
+pub fn on_sigusr1(f: impl Fn() + Send + 'static) -> io::Result<()> {
+    imp::on_sigusr1(Box::new(f))
+}
+
 /// The `TERM` value set when [`PtyConfig::env`] does not set one.
 pub const DEFAULT_TERM: &str = "xterm-256color";
 

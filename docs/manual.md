@@ -378,7 +378,16 @@ a search bar at the bottom right:
   showing the first lines (`confirm_multiline_paste`, off by default).
 
 Problems in the configuration file are shown in a window when patter
-starts.
+starts, and when it reloads it.
+
+**Reloading the configuration.** Reload Configuration in the context
+menu, the `reload_config` action (not bound by default), or
+`kill -USR1 <pid>` (`pkill -USR1 patter` reloads every window) read the
+file again. Fonts, font size, colours, padding, key bindings, the cursor
+shape and the other settings apply at once. Colours or a cursor shape a
+program set (your shell's theme through OSC 4, say) stay as the program
+set them. `scrollback_lines` and `shell` take effect in a new window.
+`-f` and `-s` on the command line keep overriding the file.
 
 ## 6. Fonts
 

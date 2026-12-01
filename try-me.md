@@ -103,6 +103,15 @@ compiles the shaders (cached after that). Nothing to report there.
       first needed). After an emoji, about 295 MB: the whole emoji font is
       read (tf-updates.md T-7).
 
+### Configuration reload (M9, D-74, new)
+
+- [ ] Change a colour or the font size in `patter.conf`, then right click,
+      Reload Configuration: it applies at once. The same with
+      `pkill -USR1 patter`.
+- [ ] Your shell's Solarized palette (OSC 4) survives a reload.
+- [ ] A mistake in the file during a reload shows the problems window and
+      leaves the rest working.
+
 ### Links (M9, D-73, new)
 
 - [ ] `echo 'see https://example.com/a(b). and file:///etc/hosts'`: hold

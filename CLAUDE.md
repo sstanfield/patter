@@ -49,7 +49,7 @@ commit locally, never push (give him the command if asked). Run
   `design/decisions.md`): 14 bugs fixed, each with its test.
 - **Known gaps (by design for now):** each milestone's "Not done" lists in
   `design/decisions.md` (M6: no match count in the search bar, unavailable
-  menu items omitted, Reload Config waits for M9). X11/Wayland idle CPU waits
+  menu items omitted). X11/Wayland idle CPU waits
   for tf-updates.md M-1.
 
 ## Layout

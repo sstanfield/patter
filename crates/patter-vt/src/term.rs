@@ -310,6 +310,38 @@ impl Terminal {
         self.st.resize((size.cols as usize).max(1), (size.rows as usize).max(1));
     }
 
+    /// Takes new options (a configuration reload). Colors a program changed
+    /// (OSC 4, 10 to 12) keep the program's value: an entry takes the new
+    /// configured value only if it still had the old one. The same for the
+    /// cursor shape. The new scrollback size and limits apply to a new
+    /// terminal only.
+    pub fn set_options(&mut self, opts: TermOptions) {
+        let st = &mut self.st;
+        let (old, new) = (&st.opts.palette, &opts.palette);
+        let p = &mut st.palette;
+        for i in 0..256 {
+            if p.colors[i] == old.colors[i] {
+                p.colors[i] = new.colors[i];
+            }
+        }
+        if p.foreground == old.foreground {
+            p.foreground = new.foreground;
+        }
+        if p.background == old.background {
+            p.background = new.background;
+        }
+        if p.cursor == old.cursor {
+            p.cursor = new.cursor;
+        }
+        if st.cursor_shape == st.opts.cursor_shape {
+            st.cursor_shape = opts.cursor_shape;
+        }
+        let keep = (st.opts.scrollback_lines, st.opts.limits);
+        st.opts = opts;
+        (st.opts.scrollback_lines, st.opts.limits) = keep;
+        st.damage_all = true;
+    }
+
     /// Grid size.
     pub fn size(&self) -> GridSize {
         GridSize { cols: self.st.cols as u16, rows: self.st.lines as u16 }

@@ -41,6 +41,25 @@ const WHEEL_LINES: f32 = 3.0;
 /// How often a drag outside the grid scrolls the selection.
 const AUTOSCROLL: Duration = Duration::from_millis(50);
 
+/// A configuration reload was asked for (SIGUSR1); the main thread
+/// reloads at its next frame.
+static RELOAD_REQUESTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Wakes the main thread for it, once the window exists.
+static RELOAD_WAKER: std::sync::OnceLock<FrameWaker> = std::sync::OnceLock::new();
+
+/// SIGUSR1 reloads the configuration (st's convention). Installed first
+/// thing, before the child starts: a signal before the window exists would
+/// otherwise end patter (the default action). The signal's thread only
+/// sets a flag and wakes the main thread.
+pub fn handle_sigusr1() {
+    let _ = patter_pty::on_sigusr1(|| {
+        RELOAD_REQUESTED.store(true, std::sync::atomic::Ordering::Release);
+        if let Some(w) = RELOAD_WAKER.get() {
+            w.wake();
+        }
+    });
+}
+
 /// Everything `main` prepared before the window opened.
 pub struct Setup {
     /// The configuration.
@@ -64,6 +83,13 @@ pub struct Setup {
     /// Problems in the configuration file (its name, one line each), shown
     /// in a message window.
     pub config_problems: Option<(String, Vec<String>)>,
+    /// The configuration file given with `--config` (else the default
+    /// places are searched), for reloading.
+    pub config_path: Option<std::path::PathBuf>,
+    /// `-f` and `-s`: they keep winning over the file after a reload.
+    pub cli_font: Option<String>,
+    /// See `cli_font`.
+    pub cli_size: Option<f32>,
 }
 
 #[derive(Default)]
@@ -156,6 +182,10 @@ pub struct Term {
     pending_paste: Option<String>,
     /// The hyperlink the context menu was opened on.
     menu_link: Option<String>,
+    /// For a configuration reload: `--config`, `-f`, `-s`.
+    config_path: Option<std::path::PathBuf>,
+    cli_font: Option<String>,
+    cli_size: Option<f32>,
 }
 
 /// The renderer that goes with the window's backend.
@@ -263,10 +293,14 @@ impl Term {
             pending_queries: Vec::new(),
             pending_paste: None,
             menu_link: None,
+            config_path: s.config_path,
+            cli_font: s.cli_font,
+            cli_size: s.cli_size,
         };
         if let Some((file, problems)) = s.config_problems {
             term.show_config_problems(&file, &problems);
         }
+        let _ = RELOAD_WAKER.set(term.waker.clone());
         term
     }
 
@@ -390,6 +424,54 @@ impl Term {
             Action::NewWindow => self.new_window(),
             Action::PreviousPrompt => self.jump_to_prompt(true),
             Action::NextPrompt => self.jump_to_prompt(false),
+            Action::ReloadConfig => self.reload_config(),
+        }
+    }
+
+    /// Reads the configuration again (`PLAN.md` 11.2): fonts, colors,
+    /// padding, key bindings and the rest apply now; colors and the cursor
+    /// shape a program set stay (`Terminal::set_options`); the scrollback
+    /// size and the shell need a new window. `-f` and `-s` keep winning.
+    /// Problems are shown as at start; an unreadable file changes nothing.
+    fn reload_config(&mut self) {
+        let (cfg, problems) = match crate::config::load(self.config_path.as_deref()) {
+            Ok((cfg, _, problems)) => (cfg, problems),
+            Err(e) => {
+                self.show_config_problems("the configuration", &[e]);
+                return;
+            }
+        };
+        let font_keys = |c: &Config| {
+            (
+                c.font.clone(),
+                c.bold_font.clone(),
+                c.italic_font.clone(),
+                c.bold_italic_font.clone(),
+                c.fallback_fonts.clone(),
+            )
+        };
+        let mut font_problem = None;
+        if font_keys(&cfg) != font_keys(&self.cfg) {
+            match crate::fonts::load_set(&cfg, self.cli_font.as_deref()) {
+                Ok(set) => self.fontset = set,
+                Err(e) => font_problem = Some(e),
+            }
+        }
+        if self.cli_size.is_none() && cfg.font_size != self.cfg.font_size {
+            self.points = cfg.font_size;
+        }
+        self.shared.lock_main().term.set_options(cfg.term_options());
+        self.keyboard = Keyboard::new(&cfg);
+        self.cfg = cfg;
+        self.reload_fonts();
+        self.request_frame();
+        match (problems, font_problem) {
+            (Some((file, mut lines)), f) => {
+                lines.extend(f);
+                self.show_config_problems(&file, &lines);
+            }
+            (None, Some(f)) => self.show_config_problems("the configuration", &[f]),
+            (None, None) => {}
         }
     }
 
@@ -1110,6 +1192,9 @@ impl App for Term {
     fn draw(&mut self, platform: &mut dyn Platform) {
         let start = Instant::now();
         self.waker.frame_started();
+        if RELOAD_REQUESTED.swap(false, std::sync::atomic::Ordering::AcqRel) {
+            self.reload_config();
+        }
         self.host_effects(platform, start);
         if self.bell_until.is_some_and(|t| start >= t) {
             self.bell_until = None;

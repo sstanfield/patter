@@ -348,3 +348,28 @@ fn dcs_del_is_dropped_however_the_input_is_split() {
     assert_eq!(whole.0, b"abcd");
     assert_eq!(split.0, b"abcd");
 }
+
+/// A configuration reload (`Terminal::set_options`): colors take the new
+/// configured values, except those a program set (OSC 4, 11), which keep
+/// the program's; the cursor shape likewise (DECSCUSR).
+#[test]
+fn new_options_keep_what_programs_set() {
+    let mut t = term(4, 1);
+    t.advance(b"\x1b]4;1;#123456\x07\x1b]11;#010203\x07\x1b[6 q", &mut Rec::default());
+    let mut opts = TermOptions::default();
+    opts.palette.colors[1] = Rgb::new(9, 9, 9);
+    opts.palette.colors[2] = Rgb::new(8, 8, 8);
+    opts.palette.foreground = Rgb::new(7, 7, 7);
+    opts.palette.background = Rgb::new(6, 6, 6);
+    opts.cursor_shape = patter_vt::CursorShape::Underline;
+    t.set_options(opts);
+    let p = t.palette();
+    assert_eq!(p.colors[1], Rgb::new(0x12, 0x34, 0x56), "set by the program");
+    assert_eq!(p.colors[2], Rgb::new(8, 8, 8), "configured");
+    assert_eq!(p.foreground, Rgb::new(7, 7, 7));
+    assert_eq!(p.background, Rgb::new(1, 2, 3), "set by the program");
+    assert_eq!(t.cursor().shape, patter_vt::CursorShape::Bar, "set by the program");
+    // OSC 104 now resets to the new configured value.
+    t.advance(b"\x1b]104;1\x07", &mut Rec::default());
+    assert_eq!(t.palette().colors[1], Rgb::new(9, 9, 9));
+}

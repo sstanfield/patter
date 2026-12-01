@@ -324,12 +324,14 @@ pub enum Action {
     PreviousPrompt,
     /// Scroll to the prompt after the top of the view.
     NextPrompt,
+    /// Read the configuration file again (also on SIGUSR1).
+    ReloadConfig,
     /// Nothing: removes a default binding (the key goes to the terminal).
     None,
 }
 
 impl Action {
-    const NAMES: [(&str, Action); 18] = [
+    const NAMES: [(&str, Action); 19] = [
         ("find", Action::Find),
         ("copy", Action::Copy),
         ("paste", Action::Paste),
@@ -347,6 +349,7 @@ impl Action {
         ("new_window", Action::NewWindow),
         ("previous_prompt", Action::PreviousPrompt),
         ("next_prompt", Action::NextPrompt),
+        ("reload_config", Action::ReloadConfig),
         ("none", Action::None),
     ];
 
@@ -783,6 +786,18 @@ impl Config {
         hit.map(|(_, a)| *a)
     }
 
+    /// The terminal's options (at start and after a reload).
+    pub fn term_options(&self) -> patter_vt::TermOptions {
+        patter_vt::TermOptions {
+            scrollback_lines: self.scrollback_lines,
+            ambiguous_wide: self.ambiguous_width == 2,
+            osc52: self.osc52,
+            palette: self.palette(),
+            cursor_shape: self.cursor_shape,
+            ..patter_vt::TermOptions::default()
+        }
+    }
+
     /// The terminal's palette.
     pub fn palette(&self) -> patter_vt::Palette {
         let mut p = patter_vt::Palette {
@@ -970,8 +985,9 @@ pub const DEFAULT_CONFIG: &str = r##"# patter configuration. Location: $XDG_CONF
 # Actions: copy, paste, paste_primary, select_all, find, font_bigger,
 # font_smaller, font_reset, scroll_page_up, scroll_page_down,
 # scroll_line_up, scroll_line_down, scroll_top, scroll_bottom, new_window,
-# previous_prompt, next_prompt (shell integration: OSC 133), none (removes
-# a default binding).
+# previous_prompt, next_prompt (shell integration: OSC 133), reload_config
+# (not bound by default; also in the context menu and on SIGUSR1), none
+# (removes a default binding).
 # Defaults (macOS): cmd+c copy, cmd+v paste, cmd+a select all, cmd+f find,
 # cmd+= / cmd+shift+= bigger, cmd+- smaller, cmd+0 reset, cmd+n new window,
 # cmd+up/down one line, cmd+shift+up/down previous/next prompt.

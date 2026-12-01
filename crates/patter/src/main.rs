@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use patter_platform::WindowConfig;
 use patter_pty::{Pty, PtyConfig, WinSize};
-use patter_vt::{GridSize, TermOptions, Terminal};
+use patter_vt::{GridSize, Terminal};
 
 fn fail(msg: impl std::fmt::Display) -> ! {
     eprintln!("patter: {msg}");
@@ -52,6 +52,7 @@ fn main() {
         return;
     }
 
+    app::handle_sigusr1();
     let (cfg, _path, problems) = config::load(cli.config.as_deref()).unwrap_or_else(|e| fail(e));
     let points = cli.font_size.unwrap_or(cfg.font_size);
     let fontset = fonts::load_set(&cfg, cli.font.as_deref()).unwrap_or_else(|e| fail(e));
@@ -63,15 +64,7 @@ fn main() {
     let m = patter_font::Fonts::new(fontset.config(fonts::pixel_size(points, scale), &cfg)).metrics();
     let (win_w, win_h) = app::window_size(m, (cols, rows), cfg.padding, scale);
 
-    let opts = TermOptions {
-        scrollback_lines: cfg.scrollback_lines,
-        ambiguous_wide: cfg.ambiguous_width == 2,
-        osc52: cfg.osc52,
-        palette: cfg.palette(),
-        cursor_shape: cfg.cursor_shape,
-        ..TermOptions::default()
-    };
-    let term = Terminal::new(GridSize::new(cols, rows), opts);
+    let term = Terminal::new(GridSize::new(cols, rows), cfg.term_options());
 
     // Start the child now: its startup overlaps the window's.
     let size = WinSize::new(cols, rows);
@@ -112,6 +105,9 @@ fn main() {
         title,
         grid: (cols, rows),
         config_problems: problems,
+        config_path: cli.config.clone(),
+        cli_font: cli.font.clone(),
+        cli_size: cli.font_size,
     };
     patter_platform::run(window, move |platform, gpu| Box::new(app::Term::new(platform, gpu, setup)));
     std::process::exit(0);
