@@ -215,9 +215,9 @@ impl Writer {
     pub fn send(&self, data: Vec<u8>) {
         if !data.is_empty() {
             self.queued.fetch_add(data.len() as u64, Ordering::AcqRel);
-            if self.tx.send(data).is_err() {
-                // The writer thread ended; nothing will drain the count.
-            }
+            // If the writer thread ended (the child is gone) the data is
+            // dropped; nothing will drain the count, which is harmless then.
+            let _ = self.tx.send(data);
         }
     }
 
@@ -237,24 +237,31 @@ pub fn spawn_reader(mut pty: patter_pty::PtyReader, shared: Arc<SharedLock>, wri
     std::thread::Builder::new()
         .name("patter-reader".into())
         .spawn(move || {
-            let mut buf = vec![0u8; 64 * 1024];
-            loop {
-                let n = match pty.read(&mut buf) {
-                    Ok(0) => break,
-                    Ok(n) => n,
-                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                    Err(_) => break, // EIO: the child closed the terminal
-                };
-                let replies = {
-                    let mut g = shared.lock_reader();
-                    let Shared { term, host, .. } = &mut *g;
-                    // 64 KiB parses in well under the 2 ms budget (PLAN.md 5.1).
-                    term.advance(&buf[..n], host);
-                    std::mem::take(&mut host.replies)
-                };
-                shared.parsed.fetch_add(n as u64, Ordering::Relaxed);
-                writer.send_reply(replies);
-                waker.wake();
+            // A panic in the core must not leave a window that silently stops
+            // updating: it ends the session like the end of output does.
+            let run = std::panic::AssertUnwindSafe(|| {
+                let mut buf = vec![0u8; 64 * 1024];
+                loop {
+                    let n = match pty.read(&mut buf) {
+                        Ok(0) => break,
+                        Ok(n) => n,
+                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                        Err(_) => break, // EIO: the child closed the terminal
+                    };
+                    let replies = {
+                        let mut g = shared.lock_reader();
+                        let Shared { term, host, .. } = &mut *g;
+                        // 64 KiB parses in well under the 2 ms budget (PLAN.md 5.1).
+                        term.advance(&buf[..n], host);
+                        std::mem::take(&mut host.replies)
+                    };
+                    shared.parsed.fetch_add(n as u64, Ordering::Relaxed);
+                    writer.send_reply(replies);
+                    waker.wake();
+                }
+            });
+            if std::panic::catch_unwind(run).is_err() {
+                eprintln!("patter: the terminal core failed; closing (please report the output above)");
             }
             shared.lock_reader().eof = true;
             waker.wake();

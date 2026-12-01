@@ -311,7 +311,13 @@ The builder (`builder.rs`):
    the cell's glyph again in the background color; unfocused it is hollow.
    Input method text (`Overlays::preedit`) replaces the cursor: default
    colors, underlined, shifted left to fit the row and cut if wider.
-5. If the atlas was cleared during the build, everything is rebuilt once.
+   Overlays that replace what is under them blank it first: `clear_cells`
+   empties the row's glyphs whose middle lies in the area and cuts its
+   decorations around it (`row_starts` says where each display row's
+   instances are).
+5. If the atlas was cleared during the build, everything is rebuilt once,
+   after `Fonts::atlas_overflowed` (more pages, up to `MAX_GROWN_PAGES`) and
+   with eviction off, so the retry never empties the atlas again.
 6. New atlas pages and dirty regions come from `Fonts`.
 
 `examples/bench_frame.rs` measures a full-damage frame, a one-row change and a
@@ -363,7 +369,11 @@ window calls: `event`, `draw`), `PlatformEvent`, `KeyCode` and `Mods`,
   not use it, hands the event to `interpretKeyEvents`; the view's
   `NSTextInputClient` methods turn what AppKit decides into `Text`
   (`insertText:`, `unmarkText`) and `Preedit` (`setMarkedText:`). While
-  text is marked, keys skip the app. `firstRectForCharacterRange:` returns
+  text is marked, keys skip the app (and if the text system hands such a
+  key back as a command, `unoffered` delivers it to the app then).
+  Terminating (Cmd+Q, log out) answers "now" once the app has quit. Wheel
+  deltas are converted to notches here (and in `mq.rs`), so the app never
+  needs to know the backend. `firstRectForCharacterRange:` returns
   the cursor cell the app gave `set_ime_area`. The pasteboard is
   `NSPasteboard`, in process.
 - **`mq.rs`** (X11, Wayland; macOS with `PATTER_BACKEND=miniquad`): `run()`
@@ -535,7 +545,11 @@ after any shader change, on X11 (and on macOS with the fallback).
   borrow it twice.
 - **Metal buffers in flight:** never write an instance buffer or texture
   region a submitted frame may still read. `Slot::wait` before reusing a
-  buffer set; `wait_idle` before replacing an atlas page.
+  buffer set; `wait_idle` before replacing an atlas page or rewriting a
+  whole one (an emptied atlas is refilled in place).
+- **Overlays drawn instead of the row** (preedit, the block cursor's
+  character) must `clear_cells` what they cover: backgrounds are drawn
+  before all glyphs, so a background alone does not hide the row's text.
 - **Key events and text events come in a different order** on X11 (text
   first) than on macOS and Wayland. `patter-platform`'s `Stage` holds X11's
   text back so the app always sees the key first (D-47); keep it that way.

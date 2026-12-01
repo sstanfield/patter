@@ -93,6 +93,11 @@ pub enum Press {
 /// `mods` held, when the program does (`reporting`) or does not want the
 /// mouse. Shift takes the mouse back from the program (`PLAN.md` 10.4).
 pub fn press(button: MouseButton, clicks: u8, mods: Mods, reporting: bool, has_selection: bool) -> Press {
+    // Side buttons (back, forward) have no meaning here, and xterm's
+    // encodings have no code for them that programs expect.
+    if button == MouseButton::Other {
+        return Press::Nothing;
+    }
     if reporting && !mods.shift {
         return Press::Report;
     }
@@ -188,5 +193,9 @@ mod tests {
         assert_eq!(press(Middle, 1, alt, true, false), Press::Report);
         assert_eq!(press(Left, 1, shift, true, true), Press::Select(SelectionKind::Cells));
         assert_eq!(press(Middle, 1, shift, true, false), Press::PastePrimary);
+        // Side buttons do nothing, reported or not (they once sent a
+        // motion-less "button 3" report).
+        assert_eq!(press(Other, 1, none, true, false), Press::Nothing);
+        assert_eq!(press(Other, 1, none, false, false), Press::Nothing);
     }
 }

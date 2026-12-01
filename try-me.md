@@ -38,6 +38,10 @@ compiles the shaders (cached after that). Nothing to report there.
 - [ ] Cmd+Q and the red close button both close patter (the shell exits).
       Cmd+W does nothing (there's no Close any more; it goes to the
       terminal).
+- [ ] With patter open, Apple menu → Log Out (or Restart), then Cancel in
+      the system's countdown dialog. patter must not have stopped the log
+      out: the countdown dialog appears at all. (A review fix: it used to
+      cancel the log out and then quit anyway.)
 - [ ] Child exits while minimized or hidden (`sleep 3; exit`, then
       minimize): the window goes away anyway.
 - [ ] `patter -g 100x30`: `stty size` says `30 100`.
@@ -76,6 +80,9 @@ compiles the shaders (cached after that). Nothing to report there.
         gives ñ.
       - The accent shows underlined at the cursor while you're between the
         two keys.
+      - Option+e then Return types ´ and then Return reaches the shell (a
+        review fix: the Return was lost). The same with an arrow key or
+        Ctrl+C after Option+e.
       - Option+a gives å directly.
 - [ ] Option as Alt: set `macos_option_as_alt = "both"` in the config.
       - Option+b and Option+f move by word in bash/zsh.
@@ -139,7 +146,10 @@ Selecting:
 - [ ] Shift+click extends the selection to the click.
 - [ ] Option+drag (Alt+drag on Linux) selects a rectangle.
 - [ ] Dragging past the top or bottom edge scrolls (faster further away)
-      and keeps selecting into the scrollback.
+      and keeps selecting into the scrollback. Just outside the edge it
+      should be a steady crawl, about 20 lines a second, not a rush (a
+      review fix). Holding the drag outside at the very top of the
+      scrollback: CPU goes quiet (Activity Monitor).
 - [ ] Wide characters (`echo 中文字`) are selected whole, even if you start
       or end in the middle of one.
 
@@ -200,6 +210,10 @@ OSC 52 (programs setting the clipboard):
       border resizes, the wheel enters copy mode.
 - [ ] The pointer is an arrow over a program that has the mouse, and the
       I-beam while you hold Shift (and outside such programs).
+- [ ] A mouse with back/forward side buttons: they do nothing in vim or
+      tmux (they used to send stray clicks).
+- [ ] Hold left and right buttons in tmux or vim and release them one by
+      one: neither thinks a button is still held afterwards.
 - [ ] less and man (no mouse mode): the wheel scrolls them (sent as arrows).
 - [ ] At the shell prompt the wheel scrolls patter's scrollback.
 
@@ -235,6 +249,12 @@ Each should look and behave as it does in iTerm2:
 - [ ] Focus (D-54, new on X11): the cursor turns hollow when another window
       has focus. Also check the cursor doesn't go hollow just from moving
       the window.
+- [ ] Alt+Tab away and back, then drag in patter: a normal (not
+      rectangular) selection. This was a review fix: Alt used to stay
+      "held".
+- [ ] The wheel scrolls three lines per notch, also on Wayland and with
+      `PATTER_BACKEND=wayland` (a review fix: the speed came from the
+      config, not the backend in use).
 - [ ] Clipboard: Ctrl+Shift+C/V with other X11 apps.
 - [ ] PRIMARY (D-59, new):
       - Select in patter, middle-click in another X11 app (xterm, a browser

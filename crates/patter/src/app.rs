@@ -21,6 +21,10 @@ use crate::mouse::{Clicks, GridPos, Press, grid_pos};
 
 /// How long synchronized output (mode 2026) may hold the screen.
 const SYNC_TIMEOUT: Duration = Duration::from_millis(150);
+/// How long updates that follow each other without a frame in between may
+/// hold it together (a program that is always inside an update still gets
+/// drawn).
+const SYNC_LIMIT: Duration = Duration::from_millis(500);
 /// Visual bell length.
 const BELL: Duration = Duration::from_millis(100);
 /// Cursor blink half-period.
@@ -111,11 +115,20 @@ pub struct Term {
     /// A drag is extending the selection.
     selecting: bool,
     clicks: Clicks,
-    /// The button whose press the program was told about (its motion and
-    /// release are reported too).
-    reported: Option<VtButton>,
-    /// The cell of the last motion report (motion is reported per cell).
-    last_motion: Option<(u16, u16)>,
+    /// Buttons whose press the program was told about, in press order
+    /// (their releases are reported too; motion carries the first).
+    reported: Vec<VtButton>,
+    /// Where the last motion report was (per cell, or per pixel in mode 1016).
+    last_motion: Option<(u32, u32)>,
+    /// When a drag outside the grid scrolls next.
+    next_autoscroll: Option<Instant>,
+    /// When `--hold` next checks whether the child exited.
+    exit_poll_at: Option<Instant>,
+    /// The title before programs changed it (`-t`, or "patter"): what an
+    /// empty title restores.
+    default_title: String,
+    /// The text area in pixels last given to the PTY.
+    pty_px: (u32, u32),
     /// The mouse cursor shown: the I-beam where a drag selects, the arrow
     /// where the program has the mouse.
     icon: CursorIcon,
@@ -199,13 +212,17 @@ impl Term {
             preedit: String::new(),
             ime_area: None,
             wheel: 0.0,
+            default_title: s.title.clone(),
             title: s.title,
             stats: s.stats.then(Stats::default),
             selection: None,
             selecting: false,
             clicks: Clicks::default(),
-            reported: None,
+            reported: Vec::new(),
             last_motion: None,
+            next_autoscroll: None,
+            exit_poll_at: None,
+            pty_px: (0, 0),
             icon: CursorIcon::Text,
             mods: Mods::default(),
         }
@@ -263,8 +280,11 @@ impl Term {
                 g.term.resize(GridSize::new(cols, rows));
             }
         }
-        if (cols, rows) != self.grid {
+        // The PTY learns the cell grid and the text area in pixels (which
+        // changes with the font size even when the grid does not).
+        if (cols, rows) != self.grid || px != self.pty_px {
             self.grid = (cols, rows);
+            self.pty_px = px;
             let ws =
                 WinSize { cols, rows, px_w: px.0.min(u16::MAX as u32) as u16, px_h: px.1.min(u16::MAX as u32) as u16 };
             let _ = self.pty.resize(ws);
@@ -408,8 +428,10 @@ impl Term {
         match crate::mouse::press(button, clicks, mods, reporting, self.selection.is_some()) {
             Press::Report => {
                 let b = vt_button(button);
-                self.reported = Some(b);
-                self.last_motion = Some((p.col as u16, p.row as u16));
+                if !self.reported.contains(&b) {
+                    self.reported.push(b);
+                }
+                self.last_motion = Some(self.motion_key(p));
                 self.report(MouseEventKind::Press, b, p, mods);
             }
             Press::Select(kind) => {
@@ -436,10 +458,9 @@ impl Term {
         self.pointer = (x, y);
         self.mods = mods;
         let p = self.grid_pos(x, y);
-        if let Some(b) = self.reported
-            && b == vt_button(button)
-        {
-            self.reported = None;
+        let b = vt_button(button);
+        if let Some(i) = self.reported.iter().position(|r| *r == b) {
+            self.reported.remove(i);
             self.report(MouseEventKind::Release, b, p, mods);
         }
         if self.selecting && button == MouseButton::Left {
@@ -455,42 +476,65 @@ impl Term {
         let p = self.grid_pos(x, y);
         if self.selecting {
             self.extend_selection(p);
-            if p.outside != 0 {
-                self.timers.at(Instant::now() + AUTOSCROLL);
+            if p.outside != 0 && self.next_autoscroll.is_none() {
+                let at = Instant::now() + AUTOSCROLL;
+                self.next_autoscroll = Some(at);
+                self.timers.at(at);
             }
             return;
         }
-        let cell = (p.col as u16, p.row as u16);
+        let key = self.motion_key(p);
         let reporting = self.shared.lock_main().term.modes().mouse != MouseTracking::None;
-        if reporting && self.last_motion != Some(cell) && (self.reported.is_some() || !mods.shift) {
-            self.last_motion = Some(cell);
-            self.report(MouseEventKind::Motion, self.reported.unwrap_or(VtButton::None), p, mods);
+        if reporting && self.last_motion != Some(key) && (!self.reported.is_empty() || !mods.shift) {
+            self.last_motion = Some(key);
+            self.report(MouseEventKind::Motion, self.reported.first().copied().unwrap_or(VtButton::None), p, mods);
         }
     }
 
+    /// Motion is reported once per cell, or per pixel when the program asked
+    /// for pixel coordinates (1016).
+    fn motion_key(&self, p: GridPos) -> (u32, u32) {
+        let pixels = self.shared.lock_main().term.modes().mouse_encoding == patter_vt::MouseEncoding::SgrPixels;
+        if pixels { (p.px, p.py) } else { (p.col as u32, p.row as u32) }
+    }
+
+    /// Moves the selection's end to `p`; redraws only if it moved.
     fn extend_selection(&mut self, p: GridPos) {
         let Some(kind) = self.selection.as_ref().map(Selection::kind) else { return };
         let a = Self::anchor(&self.shared.lock_main().term, p, kind);
-        if let (Some(s), Some(a)) = (&mut self.selection, a) {
-            s.extend(a);
+        if let (Some(s), Some(a)) = (&mut self.selection, a)
+            && s.extend(a)
+        {
             self.selection_changed();
         }
     }
 
-    /// Dragging a selection above or below the grid scrolls (every
-    /// `AUTOSCROLL`, more lines the further away).
+    /// Dragging a selection above or below the grid scrolls: one step every
+    /// `AUTOSCROLL`, more lines the further away, and nothing (no redraw)
+    /// when the view cannot scroll further.
     fn autoscroll(&mut self, now: Instant) {
-        if !self.selecting {
+        let p = self.grid_pos(self.pointer.0, self.pointer.1);
+        if !self.selecting || p.outside == 0 {
+            self.next_autoscroll = None;
             return;
         }
-        let p = self.grid_pos(self.pointer.0, self.pointer.1);
-        if p.outside == 0 {
-            return;
+        if self.next_autoscroll.is_some_and(|t| now < t) {
+            return; // its timer is armed
         }
         let lines = (-p.outside).clamp(-10, 10) as isize;
-        self.shared.lock_main().term.scroll_display(ScrollDelta::Lines(lines));
+        let moved = {
+            let mut g = self.shared.lock_main();
+            let before = g.term.display_offset();
+            g.term.scroll_display(ScrollDelta::Lines(lines));
+            g.term.display_offset() != before
+        };
+        if moved {
+            self.dirty = true;
+        }
         self.extend_selection(p);
-        self.timers.at(now + AUTOSCROLL);
+        let at = now + AUTOSCROLL;
+        self.next_autoscroll = Some(at);
+        self.timers.at(at);
     }
 
     /// The I-beam where a drag selects; the arrow where the program has
@@ -519,11 +563,15 @@ impl Term {
         if let Some(dir) = self.pty.foreground_cwd().or_else(|| self.osc7_dir()) {
             cmd.arg("-d").arg(dir);
         }
-        let _ = cmd
+        let child = cmd
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .spawn();
+        // Reaped when it exits (no zombie while this window lives on).
+        if let Ok(mut child) = child {
+            let _ = std::thread::Builder::new().name("patter-new-window".into()).spawn(move || child.wait());
+        }
     }
 
     fn osc7_dir(&self) -> Option<std::path::PathBuf> {
@@ -534,12 +582,9 @@ impl Term {
         Some(std::path::PathBuf::from(percent_decode(path)))
     }
 
+    /// `dy` in notches (the platform converts its units).
     fn wheel(&mut self, dy: f32, mods: Mods) {
-        // Raw units per notch: miniquad scales a macOS notch to 10 (trackpads
-        // send points); Wayland sends about 10; X11 sends 1.
-        let per_notch =
-            if cfg!(target_os = "macos") || self.cfg.backend == crate::config::Backend::Wayland { 10.0 } else { 1.0 };
-        self.wheel += dy / per_notch * WHEEL_LINES;
+        self.wheel += dy * WHEEL_LINES;
         let lines = self.wheel.trunc();
         if lines == 0.0 {
             return;
@@ -590,18 +635,9 @@ impl Term {
             let queries = std::mem::take(&mut h.clipboard_queries);
             (h.title.take(), std::mem::take(&mut h.bell), std::mem::take(&mut h.clipboard), queries, g.eof)
         };
-        // OSC 52 reads (`osc52 = "copy-paste"`; confirming them comes with
-        // M6's popups).
-        for kind in queries {
-            let k = match kind {
-                patter_vt::ClipboardKind::Clipboard => ClipboardKind::Clipboard,
-                patter_vt::ClipboardKind::Primary => ClipboardKind::Primary,
-            };
-            let text = platform.clipboard().get(k).unwrap_or_default();
-            self.writer.send(patter_vt::osc52_reply(kind, text.as_bytes()));
-        }
+
         if let Some(t) = title {
-            let t = if t.is_empty() { String::from("patter") } else { t };
+            let t = if t.is_empty() { self.default_title.clone() } else { t };
             platform.set_title(&t);
             self.title = t;
         }
@@ -620,12 +656,14 @@ impl Term {
                 continue;
             }
             if let Ok(text) = String::from_utf8(data) {
-                let k = match kind {
-                    patter_vt::ClipboardKind::Clipboard => ClipboardKind::Clipboard,
-                    patter_vt::ClipboardKind::Primary => ClipboardKind::Primary,
-                };
-                platform.clipboard().set(k, &text);
+                platform.clipboard().set(clipboard_kind(kind), &text);
             }
+        }
+        // OSC 52 reads (`osc52 = "copy-paste"`; confirming them comes with
+        // M6's popups), after the stores, which came first in the output.
+        for kind in queries {
+            let text = platform.clipboard().get(clipboard_kind(kind)).unwrap_or_default();
+            self.writer.send(patter_vt::osc52_reply(kind, text.as_bytes()));
         }
         if eof && !self.eof_seen {
             self.eof_seen = true;
@@ -639,13 +677,18 @@ impl Term {
         // --hold: show the exit status once the child has exited. The end of
         // output does not mean that (the child may have closed the terminal
         // and kept running), and waiting would freeze the window: poll.
-        if self.eof_seen && self.hold && !self.exit_shown {
+        if self.eof_seen && self.hold && !self.exit_shown && self.exit_poll_at.is_none_or(|t| now >= t) {
             match exit_title(&self.title, &self.pty) {
                 Some(t) => {
                     platform.set_title(&t);
                     self.exit_shown = true;
                 }
-                None => self.timers.at(now + Duration::from_millis(100)),
+                None => {
+                    // One timer at a time (each draw once added another).
+                    let at = now + Duration::from_millis(100);
+                    self.exit_poll_at = Some(at);
+                    self.timers.at(at);
+                }
             }
         }
     }
@@ -663,8 +706,12 @@ impl Term {
             drop(g);
             render(&frame, &mut *self.renderer);
         }
-        let pixels = self.renderer.read_offscreen().unwrap_or_default();
+        let pixels = self.renderer.read_offscreen();
         self.renderer.set_offscreen(None);
+        let Some(pixels) = pixels else {
+            eprintln!("patter: {}: the renderer could not read the screen back", path.display());
+            return;
+        };
         let mut out = format!("P6\n{} {}\n255\n", self.viewport.w, self.viewport.h).into_bytes();
         for p in pixels.as_chunks::<4>().0 {
             out.extend_from_slice(&p[..3]);
@@ -730,10 +777,21 @@ fn vt_button(b: MouseButton) -> VtButton {
     }
 }
 
+/// The platform's clipboard for the core's.
+fn clipboard_kind(k: patter_vt::ClipboardKind) -> ClipboardKind {
+    match k {
+        patter_vt::ClipboardKind::Clipboard => ClipboardKind::Clipboard,
+        patter_vt::ClipboardKind::Primary => ClipboardKind::Primary,
+    }
+}
+
 /// Synchronized output (mode 2026): each update may hold the screen for
-/// `SYNC_TIMEOUT` from when a frame first sees it.
+/// `SYNC_TIMEOUT` from when a frame first sees it, and back-to-back updates
+/// together for at most `SYNC_LIMIT`.
 #[derive(Default)]
 struct SyncHold {
+    /// When the screen began to be held, continuously.
+    began: Option<Instant>,
     since: Option<Instant>,
     /// `Terminal::sync_updates` when `since` was set.
     update: u64,
@@ -745,16 +803,23 @@ impl SyncHold {
     fn held(&mut self, now: Instant, synchronized: bool, updates: u64) -> (bool, Option<Instant>) {
         if !synchronized {
             self.since = None;
+            self.began = None;
             return (false, None);
         }
+        let began = *self.began.get_or_insert(now);
         let mut deadline = None;
         if self.since.is_none() || updates != self.update {
             // A new update (the previous one ended between two frames).
             self.since = Some(now);
             self.update = updates;
-            deadline = Some(now + SYNC_TIMEOUT);
+            deadline = Some((now + SYNC_TIMEOUT).min(began + SYNC_LIMIT));
         }
-        (now < self.since.unwrap_or(now) + SYNC_TIMEOUT, deadline)
+        let held = now < self.since.unwrap_or(now) + SYNC_TIMEOUT && now < began + SYNC_LIMIT;
+        if !held {
+            // Drawn now; the next update gets a fresh allowance.
+            self.began = None;
+        }
+        (held, deadline)
     }
 }
 
@@ -868,7 +933,14 @@ impl App for Term {
                     let modes = *self.shared.lock_main().term.modes();
                     let mut out = Vec::new();
                     encode_focus(focused, &modes, &mut out);
-                    self.send_input(out);
+                    // Not `send_input`: a focus report must not move the
+                    // view back to the live screen.
+                    self.writer.send(out);
+                    if !focused && self.selecting {
+                        // The button's release may go to another window.
+                        self.selecting = false;
+                        self.finish_selection(platform);
+                    }
                     self.request_frame();
                 }
             }
@@ -910,7 +982,8 @@ impl App for Term {
 
         // Cursor blink (when configured and asked for).
         let c = g.term.cursor();
-        let blinking = self.cfg.cursor_blink && c.blinking && c.visible;
+        // An unfocused (hollow) cursor does not blink: no wakes for it.
+        let blinking = self.cfg.cursor_blink && c.blinking && c.visible && self.builder.options().focused;
         let cursor_on = if blinking {
             let n = (start - self.blink_epoch).as_millis() / BLINK.as_millis();
             self.timers.at(self.blink_epoch + BLINK * (n as u32 + 1));
@@ -1018,6 +1091,29 @@ mod tests {
         assert_eq!(h.held(ms(320), true, 2), (false, None));
         assert_eq!(h.held(ms(330), false, 2), (false, None));
         assert_eq!(h.held(ms(340), true, 3), (true, Some(ms(490))));
+    }
+
+    /// Updates that follow each other with no frame in between (the program
+    /// is always inside one) hold the screen for at most SYNC_LIMIT in all;
+    /// then a frame is drawn and the allowance starts again.
+    #[test]
+    fn back_to_back_updates_are_drawn_eventually() {
+        let t0 = Instant::now();
+        let ms = |n| t0 + Duration::from_millis(n);
+        let mut h = SyncHold::default();
+        let mut update = 0;
+        let mut last_held = ms(0);
+        for step in 0..100u64 {
+            update += 1;
+            let (held, _) = h.held(ms(step * 100), true, update);
+            if !held {
+                break;
+            }
+            last_held = ms(step * 100);
+        }
+        assert!(last_held < ms(500), "held until {:?}", last_held - t0);
+        // After the frame, a new update is held again.
+        assert!(h.held(ms(1000), true, update + 1).0);
     }
 
     /// A window sized for 80x24 at scale 2 holds 80x24 at every font size

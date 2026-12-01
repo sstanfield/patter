@@ -60,22 +60,37 @@ usage: patter [options] [-e command [args...]]
 ";
 
 /// Parses the arguments (without the program name).
-pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
+/// Parses the arguments (without the program name). Paths may be any bytes
+/// (`-d`, `--config`); everything else must be UTF-8, and is an error, not a
+/// panic, otherwise.
+pub fn parse(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Cli, String> {
     let mut cli = Cli::default();
     let mut it = args.into_iter();
+    let utf8 = |s: std::ffi::OsString| s.into_string().map_err(|s| format!("not valid UTF-8: {}", s.to_string_lossy()));
     while let Some(arg) = it.next() {
-        let mut value = |name: &str| it.next().ok_or_else(|| format!("{name} needs a value"));
-        match arg.as_str() {
-            "-e" => {
-                let rest: Vec<String> = it.by_ref().collect();
-                if rest.is_empty() {
-                    return Err(String::from("-e needs a command"));
-                }
-                cli.command = Some(rest);
+        let arg = utf8(arg)?;
+        let mut path = |name: &str| it.next().ok_or_else(|| format!("{name} needs a value"));
+        if matches!(arg.as_str(), "-d" | "--dir" | "--config") {
+            let p = PathBuf::from(path(&arg)?);
+            if arg == "--config" {
+                cli.config = Some(p);
+            } else {
+                cli.dir = Some(p);
             }
+            continue;
+        }
+        if arg == "-e" {
+            let rest = it.by_ref().map(utf8).collect::<Result<Vec<String>, String>>()?;
+            if rest.is_empty() {
+                return Err(String::from("-e needs a command"));
+            }
+            cli.command = Some(rest);
+            continue;
+        }
+        let mut value = |name: &str| it.next().ok_or_else(|| format!("{name} needs a value")).and_then(utf8);
+        match arg.as_str() {
             "-t" | "-T" | "--title" => cli.title = Some(value(&arg)?),
             "-c" | "--class" => cli.class = Some(value(&arg)?),
-            "-d" | "--dir" => cli.dir = Some(PathBuf::from(value(&arg)?)),
             "-f" | "--font" => cli.font = Some(value(&arg)?),
             "-s" | "--font-size" => {
                 let v = value(&arg)?;
@@ -89,7 +104,6 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
                 let v = value(&arg)?;
                 cli.geometry = Some(parse_geometry(&v).ok_or_else(|| format!("{arg}: expected COLSxROWS, got {v}"))?);
             }
-            "--config" => cli.config = Some(PathBuf::from(value(&arg)?)),
             "--hold" => cli.hold = true,
             "--stats" => cli.stats = true,
             "--install-terminfo" => cli.install_terminfo = true,
@@ -115,7 +129,7 @@ mod tests {
     use super::*;
 
     fn p(args: &[&str]) -> Result<Cli, String> {
-        parse(args.iter().map(|s| s.to_string()))
+        parse(args.iter().map(std::ffi::OsString::from))
     }
 
     #[test]
@@ -141,5 +155,18 @@ mod tests {
         assert!(p(&["-s", "NaN"]).is_err());
         assert!(p(&["--bogus"]).is_err());
         assert_eq!(p(&["-s", "13.5"]).unwrap().font_size, Some(13.5));
+    }
+
+    /// Arguments that are not UTF-8: a path is kept as it is, anything else
+    /// is an error (it once panicked before parsing).
+    #[cfg(unix)]
+    #[test]
+    fn non_utf8_arguments() {
+        use std::os::unix::ffi::OsStringExt;
+        let bad = std::ffi::OsString::from_vec(vec![b'/', b't', 0xff]);
+        let cli = parse([std::ffi::OsString::from("-d"), bad.clone()]).unwrap();
+        assert_eq!(cli.dir.unwrap().as_os_str(), bad.as_os_str());
+        assert!(parse([std::ffi::OsString::from("-t"), bad.clone()]).is_err());
+        assert!(parse([std::ffi::OsString::from("-e"), std::ffi::OsString::from("ls"), bad]).is_err());
     }
 }

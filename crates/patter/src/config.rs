@@ -117,7 +117,11 @@ impl Cursor<'_> {
                         b'n' => out.push(b'\n'),
                         b't' => out.push(b'\t'),
                         b'u' => {
-                            let hex = self.s.get(self.i..self.i + 4).and_then(|h| std::str::from_utf8(h).ok());
+                            let hex = self
+                                .s
+                                .get(self.i..self.i + 4)
+                                .filter(|h| h.iter().all(u8::is_ascii_hexdigit))
+                                .and_then(|h| std::str::from_utf8(h).ok());
                             let ch = hex.and_then(|h| u32::from_str_radix(h, 16).ok()).and_then(char::from_u32);
                             let Some(ch) = ch else { return self.err("\\u needs four hex digits") };
                             self.i += 4;
@@ -697,7 +701,12 @@ impl Config {
                 let i = COLOR_NAMES
                     .iter()
                     .position(|n| *n == k)
-                    .or_else(|| k.strip_prefix("color").and_then(|n| n.parse::<usize>().ok()).filter(|n| *n < 16))
+                    .or_else(|| {
+                        k.strip_prefix("color")
+                            .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+                            .and_then(|n| n.parse::<usize>().ok())
+                            .filter(|n| *n < 16)
+                    })
                     .ok_or_else(|| format!("unknown color `{k}` (foreground, background, cursor, selection, color0 to color15, black ... bright_white)"))?;
                 self.colors.ansi[i] = Some(want_color(v)?);
             }
@@ -835,7 +844,16 @@ pub fn load(explicit: Option<&Path>) -> Result<(Config, Option<PathBuf>), String
         None => default_paths().into_iter().find(|p| p.is_file()),
     };
     let Some(path) = path else { return Ok((Config::default(), None)) };
-    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    // Not UTF-8 is a problem like any other (D-50): reported, and the file
+    // is read with the bad bytes replaced.
+    let text = match String::from_utf8(bytes) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("{}: not valid UTF-8 (invalid bytes replaced)", path.display());
+            String::from_utf8_lossy(e.as_bytes()).into_owned()
+        }
+    };
     let (cfg, problems) = Config::from_text(&text);
     if !problems.is_empty() {
         eprint!("{}", Report { path: &path, problems: &problems });
@@ -1030,6 +1048,17 @@ mod tests {
         assert_eq!((p[0].line, p[0].col), (1, 19));
         assert!(p[0].msg.contains("lists cannot contain lists"), "{}", p[0].msg);
         assert_eq!(parse("a = [[1]]").1[0].col, 6);
+    }
+
+    /// Only digits after `color`, only hex digits after `\u` (Rust's number
+    /// parsing once let `color+5` and `\u+041` through).
+    #[test]
+    fn strict_color_index_and_unicode_escape() {
+        let (c, p) = Config::from_text("[colors]\n\"color+5\" = \"#ffffff\"\n");
+        assert_eq!(p.len(), 1, "{p:?}");
+        assert_eq!(c.colors.ansi[5], None);
+        let (_, p) = Config::from_text("shell = \"\\u+041\"\n");
+        assert_eq!(p.len(), 1, "{p:?}");
     }
 
     /// The printed default file, uncommented, is valid and says the defaults.

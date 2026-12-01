@@ -26,7 +26,7 @@ fn fail(msg: impl std::fmt::Display) -> ! {
 }
 
 fn main() {
-    let cli = cli::parse(std::env::args().skip(1)).unwrap_or_else(|e| fail(e));
+    let cli = cli::parse(std::env::args_os().skip(1)).unwrap_or_else(|e| fail(e));
     if cli.help {
         print!("{}", cli::USAGE);
         return;

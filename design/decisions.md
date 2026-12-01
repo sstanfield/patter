@@ -614,7 +614,9 @@ macOS switches (`PLAN.md` 9.1).
 
 **D-49 Cursor shape default** (2026-11-30). `TermOptions::cursor_shape`
 (config `cursor_shape`) is the shape at start, after RIS and after `DECSCUSR
-0`; before, these were always a block.
+0`; before, these were always a block. `DECSCUSR 0` also turns blinking off, as at start
+(review, 2026-11-30): programs send it on exit to restore the terminal's
+default, and xterm's "blinking block" is only xterm's own default.
 
 **D-50 Configuration mistakes do not stop patter** (2026-11-30). Each
 problem is printed as `file:line:column: message` and the key keeps its
@@ -831,6 +833,124 @@ main thread replies (`osc52_reply`, ended by ST rather than the request's
 terminator). `PLAN.md` 10.6 asks for a confirmation popup once per
 session: that needs M6's popups. The default stays `copy`, so nothing can
 read the clipboard unless the user turned it on.
+
+## Full code review (2026-11-30, after M5)
+
+Four reviewers read the whole workspace, one area each (the core; platform
+and PTY; fonts and rendering; the application), without seeing each other's
+conclusions. Nothing unsound was found in the `unsafe` code (FFI signatures
+and struct layouts checked against the headers, fork-to-exec code, the
+`Send`/`Sync` claims). Every fix below has a test that fails without it,
+except where noted.
+
+Core (`patter-vt`):
+
+1. A click inside a wide character selected it (snapping widened an empty
+   selection); now empty.
+2. Copy starting at the right edge of a soft-wrapped row began with a
+   newline.
+3. A wide character that wrapped because it did not fit in the last column
+   left that cell empty; copy turned it into a space and word selection
+   stopped there. Now skipped (`skipped_last_cell`).
+4. Lines inserted into or deleted from the middle of a selection did not end
+   it; `still_valid` now requires the same rows.
+5. Widening the screen while a wrap was pending left the cursor in the old
+   last column: the next character overwrote the last one (`resized_col`).
+   Narrowing is unchanged.
+6. OSC and title strings ended the grapheme cluster only when terminated by
+   ST; with BEL a combining mark after them attached to the character before.
+7. A wide character dropped (no room, autowrap off) left the previous cell
+   as "last written" (a following combining mark attached to it) and was
+   what REP repeated.
+8. RIS reset the title, palette, cursor and mouse modes without telling the
+   host: the window kept the old title.
+9. `DECSCUSR 0` now also turns blinking off (D-49 amended).
+10. DEL inside a DCS payload was kept or dropped depending on how the input
+    was split into reads; a dead parser field was removed.
+
+Platform and PTY:
+
+11. Logging out or restarting macOS with patter open was cancelled (the
+    terminate request was always answered "cancel"); now "now" once the
+    application quit.
+12. After a dead key, a key AppKit gives back as a command (Return, an
+    arrow, Ctrl+C) was lost; it now goes to the application (no test: needs
+    AppKit's text system).
+13. A selection too big to offer as X11 PRIMARY (over 192 KiB; the limit was
+    above what one request carries) left patter offering the previous one;
+    patter now gives PRIMARY up. Xlib's default error handler, which exits,
+    is replaced by one that ignores errors (a requestor's window vanishing
+    no longer kills patter). The wake pipe is close-on-exec and closed on
+    drop; STRING is answered in Latin-1.
+14. miniquad backend: modifiers stuck after switching windows (they come
+    from key events, and the release went elsewhere): reset on focus
+    changes. The flag that drops a used key's text is used up by that text.
+    The wake could race the loop's end (`ALIVE` is now a lock).
+15. macOS: releasing one of two held Shift keys was reported as a press
+    (device-dependent bits now); the pasteboard no longer falls back to
+    patter's older text when it holds something else; delegates are
+    cleared before they are released; `open_url` refuses arguments that
+    look like options and reaps the opener.
+16. The child's signal reset uses `sigaction` (async-signal-safe) instead
+    of `signal`.
+17. Wheel deltas are in notches, converted by each backend: the app used
+    the configured backend, not the one in use (Wayland fallback, or
+    `PATTER_BACKEND`), so a notch could scroll ten lines too many or few.
+
+Rendering and fonts:
+
+18. Input method text let the row's text and underlines show through (the
+    `preedit_at_edge` golden image had been blessed with it). Overlays that
+    replace content now blank the covered cells (`clear_cells`); the block
+    cursor uses it too, which removes a fringe of the text color around the
+    character under a cursor with a color of its own.
+19. When one screen needed more glyphs than the atlas holds, the retry
+    emptied the atlas again: that frame used stale slots and every later
+    frame rebuilt everything. The atlas now grows (to `MAX_GROWN_PAGES`, 16)
+    and the retry never empties it.
+20. Metal: refilling an emptied atlas page now waits for frames in flight
+    (no test: a GPU timing hazard); bounds checks cannot overflow; glyphs
+    are drawn in the frame's order, as the soft renderer does, with one draw
+    per run of a page. GL: the offscreen target is no longer deleted
+    through `delete_render_pass` (which deletes its texture, M-7).
+21. The font index did not notice a font directory created after the first
+    scan (missing roots are now recorded); concurrent writers no longer
+    share one temporary file.
+
+Application:
+
+22. Dragging a selection outside the window scrolled at the frame rate
+    (120 lines a second, not 20) and redrew every frame even when nothing
+    could scroll; one step per 50 ms now, redrawn only when something moved.
+23. Focus reports jumped the view to the live screen; OSC 52 reads in the
+    same output as a store answered with the old clipboard; side mouse
+    buttons sent nonsense reports; two held buttons lost a release.
+24. Synchronized updates back to back with no frame between could hold the
+    screen for ever; at most `SYNC_LIMIT` (500 ms) together now.
+25. A panic in the reader thread froze the window silently; it now ends the
+    session with a message.
+26. `--hold` added a poll timer per draw; "new window" left zombies;
+    non-UTF-8 arguments panicked (paths are now kept as they are); an empty
+    title restored "patter" instead of `-t`'s; the PTY's pixel size went
+    stale after a font change with the same grid; motion in pixel mode
+    (1016) was reported per cell; an unfocused cursor kept blinking (and
+    waking); a config file that is not UTF-8 stopped patter; `color+5` and
+    `\u+041` were accepted.
+
+Looked at and left (with reasons):
+
+- GL draws glyphs per atlas page (miniquad has no base-instance draw), so
+  overlapping glyphs on different pages can blend in another order than the
+  soft renderer. Only with two or more pages; Metal is fixed.
+- If `$DISPLAY` is set but X11 fails and miniquad falls back to Wayland,
+  the backend still assumes X11's key/text order. Rare; noted.
+- Reading an INCR (very large) PRIMARY selection from another program is
+  not done; patter gets nothing rather than part of it.
+- The child closes inherited descriptors up to 65536 when no faster way
+  exists (musl, macOS); a raised limit beyond that is not covered.
+- A HiDPI Linux start resizes the PTY twice; harmless.
+- Numbers in the config file are parsed more leniently than TOML (`.5`,
+  `08`); a key set twice keeps the first value and is reported.
 
 ## Review of M4 (2026-11-30)
 

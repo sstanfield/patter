@@ -359,7 +359,8 @@ on. The complete list, each sequence with its test, is
   - mouse reporting, as in section 5;
   - application cursor keys and keypad.
 - **Synchronized output (2026):** programs can draw a frame at a time
-  without flicker. patter holds the screen at most 150 ms per update.
+  without flicker. patter holds the screen at most 150 ms per update, and
+  500 ms for updates that follow each other with no frame in between.
 - **Unicode:**
   - grapheme clusters, combining marks, wide CJK characters, emoji with
     variation selectors (Unicode 17);
