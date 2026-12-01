@@ -269,8 +269,6 @@ pub struct Parser {
     // UTF-8 decoder state.
     utf8_cp: u32,
     utf8_need: u8,
-    /// Bytes of the current UTF-8 sequence seen so far.
-    utf8_have: u8,
     /// Allowed range of the next continuation byte.
     utf8_lo: u8,
     utf8_hi: u8,
@@ -303,7 +301,6 @@ impl Parser {
             limits,
             utf8_cp: 0,
             utf8_need: 0,
-            utf8_have: 0,
             utf8_lo: 0x80,
             utf8_hi: 0xBF,
         }
@@ -351,7 +348,9 @@ impl Parser {
                 }
                 // Bulk-collect string payloads; the common byte needs no state change.
                 if matches!(self.state, State::OscString | State::DcsPassthrough | State::TitleString) {
-                    let n = bytes[i..].iter().position(|&b| b < 0x20).unwrap_or(bytes.len() - i);
+                    // DEL too: the byte path decides what it means (dropped in
+                    // DCS), so the result does not depend on read boundaries.
+                    let n = bytes[i..].iter().position(|&b| b < 0x20 || b == 0x7F).unwrap_or(bytes.len() - i);
                     if n > 0 {
                         self.put_string(&bytes[start..start + n]);
                         i += n;
@@ -423,7 +422,6 @@ impl Parser {
             return need as usize + 1;
         }
         self.utf8_need = need;
-        self.utf8_have = 1;
         self.utf8_cp = cp as u32;
         self.utf8_lo = lo;
         self.utf8_hi = hi;
@@ -454,7 +452,6 @@ impl Parser {
         self.utf8_lo = 0x80;
         self.utf8_hi = 0xBF;
         self.utf8_need -= 1;
-        self.utf8_have += 1;
         if self.utf8_need == 0 {
             self.dispatch_decoded(self.utf8_cp, p);
         }

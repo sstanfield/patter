@@ -23,6 +23,22 @@ fn resize_cutting_a_wide_character_clears_it() {
     check(snapshot(&t), "|a·|\ncursor 1,0 visible block");
 }
 
+/// Widening while a wrap is pending: the next character goes after the
+/// last one (it once overwrote it), and so does a restored saved cursor.
+#[test]
+fn widening_with_a_pending_wrap_keeps_the_last_character() {
+    let mut t = term(5, 2);
+    t.advance(b"abcde", &mut Rec::default());
+    t.resize(GridSize::new(8, 2));
+    t.advance(b"f", &mut Rec::default());
+    check(snapshot(&t), "|abcdef··|\n|········|\ncursor 6,0 visible block");
+    let mut t = term(5, 2);
+    t.advance(b"abcde\x1b7", &mut Rec::default());
+    t.resize(GridSize::new(8, 2));
+    t.advance(b"\x1b[2;1H\x1b8g", &mut Rec::default());
+    check(snapshot(&t), "|abcdeg··|\n|········|\ncursor 6,0 visible block");
+}
+
 #[test]
 fn shrinking_height_keeps_the_cursor_row_by_moving_rows_to_scrollback() {
     let mut t = term(3, 4);

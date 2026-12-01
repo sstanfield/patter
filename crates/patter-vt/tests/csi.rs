@@ -227,8 +227,11 @@ fn xtwinops_size_reports_and_title_stack() {
 
 #[test]
 fn decscusr_sets_cursor_shape() {
+    // 0 is the terminal's default, as at start (not blinking; xterm's
+    // literal "blinking block" is its own default, D-49).
     for (seq, shape, blink) in [
-        (&b"\x1b[0 q"[..], "block", true),
+        (&b"\x1b[0 q"[..], "block", false),
+        (b"\x1b[1 q", "block", true),
         (b"\x1b[2 q", "block", false),
         (b"\x1b[3 q", "underline", true),
         (b"\x1b[4 q", "underline", false),

@@ -96,17 +96,24 @@ impl Selection {
         self.kind
     }
 
-    /// Moves the end (dragging, Shift+click).
-    pub fn extend(&mut self, to: Anchor) {
-        if to != self.end {
-            self.end = to;
-            self.seen.clear();
+    /// Moves the end (dragging, Shift+click); false if it was there already.
+    pub fn extend(&mut self, to: Anchor) -> bool {
+        if to == self.end {
+            return false;
         }
+        self.end = to;
+        self.seen.clear();
+        true
     }
 
     /// Where the selection lies now, or `None` if an anchor's row is gone
     /// or nothing is selected (a click without a drag).
     pub fn resolve(&self, term: &Terminal, separators: &str) -> Option<Resolved> {
+        // A click without a drag selects nothing, even inside a wide
+        // character (snapping would otherwise widen it to the character).
+        if self.start == self.end && matches!(self.kind, SelectionKind::Cells | SelectionKind::Block) {
+            return None;
+        }
         let a = (term.find_row(self.start.row)?, self.start.col);
         let b = (term.find_row(self.end.row)?, self.end.col);
         let cols = term.size().cols as usize;
@@ -159,9 +166,12 @@ impl Selection {
             self.seen = now;
             return true;
         }
-        // Rows that scrolled from the screen into scrollback keep id and seq;
-        // a recorded row that is still visible must be unchanged.
-        now.iter().all(|(id, seq)| self.seen.iter().all(|(sid, sseq)| sid != id || sseq == seq))
+        // Rows that scrolled from the screen into scrollback keep id and seq.
+        // A visible row in the range must be one recorded, unchanged (a new
+        // one means a line was inserted inside the selection), and every
+        // recorded row must still exist (deleted lines).
+        let unchanged = now.iter().all(|(id, seq)| self.seen.iter().any(|(sid, sseq)| sid == id && sseq == seq));
+        unchanged && self.seen.iter().all(|(id, _)| term.find_row(*id).is_some())
     }
 
     /// The selected text (`PLAN.md` 10.4): soft-wrapped rows joined without
@@ -174,14 +184,19 @@ impl Selection {
         let mut out = String::new();
         for line in r.start.0..=r.end.0 {
             let Some(row) = term.line(line) else { continue };
+            let joined = !r.block && line != r.end.0 && row.wrapped();
             let Some((c0, c1)) = r.columns(line, cols) else {
-                if line != r.end.0 {
+                // Nothing selected on this row (the start is at its end).
+                if line != r.end.0 && !joined {
                     out.push('\n');
                 }
                 continue;
             };
+            // A wide character that did not fit in the last column wrapped
+            // and left that cell empty: not a space in the text.
+            let c1 = if joined && c1 == cols && skipped_last_cell(term, line) { c1 - 1 } else { c1 };
             push_cells(row, c0, c1, &mut out);
-            let joined = !r.block && line != r.end.0 && row.wrapped() && c1 == cols;
+            let joined = joined && r.columns(line, cols).is_some_and(|(_, e)| e == cols);
             if !joined {
                 out.truncate(out.trim_end_matches(' ').len());
                 if line != r.end.0 {
@@ -191,6 +206,14 @@ impl Selection {
         }
         out
     }
+}
+
+/// True if `line` wrapped because a wide character did not fit in its last
+/// column: the last cell is empty and the next line starts with a wide one.
+fn skipped_last_cell(term: &Terminal, line: usize) -> bool {
+    let (Some(row), Some(next)) = (term.line(line), term.line(line + 1)) else { return false };
+    let cols = term.size().cols as usize;
+    row.wrapped() && cols > 0 && row.cell(cols - 1) == crate::Cell::DEFAULT && next.cell(0).is_wide()
 }
 
 /// The text of cells `[c0, c1)`: spacers skipped, empty cells as spaces.
@@ -258,12 +281,12 @@ fn word_start(term: &Terminal, line: usize, col: usize, separators: &str) -> (us
                 break;
             }
             c -= 1;
-        } else if l > 0
-            && term.line(l - 1).is_some_and(Row::wrapped)
-            && class(term, l - 1, cols - 1, separators) == want
-        {
+        } else if l > 0 && term.line(l - 1).is_some_and(Row::wrapped) && {
+            let last = cols - 1 - skipped_last_cell(term, l - 1) as usize;
+            class(term, l - 1, last, separators) == want
+        } {
             l -= 1;
-            c = cols - 1;
+            c = cols - 1 - skipped_last_cell(term, l) as usize;
         } else {
             break;
         }
@@ -277,7 +300,8 @@ fn word_end(term: &Terminal, line: usize, col: usize, separators: &str) -> (usiz
     let want = class(term, line, col, separators);
     let (mut l, mut c) = (line, col);
     loop {
-        if c + 1 < cols {
+        let end = cols - skipped_last_cell(term, l) as usize;
+        if c + 1 < end {
             if class(term, l, c + 1, separators) != want {
                 break;
             }

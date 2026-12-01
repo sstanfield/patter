@@ -272,3 +272,32 @@ fn osc52_reply_format() {
     assert_eq!(osc52_reply(ClipboardKind::Clipboard, b"hi!"), b"\x1b]52;c;aGkh\x1b\\");
     assert_eq!(osc52_reply(ClipboardKind::Primary, b""), b"\x1b]52;p;\x1b\\");
 }
+
+/// DEL inside a DCS payload is dropped whether the payload arrives in one
+/// read or byte by byte (the bulk path once kept it).
+#[test]
+fn dcs_del_is_dropped_however_the_input_is_split() {
+    use patter_vt::parser::{Limits, Params, Parser, Perform};
+    #[derive(Default)]
+    struct P(Vec<u8>);
+    impl Perform for P {
+        fn print(&mut self, _: char) {}
+        fn execute(&mut self, _: u8) {}
+        fn csi_dispatch(&mut self, _: &Params, _: &[u8], _: u8) {}
+        fn esc_dispatch(&mut self, _: &[u8], _: u8) {}
+        fn osc_dispatch(&mut self, _: &[u8], _: bool) {}
+        fn dcs_dispatch(&mut self, _: &Params, _: &[u8], _: u8, data: &[u8]) {
+            self.0.extend_from_slice(data);
+        }
+    }
+    let input = b"\x1bPqab\x7fcd\x1b\\";
+    let mut whole = P::default();
+    Parser::new(Limits::default()).advance(input, &mut whole);
+    let mut split = P::default();
+    let mut p = Parser::new(Limits::default());
+    for b in input {
+        p.advance(std::slice::from_ref(b), &mut split);
+    }
+    assert_eq!(whole.0, b"abcd");
+    assert_eq!(split.0, b"abcd");
+}

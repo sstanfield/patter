@@ -154,3 +154,41 @@ fn columns_per_line() {
     assert_eq!(r.columns(2, 10), Some((0, 2)));
     assert_eq!(r.columns(3, 10), None);
 }
+
+/// Review fixes (2026-11-30): each case went wrong before.
+#[test]
+fn a_click_inside_a_wide_character_selects_nothing() {
+    let t = term(10, 1, "中文");
+    let s = Selection::new(SelectionKind::Cells, at(&t, 0, 1));
+    assert_eq!(s.resolve(&t, SEP), None);
+    assert_eq!(s.text(&t, SEP), "");
+}
+
+#[test]
+fn starting_at_the_end_of_a_wrapped_row_adds_no_newline() {
+    let t = term(5, 2, "abcdefgh");
+    assert_eq!(copy(&t, SelectionKind::Cells, (0, 5), (1, 3)), "fgh");
+}
+
+/// A wide character that did not fit at the end of a row wrapped and left
+/// that cell empty: copies and words skip it.
+#[test]
+fn the_cell_left_by_a_wrapped_wide_character_is_not_a_space() {
+    let t = term(5, 2, "abcd中x");
+    assert_eq!(copy(&t, SelectionKind::Cells, (0, 0), (1, 3)), "abcd中x");
+    assert_eq!(copy(&t, SelectionKind::Lines, (0, 0), (0, 0)), "abcd中x");
+    assert_eq!(copy(&t, SelectionKind::Words, (0, 1), (0, 1)), "abcd中x");
+    assert_eq!(copy(&t, SelectionKind::Words, (1, 0), (1, 0)), "abcd中x");
+}
+
+/// Lines inserted into or deleted from the middle of a selection end it.
+#[test]
+fn inserted_or_deleted_lines_inside_end_it() {
+    for seq in ["\x1b[2;1H\x1b[M", "\x1b[2;1H\x1b[L"] {
+        let mut t = term(5, 4, "A\r\nB\r\nC");
+        let mut s = select(&t, SelectionKind::Cells, (0, 0), (2, 1));
+        assert!(s.still_valid(&t, SEP));
+        t.advance(seq.as_bytes(), &mut NoHost);
+        assert!(!s.still_valid(&t, SEP), "{seq:?}");
+    }
+}

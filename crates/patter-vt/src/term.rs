@@ -764,17 +764,22 @@ impl State {
     }
 
     /// Writes a new cell of width `w` (1 or 2) at the cursor and advances.
-    fn put_cell(&mut self, ch: CellChar, w: usize) {
+    /// Returns false if nothing was written (the character did not fit):
+    /// then no cell is the last written, so a combining mark that follows is
+    /// not attached to the cell before.
+    fn put_cell(&mut self, ch: CellChar, w: usize) -> bool {
         let cols = self.cols;
         if w > cols {
-            return;
+            self.last = None;
+            return false;
         }
         if self.cur.wrap_pending && self.modes.autowrap {
             self.wrap();
         }
         if w == 2 && self.cur.col == cols - 1 {
             if !self.modes.autowrap {
-                return;
+                self.last = None;
+                return false;
             }
             // Nothing fits in the last column; xterm leaves it as is and wraps.
             self.wrap();
@@ -803,6 +808,7 @@ impl State {
         }
         self.last = Some((r, c));
         self.advance_cursor(c + w);
+        true
     }
 
     #[inline]
@@ -843,8 +849,9 @@ impl State {
         }
         // A cluster that grows to emoji presentation in mode 2027 is widened
         // in `attach`; a single Emoji_Presentation code point is already wide.
-        self.put_cell(CellChar::from_char(c), w);
-        self.last_char = Some(c);
+        if self.put_cell(CellChar::from_char(c), w) {
+            self.last_char = Some(c);
+        }
     }
 
     /// Appends `c` to the cluster in the last written cell, if the width
@@ -1127,15 +1134,14 @@ impl State {
                 s.row = s.row.saturating_sub(shift);
             }
         }
+        let old_cols = self.cols;
         self.cols = cols;
         self.lines = lines;
         self.cur.row = self.cur.row.min(lines - 1);
-        self.cur.col = self.cur.col.min(cols - 1);
-        self.cur.wrap_pending = false;
+        (self.cur.col, self.cur.wrap_pending) = resized_col(self.cur.col, self.cur.wrap_pending, old_cols, cols);
         for s in [&mut self.saved_primary, &mut self.saved_alt].into_iter().flatten() {
             s.row = s.row.min(lines - 1);
-            s.col = s.col.min(cols - 1);
-            s.wrap_pending = false;
+            (s.col, s.wrap_pending) = resized_col(s.col, s.wrap_pending, old_cols, cols);
         }
         let old_cols = self.tabs.len();
         self.tabs.resize(cols, false);
@@ -1208,7 +1214,14 @@ impl Perform for Handler<'_> {
                 let c = st.cur.col;
                 st.tabs[c] = true;
             }
-            ([], b'c') => st.full_reset(),
+            ([], b'c') => {
+                st.full_reset();
+                // Everything the host keeps a copy of was reset too.
+                self.host.set_title("");
+                self.host.palette_changed();
+                self.host.cursor_style_changed();
+                self.host.mouse_mode_changed();
+            }
             ([], b'=') => st.modes.app_keypad = true,
             ([], b'>') => st.modes.app_keypad = false,
             ([], b'\\') => {}
@@ -1354,7 +1367,9 @@ impl Perform for Handler<'_> {
             ([], b't') => self.window_ops(params),
             ([b' '], b'q') => {
                 let (shape, blink) = match params.value(0) {
-                    0 => (self.st.opts.cursor_shape, true),
+                    // As at start and after RIS (D-49): the configured shape,
+                    // not blinking.
+                    0 => (self.st.opts.cursor_shape, false),
                     1 => (CursorShape::Block, true),
                     2 => (CursorShape::Block, false),
                     3 => (CursorShape::Underline, true),
@@ -1397,6 +1412,9 @@ impl Perform for Handler<'_> {
     }
 
     fn osc_dispatch(&mut self, data: &[u8], bell: bool) {
+        // Like every non-print action, whatever the terminator (ST arrives
+        // as `ESC \`, which ended the cluster before; BEL did not).
+        self.st.break_cluster();
         let term: &[u8] = if bell { b"\x07" } else { b"\x1b\\" };
         let (num, rest) = match data.iter().position(|&b| b == b';') {
             Some(i) => (&data[..i], &data[i + 1..]),
@@ -1447,6 +1465,7 @@ impl Perform for Handler<'_> {
     }
 
     fn title_dispatch(&mut self, data: &[u8]) {
+        self.st.break_cluster();
         self.set_title(data);
     }
 }
@@ -2017,6 +2036,14 @@ fn extended_color(params: &Params, i: &mut usize) -> Option<Color> {
 }
 
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/// The cursor column after a width change. A cursor parked after the last
+/// column (pending wrap) moves on to the next column when the screen widens
+/// (it once stayed, and the next character overwrote the last one); when it
+/// narrows, the cursor is clamped and the wrap forgotten, as before.
+fn resized_col(col: usize, pending: bool, old_cols: usize, cols: usize) -> (usize, bool) {
+    if pending && cols > old_cols { ((col + 1).min(cols - 1), false) } else { (col.min(cols - 1), false) }
+}
 
 /// The reply to an OSC 52 query (`OSC 52 ; c ; ? ST`): `data` base64
 /// encoded, ended with ST. For hosts that answer later, outside

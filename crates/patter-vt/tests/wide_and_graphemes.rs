@@ -228,3 +228,28 @@ fn widening_a_cluster_in_insert_mode_shifts_the_row() {
     check(snap(&s("XYZ\r\x1b[4h🇩🇪"), 6, 1), "|🇩🇪›XYZ·|\ncursor 2,0 visible block");
     check(snap(&s("XYZ\r\x1b[4h\u{2764}\u{fe0f}"), 6, 1), "|\u{2764}\u{fe0f}›XYZ·|\ncursor 2,0 visible block");
 }
+
+/// An OSC string ends the cluster whatever its terminator (BEL used not to;
+/// ST, arriving as `ESC \\`, did): a combining mark after it is dropped.
+#[test]
+fn osc_ends_the_cluster_with_either_terminator() {
+    for seq in ["e\x1b]8;;x\x07\u{301}", "e\x1b]8;;x\x1b\\\u{301}", "e\x1b]2;t\x07\u{301}"] {
+        let mut t = term(4, 1);
+        t.advance(seq.as_bytes(), &mut Rec::default());
+        assert_eq!(t.screen().row(0).to_text(), "e", "{seq:?}");
+    }
+}
+
+/// A wide character that does not fit (last column, autowrap off) is
+/// dropped; a combining mark after it does not land on the cell before, and
+/// REP has nothing to repeat.
+#[test]
+fn a_dropped_wide_character_is_nothing_to_attach_to() {
+    let mut t = term(5, 1);
+    t.advance(s("\x1b[?7labcd中\u{301}").as_slice(), &mut Rec::default());
+    assert_eq!(t.screen().row(0).to_text(), "abcd");
+    // REP repeats the last character printed, 'd' (it used to be 中).
+    let mut t = term(5, 1);
+    t.advance(s("\x1b[?7labcd中\x1b[1G\x1b[b").as_slice(), &mut Rec::default());
+    assert_eq!(t.screen().row(0).to_text(), "dbcd");
+}

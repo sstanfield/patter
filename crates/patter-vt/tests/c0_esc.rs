@@ -158,7 +158,10 @@ fn ris_resets_everything_but_scrollback() {
     assert!(!t.modes().alt_screen);
     assert_eq!(t.title(), "");
     assert_eq!(t.scroll_region(), (0, 1));
-    assert_eq!(patter_vt::debug::scrollback_text(&t), "1\n");
+    assert_eq!(patter_vt::debug::scrollback_text(&t), "1\n"); // The host hears about what it keeps a copy of (the window title once
+    // stayed after `reset`).
+    assert_eq!(h.titles.last().map(String::as_str), Some(""));
+    assert!(h.palette_changes > 0);
 }
 
 #[test]
