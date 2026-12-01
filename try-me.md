@@ -194,9 +194,8 @@ OSC 52 (programs setting the clipboard):
 - [ ] tmux with `set -g set-clipboard on`, over ssh: copy in tmux's copy
       mode, then paste locally (M5 acceptance).
 - [ ] Reading: with `osc52 = "copy-paste"`, `printf '\e]52;c;?\a'; cat -v`
-      shows `^[]52;c;<base64 of your clipboard>^[\`. There's no
-      confirmation yet (it comes with M6's popups). With the default
-      `"copy"`, nothing is shown.
+      first asks (section 8), then shows `^[]52;c;<base64 of your
+      clipboard>^[\`. With the default `"copy"`, nothing is shown.
 
 ## 7. The mouse in programs (M5, new; D-58)
 
@@ -217,7 +216,59 @@ OSC 52 (programs setting the clipboard):
 - [ ] less and man (no mouse mode): the wheel scrolls them (sent as arrows).
 - [ ] At the shell prompt the wheel scrolls patter's scrollback.
 
-## 8. Programs
+## 8. Popups (M6, new; D-61 to D-64)
+
+Context menu:
+
+- [ ] Right click opens the menu at the pointer; so does Ctrl+click on
+      macOS. Copy is there only with a selection.
+- [ ] Hovering highlights entries; arrows plus Enter choose; Escape and a
+      click outside close it. That click must not reach the terminal: it
+      must not start a selection or reach vim.
+- [ ] Each entry does what it says: Copy, Paste, Select All, Find…,
+      Clear Scrollback (scroll up afterwards: empty), Reset Terminal (after
+      `printf '\e[31m'`: the colour goes), the font sizes, New Window.
+- [ ] In vim with `set mouse=a`, right click goes to vim and Shift+right
+      click opens patter's menu.
+- [ ] Open Link: `printf '\e]8;;https://example.com\e\\link\e]8;;\e\\\n'`, right click on
+      `link`, then Open Link opens the browser.
+
+Search bar:
+
+- [ ] Cmd+F (Ctrl+Shift+F) opens the search bar bottom right with the
+      focus.
+- [ ] Typing highlights every match on screen and scrolls to the newest.
+- [ ] Enter steps to older matches, Shift+Enter to newer, wrapping round.
+- [ ] Upper case makes the search case-sensitive.
+- [ ] Escape closes it and the highlights go.
+- [ ] While it's open, keys don't reach the shell (M6 acceptance): type in
+      the bar, then check nothing appeared at the prompt.
+- [ ] Cmd+V pastes into the bar; Cmd+A/C/X work in it.
+- [ ] Output arriving while you search (`while sleep 1; do date; done`)
+      keeps the highlights right.
+
+Message windows:
+
+- [ ] Run `vim` (or `sleep 100`), then Cmd+Q or the close button: "Close
+      patter?" with Close / Cancel. Cancel keeps patter, Close quits. At an
+      idle shell prompt it closes without asking.
+- [ ] `confirm_multiline_paste = true`: copy three lines elsewhere, then
+      paste into `cat`. patter asks, showing them; Paste sends, Cancel
+      doesn't. Into zsh or bash (bracketed paste) it doesn't ask.
+- [ ] `osc52 = "copy-paste"`: `printf '\e]52;c;?\a'; cat -v` asks once.
+      Allow shows the clipboard; restarting and choosing Deny gives an
+      empty answer. It doesn't ask again in the same window.
+- [ ] A config file with a mistake (`bell = "loud"`) shows "Problems in
+      patter.conf" at start.
+
+Behaviour:
+
+- [ ] Popups scale on Retina and stay sharp; fades are smooth.
+- [ ] CPU is about 0% with a popup open and idle. The search bar's caret
+      blinks, so a little there, as with other apps.
+- [ ] Resizing the window with the search bar open keeps it bottom right.
+
+## 9. Programs
 
 Each should look and behave as it does in iTerm2:
 
@@ -232,14 +283,14 @@ Each should look and behave as it does in iTerm2:
 - [ ] vttest: go through the screens and note which pass (M4 acceptance;
       record in `design/decisions.md`)
 
-## 9. The miniquad fallback (macOS)
+## 10. The miniquad fallback (macOS)
 
 - [ ] `PATTER_BACKEND=miniquad`: opens, types, resizes and quits as before.
       Dead keys and input methods aren't expected to work there; keypad
       digits still type once. Selection and Shift/Option+drag work (the
       modifiers come from key events there).
 
-## 10. Linux / X11 (the rest of the M4 day of use)
+## 11. Linux / X11 (the rest of the M4 day of use)
 
 - [ ] Builds and runs. Idle CPU isn't 0% yet (miniquad can't be woken from
       another thread, tf-updates.md M-1): note the figure.

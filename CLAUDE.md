@@ -5,8 +5,8 @@ is `PLAN.md` (the brief; section 15 is the milestone order). Done so far: **M0**
 (workspace, Unicode tables), **M1** (the terminal core, headless), **M2**
 (PTY and the headless shim) and **M3** (fonts, glyph cache, frame builder,
 software renderer). **M4** (the window: platform layer, GPU renderer, the
-application) and **M5** (selection, clipboard, mouse) are implemented and
-awaiting Steve's checklist. Since then macOS
+application), **M5** (selection, clipboard, mouse) and **M6** (popups with
+Turbo Ferret) are implemented and awaiting Steve's checklist. Since then macOS
 has its own native backend (AppKit window, Metal renderer; D-52); X11 and
 Wayland stay on miniquad and OpenGL. What Steve should test by hand is in
 `try-me.md`; keep it current when a change needs a person to check it. Status,
@@ -33,12 +33,13 @@ test, are in `design/escape-sequences.md`.
 | `crates/patter-platform` | Window, events, clipboard, wakeups (`Platform`/`App` traits): native AppKit on macOS (`macos.rs`, objc2), miniquad 0.4.11 on X11/Wayland and as the macOS fallback (`mq.rs`), X11 PRIMARY (`x11_primary.rs`). `unsafe` allowed (Objective-C, Xlib) |
 | `crates/patter-render-metal` | GPU `Renderer` on Metal (macOS; empty elsewhere). `unsafe` allowed (Metal calls). Test `check`: Metal vs soft renderer on the golden scenes, no window needed |
 | `crates/patter-render-miniquad` | GPU `Renderer` on OpenGL (instanced, GLSL 100), for X11/Wayland. Example `check`: GL vs soft renderer on the golden scenes |
-| `crates/patter` | The application: CLI, config file, font choice, threads, frame pacing, keys, mouse (`src/`) |
+| `crates/patter` | The application: CLI, config file, font choice, threads, frame pacing, keys, mouse, popups (`popups.rs` owns Turbo Ferret's `Ui`; `app/ui.rs` the terminal's side) (`src/`) |
 | `terminfo/patter.terminfo` | The terminfo entry (`patter --install-terminfo`) |
 | `tools/ucdgen` | Generates `patter-unicode/src/tables.rs` from the UCD (not published) |
 | `tools/vtreplay` | Replays recorded output into the core: final screen, or MB/s (not published) |
 | `tests/fonts` | Test fonts with their licences (DejaVu Sans Mono, a CJK subset); see its README |
 | `tests/golden` | Golden images written by `patter-render-soft`'s tests; `scenes.rs` defines them, `check.rs` compares a GPU backend with the soft renderer (both shared by `include!`) |
+| `tests/golden-ui` | Golden images of the popups (context menu, search bar, message window), written by `crates/patter`'s tests |
 | `tests/corpus` | Recorded output of ls, git, vim, nvim, less, tmux (`*.bin`) and the screens they produce (`*.snap`) |
 | `design` | Decisions, codebase guide, escape-sequence table |
 | `docs/manual.md` | The user manual: building, options, configuration, keyboard, mouse and clipboard, fonts, platforms |
@@ -65,6 +66,7 @@ cargo run -p patter-pty --example cat-pty -- -v ls --color   # raw PTY output, e
 cargo run -p patter-vt --example shim -- --wait-for '~' --dump --send ':q\r' -- vim -u NONE   # headless run
 BLESS=1 cargo test -p patter-vt --test shim                  # rewrite tests/shim/*.snap (then LOOK at them)
 BLESS=1 cargo test -p patter-render-soft --test golden       # rewrite tests/golden/*.png (then LOOK at every one)
+BLESS=1 cargo test -p patter golden                          # rewrite tests/golden-ui/*.png (popups; LOOK at them)
 cargo run --release -p patter-render --example bench_frame   # frame builder timings (300x80)
 cargo test -p patter-render-metal --test check -- --nocapture   # Metal vs soft renderer, every golden scene (macOS, no window)
 cargo run -p patter-render-miniquad --example check          # OpenGL vs soft renderer, every golden scene (opens a window)

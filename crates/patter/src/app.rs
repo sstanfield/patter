@@ -15,8 +15,12 @@ use patter_vt::{Anchor, GridSize, MouseTracking, ScrollDelta, Selection, Selecti
 
 use crate::config::{Action, Bell, Config};
 use crate::fonts::{FontSet, pixel_size};
+use crate::io::Shared;
 use crate::io::{FrameWaker, SharedLock, Timers, Writer, spawn_reader};
 use crate::keys::{Keyboard, Outcome};
+use crate::popups::{Popups, Theme};
+
+mod ui;
 use crate::mouse::{Clicks, GridPos, Press, grid_pos};
 
 /// How long synchronized output (mode 2026) may hold the screen.
@@ -57,6 +61,9 @@ pub struct Setup {
     pub title: String,
     /// The grid size the PTY was started with (and the window was sized for).
     pub grid: (u16, u16),
+    /// Problems in the configuration file (its name, one line each), shown
+    /// in a message window.
+    pub config_problems: Option<(String, Vec<String>)>,
 }
 
 #[derive(Default)]
@@ -134,6 +141,17 @@ pub struct Term {
     icon: CursorIcon,
     /// Modifiers last seen (key and mouse events).
     mods: Mods,
+    /// The popups (none if the UI font could not be read).
+    popups: Option<Popups>,
+    search: ui::Search,
+    /// OSC 52 reads allowed for this window (asked once).
+    osc52_allowed: Option<bool>,
+    /// OSC 52 reads waiting for that answer.
+    pending_queries: Vec<patter_vt::ClipboardKind>,
+    /// A paste waiting for confirmation.
+    pending_paste: Option<String>,
+    /// The hyperlink the context menu was opened on.
+    menu_link: Option<String>,
 }
 
 /// The renderer that goes with the window's backend.
@@ -181,7 +199,15 @@ impl Term {
                 s.fontset.fallback.len()
             );
         }
-        Term {
+        let theme = Theme {
+            background: s.cfg.colors.background,
+            foreground: s.cfg.colors.foreground,
+            accent: s.cfg.colors.selection,
+        };
+        // The UI uses the terminal's own font file (Turbo Ferret reads the
+        // first face of a collection).
+        let popups = std::fs::read(&s.fontset.regular_path).ok().map(|font| Popups::new(font, theme, scale, (w, h)));
+        let mut term = Term {
             keyboard: Keyboard::new(&s.cfg),
             cfg: s.cfg,
             hold: s.hold,
@@ -225,7 +251,17 @@ impl Term {
             pty_px: (0, 0),
             icon: CursorIcon::Text,
             mods: Mods::default(),
+            popups,
+            search: ui::Search::default(),
+            osc52_allowed: None,
+            pending_queries: Vec::new(),
+            pending_paste: None,
+            menu_link: None,
+        };
+        if let Some((file, problems)) = s.config_problems {
+            term.show_config_problems(&file, &problems);
         }
+        term
     }
 
     fn request_frame(&self) {
@@ -322,6 +358,7 @@ impl Term {
                 }
             }
             Action::Paste => self.paste(ClipboardKind::Clipboard, platform),
+            Action::Find => self.open_search(),
             Action::PastePrimary => self.paste(ClipboardKind::Primary, platform),
             Action::SelectAll => {
                 {
@@ -351,14 +388,20 @@ impl Term {
     /// Pastes a clipboard (`PLAN.md` 10.5: newlines as CR, bracketed paste
     /// stripped of ESC, controls removed without it).
     fn paste(&mut self, kind: ClipboardKind, platform: &mut dyn Platform) {
-        if let Some(text) = platform.clipboard().get(kind) {
-            let mut out = Vec::new();
-            {
-                let g = self.shared.lock_main();
-                encode_paste(&text, g.term.modes(), self.cfg.paste_sanitize, &mut out);
-            }
-            self.send_input(out);
+        if let Some(text) = platform.clipboard().get(kind)
+            && self.paste_allowed(&text)
+        {
+            self.send_paste(&text);
         }
+    }
+
+    fn send_paste(&mut self, text: &str) {
+        let mut out = Vec::new();
+        {
+            let g = self.shared.lock_main();
+            encode_paste(text, g.term.modes(), self.cfg.paste_sanitize, &mut out);
+        }
+        self.send_input(out);
     }
 
     fn selection_text(&self) -> String {
@@ -659,12 +702,9 @@ impl Term {
                 platform.clipboard().set(clipboard_kind(kind), &text);
             }
         }
-        // OSC 52 reads (`osc52 = "copy-paste"`; confirming them comes with
-        // M6's popups), after the stores, which came first in the output.
-        for kind in queries {
-            let text = platform.clipboard().get(clipboard_kind(kind)).unwrap_or_default();
-            self.writer.send(patter_vt::osc52_reply(kind, text.as_bytes()));
-        }
+        // OSC 52 reads (`osc52 = "copy-paste"`), after the stores, which
+        // came first in the output; asked once per window.
+        self.clipboard_queries(queries, platform);
         if eof && !self.eof_seen {
             self.eof_seen = true;
             if let Some(path) = std::env::var_os("PATTER_SCREENSHOT") {
@@ -701,10 +741,19 @@ impl Term {
         }
         self.renderer.set_offscreen(Some(self.viewport));
         {
+            // With the popups as they are (they belong to the screen too).
+            let ui_active = self.popups.as_ref().is_some_and(Popups::active);
+            if ui_active && let Some(p) = &mut self.popups {
+                p.paint();
+            }
             let g = self.shared.lock_main();
-            let frame = self.builder.build(&g.term, &mut self.fonts, self.viewport, &Overlays::default());
+            let mut frame = self.builder.build(&g.term, &mut self.fonts, self.viewport, &Overlays::default());
+            frame.ui = self.popups.as_ref().filter(|_| ui_active).map(Popups::frame);
             drop(g);
             render(&frame, &mut *self.renderer);
+            if ui_active && let Some(p) = &mut self.popups {
+                p.ops_applied();
+            }
         }
         let pixels = self.renderer.read_offscreen();
         self.renderer.set_offscreen(None);
@@ -891,12 +940,20 @@ impl App for Term {
                     self.scale = scale;
                     self.reload_fonts();
                 }
+                if let Some(p) = &mut self.popups {
+                    p.resize((self.viewport.w, self.viewport.h), self.scale);
+                }
                 self.relayout = true;
                 self.request_frame();
             }
             PlatformEvent::Key { key, mods, .. } => {
                 self.mods = mods;
                 self.update_icon(platform);
+                // An open popup takes keys first (they never reach the
+                // child: M6 acceptance).
+                if self.popup_key(key, mods, platform) {
+                    return true;
+                }
                 let out = {
                     let g = self.shared.lock_main();
                     let modes = *g.term.modes();
@@ -911,19 +968,38 @@ impl App for Term {
                 }
             }
             PlatformEvent::Text { ch, mods } => {
+                if self.popup_text(ch, mods, platform) {
+                    return false;
+                }
                 let modes = *self.shared.lock_main().term.modes();
                 let out = self.keyboard.text(ch, mods, &modes);
                 self.send_input(out);
             }
-            PlatformEvent::Wheel { dy, mods, .. } => self.wheel(dy, mods),
-            PlatformEvent::MouseMove { x, y, mods } => self.mouse_move(x, y, mods, platform),
-            PlatformEvent::MouseDown { button, x, y, mods } => self.mouse_down(button, x, y, mods, platform),
-            PlatformEvent::MouseUp { button, x, y, mods } => self.mouse_up(button, x, y, mods, platform),
+            PlatformEvent::Wheel { dy, mods, .. } => {
+                if !self.popup_modal() {
+                    self.wheel(dy, mods);
+                }
+            }
+            PlatformEvent::MouseMove { x, y, mods } => {
+                if !self.popup_move((x, y), mods) {
+                    self.mouse_move(x, y, mods, platform);
+                }
+            }
+            PlatformEvent::MouseDown { button, x, y, mods } => {
+                if !self.popup_mouse(button, true, (x, y), mods, platform) {
+                    self.mouse_down(button, x, y, mods, platform);
+                }
+            }
+            PlatformEvent::MouseUp { button, x, y, mods } => {
+                if !self.popup_mouse(button, false, (x, y), mods, platform) {
+                    self.mouse_up(button, x, y, mods, platform);
+                }
+            }
             PlatformEvent::KeyUp { mods, .. } => {
                 self.mods = mods;
                 self.update_icon(platform);
             }
-            PlatformEvent::QuitRequested => platform.quit(),
+            PlatformEvent::QuitRequested => self.quit_requested(platform),
             PlatformEvent::Focus(focused) => {
                 let mut opts = *self.builder.options();
                 if opts.focused != focused {
@@ -994,6 +1070,17 @@ impl App for Term {
         let cursor_changed = self.builder.options().cursor_on != cursor_on;
 
         let damaged = !held && !g.term.take_damage().is_empty();
+        // The UI paints every frame while it shows (animations, the caret);
+        // the frame is rebuilt then (rows are cached, so this is cheap).
+        let ui_active = self.popups.as_ref().is_some_and(Popups::active);
+        if ui_active {
+            self.dirty = true;
+        }
+        if damaged && !self.search.text.is_empty() {
+            drop(g);
+            self.refresh_search();
+            g = self.shared.lock_main();
+        }
         let rebuild = !held && (damaged || self.dirty || cursor_changed || resized);
         let mut built = false;
         if rebuild {
@@ -1010,14 +1097,26 @@ impl App for Term {
             if self.selection.is_none() {
                 self.selecting = false;
             }
+            let (search, search_current) = self.search_spans(&g.term);
             let overlays = Overlays {
                 selection: &spans,
+                search: &search,
+                search_current,
                 preedit: Some(self.preedit.as_str()).filter(|p| !p.is_empty()),
-                ..Overlays::default()
             };
-            let frame = self.builder.build(&g.term, &mut self.fonts, self.viewport, &overlays);
+            if ui_active && let Some(p) = &mut self.popups {
+                p.paint();
+                if let Some(at) = p.next_wake() {
+                    self.timers.at(at.max(start + Duration::from_millis(1)));
+                }
+            }
+            let mut frame = self.builder.build(&g.term, &mut self.fonts, self.viewport, &overlays);
+            frame.ui = self.popups.as_ref().filter(|_| ui_active).map(Popups::frame);
             drop(g);
             render(&frame, &mut *self.renderer);
+            if ui_active && let Some(p) = &mut self.popups {
+                p.ops_applied();
+            }
             built = true;
             if area != self.ime_area {
                 self.ime_area = area;

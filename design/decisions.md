@@ -14,7 +14,8 @@ things stand. Last updated 2026-11-30 (M0 to M3 implemented).*
 | M4 First window | Implemented 2026-11-30, awaiting Steve's day of use | macOS verified here; X11 runs non-blocking until miniquad can be woken (tf-updates.md M-1). See "M4 status" |
 | Detour: native macOS window, Metal renderer (D-52) | Implemented 2026-11-30, awaiting Steve's use | Metal identical to the soft renderer on all golden scenes (a test now); miniquad stays for X11/Wayland and as `PATTER_BACKEND=miniquad` on macOS |
 | M5 Selection, clipboard, mouse | Implemented 2026-11-30, awaiting Steve's checklist (`try-me.md`) | Copy formatting and gestures unit tested; X11 PRIMARY tested under Xvfb in CI only |
-| M6 to M9 | Not started | |
+| M6 Popups with Turbo Ferret | Implemented 2026-12-01, awaiting Steve's checklist (`try-me.md`) | UI drawn by patter's own renderers, identical on soft/Metal/GL; golden images of the menu, search bar and a message window |
+| M7 to M9 | Not started | |
 
 ### M0 acceptance
 
@@ -833,6 +834,76 @@ main thread replies (`osc52_reply`, ended by ST rather than the request's
 terminator). `PLAN.md` 10.6 asks for a confirmation popup once per
 session: that needs M6's popups. The default stays `copy`, so nothing can
 read the clipboard unless the user turned it on.
+
+## M6 decisions
+
+**D-61 Turbo Ferret draws through patter's renderers** (2026-12-01; `PLAN.md`
+11.3 as decided). `patter-render`'s `UiLayer` implements Turbo Ferret's
+`Renderer` by recording bitmap operations and quads, each quad with its clip
+rectangle; the frame carries them as a fourth stream (`Frame::ui`), drawn
+after the decorations. The soft renderer specifies the drawing with
+`turbo-ferret-soft`'s arithmetic (nearest texel by an exact integer
+formula, color multiply rounded per channel, premultiplied over); Metal
+(integer MSL) and GL (exact-float GLSL) match it exactly on the `ui_quads`
+golden scene, and a one-unit rounding change fails the check. Solid fills
+are textured quads on a 1×1 white bitmap every backend keeps (id 0), so
+there is one code path. Bitmap ids are patter's (slots reused).
+
+**D-62 The UI's font and skin** (2026-12-01). Turbo Ferret is built without
+its `std`, `png` and `default-font` features (as `patter-font` already used
+it), so: the UI text is the terminal's own font file (Turbo Ferret's
+TrueType backend reads the first face of a collection: Menlo works) at 13
+logical pixels; the skin is generated from the terminal's colors (a flat
+dark skin, no images: panels a little lighter than the background, the
+selection color as accent). Popups scale with the window (`Config::for_dpi`,
+the skin's `base-dpi 96`). `turbo-ferret` and `turbo-ferret-ttf` are new
+dependencies of the `patter` crate (section 12 lists both).
+
+**D-63 The popups** (2026-12-01). `crates/patter/src/popups.rs` owns the
+`Ui` (main thread only: it uses `Rc`), feeds it time and input, and turns
+what the user did into `UiEvent`s, handled by the app after the UI call
+returns (`app/ui.rs`). Input goes to an open popup first; the context menu
+and message windows are modal (nothing reaches the terminal), the search
+bar keeps the keys while it has the focus (Esc closes it). The menu's list
+never has the focus in Turbo Ferret, so arrows, Enter and Esc are forwarded
+to it. Answers from menus and message windows bubble from the window, which
+per-widget listeners do not hear: a global listener catches them.
+
+- Context menu: right click (Shift+right click when the program has the
+  mouse; also Ctrl+click on macOS). Copy (only with a selection; Turbo
+  Ferret's item source cannot disable items, so unavailable items are left
+  out), Paste, Paste Selection (not on macOS), Select All, Find…, Open Link
+  (on an `http`/`https`/`mailto`/`file` OSC 8 link), Clear Scrollback,
+  Reset Terminal, the font sizes, New Window. Not there yet: Reload Config
+  (config reload is M9). No Cut (terminal output is read-only).
+- Search bar (Find…, Cmd+F / Ctrl+Shift+F): bottom right; incremental
+  (`patter_vt::search::find_all`: logical lines, so matches cross soft
+  wraps; smart case; at most 20,000 matches); Enter goes to the next older
+  match, Shift+Enter newer, wrapping; the current match is scrolled into
+  view a third from the top; matches are recomputed when the terminal
+  changes. Highlights use the frame builder's search overlays.
+- Message windows: `confirm_close` (default on) asks before closing while
+  `Pty::has_foreground_process` (a program other than the shell runs);
+  `confirm_multiline_paste` (default off) asks before pasting several lines
+  without bracketed paste, showing the first four; OSC 52 reads with
+  `osc52 = "copy-paste"` are asked once per window (Allow/Deny; denied
+  reads get an empty answer so the program does not wait); problems in the
+  configuration file are shown at start (file name, a line each). D-60's
+  "answered without asking" no longer applies.
+
+**D-64 How the popups are tested** (2026-12-01). Unit tests drive the real
+Turbo Ferret without a window: keys typed in the search field are reported
+used (so they never reach the child: M6 acceptance), menus by keyboard and a
+click outside, message window answers. Golden images (`tests/golden-ui`,
+written by the app's tests with the soft renderer: `BLESS=1 cargo test -p
+patter golden`) show the context menu, the search bar and a message window
+over terminal text. They are outside `tests/golden` (whose images must each
+be a render scene); the GPU side of UI drawing is covered by `ui_quads`.
+`PATTER_SCREENSHOT` includes open popups.
+
+Not done: a match count in the search bar; clicking the terminal does not
+take the focus from the search field (Esc does); message windows are sized
+by an estimate of the text width (monospace font).
 
 ## Full code review (2026-11-30, after M5)
 

@@ -298,6 +298,8 @@ pub enum Action {
     PastePrimary,
     /// Select everything: scrollback and screen.
     SelectAll,
+    /// Open the search bar.
+    Find,
     /// Bigger font.
     FontBigger,
     /// Smaller font.
@@ -323,7 +325,8 @@ pub enum Action {
 }
 
 impl Action {
-    const NAMES: [(&str, Action); 15] = [
+    const NAMES: [(&str, Action); 16] = [
+        ("find", Action::Find),
         ("copy", Action::Copy),
         ("paste", Action::Paste),
         ("paste_primary", Action::PastePrimary),
@@ -486,6 +489,11 @@ pub struct Config {
     pub copy_on_select: bool,
     /// Characters that end a word for double-click selection.
     pub word_separators: String,
+    /// Ask before closing while a program other than the shell runs.
+    pub confirm_close: bool,
+    /// Ask before pasting several lines into a program that does not use
+    /// bracketed paste.
+    pub confirm_multiline_paste: bool,
     /// Key bindings (later entries win).
     pub keybindings: Vec<(Chord, Action)>,
 }
@@ -497,6 +505,7 @@ fn default_keybindings() -> Vec<(Chord, Action)> {
             ("cmd+c", Action::Copy),
             ("cmd+v", Action::Paste),
             ("cmd+a", Action::SelectAll),
+            ("cmd+f", Action::Find),
             ("cmd+=", Action::FontBigger),
             ("cmd+shift+=", Action::FontBigger),
             ("cmd+-", Action::FontSmaller),
@@ -514,6 +523,7 @@ fn default_keybindings() -> Vec<(Chord, Action)> {
             ("ctrl+shift+c", Action::Copy),
             ("ctrl+shift+v", Action::Paste),
             ("ctrl+shift+a", Action::SelectAll),
+            ("ctrl+shift+f", Action::Find),
             ("shift+insert", Action::Paste),
             ("ctrl+shift+=", Action::FontBigger),
             ("ctrl+shift+-", Action::FontSmaller),
@@ -564,13 +574,15 @@ impl Default for Config {
             paste_sanitize: true,
             copy_on_select: false,
             word_separators: patter_vt::DEFAULT_WORD_SEPARATORS.to_string(),
+            confirm_close: true,
+            confirm_multiline_paste: false,
             keybindings: default_keybindings(),
         }
     }
 }
 
 /// Keys accepted now and used by later milestones (no warning for them).
-const LATER: &[&str] = &["confirm_multiline_paste", "confirm_close", "vsync"];
+const LATER: &[&str] = &["vsync"];
 
 const COLOR_NAMES: [&str; 16] = [
     "black",
@@ -692,6 +704,8 @@ impl Config {
             ("", "paste_sanitize") => self.paste_sanitize = want_bool(v)?,
             ("", "copy_on_select") => self.copy_on_select = want_bool(v)?,
             ("", "word_separators") => self.word_separators = want_str(v)?.to_string(),
+            ("", "confirm_close") => self.confirm_close = want_bool(v)?,
+            ("", "confirm_multiline_paste") => self.confirm_multiline_paste = want_bool(v)?,
             ("", k) if LATER.contains(&k) => {}
             ("colors", "foreground") => self.colors.foreground = want_color(v)?,
             ("colors", "background") => self.colors.background = want_color(v)?,
@@ -835,15 +849,20 @@ impl fmt::Display for Report<'_> {
     }
 }
 
+/// Problems in a file, for the window: its name, then one "line N: message"
+/// each.
+pub type Problems = (String, Vec<String>);
+
 /// Loads the configuration: `explicit` if given (an error if unreadable),
 /// else the first default path that exists, else the defaults. Problems in
-/// the file are printed to stderr.
-pub fn load(explicit: Option<&Path>) -> Result<(Config, Option<PathBuf>), String> {
+/// the file are printed to stderr and returned (the window shows them too)
+/// as the file's name and one "line N: message" per problem.
+pub fn load(explicit: Option<&Path>) -> Result<(Config, Option<PathBuf>, Option<Problems>), String> {
     let path = match explicit {
         Some(p) => Some(p.to_path_buf()),
         None => default_paths().into_iter().find(|p| p.is_file()),
     };
-    let Some(path) = path else { return Ok((Config::default(), None)) };
+    let Some(path) = path else { return Ok((Config::default(), None, None)) };
     let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     // Not UTF-8 is a problem like any other (D-50): reported, and the file
     // is read with the bad bytes replaced.
@@ -858,7 +877,11 @@ pub fn load(explicit: Option<&Path>) -> Result<(Config, Option<PathBuf>), String
     if !problems.is_empty() {
         eprint!("{}", Report { path: &path, problems: &problems });
     }
-    Ok((cfg, Some(path)))
+    let report = (!problems.is_empty()).then(|| {
+        let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
+        (name, problems.iter().map(|p| format!("line {}: {}", p.line, p.msg)).collect())
+    });
+    Ok((cfg, Some(path), report))
 }
 
 /// `patter --print-default-config`: every key, commented out, with its default.
@@ -917,6 +940,10 @@ pub const DEFAULT_CONFIG: &str = r##"# patter configuration. Location: $XDG_CONF
 # copy_on_select = false
 # Characters that end a word for double-click selection.
 # word_separators = " \t`'\"()[]{}<>|,;│"
+# Ask before closing the window while a program other than the shell runs.
+# confirm_close = true
+# Ask before pasting several lines into a program without bracketed paste.
+# confirm_multiline_paste = false
 
 [colors]
 # foreground = "#e5e5e5"
@@ -930,19 +957,21 @@ pub const DEFAULT_CONFIG: &str = r##"# patter configuration. Location: $XDG_CONF
 
 [keybindings]
 # "ctrl+shift+c" = "copy"
-# Actions: copy, paste, paste_primary, select_all, font_bigger,
+# Actions: copy, paste, paste_primary, select_all, find, font_bigger,
 # font_smaller, font_reset, scroll_page_up, scroll_page_down,
 # scroll_line_up, scroll_line_down, scroll_top, scroll_bottom, new_window,
 # none (removes a default binding).
-# Defaults (macOS): cmd+c copy, cmd+v paste, cmd+a select all,
+# Defaults (macOS): cmd+c copy, cmd+v paste, cmd+a select all, cmd+f find,
 # cmd+= / cmd+shift+= bigger, cmd+- smaller, cmd+0 reset, cmd+n new window,
 # cmd+up/down one line.
 # Defaults (elsewhere): ctrl+shift+c copy, ctrl+shift+v / shift+insert paste,
-# ctrl+shift+a select all, ctrl+shift+= bigger, ctrl+shift+- smaller,
+# ctrl+shift+a select all, ctrl+shift+f find, ctrl+shift+= bigger,
+# ctrl+shift+- smaller,
 # ctrl+shift+0 reset, ctrl+shift+n new window, ctrl+shift+up/down one line.
 # Mouse: drag selects, double click a word, triple click a line, Shift+click
 # extends, Alt/Option+drag a rectangle, middle click pastes the selection.
 # When a program takes the mouse (vim, htop, tmux), hold Shift to select.
+# Right click (or Ctrl+click on macOS) opens the context menu.
 # Everywhere: shift+pageup/pagedown a page, shift+home/end top/bottom.
 "##;
 

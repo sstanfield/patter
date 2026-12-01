@@ -247,7 +247,11 @@ dependencies = [
  "patter-render",
  "patter-render-metal",
  "patter-render-miniquad",
+ "patter-render-soft",
  "patter-vt",
+ "png",
+ "turbo-ferret",
+ "turbo-ferret-ttf",
 ]
 
 [[package]]

@@ -14,6 +14,12 @@ patter-render.workspace = true
 patter-pty = { path = "../patter-pty" }
 patter-platform = { path = "../patter-platform" }
 patter-render-miniquad = { path = "../patter-render-miniquad" }
+turbo-ferret.workspace = true
+turbo-ferret-ttf.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 patter-render-metal = { path = "../patter-render-metal" }
+
+[dev-dependencies]
+patter-render-soft = { path = "../patter-render-soft" }
+png = "0.17"

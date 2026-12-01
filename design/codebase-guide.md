@@ -292,6 +292,10 @@ into the padding at the right edge and bottom), `GlyphInstance` (20 bytes),
 `Renderer` trait, `render()` which drives a backend for one frame, and
 `WindowRenderer` (what the app needs beyond `Renderer` from the GPU
 backends: `redraw_last`, the visual bell, offscreen drawing, `info`).
+`ui.rs`: `UiLayer` (Turbo Ferret's `Renderer`, recording into a
+`UiFrame`: bitmap ops, `UiQuad`s with their clip, batches per bitmap) and
+the specification helpers `ui_texel`, `mul255`, `blend_over` (D-61); every
+backend implements `Renderer::ui_bitmap` and draws `Frame::ui` last.
 
 The builder (`builder.rs`):
 
@@ -467,6 +471,15 @@ after any shader change, on X11 (and on macOS with the fallback).
 - `keys.rs`: key and text events to actions or bytes (D-47); pure and unit
   tested. `Outcome::used` is what `Term::event` returns for a key: the
   platform drops a used key's text (D-53).
+- `popups.rs`: Turbo Ferret's `Ui` (main thread only), its skin from the
+  terminal's colors and the terminal's font (D-62), the context menu, the
+  search bar and message windows; input returns whether the UI used it;
+  results come back as `UiEvent`s (`take_events`). `app/ui.rs` is the
+  terminal's side (a second `impl Term`): routing input to the popups first,
+  building the menu, menu actions, the search (overlays, stepping,
+  scrolling), and the questions (close, paste, OSC 52 read, config
+  problems). `draw` paints the UI each frame while it is `active` and
+  rebuilds the frame then.
 - `mouse.rs`: pointer to grid (`grid_pos`: cell, nearest boundary, rows
   outside for autoscroll), click counting, what a press does (`press`);
   pure and unit tested (D-58). `app.rs` applies it: `mouse_down`/`up`/
@@ -547,6 +560,10 @@ after any shader change, on X11 (and on macOS with the fallback).
   region a submitted frame may still read. `Slot::wait` before reusing a
   buffer set; `wait_idle` before replacing an atlas page or rewriting a
   whole one (an emptied atlas is refilled in place).
+- **Turbo Ferret is re-entrant only through its own calls:** never call
+  back into the `Ui` from its listeners; queue a `UiEvent` and act after
+  the call returned (`handle_ui_events`). Menus and message windows answer
+  from the window; only a global listener hears that.
 - **Overlays drawn instead of the row** (preedit, the block cursor's
   character) must `clear_cells` what they cover: backgrounds are drawn
   before all glyphs, so a background alone does not hide the row's text.

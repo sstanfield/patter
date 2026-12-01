@@ -139,6 +139,8 @@ take effect the next time patter starts.
 | `osc52` | `"copy"` | Clipboard access for programs: `"off"`, `"copy"` (set it), `"copy-paste"` (also read it) |
 | `paste_sanitize` | true | Remove control characters from pastes (when the program doesn't use bracketed paste) |
 | `copy_on_select` | false | Selecting also copies to the clipboard (it always sets the primary selection) |
+| `confirm_close` | true | Ask before closing while a program other than the shell runs |
+| `confirm_multiline_paste` | false | Ask before pasting several lines into a program that does not use bracketed paste |
 | `word_separators` | ``" \t`'\"()[]{}<>\|,;│"`` | Characters that end a word for double-click selection |
 
 ### Colours: `[colors]`
@@ -190,6 +192,7 @@ Actions:
 | `paste` | Cmd+V | Ctrl+Shift+V, Shift+Insert |
 | `paste_primary` | (middle click) | (middle click) |
 | `select_all` | Cmd+A | Ctrl+Shift+A |
+| `find` | Cmd+F | Ctrl+Shift+F |
 | `font_bigger` | Cmd+=, Cmd+Shift+= | Ctrl+Shift+= |
 | `font_smaller` | Cmd+- | Ctrl+Shift+- |
 | `font_reset` | Cmd+0 | Ctrl+Shift+0 |
@@ -309,8 +312,43 @@ X10, SGR and SGR-pixel formats (modes 1000, 1002, 1003, 1006, 1016).
 **Programs setting the clipboard (OSC 52).** Programs can put text on your
 clipboard. This is how tmux (`set -g set-clipboard on`) and vim plugins
 copy, even over ssh. Reading the clipboard is off by default, because a
-remote machine could read what you copied. `osc52 = "copy-paste"` allows
-it; there's no confirmation prompt yet. `osc52 = "off"` blocks both.
+remote machine could read what you copied. With `osc52 = "copy-paste"`,
+the first time a program asks, patter asks you whether to allow it for this
+window. `osc52 = "off"` blocks both.
+
+**The context menu.** Right click (Ctrl+click on macOS; Shift+right click
+when a program has the mouse) opens a menu:
+
+- **Clipboard and selection:** Copy (when something is selected), Paste,
+  Paste Selection (Linux), Select All.
+- **Find…:** opens the search bar.
+- **Open Link:** on a hyperlink a program printed (OSC 8).
+- **Terminal:** Clear Scrollback, Reset Terminal.
+- **Font size:** Bigger Font, Smaller Font, Reset Font Size.
+- **New Window.**
+
+Arrow keys and Enter choose; Escape or a click elsewhere closes it.
+
+**Searching the scrollback.** Find (Cmd+F, Ctrl+Shift+F, or the menu) opens
+a search bar at the bottom right:
+
+- Matches are highlighted as you type, and the current one is shown in its
+  own colour.
+- Enter goes to the next older match, Shift+Enter to the next newer one.
+- Escape closes the bar.
+- Upper-case letters make the search case-sensitive; otherwise case is
+  ignored.
+- A match can cross a line that wrapped.
+
+**Confirmations.** patter asks before:
+
+- closing the window while a program other than the shell runs
+  (`confirm_close`);
+- pasting several lines into a program that doesn't use bracketed paste,
+  showing the first lines (`confirm_multiline_paste`, off by default).
+
+Problems in the configuration file are shown in a window when patter
+starts.
 
 ## 6. Fonts
 
@@ -407,9 +445,6 @@ Environment variables patter reads:
 
 These are planned (see PLAN.md section 15):
 
-- **Popups (M6):** the right-click menu, search in the scrollback, a
-  confirmation before closing with a program running and before pasting
-  many lines, and a prompt before a program reads the clipboard.
 - **Text (M7):** colour emoji, and CJK fonts with CFF outlines.
 - **Resizing (M8):** rewrapping lines when the window is resized. Until
   then, narrowing the window cuts long lines instead of rewrapping them.

@@ -1,0 +1,422 @@
+//! The terminal's side of the popups (M6, `PLAN.md` 11.3): routing input to
+//! them first, the context menu, the search bar and the questions asked in
+//! message windows.
+
+use patter_platform::{ClipboardKind, KeyCode, Mods, MouseButton, Platform};
+use patter_render::Span;
+use patter_vt::search::{Match, find_all};
+use patter_vt::{MouseTracking, ScrollDelta, Terminal};
+
+use super::Term;
+use crate::config::Action;
+use crate::popups::{Dialog, MenuItem, UiEvent};
+
+/// Most matches kept (a search for "e" in a long scrollback).
+const MAX_MATCHES: usize = 20_000;
+
+/// The search bar's state.
+#[derive(Debug, Default)]
+pub(super) struct Search {
+    pub text: String,
+    pub matches: Vec<Match>,
+    /// Index in `matches` of the current one.
+    pub current: Option<usize>,
+}
+
+/// Link schemes "Open Link" opens (`PLAN.md` 11.4).
+const LINK_SCHEMES: [&str; 4] = ["http://", "https://", "mailto:", "file://"];
+
+impl Term {
+    /// A key while a popup is open: true if it went to the popup.
+    pub(super) fn popup_key(&mut self, key: KeyCode, mods: Mods, platform: &mut dyn Platform) -> bool {
+        let Some(p) = &mut self.popups else { return false };
+        if !p.is_open() {
+            return false;
+        }
+        let paste_chord = key == KeyCode::Char('v') && (mods.logo || mods.ctrl);
+        let clipboard = if paste_chord { platform.clipboard().get(ClipboardKind::Clipboard) } else { None };
+        let used = p.key(key, mods, clipboard);
+        self.after_popup_input(platform);
+        used
+    }
+
+    /// Typed text while a popup is open: true if it went to the popup.
+    pub(super) fn popup_text(&mut self, ch: char, mods: Mods, platform: &mut dyn Platform) -> bool {
+        let Some(p) = &mut self.popups else { return false };
+        let used = p.text(ch, mods);
+        self.after_popup_input(platform);
+        used
+    }
+
+    /// A mouse button while a popup is open, or the button that opens the
+    /// context menu: true if the terminal must not see it.
+    pub(super) fn popup_mouse(
+        &mut self,
+        button: MouseButton,
+        down: bool,
+        at: (f32, f32),
+        mods: Mods,
+        platform: &mut dyn Platform,
+    ) -> bool {
+        let reporting = self.shared.lock_main().term.modes().mouse != MouseTracking::None;
+        // Right click, or Ctrl+click on macOS; Shift when the program has the
+        // mouse (as for selecting).
+        let menu_button = button == MouseButton::Right
+            || (cfg!(target_os = "macos") && button == MouseButton::Left && mods.ctrl && !mods.logo);
+        if menu_button && (!reporting || mods.shift) {
+            if down {
+                self.open_context_menu(at);
+            }
+            return true;
+        }
+        let Some(p) = &mut self.popups else { return false };
+        let used = match (button, down) {
+            (MouseButton::Left, true) => p.pointer_down(at, 1, mods),
+            (MouseButton::Left, false) => p.pointer_up(at, mods),
+            _ => p.is_modal(),
+        };
+        self.after_popup_input(platform);
+        used
+    }
+
+    /// The pointer moved: menus highlight under it. True if a modal popup
+    /// is open (the terminal does not see the move).
+    pub(super) fn popup_move(&mut self, at: (f32, f32), mods: Mods) -> bool {
+        let Some(p) = &mut self.popups else { return false };
+        p.pointer_move(at, mods);
+        let (open, modal) = (p.is_open(), p.is_modal());
+        if open {
+            self.request_frame();
+        }
+        modal
+    }
+
+    /// True if a modal popup is open (wheel and other input stay away from
+    /// the terminal).
+    pub(super) fn popup_modal(&self) -> bool {
+        self.popups.as_ref().is_some_and(|p| p.is_modal())
+    }
+
+    fn after_popup_input(&mut self, platform: &mut dyn Platform) {
+        if let Some(text) = self.popups.as_mut().and_then(|p| p.take_clipboard()) {
+            platform.clipboard().set(ClipboardKind::Clipboard, &text);
+        }
+        self.handle_ui_events(platform);
+        self.dirty = true;
+        self.request_frame();
+    }
+
+    fn open_context_menu(&mut self, at: (f32, f32)) {
+        let has_selection = !self.selection_text().is_empty();
+        let link = self.link_at(at);
+        let mut items = Vec::new();
+        if has_selection {
+            items.push(MenuItem::Copy);
+        }
+        items.push(MenuItem::Paste);
+        if !cfg!(target_os = "macos") {
+            items.push(MenuItem::PastePrimary);
+        }
+        items.extend([MenuItem::SelectAll, MenuItem::Find, MenuItem::Separator]);
+        if link.is_some() {
+            items.extend([MenuItem::OpenLink, MenuItem::Separator]);
+        }
+        items.extend([
+            MenuItem::ClearScrollback,
+            MenuItem::Reset,
+            MenuItem::Separator,
+            MenuItem::FontBigger,
+            MenuItem::FontSmaller,
+            MenuItem::FontReset,
+            MenuItem::Separator,
+            MenuItem::NewWindow,
+        ]);
+        self.menu_link = link;
+        if let Some(p) = &mut self.popups {
+            p.open_menu(at, &items);
+            self.dirty = true;
+            self.request_frame();
+        }
+    }
+
+    /// The OSC 8 hyperlink under `at`, if its scheme is one patter opens.
+    fn link_at(&self, at: (f32, f32)) -> Option<String> {
+        let pos = self.grid_pos(at.0, at.1);
+        let g = self.shared.lock_main();
+        let row = g.term.line(g.term.view_top() + pos.row)?;
+        let cell = row.cell(pos.col);
+        let uri = row.extra(&cell)?.link.as_ref()?.uri.clone();
+        LINK_SCHEMES.iter().any(|s| uri.starts_with(s)).then_some(uri)
+    }
+
+    /// Acts on what the user did in the popups.
+    pub(super) fn handle_ui_events(&mut self, platform: &mut dyn Platform) {
+        let Some(p) = &mut self.popups else { return };
+        for ev in p.take_events() {
+            match ev {
+                UiEvent::Menu(item) => self.menu_choice(item, platform),
+                UiEvent::SearchText(t) => self.search_for(&t),
+                UiEvent::SearchNext { newer } => self.search_step(newer),
+                UiEvent::SearchClosed => self.search = Search::default(),
+                UiEvent::Answer(d, yes) => self.answered(d, yes, platform),
+            }
+        }
+    }
+
+    fn menu_choice(&mut self, item: MenuItem, platform: &mut dyn Platform) {
+        let action = match item {
+            MenuItem::Copy => Some(Action::Copy),
+            MenuItem::Paste => Some(Action::Paste),
+            MenuItem::PastePrimary => Some(Action::PastePrimary),
+            MenuItem::SelectAll => Some(Action::SelectAll),
+            MenuItem::Find => Some(Action::Find),
+            MenuItem::FontBigger => Some(Action::FontBigger),
+            MenuItem::FontSmaller => Some(Action::FontSmaller),
+            MenuItem::FontReset => Some(Action::FontReset),
+            MenuItem::NewWindow => Some(Action::NewWindow),
+            MenuItem::ClearScrollback => {
+                self.feed(b"\x1b[3J");
+                None
+            }
+            MenuItem::Reset => {
+                self.feed(b"\x1bc");
+                None
+            }
+            MenuItem::OpenLink => {
+                if let Some(uri) = self.menu_link.take() {
+                    platform.open_url(&uri);
+                }
+                None
+            }
+            MenuItem::Separator => None,
+        };
+        if let Some(a) = action {
+            self.action(a, platform);
+        }
+    }
+
+    /// Runs bytes through the terminal as if the program had written them
+    /// (Clear Scrollback, Reset), with the host seeing their effects.
+    fn feed(&mut self, bytes: &[u8]) {
+        let mut g = self.shared.lock_main();
+        let super::Shared { term, host, .. } = &mut *g;
+        term.advance(bytes, host);
+        drop(g);
+        self.selection = None;
+        self.dirty = true;
+        self.request_frame();
+    }
+
+    /// Opens the search bar (Find).
+    pub(super) fn open_search(&mut self) {
+        let text = self.search.text.clone();
+        if let Some(p) = &mut self.popups {
+            p.open_search(&text);
+            self.dirty = true;
+            self.request_frame();
+        }
+    }
+
+    fn search_for(&mut self, text: &str) {
+        self.search.text = text.to_string();
+        self.refresh_search();
+        // The newest match at or above the bottom of the view.
+        let g = self.shared.lock_main();
+        let bottom = g.term.view_top() + g.term.size().rows as usize;
+        drop(g);
+        self.search.current = self.search.matches.iter().rposition(|m| m.start.0 < bottom);
+        if self.search.current.is_none() && !self.search.matches.is_empty() {
+            self.search.current = Some(self.search.matches.len() - 1);
+        }
+        self.show_current_match();
+    }
+
+    /// Recomputes the matches (the text or the terminal changed), keeping
+    /// the current one if it is still there.
+    pub(super) fn refresh_search(&mut self) {
+        let old = self.search.current.and_then(|i| self.search.matches.get(i).copied());
+        let g = self.shared.lock_main();
+        self.search.matches = find_all(&g.term, &self.search.text, MAX_MATCHES);
+        drop(g);
+        self.search.current = old
+            .and_then(|m| self.search.matches.iter().position(|n| *n == m))
+            .or_else(|| self.search.matches.len().checked_sub(1));
+        self.dirty = true;
+    }
+
+    /// Enter: the next older match (Shift: newer), wrapping around.
+    fn search_step(&mut self, newer: bool) {
+        let n = self.search.matches.len();
+        if n == 0 {
+            return;
+        }
+        let i = self.search.current.unwrap_or(n - 1);
+        self.search.current = Some(if newer { (i + 1) % n } else { (i + n - 1) % n });
+        self.show_current_match();
+    }
+
+    /// Scrolls the view so the current match shows.
+    fn show_current_match(&mut self) {
+        let Some(m) = self.search.current.and_then(|i| self.search.matches.get(i).copied()) else { return };
+        let mut g = self.shared.lock_main();
+        let rows = g.term.size().rows as usize;
+        let top = g.term.view_top();
+        if m.start.0 < top || m.start.0 >= top + rows {
+            // Put it a third of the way down the window.
+            let sb = g.term.line_count() - rows;
+            let want_top = m.start.0.saturating_sub(rows / 3).min(sb);
+            let delta = top as isize - want_top as isize;
+            g.term.scroll_display(ScrollDelta::Lines(delta));
+        }
+        drop(g);
+        self.dirty = true;
+        self.request_frame();
+    }
+
+    /// The matches in view, and the current one, for the frame.
+    pub(super) fn search_spans(&self, term: &Terminal) -> (Vec<Span>, Option<Span>) {
+        if self.search.matches.is_empty() {
+            return (Vec::new(), None);
+        }
+        let (cols, rows) = (term.size().cols as usize, term.size().rows as usize);
+        let top = term.view_top();
+        let spans_of = |m: Match| {
+            (0..rows).filter_map(move |v| {
+                let (c0, c1) = m.columns(top + v, cols)?;
+                Some(Span { row: v as u16, col0: c0 as u16, col1: c1 as u16 })
+            })
+        };
+        let first = self.search.matches.partition_point(|m| m.end.0 < top);
+        let in_view = self.search.matches[first..].iter().copied().take_while(|m| m.start.0 < top + rows);
+        let all = in_view.flat_map(spans_of).collect();
+        let current = self.search.current.and_then(|i| self.search.matches.get(i).copied());
+        let current = current.and_then(|m| spans_of(m).next());
+        (all, current)
+    }
+
+    /// The window is asked to close: when a program other than the shell
+    /// runs (and `confirm_close`), ask first.
+    pub(super) fn quit_requested(&mut self, platform: &mut dyn Platform) {
+        if self.cfg.confirm_close
+            && !self.eof_seen
+            && self.pty.has_foreground_process()
+            && let Some(p) = &mut self.popups
+        {
+            p.ask(
+                Dialog::CloseRunning,
+                "Close patter?",
+                "A program is still running in this window.",
+                "Close",
+                Some("Cancel"),
+            );
+            self.dirty = true;
+            self.request_frame();
+            return;
+        }
+        platform.quit();
+    }
+
+    /// A paste of `text`: several lines into a program without bracketed
+    /// paste are confirmed first (`confirm_multiline_paste`). True if it is
+    /// to be sent now.
+    pub(super) fn paste_allowed(&mut self, text: &str) -> bool {
+        let bracketed = self.shared.lock_main().term.modes().bracketed_paste;
+        let lines = text.trim_end_matches(['\n', '\r']).lines().count();
+        if !self.cfg.confirm_multiline_paste || bracketed || lines < 2 {
+            return true;
+        }
+        let Some(p) = &mut self.popups else { return true };
+        let preview: Vec<&str> =
+            text.lines().take(4).map(|l| if l.len() > 60 { &l[..l.floor_char_boundary(60)] } else { l }).collect();
+        let more = if lines > 4 { format!("\n… and {} more", lines - 4) } else { String::new() };
+        let message = format!("{}{more}", preview.join("\n"));
+        p.ask(Dialog::MultilinePaste, &format!("Paste {lines} lines?"), &message, "Paste", Some("Cancel"));
+        self.pending_paste = Some(text.to_string());
+        self.dirty = true;
+        self.request_frame();
+        false
+    }
+
+    /// OSC 52 reads (`osc52 = "copy-paste"`): asked once per window; until
+    /// answered the queries wait.
+    pub(super) fn clipboard_queries(&mut self, queries: Vec<patter_vt::ClipboardKind>, platform: &mut dyn Platform) {
+        if queries.is_empty() {
+            return;
+        }
+        match self.osc52_allowed {
+            Some(allowed) => self.answer_queries(queries, allowed, platform),
+            None => {
+                self.pending_queries.extend(queries);
+                self.pending_queries.truncate(8);
+                let asking = self.popups.as_ref().is_some_and(|p| p.dialog() == Some(Dialog::ClipboardRead));
+                match &mut self.popups {
+                    Some(p) if !asking => {
+                        p.ask(
+                            Dialog::ClipboardRead,
+                            "Allow clipboard reading?",
+                            "A program asks to read your clipboard\n(OSC 52). Allow it for this window?",
+                            "Allow",
+                            Some("Deny"),
+                        );
+                        self.dirty = true;
+                        self.request_frame();
+                    }
+                    Some(_) => {}
+                    // No popups (no UI font): the configuration decided.
+                    None => {
+                        let q = std::mem::take(&mut self.pending_queries);
+                        self.answer_queries(q, true, platform);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Answers OSC 52 reads: the clipboard if `allowed`, else empty (so the
+    /// program does not wait for ever).
+    fn answer_queries(&mut self, queries: Vec<patter_vt::ClipboardKind>, allowed: bool, platform: &mut dyn Platform) {
+        for kind in queries {
+            let text = if allowed {
+                platform.clipboard().get(super::clipboard_kind(kind)).unwrap_or_default()
+            } else {
+                String::new()
+            };
+            self.writer.send(patter_vt::osc52_reply(kind, text.as_bytes()));
+        }
+    }
+
+    fn answered(&mut self, d: Dialog, yes: bool, platform: &mut dyn Platform) {
+        match d {
+            Dialog::CloseRunning => {
+                if yes {
+                    platform.quit();
+                }
+            }
+            Dialog::MultilinePaste => {
+                if let Some(text) = self.pending_paste.take()
+                    && yes
+                {
+                    self.send_paste(&text);
+                }
+            }
+            Dialog::ClipboardRead => {
+                self.osc52_allowed = Some(yes);
+                let q = std::mem::take(&mut self.pending_queries);
+                self.answer_queries(q, yes, platform);
+            }
+            Dialog::ConfigProblems => {}
+        }
+    }
+
+    /// Shows the configuration's problems (at start): the file's name in
+    /// the title, a line per problem (the full paths are on stderr).
+    pub(super) fn show_config_problems(&mut self, file: &str, problems: &[String]) {
+        let Some(p) = &mut self.popups else { return };
+        let mut lines: Vec<String> = problems.iter().take(8).cloned().collect();
+        if problems.len() > lines.len() {
+            lines.push(format!("… and {} more (see stderr)", problems.len() - lines.len()));
+        }
+        lines.push(String::from("The defaults are used for these settings."));
+        p.ask(Dialog::ConfigProblems, &format!("Problems in {file}"), &lines.join("\n"), "OK", None);
+    }
+}

@@ -12,6 +12,7 @@ mod fonts;
 mod io;
 mod keys;
 mod mouse;
+mod popups;
 mod terminfo;
 
 use std::sync::Arc;
@@ -51,7 +52,7 @@ fn main() {
         return;
     }
 
-    let (cfg, _path) = config::load(cli.config.as_deref()).unwrap_or_else(|e| fail(e));
+    let (cfg, _path, problems) = config::load(cli.config.as_deref()).unwrap_or_else(|e| fail(e));
     let points = cli.font_size.unwrap_or(cfg.font_size);
     let fontset = fonts::load_set(&cfg, cli.font.as_deref()).unwrap_or_else(|e| fail(e));
 
@@ -100,8 +101,18 @@ fn main() {
     // macOS: the native backend (Metal) unless asked for miniquad (OpenGL).
     let miniquad = backend == "miniquad";
     let window = WindowConfig { title: title.clone(), width: win_w, height: win_h, wayland, blocking, miniquad };
-    let setup =
-        app::Setup { cfg, fontset, points, shared, pty, hold: cli.hold, stats: cli.stats, title, grid: (cols, rows) };
+    let setup = app::Setup {
+        cfg,
+        fontset,
+        points,
+        shared,
+        pty,
+        hold: cli.hold,
+        stats: cli.stats,
+        title,
+        grid: (cols, rows),
+        config_problems: problems,
+    };
     patter_platform::run(window, move |platform, gpu| Box::new(app::Term::new(platform, gpu, setup)));
     std::process::exit(0);
 }

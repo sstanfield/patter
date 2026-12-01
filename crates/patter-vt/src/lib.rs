@@ -32,6 +32,7 @@ mod palette;
 pub mod parser;
 mod row;
 mod screen;
+pub mod search;
 mod selection;
 mod term;
 

@@ -32,7 +32,8 @@ setting: [docs/manual.md](docs/manual.md).** It is built from:
   the final screen or measures throughput.
 
 Selection, copy and paste, the X11 primary selection and mouse reporting
-are in (M5, awaiting a day of use). Not yet: popups (M6); color emoji
+(M5), and popups drawn with Turbo Ferret (M6: context menu, search bar,
+confirmations) are in, awaiting a day of use. Not yet: color emoji
 (M7); reflow on resize (M8). On X11 and Wayland the event loop does not yet
 sleep when idle (it needs a small miniquad change, see
 [tf-updates.md](tf-updates.md)). For contributors and coding agents: start

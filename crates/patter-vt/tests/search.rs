@@ -1,0 +1,45 @@
+//! Scrollback search (the search bar). Expected matches written by hand.
+
+use patter_vt::search::{Match, find_all};
+use patter_vt::{GridSize, NoHost, TermOptions, Terminal};
+
+fn term(cols: u16, rows: u16, input: &str) -> Terminal {
+    let mut t = Terminal::new(GridSize::new(cols, rows), TermOptions::default());
+    t.advance(input.as_bytes(), &mut NoHost);
+    t
+}
+
+fn m(l0: usize, c0: usize, l1: usize, c1: usize) -> Match {
+    Match { start: (l0, c0), end: (l1, c1) }
+}
+
+#[test]
+fn finds_every_match_oldest_first_with_smart_case() {
+    let t = term(20, 3, "foo bar Foo\r\nfoofoo\r\nnone");
+    assert_eq!(find_all(&t, "foo", 100), [m(0, 0, 0, 3), m(0, 8, 0, 11), m(1, 0, 1, 3), m(1, 3, 1, 6)]);
+    // An upper-case letter makes it case-sensitive.
+    assert_eq!(find_all(&t, "Foo", 100), [m(0, 8, 0, 11)]);
+    assert_eq!(find_all(&t, "foo", 2).len(), 2, "the limit");
+    assert!(find_all(&t, "", 100).is_empty());
+    assert!(find_all(&t, "zzz", 100).is_empty());
+}
+
+/// Lines that scrolled into scrollback are searched; a match can cross a
+/// soft wrap.
+#[test]
+fn scrollback_and_wraps() {
+    let t = term(5, 2, "first\r\nabcdefgh\r\nlast");
+    // "first" is in scrollback now (line 0); "abcdefgh" wraps at 5 columns.
+    assert_eq!(find_all(&t, "first", 10), [m(0, 0, 0, 5)]);
+    assert_eq!(find_all(&t, "def", 10), [m(1, 3, 2, 1)]);
+    let mt = find_all(&t, "def", 10)[0];
+    assert_eq!(mt.columns(1, 5), Some((3, 5)));
+    assert_eq!(mt.columns(2, 5), Some((0, 1)));
+}
+
+/// Wide characters and clusters are matched as text and highlighted whole.
+#[test]
+fn wide_characters() {
+    let t = term(10, 1, "a中文b");
+    assert_eq!(find_all(&t, "文b", 10), [m(0, 3, 0, 6)]);
+}
