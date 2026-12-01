@@ -2,10 +2,10 @@
 //! a glyph cache in a single-channel atlas, and box drawing drawn
 //! procedurally.
 //!
-//! Outlines are parsed and rasterized by `turbo-ferret-ttf` (TrueType `glyf`
-//! fonts; no hinting, no CFF). This crate adds the terminal layer on top
-//! (`PLAN.md` section 8): the `OS/2`, `post` and `name` tables, cell metrics,
-//! a face per style with synthetic bold and oblique when a face is missing, a
+//! Fonts are parsed and rasterized by `turbo-ferret-ttf` (TrueType `glyf` and
+//! PostScript `CFF ` outlines, any face of a `.ttc` collection; no hinting),
+//! which also reads the `OS/2`, `post` and `name` tables. This crate adds the
+//! terminal layer on top (`PLAN.md` section 8): cell metrics, a face per style with synthetic bold and oblique when a face is missing, a
 //! fallback chain per code point, glyphs scaled to fit their cells, combining
 //! marks drawn over their base, and box drawing, block elements, braille and
 //! Powerline symbols drawn to the exact cell size so they join.
@@ -35,7 +35,6 @@ pub mod atlas;
 mod boxdraw;
 #[cfg(feature = "std")]
 pub mod discovery;
-mod sfnt;
 
 use alloc::collections::BTreeMap;
 use alloc::string::String;
@@ -43,7 +42,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use turbo_ferret::math::{ceil, floor, round};
-use turbo_ferret_ttf::{Font, OutlineSink, Raster};
+use turbo_ferret_ttf::{Font, Os2, OutlineSink, Post, Raster};
 
 pub use atlas::{Atlas, AtlasFormat, AtlasUpdate};
 
@@ -52,10 +51,8 @@ pub use atlas::{Atlas, AtlasFormat, AtlasUpdate};
 pub enum FontError {
     /// The file could not be read.
     Io(String),
-    /// PostScript (CFF) outlines: an `.otf` file. Not supported yet; most
-    /// coding fonts also ship TrueType (`.ttf`) builds.
-    Cff,
-    /// Not a TrueType font, or a required table is missing or malformed.
+    /// Not a TrueType or OpenType font (or no such face in a collection), or
+    /// a required table is missing or malformed.
     Invalid,
 }
 
@@ -63,47 +60,100 @@ impl core::fmt::Display for FontError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             FontError::Io(e) => write!(f, "cannot read the font file: {e}"),
-            FontError::Cff => write!(
-                f,
-                "fonts with PostScript (CFF) outlines are not supported; use a TrueType (.ttf) build of the font"
-            ),
-            FontError::Invalid => write!(f, "not a TrueType font, or damaged"),
+            FontError::Invalid => write!(f, "not a TrueType or OpenType font, or damaged"),
         }
     }
 }
 
-/// A parsed font file with the tables patter needs.
+/// A parsed font (one face of a file) with the tables patter needs.
 #[derive(Clone, Debug)]
 pub struct FontData {
     font: Arc<Font>,
-    os2: Option<sfnt::Os2>,
-    post: Option<sfnt::Post>,
+    os2: Option<Os2>,
+    post: Option<Post>,
     family: String,
     style: String,
+    index: u32,
 }
 
 impl FontData {
-    /// Parses a font file (the first font of a `.ttc` collection).
+    /// Parses a font file (the first face of a `.ttc` collection).
     pub fn parse(bytes: Vec<u8>) -> Result<FontData, FontError> {
-        if bytes.starts_with(b"OTTO") {
-            return Err(FontError::Cff);
-        }
-        let base = *sfnt::font_offsets(&bytes).first().ok_or(FontError::Invalid)?;
-        let os2 = sfnt::os2(&bytes, base);
-        let post = sfnt::post(&bytes, base);
-        let (family, style) = sfnt::names(&bytes, base).unwrap_or_default();
-        if bytes.get(base..base.saturating_add(4)) == Some(b"OTTO") {
-            return Err(FontError::Cff);
-        }
-        let font = Font::parse(bytes).ok_or(FontError::Invalid)?;
-        Ok(FontData { font: Arc::new(font), os2, post, family, style })
+        FontData::parse_index(bytes, 0)
     }
 
-    /// Reads and parses a font file.
+    /// Parses face `index` of a font file (0 for a single font; see
+    /// [`collection_len`](Self::collection_len)).
+    pub fn parse_index(bytes: Vec<u8>, index: u32) -> Result<FontData, FontError> {
+        let font = Font::parse_index(bytes, index as usize).ok_or(FontError::Invalid)?;
+        Ok(FontData {
+            os2: font.os2(),
+            post: font.post(),
+            family: font.family_name().unwrap_or_default(),
+            style: font.subfamily_name().unwrap_or_else(|| String::from("Regular")),
+            font: Arc::new(font),
+            index,
+        })
+    }
+
+    /// How many faces a font file holds: the number in a `.ttc` collection,
+    /// 1 for a single font, 0 if it is not a font.
+    pub fn collection_len(bytes: &[u8]) -> usize {
+        Font::collection_len(bytes)
+    }
+
+    /// Reads and parses a font file (its first face).
     #[cfg(feature = "std")]
     pub fn load(path: impl AsRef<std::path::Path>) -> Result<FontData, FontError> {
+        FontData::load_index(path, 0)
+    }
+
+    /// Reads a font file and parses its face `index`.
+    #[cfg(feature = "std")]
+    pub fn load_index(path: impl AsRef<std::path::Path>, index: u32) -> Result<FontData, FontError> {
         let bytes = std::fs::read(path).map_err(|e| FontError::Io(alloc::format!("{e}")))?;
-        FontData::parse(bytes)
+        FontData::parse_index(bytes, index)
+    }
+
+    /// Which face of its file this is (0 unless the file is a collection).
+    pub fn index(&self) -> u32 {
+        self.index
+    }
+
+    /// The whole font file (every face of a collection).
+    pub fn file_bytes(&self) -> &[u8] {
+        self.font.data()
+    }
+
+    /// usWeightClass (400 regular, 700 bold), else 700 or 400 from `head`'s
+    /// macStyle.
+    pub fn weight(&self) -> u16 {
+        self.os2.map_or(if self.font.mac_style() & 1 != 0 { 700 } else { 400 }, |o| o.weight_class)
+    }
+
+    /// Italic or oblique, by `OS/2`, `head` or the style name.
+    pub fn is_italic(&self) -> bool {
+        let style = self.style.to_ascii_lowercase();
+        self.os2.is_some_and(|o| o.is_italic() || o.is_oblique())
+            || self.font.mac_style() & 2 != 0
+            || style.contains("italic")
+            || style.contains("oblique")
+    }
+
+    /// False for a font of color bitmaps only (an emoji font): it cannot draw
+    /// text, and is skipped when looking for a glyph.
+    pub fn has_outlines(&self) -> bool {
+        self.font.has_outlines()
+    }
+
+    /// True if the font has color glyphs (`sbix`, `CBDT`, `COLR`).
+    pub fn has_color_glyphs(&self) -> bool {
+        self.font.has_color_glyphs()
+    }
+
+    /// True for PostScript (CFF) outlines.
+    pub fn has_cff_outlines(&self) -> bool {
+        self.font.has_cff_outlines()
     }
 
     /// The family name (`name` table).
@@ -121,9 +171,13 @@ impl FontData {
         self.post.is_some_and(|p| p.is_fixed_pitch)
     }
 
-    /// True if the font has a glyph for `c`.
+    /// True if the font can draw `c` (it has outlines and a glyph for it).
     pub fn has_glyph(&self, c: char) -> bool {
-        self.font.glyph_index(c).is_some()
+        self.glyph(c).is_some()
+    }
+
+    fn glyph(&self, c: char) -> Option<u16> {
+        if self.font.has_outlines() { self.font.glyph_index(c) } else { None }
     }
 
     fn scale(&self, px: f32) -> f32 {
@@ -132,15 +186,59 @@ impl FontData {
 
     /// (ascent, descent (positive), line gap) in font units.
     fn line_metrics(&self) -> (f32, f32, f32) {
-        match self.os2 {
-            Some(o) if o.use_typo_metrics() => {
-                (o.typo_ascender as f32, -(o.typo_descender as f32), o.typo_line_gap.max(0) as f32)
-            }
-            _ => {
-                let f = &self.font;
-                (f.ascent() as f32, -(f.descent() as f32), f.line_gap().max(0) as f32)
-            }
+        if let Some(o) = self.os2
+            && o.use_typo_metrics()
+            && let (Some(a), Some(d), Some(g)) = (o.typo_ascender, o.typo_descender, o.typo_line_gap)
+        {
+            return (a as f32, -(d as f32), g.max(0) as f32);
         }
+        let f = &self.font;
+        (f.ascent() as f32, -(f.descent() as f32), f.line_gap().max(0) as f32)
+    }
+}
+
+/// A fallback face that is loaded the first time a lookup reaches it: a
+/// system's fallback fonts are tens of megabytes each (CJK, emoji), most of
+/// them never needed. The loader is called by every [`Fonts`] that reaches
+/// it (each font size makes a new one), so it should keep what it loaded.
+#[derive(Clone)]
+pub struct LazyFace(Arc<dyn Fn() -> Option<FontData> + Send + Sync>);
+
+impl LazyFace {
+    /// A face made by `load` when first needed (`None`: unusable, skipped).
+    pub fn new(load: impl Fn() -> Option<FontData> + Send + Sync + 'static) -> LazyFace {
+        LazyFace(Arc::new(load))
+    }
+}
+
+impl core::fmt::Debug for LazyFace {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("LazyFace")
+    }
+}
+
+/// A face in the fallback chain.
+#[derive(Clone, Debug)]
+pub enum Fallback {
+    /// Loaded already.
+    Face(FontData),
+    /// Loaded when first needed.
+    Lazy(LazyFace),
+}
+
+impl Fallback {
+    /// The face (loading it if it is lazy); `None` if it cannot be loaded.
+    pub fn get(&self) -> Option<FontData> {
+        match self {
+            Fallback::Face(f) => Some(f.clone()),
+            Fallback::Lazy(l) => (l.0)(),
+        }
+    }
+}
+
+impl From<FontData> for Fallback {
+    fn from(f: FontData) -> Fallback {
+        Fallback::Face(f)
     }
 }
 
@@ -190,7 +288,7 @@ pub struct FontConfig {
     /// Bold italic face.
     pub bold_italic: Option<FontData>,
     /// Faces tried in order for code points the styled face lacks.
-    pub fallback: Vec<FontData>,
+    pub fallback: Vec<Fallback>,
     /// Em size in pixels (`font_size_pt × dpi_scale × 96 / 72`).
     pub size_px: f32,
     /// Line height multiplier (1.0 = the font's own).
@@ -262,6 +360,17 @@ pub struct GlyphSlot {
 
 const OBLIQUE_SHEAR: f32 = 0.2126; // tan(12°)
 
+/// A place in the fallback chain.
+#[derive(Debug)]
+enum Slot {
+    /// In `Fonts::faces` at this index.
+    Loaded(u16),
+    /// Not loaded yet.
+    Lazy(LazyFace),
+    /// Could not be loaded.
+    Failed,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct FaceRef {
     /// Index in `Fonts::faces`.
@@ -283,11 +392,14 @@ pub const MAX_GROWN_PAGES: usize = 16;
 /// The font stack: faces, metrics, the glyph cache and its atlas.
 #[derive(Debug)]
 pub struct Fonts {
-    /// The four style faces, then the fallbacks.
+    /// The style faces there are, then the fallbacks loaded so far.
     faces: Vec<FontData>,
     /// Face used for each style (possibly the regular face, synthesized).
     styles: [FaceRef; 4],
-    fallbacks: usize,
+    /// How many of `faces` are style faces (the rest are fallbacks).
+    style_faces: usize,
+    /// The fallback chain, in order.
+    fallback: Vec<Slot>,
     size_px: f32,
     metrics: CellMetrics,
     atlas: Atlas,
@@ -336,12 +448,22 @@ impl Fonts {
                 (None, None, None) => r(0, true, true),
             },
         ];
-        let fallbacks = cfg.fallback.len();
-        faces.extend(cfg.fallback);
+        let style_faces = faces.len();
+        let mut fallback = Vec::new();
+        for f in cfg.fallback {
+            fallback.push(match f {
+                Fallback::Face(f) => {
+                    faces.push(f);
+                    Slot::Loaded((faces.len() - 1) as u16)
+                }
+                Fallback::Lazy(l) => Slot::Lazy(l),
+            });
+        }
         Fonts {
             faces,
             styles,
-            fallbacks,
+            style_faces,
+            fallback,
             size_px,
             metrics,
             // Pages are at least large enough for a two-cell glyph.
@@ -477,12 +599,12 @@ impl Fonts {
             return *r;
         }
         let styled = self.styles[style as usize];
-        let mut found = self.faces[styled.face as usize].font.glyph_index(c).map(|g| (styled, g));
+        let mut found = self.faces[styled.face as usize].glyph(c).map(|g| (styled, g));
         if found.is_none() {
-            let first = self.faces.len() - self.fallbacks;
-            for (i, face) in self.faces.iter().enumerate().skip(first) {
-                if let Some(g) = face.font.glyph_index(c) {
-                    let r = FaceRef { face: i as u16, synth_bold: style.bold(), synth_oblique: style.italic() };
+            for slot in 0..self.fallback.len() {
+                let Some(face) = self.fallback_face(slot) else { continue };
+                if let Some(g) = self.faces[face as usize].glyph(c) {
+                    let r = FaceRef { face, synth_bold: style.bold(), synth_oblique: style.italic() };
                     found = Some((r, g));
                     break;
                 }
@@ -490,6 +612,32 @@ impl Fonts {
         }
         self.resolved.insert((c, style as u8), found);
         found
+    }
+
+    /// The face of fallback `slot`, loading it on first use. A lookup that
+    /// found nothing has loaded every fallback, so no cached miss is made
+    /// wrong by a later load.
+    fn fallback_face(&mut self, slot: usize) -> Option<u16> {
+        match &self.fallback[slot] {
+            Slot::Loaded(i) => Some(*i),
+            Slot::Failed => None,
+            Slot::Lazy(l) => {
+                let face = (l.0)().filter(|_| self.faces.len() < u16::MAX as usize);
+                self.fallback[slot] = match face {
+                    Some(f) => {
+                        self.faces.push(f);
+                        Slot::Loaded((self.faces.len() - 1) as u16)
+                    }
+                    None => Slot::Failed,
+                };
+                self.fallback_face(slot)
+            }
+        }
+    }
+
+    /// How many fallback faces are loaded (tests, `--stats`).
+    pub fn loaded_fallbacks(&self) -> usize {
+        self.faces.len() - self.style_faces
     }
 
     fn rasterize(&mut self, key: &GlyphKey) -> Option<GlyphSlot> {
@@ -527,7 +675,7 @@ impl Fonts {
         let room = (m.width * span.max(1) as u32) as f32;
         let advance = base.font.advance_width(base_glyph) as f32 * scale;
         // Glyphs from a fallback face, and wide ones, are centred in their cells.
-        let is_fallback = base_ref.face as usize >= self.faces.len() - self.fallbacks;
+        let is_fallback = base_ref.face as usize >= self.style_faces;
         // A fallback glyph too wide for its cells is scaled down (never up).
         // The primary faces are not: the cell is their advance, rounded.
         let fit = if is_fallback && advance > room * 1.05 && advance > 0.0 { room / advance } else { 1.0 };
@@ -649,6 +797,13 @@ impl OutlineSink for Sink<'_> {
         let p = self.p(x, y);
         self.raster.quad_to(c.0, c.1, p.0, p.1);
     }
+    // CFF outlines: the transform (scale, shear, shift) is affine, so the
+    // transformed control points give the transformed cubic.
+    fn cubic_to(&mut self, c1x: f32, c1y: f32, c2x: f32, c2y: f32, x: f32, y: f32) -> bool {
+        let (c1, c2, p) = (self.p(c1x, c1y), self.p(c2x, c2y), self.p(x, y));
+        self.raster.cubic_to(c1.0, c1.1, c2.0, c2.1, p.0, p.1);
+        true
+    }
     fn close(&mut self) {
         self.raster.close();
     }
@@ -715,9 +870,82 @@ mod tests {
     }
 
     #[test]
-    fn cff_is_refused_with_a_clear_error() {
-        assert_eq!(FontData::parse(b"OTTO\0\0\0\0".to_vec()).unwrap_err(), FontError::Cff);
+    fn garbage_is_refused() {
+        assert_eq!(FontData::parse(b"OTTO\0\0\0\0".to_vec()).unwrap_err(), FontError::Invalid);
         assert_eq!(FontData::parse(b"nonsense".to_vec()).unwrap_err(), FontError::Invalid);
+        assert_eq!(
+            FontData::parse_index(include_bytes!("../../../tests/fonts/DejaVuSansMono.ttf").to_vec(), 1).unwrap_err(),
+            FontError::Invalid
+        );
+    }
+
+    /// PostScript (CFF) fonts are read (they were refused before Turbo
+    /// Ferret's T-4) and their cubic outlines drawn.
+    #[test]
+    fn cff_fonts_load_and_draw() {
+        let cff = FontData::parse(include_bytes!("../../../tests/fonts/TFTestCJK.otf").to_vec()).unwrap();
+        assert!(cff.has_cff_outlines() && cff.has_outlines());
+        assert_eq!((cff.family(), cff.style()), ("TF Test CJK", "Regular"));
+        let mut cfg = FontConfig::new(dejavu(), 16.0);
+        cfg.fallback.push(cff.into());
+        let mut f = Fonts::new(cfg);
+        let g = f.glyph_char('あ', Style::Regular, 2).unwrap();
+        let m = f.metrics();
+        assert!(g.w as u32 > m.width / 2 && g.h as u32 > m.height / 3, "a real glyph: {g:?}");
+        assert!(g.left >= 0 && (g.left as u32 + g.w as u32) <= 2 * m.width, "centred in two cells: {g:?}");
+    }
+
+    /// A font of color bitmaps only (an emoji font) parses, but draws no
+    /// text: lookups pass over it (M7 draws its color glyphs).
+    #[test]
+    fn bitmap_only_fonts_are_passed_over() {
+        let emoji = FontData::parse(include_bytes!("../../../tests/fonts/TFTestEmojiCBDT.ttf").to_vec()).unwrap();
+        assert!(!emoji.has_outlines() && emoji.has_color_glyphs());
+        assert!(!emoji.has_glyph('\u{1F600}'));
+        let cjk = FontData::parse(include_bytes!("../../../tests/fonts/PatterTestCJK.ttf").to_vec()).unwrap();
+        let mut cfg = FontConfig::new(dejavu(), 16.0);
+        cfg.fallback = alloc::vec![emoji.into(), cjk.into()];
+        let mut f = Fonts::new(cfg);
+        let (face, _) = f.resolve('中', Style::Regular).unwrap();
+        assert_eq!(face.face, 2, "the CJK font after the emoji font");
+        assert!(f.resolve('\u{1F600}', Style::Regular).is_none());
+    }
+
+    /// Lazy fallbacks load when a lookup first reaches them, in order, and
+    /// only then: Latin text loads none, a CJK character the first that has
+    /// it. One that cannot be loaded is skipped.
+    #[test]
+    fn lazy_fallbacks_load_when_first_needed() {
+        use core::sync::atomic::{AtomicUsize, Ordering};
+        static LOADS: [AtomicUsize; 3] = [AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0)];
+        let cjk = || FontData::parse(include_bytes!("../../../tests/fonts/PatterTestCJK.ttf").to_vec()).ok();
+        let mut cfg = FontConfig::new(dejavu(), 16.0);
+        cfg.fallback = alloc::vec![
+            Fallback::Lazy(LazyFace::new(|| {
+                LOADS[0].fetch_add(1, Ordering::Relaxed);
+                None
+            })),
+            Fallback::Lazy(LazyFace::new(move || {
+                LOADS[1].fetch_add(1, Ordering::Relaxed);
+                cjk()
+            })),
+            Fallback::Lazy(LazyFace::new(|| {
+                LOADS[2].fetch_add(1, Ordering::Relaxed);
+                None
+            })),
+        ];
+        let mut f = Fonts::new(cfg);
+        let loads = || LOADS.each_ref().map(|l| l.load(Ordering::Relaxed));
+        f.glyph_char('A', Style::Regular, 1);
+        f.glyph_cluster("e\u{301}", Style::Regular, 1);
+        assert_eq!(loads(), [0, 0, 0], "the main font has these");
+        let g = f.glyph_char('中', Style::Regular, 2).unwrap();
+        assert_eq!(loads(), [1, 1, 0], "up to the first that has it");
+        assert_eq!(f.loaded_fallbacks(), 1);
+        assert!(g.w as u32 > f.metrics().width, "drawn from the CJK font: {g:?}");
+        f.glyph_char('字', Style::Bold, 2);
+        f.glyph_char('\u{10FFFD}', Style::Regular, 1);
+        assert_eq!(loads(), [1, 1, 1], "each loaded once; a miss tries them all");
     }
 
     #[test]
@@ -781,7 +1009,7 @@ mod tests {
     fn fallback_and_fit() {
         let cjk = FontData::parse(include_bytes!("../../../tests/fonts/PatterTestCJK.ttf").to_vec()).unwrap();
         let mut cfg = FontConfig::new(dejavu(), 16.0);
-        cfg.fallback.push(cjk);
+        cfg.fallback.push(cjk.into());
         let mut f = Fonts::new(cfg);
         let g = f.glyph_char('中', Style::Regular, 2).unwrap();
         let m = f.metrics();

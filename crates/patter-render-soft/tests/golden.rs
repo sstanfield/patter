@@ -109,6 +109,12 @@ fn wide_cjk_and_missing_glyphs() {
     check("wide_cjk");
 }
 
+/// A fallback font with PostScript (CFF) outlines (`.otf`), cubic curves.
+#[test]
+fn cjk_from_a_cff_font() {
+    check("cff_cjk");
+}
+
 #[test]
 fn combining_marks() {
     check("combining");

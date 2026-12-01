@@ -2,9 +2,10 @@
 //! family name, else a built-in default per platform; then fallbacks.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 
 use patter_font::discovery::{self, FontIndex};
-use patter_font::{FontConfig, FontData};
+use patter_font::{Fallback, FontConfig, FontData, LazyFace};
 
 use crate::config::Config;
 
@@ -19,7 +20,7 @@ pub struct FontSet {
     /// Bold italic (else synthesized from bold or regular).
     pub bold_italic: Option<FontData>,
     /// Fallbacks in order.
-    pub fallback: Vec<FontData>,
+    pub fallback: Vec<Fallback>,
     /// Where the regular face came from (for messages).
     pub regular_path: PathBuf,
 }
@@ -47,17 +48,28 @@ fn default_regular() -> &'static [&'static str] {
     }
 }
 
-/// Built-in fallbacks (only those present are used). TrueType only until
-/// CFF is supported (tf-updates.md T-4): so no PingFang or Noto CJK yet.
+/// Built-in fallbacks (only those present are used), tried in order. Symbol
+/// fonts come before the CJK ones (a CJK font's arrows and dingbats are
+/// full-width designs, shrunk to fit one cell), CJK fonts before the
+/// catch-alls (Arial Unicode, Unifont), whose CJK is plainer. On macOS the
+/// system fonts are found by path, so no font scan is needed at start-up.
 fn default_fallback() -> &'static [&'static str] {
     if cfg!(target_os = "macos") {
-        &["/System/Library/Fonts/Supplemental/Arial Unicode.ttf", "/System/Library/Fonts/Apple Symbols.ttf"]
+        &[
+            "/System/Library/Fonts/Apple Symbols.ttf",
+            "/System/Library/Fonts/Hiragino Sans GB.ttc",
+            "/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc",
+            "/System/Library/Fonts/AppleSDGothicNeo.ttc",
+            "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+        ]
     } else {
         &[
             "DejaVu Sans",
             "Noto Sans Symbols",
             "Noto Sans Symbols 2",
             "Symbols Nerd Font",
+            "Noto Sans CJK SC",
+            "Source Han Sans SC",
             "Droid Sans Fallback",
             "WenQuanYi Zen Hei",
             "Unifont",
@@ -88,44 +100,76 @@ impl Index {
         })
     }
 
-    /// A face of `family` with the style, only if the style really matches
-    /// (a missing bold is synthesized, not replaced by the regular).
-    fn find(&mut self, family: &str, bold: bool, italic: bool) -> Option<PathBuf> {
-        let e = self.get().find(family, bold, italic)?;
-        let ok = (e.weight >= 600) == bold && e.italic == italic;
-        ok.then(|| e.path.clone())
+    /// A face of `family` with the style (file and face index), only if the
+    /// style really matches (a missing bold is synthesized, not replaced by
+    /// the regular).
+    fn find(&mut self, family: &str, bold: bool, italic: bool) -> Option<(PathBuf, u32)> {
+        exact(self.get().find(family, bold, italic), bold, italic)
     }
 
-    fn family_exists(&mut self, family: &str) -> Option<Option<String>> {
-        let entries = &self.get().entries;
-        let all: Vec<_> = entries.iter().filter(|e| e.family.eq_ignore_ascii_case(family)).collect();
-        if all.is_empty() {
-            return None;
-        }
-        // Only CFF faces: say so.
-        Some(all.iter().all(|e| e.cff).then(|| family.to_string()))
+    fn family_exists(&mut self, family: &str) -> bool {
+        self.get().entries.iter().any(|e| e.family.eq_ignore_ascii_case(family))
     }
 }
 
-fn load(path: &Path) -> Result<FontData, String> {
-    FontData::load(path).map_err(|e| format!("{}: {e}", path.display()))
+/// The face found for a style, if it really has that style.
+fn exact(e: Option<&discovery::Entry>, bold: bool, italic: bool) -> Option<(PathBuf, u32)> {
+    let e = e?;
+    ((e.weight >= 600) == bold && e.italic == italic).then(|| (e.path.clone(), e.index))
 }
 
-/// Resolves one face spec (path or family) for a style.
+fn load(path: &Path, index: u32) -> Result<FontData, String> {
+    let shown = || match index {
+        0 => path.display().to_string(),
+        i => format!("{} (face {i})", path.display()),
+    };
+    FontData::load_index(path, index).map_err(|e| format!("{}: {e}", shown()))
+}
+
+/// Resolves one face spec (path or family) for a style. A path means the
+/// first face of the file.
 fn resolve(spec: &str, bold: bool, italic: bool, idx: &mut Index) -> Result<(FontData, PathBuf), String> {
     if is_path(spec) {
         let p = expand(spec);
-        return load(&p).map(|f| (f, p));
+        return load(&p, 0).map(|f| (f, p));
     }
     match idx.find(spec, bold, italic) {
-        Some(p) => load(&p).map(|f| (f, p)),
-        None => match idx.family_exists(spec) {
-            Some(Some(_)) => Err(format!(
-                "font family \"{spec}\" has only PostScript (CFF, .otf) files, which patter cannot read yet; use a TrueType (.ttf) build"
-            )),
-            Some(None) => Err(format!("font family \"{spec}\" has no {} face", style_name(bold, italic))),
-            None => Err(format!("font family \"{spec}\" not found (patter --list-fonts shows what is installed)")),
-        },
+        Some((p, i)) => load(&p, i).map(|f| (f, p)),
+        None if idx.family_exists(spec) => {
+            Err(format!("font family \"{spec}\" has no {} face", style_name(bold, italic)))
+        }
+        None => Err(format!("font family \"{spec}\" not found (patter --list-fonts shows what is installed)")),
+    }
+}
+
+/// The styled face from the other faces of the regular face's own file (a
+/// `.ttc` such as Menlo.ttc holds Regular, Bold, Italic and Bold Italic):
+/// for a regular face given by path, which has no family to look up.
+fn sibling(regular: &FontData, path: &Path, bold: bool, italic: bool) -> Option<FontData> {
+    if FontData::collection_len(regular.file_bytes()) < 2 {
+        return None;
+    }
+    let faces = discovery::read_file(path);
+    let same = faces.iter().filter(|e| e.family == regular.family() && e.index != regular.index());
+    let (p, i) = exact(discovery::best_style(same, bold, italic), bold, italic)?;
+    load(&p, i).ok()
+}
+
+/// A fallback face read from `path` when first needed, once: every
+/// [`patter_font::Fonts`] made (one per font size) shares what was loaded.
+fn lazy(path: PathBuf, index: u32) -> Fallback {
+    let once = Arc::new(OnceLock::new());
+    Fallback::Lazy(LazyFace::new(move || {
+        once.get_or_init(|| load(&path, index).map_err(|e| eprintln!("patter: fallback font: {e}")).ok()).clone()
+    }))
+}
+
+/// The regular face must be able to draw text.
+fn usable(f: FontData, path: &Path) -> Result<FontData, String> {
+    if f.has_outlines() {
+        Ok(f)
+    } else {
+        Err(format!("{}: a font of colour bitmaps only (emoji), which cannot be the main font", path.display()))
     }
 }
 
@@ -147,6 +191,7 @@ pub fn load_set(cfg: &Config, font: Option<&str>) -> Result<FontSet, String> {
     let (regular, regular_path, family) = match &main {
         Some(spec) => {
             let (f, p) = resolve(spec, false, false, &mut idx)?;
+            let f = usable(f, &p)?;
             let family = if is_path(spec) { None } else { Some(spec.clone()) };
             (f, p, family)
         }
@@ -154,7 +199,7 @@ pub fn load_set(cfg: &Config, font: Option<&str>) -> Result<FontSet, String> {
             let mut tried = Vec::new();
             let mut found = None;
             for spec in default_regular() {
-                match resolve(spec, false, false, &mut idx) {
+                match resolve(spec, false, false, &mut idx).and_then(|(f, p)| Ok((usable(f, &p)?, p))) {
                     Ok((f, p)) => {
                         found = Some((f, p, (!is_path(spec)).then(|| spec.to_string())));
                         break;
@@ -163,10 +208,10 @@ pub fn load_set(cfg: &Config, font: Option<&str>) -> Result<FontSet, String> {
                 }
             }
             if found.is_none() {
-                // Any monospaced TrueType family discovery found.
-                let any = idx.get().entries.iter().find(|e| e.fixed_pitch && !e.cff && e.weight < 600 && !e.italic);
+                // Any monospaced family discovery found.
+                let any = idx.get().entries.iter().find(|e| e.fixed_pitch && e.outlines && e.weight < 600 && !e.italic);
                 if let Some(e) = any.cloned() {
-                    match load(&e.path) {
+                    match load(&e.path, e.index) {
                         Ok(f) => found = Some((f, e.path.clone(), Some(e.family.clone()))),
                         Err(err) => tried.push(err),
                     }
@@ -184,8 +229,8 @@ pub fn load_set(cfg: &Config, font: Option<&str>) -> Result<FontSet, String> {
     let mut optional = |spec: &Option<String>, bold: bool, italic: bool| -> Option<FontData> {
         let r = match (spec, &family) {
             (Some(s), _) => resolve(s, bold, italic, &mut idx).map(|(f, _)| Some(f)),
-            (None, Some(fam)) => Ok(idx.find(fam, bold, italic).and_then(|p| load(&p).ok())),
-            (None, None) => Ok(None),
+            (None, Some(fam)) => Ok(idx.find(fam, bold, italic).and_then(|(p, i)| load(&p, i).ok())),
+            (None, None) => Ok(sibling(&regular, &regular_path, bold, italic)),
         };
         r.unwrap_or_else(|e| {
             eprintln!("patter: {e}; using a synthesized {} face", style_name(bold, italic));
@@ -197,28 +242,25 @@ pub fn load_set(cfg: &Config, font: Option<&str>) -> Result<FontSet, String> {
     let bold_italic = optional(&cfg.bold_italic_font, true, true);
 
     let mut fallback = Vec::new();
+    // The configured fallbacks are loaded now (a mistake shows at start);
+    // the built-in ones when a character first needs them.
     for spec in &cfg.fallback_fonts {
         match resolve(spec, false, false, &mut idx) {
-            Ok((f, _)) => fallback.push(f),
+            Ok((f, _)) => fallback.push(f.into()),
             Err(e) => eprintln!("patter: fallback font: {e}"),
         }
     }
     for spec in default_fallback() {
-        let r = if is_path(spec) {
-            let p = expand(spec);
-            if !p.is_file() {
-                continue;
-            }
-            load(&p)
+        let (p, i) = if is_path(spec) {
+            (expand(spec), 0)
         } else {
             match idx.find(spec, false, false) {
-                Some(p) => load(&p),
+                Some(found) => found,
                 None => continue,
             }
         };
-        match r {
-            Ok(f) => fallback.push(f),
-            Err(e) => eprintln!("patter: fallback font: {e}"),
+        if p.is_file() {
+            fallback.push(lazy(p, i));
         }
     }
     Ok(FontSet { regular, bold, italic, bold_italic, fallback, regular_path })
@@ -233,12 +275,15 @@ pub fn list() -> String {
     });
     let mut s = String::new();
     for e in entries {
-        let notes = match (e.fixed_pitch, e.cff) {
-            (_, true) => "  (CFF: not usable yet)",
-            (true, false) => "  (monospaced)",
-            (false, false) => "",
+        let notes = match (e.fixed_pitch, e.outlines, e.color) {
+            (_, false, _) => "  (colour bitmaps only)",
+            (true, _, false) => "  (monospaced)",
+            (true, _, true) => "  (monospaced, colour)",
+            (false, _, true) => "  (colour)",
+            (false, _, false) => "",
         };
-        s.push_str(&format!("{} {}{}\n    {}\n", e.family, e.style, notes, e.path.display()));
+        let face = if e.index > 0 { format!(" (face {})", e.index) } else { String::new() };
+        s.push_str(&format!("{} {}{}\n    {}{}\n", e.family, e.style, notes, e.path.display(), face));
     }
     s
 }
@@ -277,6 +322,36 @@ mod tests {
         assert!(set.italic.is_none(), "a missing optional face is synthesized");
         let err = load_set(&Config { font: Some("/nonexistent/x.ttf".into()), ..Config::default() }, None);
         assert!(err.is_err());
+    }
+
+    include!("../../../tests/fonts/ttc.rs");
+
+    /// A regular face given by the path of a collection (Menlo.ttc, the
+    /// macOS default) takes its bold from the same file (T-3: it used to be
+    /// synthesized). No scan: a path needs no index.
+    #[test]
+    fn a_collection_path_gets_its_own_styled_faces() {
+        let fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fonts");
+        let read = |n: &str| std::fs::read(fonts.join(n)).unwrap();
+        let dir = std::env::temp_dir().join(format!("patter-ttc-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ttc = dir.join("Mono.ttc");
+        std::fs::write(&ttc, make_ttc(&[&read("DejaVuSansMono.ttf"), &read("DejaVuSansMono-Bold.ttf")])).unwrap();
+        let set = load_set(&Config { font: Some(ttc.display().to_string()), ..Config::default() }, None).unwrap();
+        assert_eq!((set.regular.style(), set.regular.index()), ("Book", 0));
+        let bold = set.bold.expect("the collection's bold face");
+        assert_eq!((bold.style(), bold.index()), ("Bold", 1));
+        assert!(set.italic.is_none() && set.bold_italic.is_none(), "no such faces: synthesized");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// An emoji font (colour bitmaps, no outlines) cannot be the main font:
+    /// a clear error, not an empty screen.
+    #[test]
+    fn a_bitmap_only_main_font_is_refused() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fonts/TFTestEmojiCBDT.ttf");
+        let err = load_set(&Config { font: Some(path.display().to_string()), ..Config::default() }, None);
+        assert!(err.err().is_some_and(|e| e.contains("colour bitmaps only")));
     }
 
     #[test]

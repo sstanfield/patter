@@ -6,6 +6,9 @@ use patter_font::{FontConfig, FontData, Fonts, Style};
 const MONO: &[u8] = include_bytes!("../../../tests/fonts/DejaVuSansMono.ttf");
 const BOLD: &[u8] = include_bytes!("../../../tests/fonts/DejaVuSansMono-Bold.ttf");
 const CJK: &[u8] = include_bytes!("../../../tests/fonts/PatterTestCJK.ttf");
+const CFF: &[u8] = include_bytes!("../../../tests/fonts/TFTestCJK.otf");
+
+include!("../../../tests/fonts/ttc.rs");
 
 fn temp_dir(name: &str) -> std::path::PathBuf {
     let d = std::env::temp_dir().join(format!("patter-font-{name}-{}", std::process::id()));
@@ -33,6 +36,37 @@ fn discovery_finds_families_and_styles() {
     assert!(idx.find("DejaVu Sans Mono", false, true).is_some());
     assert!(!idx.find("Patter Test CJK", false, false).unwrap().fixed_pitch);
     assert!(idx.find("No Such Family", false, false).is_none());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Every face of a `.ttc` is indexed with its face number, and loads by it
+/// (before T-3 only the first face was read: Menlo's bold was synthesized).
+/// The index file keeps the face numbers.
+#[test]
+fn collections_index_every_face() {
+    let dir = temp_dir("ttc");
+    let fonts = dir.join("fonts");
+    std::fs::create_dir_all(&fonts).unwrap();
+    std::fs::write(fonts.join("Mono.ttc"), make_ttc(&[MONO, BOLD])).unwrap();
+    std::fs::write(fonts.join("Cjk.otf"), CFF).unwrap();
+    let cache = dir.join("fonts.idx");
+    let idx = FontIndex::load_or_scan(std::slice::from_ref(&fonts), Some(&cache));
+    assert_eq!(idx.entries.len(), 3, "{:#?}", idx.entries);
+    let bold = idx.find("DejaVu Sans Mono", true, false).unwrap();
+    assert_eq!((bold.index, bold.weight, bold.style.as_str()), (1, 700, "Bold"));
+    assert_eq!(idx.find("DejaVu Sans Mono", false, false).unwrap().index, 0);
+    let f = FontData::load_index(&bold.path, bold.index).unwrap();
+    assert_eq!((f.style(), f.index(), f.weight()), ("Bold", 1, 700));
+    assert_eq!(FontData::collection_len(f.file_bytes()), 2);
+    // A CFF font is listed and usable (it used to be marked unusable).
+    let cff = idx.find("TF Test CJK", false, false).unwrap();
+    assert!(cff.outlines && !cff.color);
+    // Read back from the index file once the scan's second has passed.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let a = FontIndex::load_or_scan(std::slice::from_ref(&fonts), Some(&cache));
+    let b = FontIndex::load_or_scan(std::slice::from_ref(&fonts), Some(&cache));
+    assert_eq!(a, b, "read back from the cache");
+    assert_eq!(b.entries, idx.entries);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -151,7 +185,7 @@ fn damage(r: &mut Rng, src: &[u8]) -> Vec<u8> {
 fn exercise(bytes: Vec<u8>) {
     let Ok(font) = FontData::parse(bytes) else { return };
     let mut cfg = FontConfig::new(font.clone(), 14.0);
-    cfg.fallback.push(font);
+    cfg.fallback.push(font.into());
     let mut fonts = Fonts::new(cfg);
     let m = fonts.metrics();
     assert!(m.width >= 1 && m.height >= 1 && m.baseline < m.height);
@@ -169,7 +203,7 @@ fn damaged_fonts_never_panic() {
     let iterations = std::env::var("FONT_FUZZ_ITER").ok().and_then(|s| s.parse().ok()).unwrap_or(150);
     let mut r = Rng(0x1234_5678_9abc_def1);
     for i in 0..iterations {
-        let src = if i % 3 == 0 { CJK } else { MONO };
+        let src = [CJK, MONO, CFF][i % 3];
         exercise(damage(&mut r, src));
     }
 }

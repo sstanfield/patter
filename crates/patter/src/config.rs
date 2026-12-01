@@ -898,7 +898,7 @@ pub const DEFAULT_CONFIG: &str = r##"# patter configuration. Location: $XDG_CONF
 # bold_font = ""
 # italic_font = ""
 # bold_italic_font = ""
-# Tried in order for characters the font lacks (after patter's built-in list).
+# Tried in order for characters the font lacks (before patter's built-in list).
 # fallback_fonts = []
 # Points (13 on macOS, 11 elsewhere).
 # font_size = 11

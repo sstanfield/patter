@@ -1,7 +1,7 @@
 //! Finding fonts by family name without fontconfig (`PLAN.md` 8.3): scan the
-//! standard font directories, read only the `name`, `OS/2` and `post` tables
-//! of each `.ttf`/`.ttc`, and keep the result in a small index file that is
-//! rebuilt when a directory changes.
+//! standard font directories, read the `name`, `OS/2` and `post` tables of
+//! every face of each `.ttf`/`.otf`/`.ttc`, and keep the result in a small
+//! index file that is rebuilt when a directory changes.
 
 use std::format;
 use std::fs;
@@ -11,13 +11,15 @@ use std::string::{String, ToString};
 use std::time::UNIX_EPOCH;
 use std::vec::Vec;
 
-use crate::sfnt;
+use crate::FontData;
 
 /// One font in the index.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
     /// The file.
     pub path: PathBuf,
+    /// The face in the file (0 unless it is a `.ttc` collection).
+    pub index: u32,
     /// Family name.
     pub family: String,
     /// Style name ("Regular", "Bold Italic", ...).
@@ -28,8 +30,11 @@ pub struct Entry {
     pub italic: bool,
     /// Monospaced (`post.isFixedPitch`).
     pub fixed_pitch: bool,
-    /// PostScript outlines (not usable yet, listed so errors can say so).
-    pub cff: bool,
+    /// Outlines (TrueType or CFF): false for a font of color bitmaps only,
+    /// which cannot draw text.
+    pub outlines: bool,
+    /// Color glyphs (`sbix`, `CBDT`, `COLR`).
+    pub color: bool,
 }
 
 /// The font directories of this platform, most specific first.
@@ -80,7 +85,7 @@ pub struct FontIndex {
 }
 
 const MAX_DEPTH: usize = 6;
-const MAGIC: &str = "patter-fonts 3";
+const MAGIC: &str = "patter-fonts 4";
 
 fn mtime(p: &Path) -> u64 {
     fs::metadata(p)
@@ -101,7 +106,7 @@ impl FontIndex {
         for d in dirs {
             idx.scan_dir(d, 0, &mut seen);
         }
-        idx.entries.sort_by(|a, b| a.path.cmp(&b.path));
+        idx.entries.sort_by(|a, b| (&a.path, a.index).cmp(&(&b.path, b.index)));
         idx
     }
 
@@ -125,10 +130,8 @@ impl FontIndex {
                 continue;
             }
             let ext = p.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
-            if matches!(ext.as_deref(), Some("ttf" | "ttc" | "otf"))
-                && let Some(e) = read_entry(&p)
-            {
-                self.entries.push(e);
+            if matches!(ext.as_deref(), Some("ttf" | "ttc" | "otf")) {
+                self.entries.extend(read_file(&p));
             }
         }
     }
@@ -158,14 +161,10 @@ impl FontIndex {
     }
 
     /// Finds a face: the family (case-insensitive), then the best match for
-    /// the weight and slant. Monospaced fonts first; CFF fonts never.
+    /// the weight and slant. Monospaced fonts first; fonts without outlines
+    /// (color bitmaps only) never.
     pub fn find(&self, family: &str, bold: bool, italic: bool) -> Option<&Entry> {
-        let want_weight: i32 = if bold { 700 } else { 400 };
-        self.entries.iter().filter(|e| e.family.eq_ignore_ascii_case(family) && !e.cff).min_by_key(|e| {
-            (!e.fixed_pitch as i32 * 10_000)
-                + ((e.italic != italic) as i32 * 1000)
-                + (e.weight as i32 - want_weight).abs()
-        })
+        best_style(self.entries.iter().filter(|e| e.family.eq_ignore_ascii_case(family)), bold, italic)
     }
 
     fn write(&self, path: &Path) -> io::Result<()> {
@@ -187,11 +186,13 @@ impl FontIndex {
         }
         for e in &self.entries {
             s.push_str(&format!(
-                "F\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+                "F\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
                 e.weight,
                 e.italic as u8,
                 e.fixed_pitch as u8,
-                e.cff as u8,
+                e.outlines as u8,
+                e.color as u8,
+                e.index,
                 clean(&e.family),
                 clean(&e.style),
                 text(&e.path).ok_or_else(unrepresentable)?
@@ -217,14 +218,16 @@ impl FontIndex {
                 ["T", t] => idx.scanned = t.parse().ok()?,
                 ["R", p] => idx.roots.push(PathBuf::from(p)),
                 ["D", t, p] => idx.dirs.push((PathBuf::from(p), t.parse().ok()?)),
-                ["F", w, i, fp, cff, family, style, p] => idx.entries.push(Entry {
+                ["F", w, i, fp, outlines, color, index, family, style, p] => idx.entries.push(Entry {
                     path: PathBuf::from(p),
+                    index: index.parse().ok()?,
                     family: family.to_string(),
                     style: style.to_string(),
                     weight: w.parse().ok()?,
                     italic: *i == "1",
                     fixed_pitch: *fp == "1",
-                    cff: *cff == "1",
+                    outlines: *outlines == "1",
+                    color: *color == "1",
                 }),
                 _ => return None,
             }
@@ -237,27 +240,42 @@ fn clean(s: &str) -> String {
     s.chars().map(|c| if c == '\t' || c == '\n' { ' ' } else { c }).collect()
 }
 
-/// Reads the descriptive tables of the first font in a file. Only the start
-/// of the file and the tables are read in practice; the whole file is read
-/// for simplicity (font files are small next to the scan's other costs).
-fn read_entry(path: &Path) -> Option<Entry> {
-    let data = fs::read(path).ok()?;
-    let base = *sfnt::font_offsets(&data).first()?;
-    let cff = data.get(base..base.saturating_add(4)) == Some(b"OTTO");
-    let (family, style) = sfnt::names(&data, base)?;
-    let os2 = sfnt::os2(&data, base);
-    let mac = sfnt::mac_style(&data, base).unwrap_or(0);
-    let lower = style.to_ascii_lowercase();
-    Some(Entry {
-        path: path.to_path_buf(),
-        family,
-        weight: os2.map_or(if mac & 1 != 0 { 700 } else { 400 }, |o| o.weight),
-        italic: os2.is_some_and(|o| o.italic())
-            || mac & 2 != 0
-            || lower.contains("italic")
-            || lower.contains("oblique"),
-        fixed_pitch: sfnt::post(&data, base).is_some_and(|p| p.is_fixed_pitch),
-        cff,
-        style,
+/// The best face among `faces` for a style: monospaced first, then the slant,
+/// then the weight closest to 400 (or 700 for bold). Faces without outlines
+/// never.
+pub fn best_style<'a>(faces: impl Iterator<Item = &'a Entry>, bold: bool, italic: bool) -> Option<&'a Entry> {
+    let want_weight: i32 = if bold { 700 } else { 400 };
+    faces.filter(|e| e.outlines).min_by_key(|e| {
+        (!e.fixed_pitch as i32 * 10_000) + ((e.italic != italic) as i32 * 1000) + (e.weight as i32 - want_weight).abs()
     })
+}
+
+/// The faces of a font file, one entry each (several for a `.ttc`); none if
+/// it is not a font. Faces that do not parse are left out.
+pub fn read_file(path: &Path) -> Vec<Entry> {
+    let Ok(data) = fs::read(path) else { return Vec::new() };
+    // A collection's faces share the file: each parse takes a copy, the
+    // last one the original. At most 256 faces (real collections have a few).
+    let n = FontData::collection_len(&data).min(256);
+    let mut data = Some(data);
+    let mut entries = Vec::new();
+    for i in 0..n {
+        let bytes = if i + 1 == n { data.take() } else { data.clone() };
+        let Some(bytes) = bytes else { break };
+        let Ok(f) = FontData::parse_index(bytes, i as u32) else { continue };
+        entries.push(Entry {
+            path: path.to_path_buf(),
+            index: i as u32,
+            family: f.family().to_string(),
+            style: f.style().to_string(),
+            weight: f.weight(),
+            italic: f.is_italic(),
+            fixed_pitch: f.is_fixed_pitch(),
+            outlines: f.has_outlines(),
+            color: f.has_color_glyphs(),
+        });
+    }
+    // Nameless faces cannot be found by family.
+    entries.retain(|e| !e.family.is_empty());
+    entries
 }

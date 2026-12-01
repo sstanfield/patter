@@ -8,7 +8,7 @@ use patter_font::{FontConfig, FontData, Fonts, Style};
 fuzz_target!(|data: &[u8]| {
     let Ok(font) = FontData::parse(data.to_vec()) else { return };
     let mut cfg = FontConfig::new(font.clone(), 13.0);
-    cfg.fallback.push(font);
+    cfg.fallback.push(font.into());
     let mut fonts = Fonts::new(cfg);
     let m = fonts.metrics();
     assert!(m.width >= 1 && m.height >= 1 && m.baseline < m.height);
