@@ -26,15 +26,20 @@ enum Faces {
     RegularOnly,
     /// Regular and bold, with a CJK fallback of PostScript (CFF) outlines.
     CffFallback,
+    /// Normal, plus a color emoji font (a file in `tests/fonts`).
+    Emoji(&'static str),
 }
 
 fn test_fonts(faces: Faces, px: f32) -> Fonts {
     let mut cfg = FontConfig::new(test_font("DejaVuSansMono.ttf"), px);
-    if let Faces::Normal | Faces::CffFallback = faces {
+    if let Faces::Normal | Faces::CffFallback | Faces::Emoji(_) = faces {
         cfg.bold = Some(test_font("DejaVuSansMono-Bold.ttf"));
     }
     let cjk = if let Faces::CffFallback = faces { "TFTestCJK.otf" } else { "PatterTestCJK.ttf" };
     cfg.fallback.push(test_font(cjk).into());
+    if let Faces::Emoji(name) = faces {
+        cfg.fallback.push(test_font(name).into());
+    }
     Fonts::new(cfg)
 }
 
@@ -160,6 +165,19 @@ fn scenes() -> Vec<Scene> {
 
     let text = "ab中文cd|\r\n日本語 漢字 你好世界\r\n한국어 (not in the test fonts)\r\n\x1b[1m中文\x1b[3m字符\x1b[m 、。";
     v.push(Scene::new("wide_cjk", text, 30, 4));
+    // Color emoji from each kind of color font (M7): on default and colored
+    // backgrounds, inverse, bold italic (not synthesized), next to text; the
+    // heart in its default text presentation, with VS15, and with VS16.
+    let text = "\u{1F600} \u{2764}\u{FE0F} \u{1F44D} \u{1F980}|ab\r\n\u{2764} \u{2764}\u{FE0E} \x1b[44m\u{1F600}\x1b[m \x1b[7m\u{1F980}\x1b[m \x1b[1;3m\u{1F44D}\x1b[m \x1b[31m\u{2764}\x1b[m";
+    for (name, font) in
+        [("emoji_cbdt", "TFTestEmojiCBDT.ttf"), ("emoji_sbix", "TFTestEmojiSbix.ttf"), ("emoji_colr", "TFTestEmojiCOLR.ttf")]
+    {
+        let mut s = Scene::new(name, text, 20, 2);
+        s.faces = Faces::Emoji(font);
+        s.px = 24.0;
+        v.push(s);
+    }
+
     // The same kind of text from a CFF (.otf) fallback: cubic outlines,
     // kana and Hangul (the CFF test font has them), bold synthesized.
     let text = "ab中文cd|\r\n日本語 漢字 你好世界\r\nあいう アイウ 한국\r\n\x1b[1m中文\x1b[3m字符\x1b[m 、。";

@@ -15,5 +15,6 @@ std = []
 [dependencies]
 turbo-ferret.workspace = true
 turbo-ferret-ttf.workspace = true
+patter-unicode.workspace = true
 
 [dev-dependencies]

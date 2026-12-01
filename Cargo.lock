@@ -258,6 +258,7 @@ dependencies = [
 name = "patter-font"
 version = "0.1.0"
 dependencies = [
+ "patter-unicode",
  "turbo-ferret",
  "turbo-ferret-ttf",
 ]

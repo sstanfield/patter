@@ -77,6 +77,17 @@ fn default_fallback() -> &'static [&'static str] {
     }
 }
 
+/// Built-in color emoji fonts: the first one installed is used (as the
+/// last fallback: only emoji lookups reach it, or a character no other font
+/// has).
+fn default_emoji() -> &'static [&'static str] {
+    if cfg!(target_os = "macos") {
+        &["/System/Library/Fonts/Apple Color Emoji.ttc"]
+    } else {
+        &["Noto Color Emoji", "Twemoji", "JoyPixels"]
+    }
+}
+
 fn is_path(spec: &str) -> bool {
     spec.contains('/') || [".ttf", ".ttc", ".otf"].iter().any(|e| spec.to_ascii_lowercase().ends_with(e))
 }
@@ -157,11 +168,12 @@ fn sibling(regular: &FontData, path: &Path, bold: bool, italic: bool) -> Option<
 
 /// A fallback face read from `path` when first needed, once: every
 /// [`patter_font::Fonts`] made (one per font size) shares what was loaded.
-fn lazy(path: PathBuf, index: u32) -> Fallback {
+fn lazy(path: PathBuf, index: u32, color: bool) -> Fallback {
     let once = Arc::new(OnceLock::new());
-    Fallback::Lazy(LazyFace::new(move || {
+    let face = LazyFace::new(move || {
         once.get_or_init(|| load(&path, index).map_err(|e| eprintln!("patter: fallback font: {e}")).ok()).clone()
-    }))
+    });
+    Fallback::Lazy(face.with_color(color))
 }
 
 /// The regular face must be able to draw text.
@@ -260,7 +272,18 @@ pub fn load_set(cfg: &Config, font: Option<&str>) -> Result<FontSet, String> {
             }
         };
         if p.is_file() {
-            fallback.push(lazy(p, i));
+            fallback.push(lazy(p, i, false));
+        }
+    }
+    for spec in default_emoji() {
+        let found = if is_path(spec) {
+            Some((expand(spec), 0)).filter(|(p, _)| p.is_file())
+        } else {
+            idx.get().find_color(spec).map(|e| (e.path.clone(), e.index))
+        };
+        if let Some((p, i)) = found {
+            fallback.push(lazy(p, i, true));
+            break;
         }
     }
     Ok(FontSet { regular, bold, italic, bold_italic, fallback, regular_path })

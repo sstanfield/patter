@@ -33,6 +33,7 @@ extern crate std;
 
 pub mod atlas;
 mod boxdraw;
+mod color;
 #[cfg(feature = "std")]
 pub mod discovery;
 
@@ -45,6 +46,10 @@ use turbo_ferret::math::{ceil, floor, round};
 use turbo_ferret_ttf::{Font, Os2, OutlineSink, Post, Raster};
 
 pub use atlas::{Atlas, AtlasFormat, AtlasUpdate};
+pub use color::wants_emoji;
+
+/// Color glyph pages are numbered from here (coverage pages from 0).
+pub const COLOR_PAGE_BASE: u8 = 128;
 
 /// Why a font file cannot be used.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -202,12 +207,27 @@ impl FontData {
 /// them never needed. The loader is called by every [`Fonts`] that reaches
 /// it (each font size makes a new one), so it should keep what it loaded.
 #[derive(Clone)]
-pub struct LazyFace(Arc<dyn Fn() -> Option<FontData> + Send + Sync>);
+pub struct LazyFace {
+    load: Arc<dyn Fn() -> Option<FontData> + Send + Sync>,
+    color: bool,
+}
 
 impl LazyFace {
     /// A face made by `load` when first needed (`None`: unusable, skipped).
     pub fn new(load: impl Fn() -> Option<FontData> + Send + Sync + 'static) -> LazyFace {
-        LazyFace(Arc::new(load))
+        LazyFace { load: Arc::new(load), color: false }
+    }
+
+    /// Says whether the face has color glyphs (an emoji font), known
+    /// before loading it (from the font index): emoji lookups load only
+    /// color fonts, text lookups pass over them.
+    pub fn with_color(mut self, color: bool) -> LazyFace {
+        self.color = color;
+        self
+    }
+
+    fn load(&self) -> Option<FontData> {
+        (self.load)()
     }
 }
 
@@ -231,7 +251,7 @@ impl Fallback {
     pub fn get(&self) -> Option<FontData> {
         match self {
             Fallback::Face(f) => Some(f.clone()),
-            Fallback::Lazy(l) => (l.0)(),
+            Fallback::Lazy(l) => l.load(),
         }
     }
 }
@@ -356,6 +376,9 @@ pub struct GlyphSlot {
     pub left: i16,
     /// See `left`.
     pub top: i16,
+    /// A color image (premultiplied RGBA on a page from
+    /// [`COLOR_PAGE_BASE`]), drawn as it is; else coverage, tinted.
+    pub color: bool,
 }
 
 const OBLIQUE_SHEAR: f32 = 0.2126; // tan(12°)
@@ -377,6 +400,8 @@ struct FaceRef {
     face: u16,
     synth_bold: bool,
     synth_oblique: bool,
+    /// Draw the glyph's color image (the face is a color font).
+    color: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -403,10 +428,13 @@ pub struct Fonts {
     size_px: f32,
     metrics: CellMetrics,
     atlas: Atlas,
+    /// Color glyphs (premultiplied RGBA), pages from [`COLOR_PAGE_BASE`].
+    color_atlas: Atlas,
     cache: BTreeMap<GlyphKey, Option<GlyphSlot>>,
     /// ASCII fast path: [style][byte] for span 1.
     ascii: [[Option<Option<GlyphSlot>>; 128]; 4],
-    /// Which face (and glyph) draws a code point in a style.
+    /// Which face (and glyph) draws a code point in a style, as text or as
+    /// emoji (the key's bit 2).
     resolved: BTreeMap<(char, u8), Option<(FaceRef, u16)>>,
     raster: Raster,
     coverage: Vec<u8>,
@@ -436,7 +464,7 @@ impl Fonts {
         let bold = face_of(cfg.bold);
         let italic = face_of(cfg.italic);
         let bold_italic = face_of(cfg.bold_italic);
-        let r = |face, synth_bold, synth_oblique| FaceRef { face, synth_bold, synth_oblique };
+        let r = |face, synth_bold, synth_oblique| FaceRef { face, synth_bold, synth_oblique, color: false };
         let styles = [
             r(0, false, false),
             bold.map_or(r(0, true, false), |b| r(b, false, false)),
@@ -449,6 +477,7 @@ impl Fonts {
             },
         ];
         let style_faces = faces.len();
+        let (side, max_pages) = (page_side(cfg.atlas_page_size, metrics), cfg.atlas_max_pages.clamp(1, 64));
         let mut fallback = Vec::new();
         for f in cfg.fallback {
             fallback.push(match f {
@@ -467,14 +496,8 @@ impl Fonts {
             size_px,
             metrics,
             // Pages are at least large enough for a two-cell glyph.
-            atlas: Atlas::new(
-                AtlasFormat::R8,
-                cfg.atlas_page_size
-                    .max((2 * metrics.width + 2).next_power_of_two())
-                    .max((metrics.height + 2).next_power_of_two())
-                    .clamp(64, 8192),
-                cfg.atlas_max_pages.clamp(1, 256),
-            ),
+            atlas: Atlas::new(AtlasFormat::R8, side, max_pages),
+            color_atlas: Atlas::new(AtlasFormat::Rgba8, side, max_pages),
             cache: BTreeMap::new(),
             ascii: [[None; 128]; 4],
             resolved: BTreeMap::new(),
@@ -503,19 +526,31 @@ impl Fonts {
         self.size_px
     }
 
-    /// The atlas holding the glyphs.
+    /// The atlas holding the glyphs' coverage (pages from 0).
     pub fn atlas(&self) -> &Atlas {
         &self.atlas
     }
 
-    /// The atlas regions changed since the last call, for upload.
-    pub fn take_atlas_updates(&mut self) -> Vec<AtlasUpdate> {
-        self.atlas.take_updates()
+    /// The atlas holding color glyphs (pages from [`COLOR_PAGE_BASE`]).
+    pub fn color_atlas(&self) -> &Atlas {
+        &self.color_atlas
     }
 
-    /// Marks the whole atlas for upload again (the renderer lost its textures).
+    /// The regions of both atlases changed since the last call, for upload
+    /// (color pages numbered from [`COLOR_PAGE_BASE`]).
+    pub fn take_atlas_updates(&mut self) -> Vec<AtlasUpdate> {
+        let mut updates = self.atlas.take_updates();
+        updates.extend(self.color_atlas.take_updates().into_iter().map(|mut u| {
+            u.page += COLOR_PAGE_BASE;
+            u
+        }));
+        updates
+    }
+
+    /// Marks both atlases for upload again (the renderer lost its textures).
     pub fn mark_atlas_dirty(&mut self) {
         self.atlas.mark_all_dirty();
+        self.color_atlas.mark_all_dirty();
     }
 
     /// Bumped whenever the atlas is cleared to make room: every slot handed
@@ -536,6 +571,7 @@ impl Fonts {
     /// stale slots and every later frame rebuild everything).
     pub fn atlas_overflowed(&mut self) {
         self.atlas.grow(MAX_GROWN_PAGES);
+        self.color_atlas.grow(MAX_GROWN_PAGES);
     }
 
     /// Whether a full atlas may be emptied to make room (see
@@ -593,25 +629,57 @@ impl Fonts {
     }
 
     /// The face and glyph that draw `c` in `style`, following the fallback
-    /// chain; `None` if no face has it.
-    fn resolve(&mut self, c: char, style: Style) -> Option<(FaceRef, u16)> {
-        if let Some(r) = self.resolved.get(&(c, style as u8)) {
+    /// chain; `None` if no face has it. As emoji: the color fallbacks first.
+    /// As text: the styled face, the fallbacks without color glyphs, and the
+    /// color ones last (an emoji font as the only one with a character).
+    fn resolve(&mut self, c: char, style: Style, emoji: bool) -> Option<(FaceRef, u16)> {
+        let key = (c, style as u8 | (emoji as u8) << 2);
+        if let Some(r) = self.resolved.get(&key) {
             return *r;
         }
-        let styled = self.styles[style as usize];
-        let mut found = self.faces[styled.face as usize].glyph(c).map(|g| (styled, g));
+        let mut found = None;
+        if emoji {
+            found = self.resolve_fallback(c, style, true);
+        }
         if found.is_none() {
-            for slot in 0..self.fallback.len() {
-                let Some(face) = self.fallback_face(slot) else { continue };
-                if let Some(g) = self.faces[face as usize].glyph(c) {
-                    let r = FaceRef { face, synth_bold: style.bold(), synth_oblique: style.italic() };
-                    found = Some((r, g));
-                    break;
-                }
+            let styled = self.styles[style as usize];
+            let face = &self.faces[styled.face as usize];
+            if !face.has_color_glyphs() {
+                found = face.glyph(c).map(|g| (styled, g));
             }
         }
-        self.resolved.insert((c, style as u8), found);
+        if found.is_none() {
+            found = self.resolve_fallback(c, style, false);
+        }
+        if found.is_none() && !emoji {
+            found = self.resolve_fallback(c, style, true);
+        }
+        self.resolved.insert(key, found);
         found
+    }
+
+    /// The first fallback that has `c`, among the color fonts or the others.
+    fn resolve_fallback(&mut self, c: char, style: Style, color: bool) -> Option<(FaceRef, u16)> {
+        for slot in 0..self.fallback.len() {
+            // A lazy face is loaded only if it is of the kind looked for.
+            if let Slot::Lazy(l) = &self.fallback[slot]
+                && l.color != color
+            {
+                continue;
+            }
+            let Some(face) = self.fallback_face(slot) else { continue };
+            let f = &self.faces[face as usize];
+            if f.has_color_glyphs() != color {
+                continue;
+            }
+            // A color font is asked for its glyph even without outlines.
+            let g = if color { f.font.glyph_index(c) } else { f.glyph(c) };
+            if let Some(g) = g {
+                let (synth_bold, synth_oblique) = if color { (false, false) } else { (style.bold(), style.italic()) };
+                return Some((FaceRef { face, synth_bold, synth_oblique, color }, g));
+            }
+        }
+        None
     }
 
     /// The face of fallback `slot`, loading it on first use. A lookup that
@@ -622,7 +690,7 @@ impl Fonts {
             Slot::Loaded(i) => Some(*i),
             Slot::Failed => None,
             Slot::Lazy(l) => {
-                let face = (l.0)().filter(|_| self.faces.len() < u16::MAX as usize);
+                let face = l.load().filter(|_| self.faces.len() < u16::MAX as usize);
                 self.fallback[slot] = match face {
                     Some(f) => {
                         self.faces.push(f);
@@ -650,23 +718,40 @@ impl Fonts {
         if let Some(bitmap) = boxdraw::draw(text_first, m.width * span.max(1) as u32, m.height, m.underline_thickness) {
             return self.store(bitmap.w, bitmap.h, 0, 0, &bitmap.data);
         }
+        let emoji = match key {
+            GlyphKey::Char(c, _, _) => color::wants_emoji(c.encode_utf8(&mut [0; 4])),
+            GlyphKey::Cluster(t, _, _) => color::wants_emoji(t),
+        };
         // The parts drawn at one origin: the base, then combining marks.
         let mut parts: Vec<(FaceRef, u16)> = Vec::new();
         let missing = |fonts: &Fonts| (fonts.styles[style as usize], 0u16);
         match key {
-            GlyphKey::Char(c, _, _) => parts.push(self.resolve(*c, style).unwrap_or_else(|| missing(self))),
+            GlyphKey::Char(c, _, _) => parts.push(self.resolve(*c, style, emoji).unwrap_or_else(|| missing(self))),
             GlyphKey::Cluster(t, _, _) => {
                 for c in t.chars() {
                     // Joiners and variation selectors have no visible glyph.
                     if matches!(c, '\u{200D}' | '\u{FE00}'..='\u{FE0F}') {
                         continue;
                     }
-                    match self.resolve(c, style) {
+                    match self.resolve(c, style, emoji) {
                         Some(p) => parts.push(p),
                         None if parts.is_empty() => parts.push(missing(self)),
                         None => {}
                     }
                 }
+            }
+        }
+        let (base_ref, base_glyph) = *parts.first()?;
+        if base_ref.color {
+            // An emoji is one image: the base's (sequences: see below).
+            if let Some(slot) = self.rasterize_color(base_ref.face, base_glyph, span) {
+                return Some(slot);
+            }
+            // No color image for this glyph: its outline, if it has one.
+            parts.retain(|(r, _)| !r.color);
+            if parts.is_empty() {
+                let (r, g) = missing(self);
+                parts.push((r, g));
             }
         }
         let (base_ref, base_glyph) = *parts.first()?;
@@ -726,38 +811,71 @@ impl Fonts {
         slot
     }
 
-    /// Puts a bitmap in the atlas, clearing it (and every cache) if full.
-    fn store(&mut self, w: u32, h: u32, left: i32, top: i32, data: &[u8]) -> Option<GlyphSlot> {
-        // A bitmap that can never fit is dropped; clearing for it would
-        // only throw the other glyphs away (on every frame).
-        if !self.atlas.fits(w, h) {
+    /// The color image of `glyph` scaled into `span` cells: its natural size
+    /// (the em size over the strike's), made smaller if it is too large for
+    /// the cells (never larger), centred across them, its baseline offset
+    /// kept but the image inside the cell.
+    fn rasterize_color(&mut self, face: u16, glyph: u16, span: u8) -> Option<GlyphSlot> {
+        let m = self.metrics;
+        let ppem = (ceil(self.size_px) as i32).clamp(1, u16::MAX as i32) as u16;
+        let img = self.faces[face as usize].font.color_glyph(glyph, ppem)?;
+        if img.width == 0 || img.height == 0 || img.width > 4096 || img.height > 4096 {
             return None;
         }
-        let pos = match self.atlas.insert(w, h, data) {
+        let (room_w, room_h) = ((m.width * span.max(1) as u32) as f32, m.height as f32);
+        let natural = self.size_px / img.ppem.max(1) as f32;
+        let (iw, ih) = (img.width as f32, img.height as f32);
+        let scale = natural.min(room_w / iw).min(room_h / ih);
+        let w = (round(iw * scale) as u32).clamp(1, room_w as u32);
+        let h = (round(ih * scale) as u32).clamp(1, room_h as u32);
+        let data = color::resample(&img.rgba, img.width, img.height, w, h);
+        let left = (room_w as i32 - w as i32) / 2;
+        let top = (m.baseline as i32 - round(img.top as f32 * scale) as i32).clamp(0, m.height as i32 - h as i32);
+        self.store_in(true, w, h, left, top, &data)
+    }
+
+    /// Puts a coverage bitmap in the atlas (see [`store_in`](Self::store_in)).
+    fn store(&mut self, w: u32, h: u32, left: i32, top: i32, data: &[u8]) -> Option<GlyphSlot> {
+        self.store_in(false, w, h, left, top, data)
+    }
+
+    /// Puts a bitmap in the coverage or the color atlas, clearing both (and
+    /// every cache) if it is full.
+    fn store_in(&mut self, color: bool, w: u32, h: u32, left: i32, top: i32, data: &[u8]) -> Option<GlyphSlot> {
+        // A bitmap that can never fit is dropped; clearing for it would
+        // only throw the other glyphs away (on every frame).
+        let atlas = if color { &mut self.color_atlas } else { &mut self.atlas };
+        if !atlas.fits(w, h) {
+            return None;
+        }
+        let pos = match atlas.insert(w, h, data) {
             Some(p) => p,
             // While a frame is rebuilt after an overflow: grow (up to the
             // limit) rather than empty the atlas again.
             None if !self.evict => loop {
-                let before = self.atlas.max_pages();
-                self.atlas.grow(MAX_GROWN_PAGES);
-                if self.atlas.max_pages() == before {
+                let before = atlas.max_pages();
+                atlas.grow(MAX_GROWN_PAGES);
+                if atlas.max_pages() == before {
                     return None;
                 }
-                if let Some(p) = self.atlas.insert(w, h, data) {
+                if let Some(p) = atlas.insert(w, h, data) {
                     break p;
                 }
             },
             None => {
                 self.atlas.clear();
+                self.color_atlas.clear();
                 self.cache.clear();
                 self.ascii = [[None; 128]; 4];
                 self.generation = self.generation.wrapping_add(1);
                 self.evictions += 1;
-                self.atlas.insert(w, h, data)?
+                let atlas = if color { &mut self.color_atlas } else { &mut self.atlas };
+                atlas.insert(w, h, data)?
             }
         };
         Some(GlyphSlot {
-            page: pos.0,
+            color,
+            page: pos.0 + if color { COLOR_PAGE_BASE } else { 0 },
             x: pos.1,
             y: pos.2,
             w: w as u16,
@@ -766,6 +884,12 @@ impl Fonts {
             top: top.clamp(i16::MIN as i32, i16::MAX as i32) as i16,
         })
     }
+}
+
+/// Side of an atlas page: the configured one, at least large enough for a
+/// two-cell glyph.
+fn page_side(configured: u32, m: CellMetrics) -> u32 {
+    configured.max((2 * m.width + 2).next_power_of_two()).max((m.height + 2).next_power_of_two()).clamp(64, 8192)
 }
 
 /// Scales (and shears) an outline into the rasterizer.
@@ -895,10 +1019,10 @@ mod tests {
         assert!(g.left >= 0 && (g.left as u32 + g.w as u32) <= 2 * m.width, "centred in two cells: {g:?}");
     }
 
-    /// A font of color bitmaps only (an emoji font) parses, but draws no
-    /// text: lookups pass over it (M7 draws its color glyphs).
+    /// A font of color bitmaps only (an emoji font) parses and draws its
+    /// glyphs in color; text lookups pass over it to the outline fonts.
     #[test]
-    fn bitmap_only_fonts_are_passed_over() {
+    fn bitmap_only_fonts_draw_only_in_color() {
         let emoji = FontData::parse(include_bytes!("../../../tests/fonts/TFTestEmojiCBDT.ttf").to_vec()).unwrap();
         assert!(!emoji.has_outlines() && emoji.has_color_glyphs());
         assert!(!emoji.has_glyph('\u{1F600}'));
@@ -906,9 +1030,11 @@ mod tests {
         let mut cfg = FontConfig::new(dejavu(), 16.0);
         cfg.fallback = alloc::vec![emoji.into(), cjk.into()];
         let mut f = Fonts::new(cfg);
-        let (face, _) = f.resolve('中', Style::Regular).unwrap();
+        let (face, _) = f.resolve('中', Style::Regular, false).unwrap();
         assert_eq!(face.face, 2, "the CJK font after the emoji font");
-        assert!(f.resolve('\u{1F600}', Style::Regular).is_none());
+        assert!(!face.color);
+        let (face, _) = f.resolve('\u{1F600}', Style::Regular, true).unwrap();
+        assert!(face.color && face.face == 1);
     }
 
     /// Lazy fallbacks load when a lookup first reaches them, in order, and
@@ -946,6 +1072,92 @@ mod tests {
         f.glyph_char('字', Style::Bold, 2);
         f.glyph_char('\u{10FFFD}', Style::Regular, 1);
         assert_eq!(loads(), [1, 1, 1], "each loaded once; a miss tries them all");
+    }
+
+    fn emoji_font(name: &str) -> FontData {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fonts/");
+        FontData::load(alloc::format!("{dir}{name}")).unwrap()
+    }
+
+    fn with_emoji(name: &str) -> Fonts {
+        let mut cfg = FontConfig::new(dejavu(), 16.0);
+        cfg.fallback.push(emoji_font(name).into());
+        Fonts::new(cfg)
+    }
+
+    /// M7: emoji come from the color font as color images (sbix, CBDT and
+    /// COLR alike), inside their two cells, on the color pages.
+    #[test]
+    fn emoji_are_color_images_in_their_cells() {
+        for name in ["TFTestEmojiCBDT.ttf", "TFTestEmojiSbix.ttf", "TFTestEmojiCOLR.ttf"] {
+            let mut f = with_emoji(name);
+            let m = f.metrics();
+            for e in ["\u{1F600}", "\u{1F980}", "\u{2764}\u{FE0F}", "\u{1F44D}"] {
+                let g = f.glyph_cluster(e, Style::Regular, 2).unwrap_or_else(|| panic!("{name} {e:?}"));
+                assert!(g.color && g.page >= COLOR_PAGE_BASE, "{name} {e:?}: {g:?}");
+                assert!(g.w as u32 >= m.width && g.w as u32 <= 2 * m.width, "{name} {e:?}: {g:?}");
+                assert!(g.left >= 0 && g.top >= 0 && g.top as u32 + g.h as u32 <= m.height, "{name} {e:?}: {g:?}");
+            }
+            assert_eq!(f.color_atlas().pages(), 1, "{name}");
+            let updates = f.take_atlas_updates();
+            assert!(updates.iter().any(|u| u.page == COLOR_PAGE_BASE && u.data.len() == (u.w * u.h * 4) as usize));
+            // Bold or italic emoji are the same image (no synthesis).
+            assert_eq!(
+                f.glyph_char('\u{1F600}', Style::BoldItalic, 2).map(|g| (g.w, g.h)),
+                f.glyph_char('\u{1F600}', Style::Regular, 2).map(|g| (g.w, g.h))
+            );
+        }
+    }
+
+    /// Text presentation stays text: U+2764 alone (its default) and with
+    /// VS15 comes from an outline font, with VS16 from the color font.
+    #[test]
+    fn text_presentation_comes_from_outline_fonts() {
+        let mut f = with_emoji("TFTestEmojiCBDT.ttf");
+        assert!(dejavu().has_glyph('\u{2764}'), "the test needs DejaVu's heart");
+        let text = f.glyph_char('\u{2764}', Style::Regular, 1).unwrap();
+        assert!(!text.color && text.page < COLOR_PAGE_BASE);
+        assert!(!f.glyph_cluster("\u{2764}\u{FE0E}", Style::Regular, 1).unwrap().color);
+        assert!(f.glyph_cluster("\u{2764}\u{FE0F}", Style::Regular, 2).unwrap().color);
+        // A character only the emoji font has is drawn from it, in color,
+        // even in text presentation (a last resort, better than a box).
+        let mut cfg = FontConfig::new(
+            FontData::parse(include_bytes!("../../../tests/fonts/PatterTestCJK.ttf").to_vec()).unwrap(),
+            16.0,
+        );
+        cfg.fallback.push(emoji_font("TFTestEmojiCBDT.ttf").into());
+        let mut f = Fonts::new(cfg);
+        assert!(f.glyph_cluster("\u{2764}\u{FE0E}", Style::Regular, 1).unwrap().color);
+    }
+
+    /// Lazy fallbacks marked as color fonts are loaded only by emoji
+    /// lookups, others only by text lookups (an emoji font is 188 MB on
+    /// macOS; a CJK lookup must not load it).
+    #[test]
+    fn lazy_color_fonts_load_only_for_emoji() {
+        use core::sync::atomic::{AtomicUsize, Ordering};
+        static TEXT: AtomicUsize = AtomicUsize::new(0);
+        static COLOR: AtomicUsize = AtomicUsize::new(0);
+        let mut cfg = FontConfig::new(dejavu(), 16.0);
+        cfg.fallback = alloc::vec![
+            Fallback::Lazy(
+                LazyFace::new(|| {
+                    COLOR.fetch_add(1, Ordering::Relaxed);
+                    Some(emoji_font("TFTestEmojiSbix.ttf"))
+                })
+                .with_color(true)
+            ),
+            Fallback::Lazy(LazyFace::new(|| {
+                TEXT.fetch_add(1, Ordering::Relaxed);
+                FontData::parse(include_bytes!("../../../tests/fonts/PatterTestCJK.ttf").to_vec()).ok()
+            })),
+        ];
+        let mut f = Fonts::new(cfg);
+        let counts = || (TEXT.load(Ordering::Relaxed), COLOR.load(Ordering::Relaxed));
+        f.glyph_char('中', Style::Regular, 2);
+        assert_eq!(counts(), (1, 0), "CJK loads the text font only");
+        assert!(f.glyph_char('\u{1F600}', Style::Regular, 2).unwrap().color);
+        assert_eq!(counts(), (1, 1));
     }
 
     #[test]

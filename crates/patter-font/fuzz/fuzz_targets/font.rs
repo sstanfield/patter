@@ -12,7 +12,7 @@ fuzz_target!(|data: &[u8]| {
     let mut fonts = Fonts::new(cfg);
     let m = fonts.metrics();
     assert!(m.width >= 1 && m.height >= 1 && m.baseline < m.height);
-    for c in ['A', 'g', '0', '中', '─', '\u{FFFD}'] {
+    for c in ['A', 'g', '0', '中', '─', '\u{FFFD}', '\u{1F600}'] {
         let _ = fonts.glyph_char(c, Style::Regular, 1);
         let _ = fonts.glyph_char(c, Style::BoldItalic, 2);
     }

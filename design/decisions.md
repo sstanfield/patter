@@ -16,7 +16,8 @@ things stand. Last updated 2026-11-30 (M0 to M3 implemented).*
 | M5 Selection, clipboard, mouse | Implemented 2026-11-30, awaiting Steve's checklist (`try-me.md`) | Copy formatting and gestures unit tested; X11 PRIMARY tested under Xvfb in CI only |
 | M6 Popups with Turbo Ferret | Implemented 2026-12-01, awaiting Steve's checklist (`try-me.md`) | UI drawn by patter's own renderers, identical on soft/Metal/GL; golden images of the menu, search bar and a message window |
 | Turbo Ferret font work (D-65) | Done 2026-12-01 | Pinned at `7c44927`: `.ttc` faces, CFF fonts, lazy fallbacks, UI fallback fonts. Color glyphs are in TF and wait for M7 |
-| M7 to M9 | Not started | |
+| M7 Unicode and emoji completeness | In progress (2026-12-01) | Color emoji drawn (D-66), identical on soft/Metal/GL; sequences next |
+| M8, M9 | Not started | |
 
 ### M0 acceptance
 
@@ -969,6 +970,56 @@ its decisions 60 to 71). What patter does with it:
   Known gap: Turbo Ferret's TrueType backend reads the first face of a
   file, so a regular face further into a `.ttc` shows in the UI as that
   file's first face (tf-updates.md T-6).
+
+## M7 decisions
+
+**D-66 Color emoji** (2026-12-01; `PLAN.md` 8.7). Turbo Ferret's
+`Font::color_glyph` (sbix, CBDT, COLR v0, T-5) gives the image; patter
+places it:
+
+- **Which glyphs:** a glyph is drawn as color emoji when its text asks for
+  emoji presentation (`patter_font::wants_emoji`, UTS #51): VS16, or an
+  Emoji_Presentation base (regional indicators included), or a pictographic
+  base followed by a skin tone or a ZWJ; VS15 asks for text. Those look in
+  the color fallbacks first; text looks in the outline faces first and in
+  color fonts last (a character only an emoji font has is drawn in color
+  rather than as a box). Color fonts are never synthesized bold or oblique.
+  Widths are the core's business and unchanged (default mode: wcwidth
+  plus "VS16 makes it wide"; mode 2027: the cluster).
+- **Placement:** the image at its natural size (the em size over its
+  strike's), made smaller when larger than its cells (never larger),
+  centred across the cells, its baseline offset kept but clamped inside the
+  cell. Scaling is a box filter in integer arithmetic on premultiplied
+  pixels (`color::resample`), so the image is the same on every platform.
+  COLR layers in the text color are drawn black (the cache is not keyed by
+  color; Twemoji uses none).
+- **Atlas:** a second atlas of RGBA8 pages, numbered from
+  `COLOR_PAGE_BASE` (128) so one page index space serves both; filling
+  either clears both (one `generation`). `GlyphSlot::color` and
+  `GlyphInstance::COLOR` (laid out at M3) carry it to the renderers.
+- **Drawing:** coverage glyphs first, then color glyphs, each in frame
+  order; a color texel is premultiplied-over the target exactly as UI quads
+  are (`blend_over`). Metal and GL have a color fragment shader that passes
+  the texel through, with (One, OneMinusSrcAlpha) blending: identical to the
+  soft renderer on the three emoji golden scenes (largest difference 0).
+  GL now indexes its glyph instance buffers by draw, not by page number.
+- **Fonts:** a built-in emoji font is the last fallback: Apple Color Emoji
+  by path on macOS; on Linux the first of Noto Color Emoji, Twemoji,
+  JoyPixels found by discovery (`FontIndex::find_color`: CBDT fonts have no
+  outlines, so `find` skips them). Lazy fallbacks carry a color flag
+  (`LazyFace::with_color`) so a text lookup never loads an emoji font, and
+  an emoji lookup never loads a CJK one.
+- **Memory:** Apple Color Emoji is 188 MB and read whole when the first
+  emoji is shown: resident memory 295 MB then (85 MB before). Fixing it
+  needs a Turbo Ferret `Font` over mapped bytes (tf-updates.md T-7).
+- **Tests:** golden scenes `emoji_cbdt`, `emoji_sbix`, `emoji_colr`
+  (TF's test subsets of Noto Color Emoji and Twemoji Mozilla, copied with
+  their licences); unit tests for presentation, placement, the color pages,
+  text-presentation hearts, lazy color loading; the damaged-font test now
+  includes the three emoji fonts (30,000 runs in release, no failure).
+
+Not done yet (next): sequences (flags, skin tones, ZWJ, keycaps) draw their
+first emoji only.
 
 ## Full code review (2026-11-30, after M5)
 

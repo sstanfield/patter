@@ -371,6 +371,13 @@ every face of a `.ttc` collection):
      disk only when a character first needs them.
 - **Popups** use the same font, and take characters it lacks from the same
   fallback fonts.
+- **Emoji** are drawn in colour from a colour emoji font (Apple Color
+  Emoji on macOS; on Linux the first of Noto Color Emoji, Twemoji or
+  JoyPixels that is installed), which is read from disk when the first emoji
+  appears. Characters that are text by default (such as ❤ or ☺) stay text,
+  in the text colour, unless followed by U+FE0F (❤️); U+FE0E keeps an emoji
+  as text where a text font has it. Emoji fonts listed in `fallback_fonts`
+  are used the same way.
 - **Box drawing, block elements, Braille and Powerline separators** are
   drawn by patter itself, so they line up exactly, whatever the font.
 - **Font names:** `patter --list-fonts` shows the families patter found,
@@ -385,8 +392,8 @@ every face of a `.ttc` collection):
 
 Not yet:
 
-- Colour emoji: emoji are drawn in one colour from the fallback fonts, and
-  colour-only emoji fonts (Apple Color Emoji, Noto Color Emoji) are skipped.
+- Emoji sequences: flags, skin tones, families and keycaps are drawn as
+  their first emoji for now (M7 is adding them).
 - Ligatures, which aren't planned.
 
 ## 7. What programs can use
@@ -456,7 +463,7 @@ Environment variables patter reads:
 
 These are planned (see PLAN.md section 15):
 
-- **Text (M7):** colour emoji.
+- **Text (M7):** emoji sequences (flags, skin tones, families, keycaps).
 - **Resizing (M8):** rewrapping lines when the window is resized. Until
   then, narrowing the window cuts long lines instead of rewrapping them.
 - **M9:** the kitty keyboard protocol, prompt marks (OSC 133), opening

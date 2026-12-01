@@ -167,6 +167,11 @@ impl FontIndex {
         best_style(self.entries.iter().filter(|e| e.family.eq_ignore_ascii_case(family)), bold, italic)
     }
 
+    /// Finds a color (emoji) face of `family`, outlines or not.
+    pub fn find_color(&self, family: &str) -> Option<&Entry> {
+        self.entries.iter().find(|e| e.color && e.family.eq_ignore_ascii_case(family))
+    }
+
     fn write(&self, path: &Path) -> io::Result<()> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;

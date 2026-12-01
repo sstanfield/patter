@@ -27,6 +27,7 @@ Open, most important first:
 | Item | What | Blocks |
 |---|---|---|
 | M-1 | Wake miniquad's blocking loop from another thread | idle CPU 0% on X11/Wayland (M4 acceptance) |
+| T-7 | Fonts over shared or mapped bytes | memory: 295 MB resident once an Apple emoji is shown (85 MB without) |
 | M-3 | Focus in/out events | focus reporting, hollow cursor on X11/Wayland (D-54 approximates) |
 | M-2 | Set the window title at runtime | OSC 0/2 on X11/Wayland |
 | M-8 | macOS activation and the "minimized" events | nothing (patter works around it; macOS fallback only) |
@@ -146,6 +147,23 @@ front on the first frame, and ignores both events. **Change.** Activate with
 / the Wayland toplevel state.
 
 ## turbo-ferret-ttf
+
+### T-7 Fonts over shared or mapped bytes (memory)
+
+**Need.** `Apple Color Emoji.ttc` is 188 MB (eight `sbix` strikes, 20 to
+160 pixels per em, for about 3,700 glyphs). `Font::parse_index` takes a
+`Vec<u8>`, so patter reads the whole file into memory: resident memory goes
+from about 85 MB to 295 MB at the first emoji on screen (measured
+2026-12-01, macOS 15, Metal), although what is read is one strike's PNGs
+for the glyphs shown, a few megabytes. CJK fonts are 7 to 30 MB each and
+pay the same way, less dramatically. **Now.** Fallback fonts are read only
+when first needed (D-65), so a session without emoji does not pay.
+**Change.** A way to build a `Font` over bytes it does not own, e.g.
+`Font::parse_shared(data: Arc<dyn AsRef<[u8]> + Send + Sync>, index)` (or
+`Font` generic over `D: AsRef<[u8]>`). patter would then map the file
+(`mmap` in `patter-platform`, which may use `unsafe`), and the system
+would page in only what is read. It also removes T-6's copies (one shared
+buffer for every face of a collection, and for the UI's copy).
 
 ### T-6 Small font items found while using T-2 to T-4 (not blocking)
 

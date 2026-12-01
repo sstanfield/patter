@@ -242,6 +242,7 @@ git revision in the root `Cargo.toml`.
 |---|---|
 | `lib.rs` | `FontData` (one parsed face, with its OS/2, post and names), `Fallback` (a face, or a `LazyFace` loaded when first needed), `FontConfig`, `CellMetrics`, `Fonts` (faces, resolution, the glyph cache, rasterization), `compute_metrics` |
 | `atlas.rs` | `Atlas`: square pages, shelf packing, 1 px padding, dirty rectangles (`take_updates`) |
+| `color.rs` | Color emoji: `wants_emoji` (which text asks for emoji presentation), `resample` (integer box filter on premultiplied RGBA) |
 | `boxdraw.rs` | U+2500..U+259F, braille, Powerline, drawn to the cell size |
 | `discovery.rs` (`std`) | `FontIndex`: scan font directories, one `Entry` per face (path and face index), cache in `fonts.idx`; `read_file` lists one file's faces, `best_style` picks among them |
 
@@ -272,8 +273,17 @@ centred. Clusters draw every code point's glyph at the same origin (base plus
 combining marks; ZWJ and variation selectors are skipped until M7).
 Procedural characters bypass the fonts (`boxdraw::draw`).
 
-**Atlas full:** everything is cleared and `generation` bumped (see the traps
-in CLAUDE.md). Pages are 1024² R8 by default, at most four.
+**Color glyphs** (D-66): `rasterize` asks `wants_emoji` about the key's
+text; `resolve(c, style, emoji)` then looks in the color fallbacks first
+(emoji) or last (text). A part from a color font goes to `rasterize_color`:
+Turbo Ferret's `color_glyph` at the em size, scaled to fit the cells, into
+`color_atlas` (RGBA8, pages numbered from `COLOR_PAGE_BASE`), with
+`GlyphSlot::color` set. Every renderer draws coverage glyphs, then color
+glyphs.
+
+**Atlas full:** everything (both atlases) is cleared and `generation`
+bumped (see the traps in CLAUDE.md). Pages are 1024² by default, at most
+four of each kind (R8 coverage, RGBA8 color).
 
 **Box drawing** (`boxdraw.rs`): each line character has four arm weights
 (none, light, heavy, double) in `ARMS`. Strokes are whole-pixel rectangles at

@@ -126,7 +126,8 @@ pub struct FrameBuilder {
     /// Per display row, where its glyphs and decorations start in `glyphs`
     /// and `deco` (overlays blank cells they cover: `clear_cells`).
     row_starts: Vec<(usize, usize)>,
-    pages_announced: usize,
+    /// Pages announced so far: coverage pages, color pages.
+    pages_announced: [usize; 2],
     fonts_id: u32,
     new_pages: Vec<(u8, AtlasFormat, u32)>,
     updates: Vec<AtlasUpdate>,
@@ -218,7 +219,7 @@ impl FrameBuilder {
 
     /// The backend lost its textures: pages are announced and uploaded again.
     pub fn renderer_lost(&mut self, fonts: &mut Fonts) {
-        self.pages_announced = 0;
+        self.pages_announced = [0; 2];
         fonts.mark_atlas_dirty();
     }
 
@@ -252,7 +253,7 @@ impl FrameBuilder {
         if fonts.id() != self.fonts_id {
             // Other fonts, another atlas: its pages are announced afresh.
             self.fonts_id = fonts.id();
-            self.pages_announced = 0;
+            self.pages_announced = [0; 2];
         }
         // Rows and columns outside the viewport are not drawn (positions are
         // i16: also stop well before they could wrap).
@@ -369,10 +370,13 @@ impl FrameBuilder {
         self.stats.glyphs = self.glyphs.len() as u32;
 
         self.new_pages.clear();
-        let atlas = fonts.atlas();
-        while self.pages_announced < atlas.pages() {
-            self.new_pages.push((self.pages_announced as u8, atlas.format(), atlas.page_size()));
-            self.pages_announced += 1;
+        for (k, (atlas, base)) in
+            [(fonts.atlas(), 0), (fonts.color_atlas(), patter_font::COLOR_PAGE_BASE)].into_iter().enumerate()
+        {
+            while self.pages_announced[k] < atlas.pages() {
+                self.new_pages.push((base + self.pages_announced[k] as u8, atlas.format(), atlas.page_size()));
+                self.pages_announced[k] += 1;
+            }
         }
         self.updates = fonts.take_atlas_updates();
 
@@ -490,7 +494,7 @@ impl FrameBuilder {
                         uv: [slot.x, slot.y],
                         color: rgba(text),
                         page: slot.page,
-                        kind: GlyphInstance::MASK,
+                        kind: kind(&slot),
                         _pad: [0; 2],
                     });
                 }
@@ -627,7 +631,7 @@ impl FrameBuilder {
                     uv: [slot.x, slot.y],
                     color: rgba(ctx.default_fg),
                     page: slot.page,
-                    kind: GlyphInstance::MASK,
+                    kind: kind(&slot),
                     _pad: [0; 2],
                 });
             }
@@ -643,6 +647,11 @@ impl FrameBuilder {
         });
         true
     }
+}
+
+/// A color glyph is drawn as it is; a coverage glyph tinted.
+fn kind(slot: &patter_font::GlyphSlot) -> u8 {
+    if slot.color { GlyphInstance::COLOR } else { GlyphInstance::MASK }
 }
 
 fn style_of(cell: &Cell) -> Style {
@@ -723,7 +732,7 @@ fn build_row(
                 uv: [slot.x, slot.y],
                 color: rgba(colors.fg),
                 page: slot.page,
-                kind: GlyphInstance::MASK,
+                kind: kind(&slot),
                 _pad: [0; 2],
             });
         }

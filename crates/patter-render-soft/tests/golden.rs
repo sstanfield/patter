@@ -109,6 +109,14 @@ fn wide_cjk_and_missing_glyphs() {
     check("wide_cjk");
 }
 
+/// Color emoji (M7) from sbix, CBDT and COLR fonts.
+#[test]
+fn color_emoji() {
+    check("emoji_cbdt");
+    check("emoji_sbix");
+    check("emoji_colr");
+}
+
 /// A fallback font with PostScript (CFF) outlines (`.otf`), cubic curves.
 #[test]
 fn cjk_from_a_cff_font() {

@@ -92,6 +92,15 @@ void main() {
 }
 ";
 
+/// A color glyph: the premultiplied texel as it is, blended (One,
+/// OneMinusSrcAlpha) like UI quads.
+const COLOR_GLYPH_FS: &str = "
+uniform sampler2D tex;
+varying vec2 v_uv;
+varying vec4 v_color;
+void main() { gl_FragColor = texture2D(tex, v_uv); }
+";
+
 const RECT_VS: &str = "
 attribute vec2 a_corner;
 attribute vec2 a_pos;
@@ -274,10 +283,12 @@ pub struct MiniquadRenderer {
     index: BufferId,
     bg_pipe: Pipeline,
     glyph_pipe: Pipeline,
+    color_glyph_pipe: Pipeline,
     rect_pipe: Pipeline,
     bg: Instances,
     rects: Instances,
     /// One instance buffer per atlas page (miniquad has no base instance).
+    /// Instance buffers of the glyph draws, by draw (not by page).
     glyphs: Vec<Instances>,
     pages: Vec<Option<Page>>,
     target: Option<(RenderPass, TextureId, Size)>,
@@ -368,20 +379,19 @@ impl MiniquadRenderer {
             s,
             opaque,
         );
+        let glyph_attributes = [
+            VertexAttribute::with_buffer("a_corner", VertexFormat::Float2, 0),
+            VertexAttribute::with_buffer("a_pos", VertexFormat::Short2, 1),
+            VertexAttribute::with_buffer("a_size", VertexFormat::Short2, 1),
+            VertexAttribute::with_buffer("a_uv", VertexFormat::Short2, 1),
+            VertexAttribute::with_buffer("a_color", VertexFormat::Byte4, 1),
+            VertexAttribute::with_buffer("a_page", VertexFormat::Byte4, 1),
+        ];
+        let glyph_layout = [quad_layout.clone(), per_instance(std::mem::size_of::<GlyphInstance>())];
         let s = shader(c, GLYPH_VS, GLYPH_FS, &["tex", "gamma"]);
-        let glyph_pipe = c.new_pipeline(
-            &[quad_layout.clone(), per_instance(std::mem::size_of::<GlyphInstance>())],
-            &[
-                VertexAttribute::with_buffer("a_corner", VertexFormat::Float2, 0),
-                VertexAttribute::with_buffer("a_pos", VertexFormat::Short2, 1),
-                VertexAttribute::with_buffer("a_size", VertexFormat::Short2, 1),
-                VertexAttribute::with_buffer("a_uv", VertexFormat::Short2, 1),
-                VertexAttribute::with_buffer("a_color", VertexFormat::Byte4, 1),
-                VertexAttribute::with_buffer("a_page", VertexFormat::Byte4, 1),
-            ],
-            s,
-            blended,
-        );
+        let glyph_pipe = c.new_pipeline(&glyph_layout, &glyph_attributes, s, blended);
+        let s = shader(c, GLYPH_VS, COLOR_GLYPH_FS, &["tex"]);
+        let color_glyph_pipe = c.new_pipeline(&glyph_layout, &glyph_attributes, s, blended);
         let s = shader(c, RECT_VS, RECT_FS, &[]);
         let rect_pipe = c.new_pipeline(
             &[quad_layout, per_instance(std::mem::size_of::<RectInstance>())],
@@ -473,6 +483,7 @@ impl MiniquadRenderer {
             index,
             bg_pipe,
             glyph_pipe,
+            color_glyph_pipe,
             rect_pipe,
             bg,
             rects,
@@ -502,16 +513,16 @@ impl MiniquadRenderer {
         if last.bg > 0 {
             self.draw(self.bg_pipe, self.bg.buffer, None, &u, last.bg);
         }
-        for &(pi, n) in &last.glyphs {
+        for (k, &(pi, n)) in last.glyphs.iter().enumerate() {
             let Some(Some(page)) = self.pages.get(pi) else { continue };
-            let (texture, size) = (page.texture, page.size);
+            let (texture, size, color) = (page.texture, page.size, page.format == AtlasFormat::Rgba8);
             u.page = size as f32;
             let b = Bindings {
-                vertex_buffers: vec![self.quad, self.glyphs[pi].buffer],
+                vertex_buffers: vec![self.quad, self.glyphs[k].buffer],
                 index_buffer: self.index,
-                images: vec![texture, self.gamma_tex],
+                images: if color { vec![texture] } else { vec![texture, self.gamma_tex] },
             };
-            self.ctx.apply_pipeline(&self.glyph_pipe);
+            self.ctx.apply_pipeline(if color { &self.color_glyph_pipe } else { &self.glyph_pipe });
             self.ctx.apply_bindings(&b);
             self.ctx.apply_uniforms(UniformsSource::table(&u));
             self.ctx.draw(0, 6, n as i32);
@@ -741,22 +752,23 @@ impl Renderer for MiniquadRenderer {
         let mut last =
             Last { uniforms, bg: f.bg.len(), glyphs: Vec::new(), rects: f.decorations.len(), ui: Vec::new() };
         self.bg.upload(&mut *self.ctx, f.bg);
-        // Glyphs: one buffer and one draw per page.
+        // Glyphs: one buffer and one draw per page; coverage pages (from 0)
+        // come before color pages (from `COLOR_PAGE_BASE`), as in the soft
+        // renderer.
         for pi in 0..self.pages.len() {
             let Some(page) = &self.pages[pi] else { continue };
-            if page.format != AtlasFormat::R8 {
-                continue; // color glyphs: M7
-            }
+            let kind = if page.format == AtlasFormat::R8 { GlyphInstance::MASK } else { GlyphInstance::COLOR };
             self.scratch.clear();
-            self.scratch.extend(f.glyphs.iter().filter(|g| g.page as usize == pi && g.kind == GlyphInstance::MASK));
+            self.scratch.extend(f.glyphs.iter().filter(|g| g.page as usize == pi && g.kind == kind));
             if self.scratch.is_empty() {
                 continue;
             }
-            while self.glyphs.len() <= pi {
+            let k = last.glyphs.len();
+            while self.glyphs.len() <= k {
                 let inst = Instances::new(&mut *self.ctx, std::mem::size_of::<GlyphInstance>());
                 self.glyphs.push(inst);
             }
-            self.glyphs[pi].upload(&mut *self.ctx, &self.scratch);
+            self.glyphs[k].upload(&mut *self.ctx, &self.scratch);
             last.glyphs.push((pi, self.scratch.len()));
         }
         self.rects.upload(&mut *self.ctx, f.decorations);

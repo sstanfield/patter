@@ -97,6 +97,14 @@ fragment float4 glyph_fs(GlyphOut in [[stage_in]], texture2d<float, access::read
     return float4(in.color.rgb * a, a);
 }
 
+// A color glyph: its premultiplied texel as it is, blended (One,
+// OneMinusSourceAlpha) like UI quads.
+fragment float4 color_glyph_fs(GlyphOut in [[stage_in]], texture2d<float, access::read> tex [[texture(0)]]) {
+    int2 p = int2(floor(in.pos.xy));
+    uint4 t = uint4(tex.read(uint2(in.uv + p - in.origin)) * 255.0 + 0.5);
+    return float4(t) / 255.0;
+}
+
 struct RectOut { float4 pos [[position]]; float4 color [[flat]]; int y0 [[flat]]; int h [[flat]]; int style [[flat]]; };
 
 vertex RectOut rect_vs(uint vid [[vertex_id]], uint iid [[instance_id]],
@@ -266,7 +274,8 @@ struct Last {
     uniforms: Uniforms,
     slot: usize,
     bg: usize,
-    /// (page, first instance, instances) per glyph draw.
+    /// (page, first instance, instances) per glyph draw: coverage pages,
+    /// then color pages.
     glyphs: Vec<(usize, usize, usize)>,
     rects: usize,
     /// The UI's batches (quads in the slot's `ui` buffer).
@@ -276,6 +285,7 @@ struct Last {
 struct Pipelines {
     bg: Retained<Pipeline>,
     glyph: Retained<Pipeline>,
+    color_glyph: Retained<Pipeline>,
     rect: Retained<Pipeline>,
     flash: Retained<Pipeline>,
     ui: Retained<Pipeline>,
@@ -364,6 +374,7 @@ impl MetalRenderer {
         let pipes = Pipelines {
             bg: pipeline(&device, &library, "bg_vs", "bg_fs", None)?,
             glyph: pipeline(&device, &library, "glyph_vs", "glyph_fs", premultiplied)?,
+            color_glyph: pipeline(&device, &library, "glyph_vs", "color_glyph_fs", premultiplied)?,
             rect: pipeline(&device, &library, "rect_vs", "rect_fs", None)?,
             flash: pipeline(&device, &library, "bg_vs", "bg_fs", alpha)?,
             ui: pipeline(&device, &library, "ui_vs", "ui_fs", premultiplied)?,
@@ -539,11 +550,18 @@ impl MetalRenderer {
             unsafe {
                 enc.setFragmentBytes_length_atIndex(NonNull::from(&self.gamma).cast::<c_void>(), 256, 0);
             }
+            let mut color = false;
             for &(pi, first, n) in &last.glyphs {
                 let Some(Some(page)) = self.pages.get(pi) else { continue };
-                // SAFETY: the texture is an R8 atlas page the glyph shader
-                // reads at index 0; the instances' regions lie inside it
-                // (the frame builder's atlas allocated them there).
+                let is_color = page.format == AtlasFormat::Rgba8;
+                if is_color != color {
+                    color = is_color;
+                    enc.setRenderPipelineState(if color { &self.pipes.color_glyph } else { &self.pipes.glyph });
+                }
+                // SAFETY: the texture is an atlas page of the format the
+                // pipeline's fragment shader reads at index 0 (R8 for
+                // coverage, RGBA8 for color); the instances' regions lie
+                // inside it (the frame builder's atlas allocated them there).
                 unsafe { enc.setFragmentTexture_atIndex(Some(&page.texture), 0) };
                 set_vertex_buffer(enc, b, first * std::mem::size_of::<GlyphInstance>());
                 draw(enc, n);
@@ -771,19 +789,22 @@ impl Renderer for MetalRenderer {
             rects: f.decorations.len(),
             ui: f.ui.map(|ui| ui.batches.clone()).unwrap_or_default(),
         };
-        // Glyphs in the frame's order (overlapping glyphs blend as in the soft
-        // renderer), one draw per run of the same page.
+        // Coverage glyphs, then color glyphs, each in the frame's order
+        // (overlapping glyphs blend as in the soft renderer), one draw per
+        // run of the same page.
         self.scratch.clear();
-        for g in f.glyphs.iter().filter(|g| g.kind == GlyphInstance::MASK) {
-            let pi = g.page as usize;
-            if !matches!(self.pages.get(pi), Some(Some(p)) if p.format == AtlasFormat::R8) {
-                continue; // color glyphs: M7
+        for (kind, format) in [(GlyphInstance::MASK, AtlasFormat::R8), (GlyphInstance::COLOR, AtlasFormat::Rgba8)] {
+            for g in f.glyphs.iter().filter(|g| g.kind == kind) {
+                let pi = g.page as usize;
+                if !matches!(self.pages.get(pi), Some(Some(p)) if p.format == format) {
+                    continue;
+                }
+                match last.glyphs.last_mut() {
+                    Some((page, _, n)) if *page == pi => *n += 1,
+                    _ => last.glyphs.push((pi, self.scratch.len(), 1)),
+                }
+                self.scratch.push(*g);
             }
-            match last.glyphs.last_mut() {
-                Some((page, _, n)) if *page == pi => *n += 1,
-                _ => last.glyphs.push((pi, self.scratch.len(), 1)),
-            }
-            self.scratch.push(*g);
         }
         let slot = &mut self.slots[si];
         slot.wait();

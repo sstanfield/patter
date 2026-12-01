@@ -181,8 +181,11 @@ impl Renderer for SoftRenderer {
             let y1 = if b.flags & BgInstance::EXTEND_DOWN != 0 { vh } else { y0 + ch };
             self.fill(x0, y0, x1, y1, b.color);
         }
-        for g in f.glyphs {
-            self.draw_glyph(g);
+        // Coverage glyphs, then color glyphs (each in the frame's order).
+        for kind in [GlyphInstance::MASK, GlyphInstance::COLOR] {
+            for g in f.glyphs.iter().filter(|g| g.kind == kind) {
+                self.draw_glyph(g);
+            }
         }
         for d in f.decorations {
             let (x0, y0) = (d.pos[0] as i32, d.pos[1] as i32);
@@ -284,14 +287,11 @@ impl SoftRenderer {
                         }
                     }
                     AtlasFormat::Rgba8 => {
-                        // Premultiplied: dst = src + dst × (1 − a).
+                        // Premultiplied over, as UI quads (the GPUs' blending).
                         let s = ((sy * size + sx) * 4) as usize;
                         let src = &page.data[s..s + 4];
-                        let a = src[3] as u32;
-                        for k in 0..3 {
-                            let d = self.pixels[i + k] as u32;
-                            self.pixels[i + k] = (src[k] as u32 + (d * (255 - a) + 127) / 255).min(255) as u8;
-                        }
+                        blend_over(&mut self.pixels[i..i + 4], [0, 1, 2, 3].map(|k| src[k] as u32));
+                        self.pixels[i + 3] = 255;
                     }
                 }
             }

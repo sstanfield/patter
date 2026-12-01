@@ -74,9 +74,14 @@ compiles the shaders (cached after that). Nothing to report there.
 - [ ] Symbols Menlo lacks (`echo '★ ✓ ⌘ ⇒ ∀'`) come from Apple Symbols.
 - [ ] An `.otf` font works now: e.g. `font = "Source Code Pro"` if you have
       the OpenType build installed, or any `.otf` from `patter --list-fonts`.
+- [ ] Colour emoji (M7, D-66, new): `echo '😀 ❤️ 👍 🦀 🎉 ✅'` in colour;
+      `echo '❤ ☺ ©'` stays text, in the text colour. On coloured and
+      selected backgrounds they keep their colours. Sizes look right next
+      to text? (Sequences such as 🇺🇸 or 👍🏽 aren't done yet.)
 - [ ] Memory: Activity Monitor shows patter around 85 MB with Latin text,
       more only after CJK has been on screen (fallback fonts load when
-      first needed).
+      first needed). After an emoji, about 295 MB: the whole emoji font is
+      read (tf-updates.md T-7).
 
 ## 3. Keyboard (macOS)
 
