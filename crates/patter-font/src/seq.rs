@@ -183,7 +183,6 @@ fn apply_ligatures(sub: &[u8], glyphs: &mut Vec<u16>) -> Option<()> {
     let sets = u16_at(sub, 4)? as usize;
     let mut i = 0;
     while i < glyphs.len() {
-        let mut done = false;
         if let Some(k) = coverage(cov, glyphs[i]).filter(|&k| k < sets) {
             let set = sub.get(u16_at(sub, 6 + 2 * k)? as usize..)?;
             for j in 0..(u16_at(set, 0)? as usize).min(4096) {
@@ -195,14 +194,15 @@ fn apply_ligatures(sub: &[u8], glyphs: &mut Vec<u16>) -> Option<()> {
                 let matches = (1..n).all(|m| u16_at(lig, 4 + 2 * (m - 1)) == Some(glyphs[i + m]));
                 if matches {
                     glyphs.splice(i..i + n, [out]);
-                    done = true;
                     break;
                 }
             }
         }
-        if !done {
-            i += 1;
-        }
+        // Past the glyph, substituted or not: a ligature's output is not
+        // matched again by the same subtable (OpenType, HarfBuzz), and a
+        // one-component ligature covering its own output cannot loop
+        // (review 2026-12-01).
+        i += 1;
     }
     Some(())
 }
@@ -615,5 +615,23 @@ mod tests {
         assert!(gsub_ligate(&[0; 4], alloc::vec![1, 2]).is_none());
         assert!(morx_ligate(&[0, 2, 0, 0, 0, 0, 0, 1, 0xFF], 10, alloc::vec![1, 2]).is_none());
         assert_eq!(table(b"ttcf\0\0\0\0\0\0\0\x05", 3, b"GSUB"), None);
+    }
+
+    /// Review (2026-12-01): a ligature of one component whose output is covered by the
+    /// same subtable (here: glyph 5 -> 5) must not loop for ever.
+    #[test]
+    fn one_component_ligature_terminates() {
+        extern crate std;
+        // Format 1; coverage at 8 (glyph 5); one set at 14 with one ligature
+        // at 18: glyph 5, component count 1.
+        let sub: &'static [u8] = &[0, 1, 0, 8, 0, 1, 0, 14, 0, 1, 0, 1, 0, 5, 0, 1, 0, 4, 0, 5, 0, 1];
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut glyphs = alloc::vec![5u16, 6];
+            apply_ligatures(sub, &mut glyphs);
+            let _ = tx.send(glyphs);
+        });
+        let got = rx.recv_timeout(std::time::Duration::from_secs(5));
+        assert_eq!(got.ok(), Some(alloc::vec![5, 6]), "apply_ligatures did not return within 5 s");
     }
 }

@@ -530,12 +530,10 @@ impl Popups {
             cancel: cancel.map(str::to_string),
         };
         match self.dialog {
-            Some((_, open)) if open != d => {
-                match self.queued.iter_mut().find(|w| w.dialog == d) {
-                    Some(w) => *w = q,
-                    None => self.queued.push_back(q),
-                }
-            }
+            Some((_, open)) if open != d => match self.queued.iter_mut().find(|w| w.dialog == d) {
+                Some(w) => *w = q,
+                None => self.queued.push_back(q),
+            },
             _ => self.show(&q),
         }
     }

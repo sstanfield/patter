@@ -390,6 +390,15 @@ pub struct GlyphSlot {
 
 const OBLIQUE_SHEAR: f32 = 0.2126; // tan(12°)
 
+/// What became of a color glyph.
+enum Color {
+    Drawn(GlyphSlot),
+    /// The glyph has no color image (fall back to its outline).
+    NoImage,
+    /// The color atlas has no room for it.
+    NoRoom,
+}
+
 /// A place in the fallback chain.
 #[derive(Debug)]
 enum Slot {
@@ -675,7 +684,7 @@ impl Fonts {
         let face = &self.faces[styled.face as usize];
         let mut found = if face.has_color_glyphs() { None } else { face.glyph(c).map(|g| (styled, g)) };
         if found.is_none() {
-            found = self.resolve_fallback(c, style, false);
+            found = self.resolve_fallback(c, style, false, true);
         }
         self.resolved.insert(key, found);
         found
@@ -684,7 +693,7 @@ impl Fonts {
     fn resolve_uncached(&mut self, c: char, style: Style, emoji: bool) -> Option<(FaceRef, u16)> {
         let mut found = None;
         if emoji {
-            found = self.resolve_fallback(c, style, true);
+            found = self.resolve_fallback(c, style, true, true);
         }
         if found.is_none() {
             let styled = self.styles[style as usize];
@@ -694,20 +703,24 @@ impl Fonts {
             }
         }
         if found.is_none() {
-            found = self.resolve_fallback(c, style, false);
+            found = self.resolve_fallback(c, style, false, true);
         }
+        // Text no other font has: a color font already loaded, never one
+        // loaded for it (Apple's emoji font is 188 MB; a Nerd icon with no
+        // Nerd font must not read it).
         if found.is_none() && !emoji {
-            found = self.resolve_fallback(c, style, true);
+            found = self.resolve_fallback(c, style, true, false);
         }
         found
     }
 
-    /// The first fallback that has `c`, among the color fonts or the others.
-    fn resolve_fallback(&mut self, c: char, style: Style, color: bool) -> Option<(FaceRef, u16)> {
+    /// The first fallback that has `c`, among the color fonts or the others;
+    /// lazy faces are loaded only if `load`.
+    fn resolve_fallback(&mut self, c: char, style: Style, color: bool, load: bool) -> Option<(FaceRef, u16)> {
         for slot in 0..self.fallback.len() {
             // A lazy face is loaded only if it is of the kind looked for.
             if let Slot::Lazy(l) = &self.fallback[slot]
-                && l.color != color
+                && (l.color != color || !load)
             {
                 continue;
             }
@@ -783,11 +796,15 @@ impl Fonts {
                 }
                 GlyphKey::Char(..) => base_glyph,
             };
-            if let Some(slot) = self.rasterize_color(base_ref.face, glyph, span) {
-                return Some(slot);
+            match self.rasterize_color(base_ref.face, glyph, span) {
+                Color::Drawn(slot) => return Some(slot),
+                // The atlas is full (growth limit while a frame is rebuilt):
+                // left out like any glyph that does not fit, not drawn as
+                // text (review 2026-12-01: it became a cached .notdef box).
+                Color::NoRoom => return None,
+                // No color image for this glyph: the text from outline fonts.
+                Color::NoImage => parts = self.parts(&text, style, None),
             }
-            // No color image for this glyph: the text from outline fonts.
-            parts = self.parts(&text, style, None);
         }
         let (base_ref, _, _) = *parts.first()?;
         let room = (m.width * span.max(1) as u32) as f32;
@@ -847,8 +864,11 @@ impl Fonts {
         }
         let (bx0, by0) = (floor(x0) as i32, floor(y0) as i32);
         let (w, h) = ((ceil(x1) as i32 - bx0).max(1) as usize, (ceil(y1) as i32 - by0).max(1) as usize);
-        if w > 4 * room as usize + 64 || h > 4 * m.height as usize + 64 {
-            return None; // absurd bounds from a damaged font
+        // Absurd bounds from a damaged font, or a bitmap no atlas page can
+        // hold: not rasterized (the raster keeps its size: a damaged font
+        // once left a gigabyte allocated, review 2026-12-01).
+        if w > 4 * room as usize + 64 || h > 4 * m.height as usize + 64 || !self.atlas.fits(w as u32, h as u32) {
+            return None;
         }
         self.raster.reset(w, h);
         let passes: &[f32] = if embolden > 0.0 { &[0.0, embolden] } else { &[0.0] };
@@ -894,12 +914,12 @@ impl Fonts {
     /// (the em size over the strike's), made smaller if it is too large for
     /// the cells (never larger), centred across them, its baseline offset
     /// kept but the image inside the cell.
-    fn rasterize_color(&mut self, face: u16, glyph: u16, span: u8) -> Option<GlyphSlot> {
+    fn rasterize_color(&mut self, face: u16, glyph: u16, span: u8) -> Color {
         let m = self.metrics;
         let ppem = (ceil(self.size_px) as i32).clamp(1, u16::MAX as i32) as u16;
-        let img = self.faces[face as usize].font.color_glyph(glyph, ppem)?;
+        let Some(img) = self.faces[face as usize].font.color_glyph(glyph, ppem) else { return Color::NoImage };
         if img.width == 0 || img.height == 0 || img.width > 4096 || img.height > 4096 {
-            return None;
+            return Color::NoImage;
         }
         let (room_w, room_h) = ((m.width * span.max(1) as u32) as f32, m.height as f32);
         let natural = self.size_px / img.ppem.max(1) as f32;
@@ -910,7 +930,10 @@ impl Fonts {
         let data = color::resample(&img.rgba, img.width, img.height, w, h);
         let left = (room_w as i32 - w as i32) / 2;
         let top = (m.baseline as i32 - round(img.top as f32 * scale) as i32).clamp(0, m.height as i32 - h as i32);
-        self.store_in(true, w, h, left, top, &data)
+        match self.store_in(true, w, h, left, top, &data) {
+            Some(slot) => Color::Drawn(slot),
+            None => Color::NoRoom,
+        }
     }
 
     /// Puts a coverage bitmap in the atlas (see [`store_in`](Self::store_in)).
@@ -1358,5 +1381,93 @@ mod tests {
         // In one cell it is scaled down to fit.
         let narrow = f.glyph_char('中', Style::Regular, 1).unwrap();
         assert!(narrow.w as u32 <= m.width + 1, "{narrow:?}");
+    }
+
+    /// Review (2026-12-01): a damaged font (tiny unitsPerEm, huge line metrics and
+    /// advance, a glyph header with huge bounds) must not make the
+    /// rasterizer allocate far more than an atlas page can ever hold.
+    #[test]
+    fn damaged_bounds_do_not_allocate_gigabytes() {
+        let mut d = include_bytes!("../../../tests/fonts/DejaVuSansMono.ttf").to_vec();
+        let font = Font::parse(d.clone()).unwrap();
+        let t = |tag: &[u8; 4]| {
+            let tb = seq::table(&d, 0, tag).unwrap();
+            tb.as_ptr() as usize - d.as_ptr() as usize
+        };
+        let (head, hhea, hmtx, glyf, loca) = (t(b"head"), t(b"hhea"), t(b"hmtx"), t(b"glyf"), t(b"loca"));
+        let put = |d: &mut Vec<u8>, o: usize, v: u16| d[o..o + 2].copy_from_slice(&v.to_be_bytes());
+        let long_loca = d[head + 50..head + 52] == [0, 1];
+        put(&mut d, head + 18, 16); // unitsPerEm
+        put(&mut d, hhea + 4, 0x7FFF); // ascender
+        put(&mut d, hhea + 6, 0x8000); // descender
+        let zero = font.glyph_index('0').unwrap() as usize;
+        let n_hmetrics = u16::from_be_bytes([d[hhea + 34], d[hhea + 35]]) as usize;
+        put(&mut d, hmtx + 4 * zero.min(n_hmetrics - 1), 0xFFFF); // advance of '0'
+        let g = font.glyph_index('.').unwrap() as usize;
+        let off = if long_loca {
+            u32::from_be_bytes(d[loca + 4 * g..loca + 4 * g + 4].try_into().unwrap()) as usize
+        } else {
+            2 * u16::from_be_bytes(d[loca + 2 * g..loca + 2 * g + 2].try_into().unwrap()) as usize
+        };
+        let gh = glyf + off;
+        put(&mut d, gh + 2, 0); // xMin
+        put(&mut d, gh + 4, (-8000i16) as u16); // yMin
+        put(&mut d, gh + 6, 16000); // xMax
+        put(&mut d, gh + 8, 8000); // yMax
+        let mut f = Fonts::new(FontConfig::new(FontData::parse(d).unwrap(), 16.0));
+        let page = f.atlas().page_size() as usize;
+        let _ = f.glyph_char('.', Style::Regular, 1);
+        let (w, h) = (f.raster.width(), f.raster.height());
+        assert!(w < page && h < page, "rasterized {w}x{h} for a page of {page} (kept: {} MB)", ((w + 2) * h * 4) >> 20);
+    }
+
+    /// Review (2026-12-01): when the color atlas cannot take an emoji (at the growth
+    /// limit while the frame builder has eviction off), the emoji must be
+    /// left out, not drawn as a coverage glyph (the .notdef box) and cached.
+    #[test]
+    fn emoji_that_do_not_fit_are_not_drawn_as_text() {
+        let mut cfg = FontConfig::new(dejavu(), 16.0);
+        cfg.fallback.push(emoji_font("TFTestEmojiCBDT.ttf").into());
+        cfg.atlas_page_size = 64;
+        cfg.atlas_max_pages = 1;
+        let mut f = Fonts::new(cfg);
+        f.set_evict(false);
+        let mut wrong = None;
+        for n in 0..2000 {
+            // Distinct cache keys for the same emoji image.
+            let mut e = String::from("\u{1F600}");
+            for _ in 0..n {
+                e.push('\u{FE0F}');
+            }
+            match f.glyph_cluster(&e, Style::Regular, 2) {
+                Some(g) if g.color => {}
+                other => {
+                    wrong = Some((n, other));
+                    break;
+                }
+            }
+        }
+        let (n, got) = wrong.expect("the color atlas never filled");
+        assert_eq!(got, None, "emoji #{n} after the color atlas filled ({} pages)", f.color_atlas().pages());
+    }
+
+    /// Review (2026-12-01): D-66 says a text lookup never loads an emoji font. A text
+    /// character no font has (a private-use icon without a Nerd font, say)
+    /// loads the lazy color font all the same.
+    #[test]
+    fn text_misses_do_not_load_the_emoji_font() {
+        use core::sync::atomic::{AtomicUsize, Ordering};
+        static COLOR: AtomicUsize = AtomicUsize::new(0);
+        let mut cfg = FontConfig::new(dejavu(), 16.0);
+        cfg.fallback = alloc::vec![Fallback::Lazy(
+            LazyFace::new(|| {
+                COLOR.fetch_add(1, Ordering::Relaxed);
+                Some(emoji_font("TFTestEmojiSbix.ttf"))
+            })
+            .with_color(true)
+        )];
+        let mut f = Fonts::new(cfg);
+        f.glyph_char('\u{E0A0}', Style::Regular, 1); // Powerline branch symbol
+        assert_eq!(COLOR.load(Ordering::Relaxed), 0, "a text lookup loaded the emoji font");
     }
 }

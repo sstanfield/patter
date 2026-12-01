@@ -990,8 +990,9 @@ places it:
   Emoji_Presentation base (regional indicators included), or a pictographic
   base followed by a skin tone or a ZWJ; VS15 asks for text. Those look in
   the color fallbacks first; text looks in the outline faces first and in
-  color fonts last (a character only an emoji font has is drawn in color
-  rather than as a box). Color fonts are never synthesized bold or oblique.
+  color fonts last, only those already loaded (a character only an emoji
+  font has is drawn in color rather than as a box, but a text lookup never
+  loads an emoji font: since the post-M8 review). Color fonts are never synthesized bold or oblique.
   Widths are the core's business and unchanged (default mode: wcwidth
   plus "VS16 makes it wide"; mode 2027: the cluster).
 - **Placement:** the image at its natural size (the em size over its
@@ -1271,12 +1272,28 @@ findings with a failing test. Fixed, each with its test:
   and clusters have their own glyph cache keyed by text (lookups borrow).
   `no_alloc_frame.rs` covers clusters: 12,000 allocations before, 0 now.
 
+- **Fonts** (`patter-font`): a damaged `GSUB` with a one-component
+  ligature covering its own output looped for ever (the matcher did not
+  move past a substitution; it does now, as OpenType and HarfBuzz do); a
+  damaged font's huge glyph bounds made a raster of about a gigabyte,
+  kept for the life of the fonts (a bitmap no atlas page can hold is not
+  rasterized now); an emoji that did not fit a full color atlas (growth
+  limit while a frame is rebuilt) became a cached missing-glyph box (it is
+  left out now, like any glyph that does not fit); a character no font had
+  loaded the emoji font (188 MB) through the "color fonts last" step for
+  text (that step now looks only at loaded color fonts). The reviewer also
+  shaped 3,430 sequences with Core Text against Apple Color Emoji: `morx`
+  agreed on every one.
+
 Reported and left (by design or unconfirmed): trailing blanks of mixed
 colors repainted with the last cell's fill on a reflow (D-69's rule); the
 UI's Turbo Ferret copies each added fallback again for every window scale
 (T-6, T-7); a font listed both in `fallback_fonts` and as a built-in
 default is read twice in the worst case; per-frame allocations in the GPU
-backends' bookkeeping.
+backends' bookkeeping; 32-bit overflow in some `seq.rs` offset arithmetic
+(64-bit targets only today); a crafted `GSUB` can still cost seconds per
+cluster within its bounds; a text font with a small color table is used
+only for emoji.
 
 ## Full code review (2026-11-30, after M5)
 
