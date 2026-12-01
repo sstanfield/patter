@@ -121,22 +121,28 @@ front on the first frame, and ignores both events. **Change.** Activate with
 
 ## turbo-ferret-ttf
 
-Suggested order (2026-12-01): T-3, then T-4, then T-5. What patter does once
-each lands:
+**Done in Turbo Ferret** (2026-12-01, `7c44927`, its hand-off
+`tf-tonight-done.md`): T-2, T-3, T-4, T-5 and U-7, all used by patter
+except T-5, which is M7's work (D-65 says what patter does with each).
+Kept below for the record. Open: T-6.
 
-- **T-3:** `patter-font` loads the Bold/Italic faces of a `.ttc`
-  (discovery already reads each font's `name` table) instead of
-  synthesizing them for Menlo. Touches `crates/patter-font/src/discovery.rs`
-  (index faces per collection entry) and `fonts.rs` (pick faces by family).
-- **T-4:** drop the "CFF: not usable yet" refusal (`sfnt.rs`, discovery's
-  `cff` flag, `--list-fonts` marker); add PingFang / Noto Sans CJK to the
-  default fallbacks (`crates/patter/src/fonts.rs`); a golden scene with a
-  CFF font from `tests/fonts` (add one with an open licence).
-- **T-5:** M7's color emoji: RGBA atlas pages (`AtlasFormat::Rgba8` exists;
-  the renderers skip those pages today: "color glyphs: M7" in each).
+### T-6 Small font items found while using T-2 to T-4 (not blocking)
 
-The popups (M6) also use `turbo-ferret-ttf` for UI text, with the
-terminal's font file.
+- **The UI's face in a collection.** `TtfBackend::open` parses the first
+  face of a file, so UI text uses face 0 of a `.ttc` even when the
+  terminal's regular face is another one (a family whose Regular is not
+  first). A face index in the path (`file.ttc#2`) or a way to register a
+  parsed `Font` would let the UI use the same face. patter shows the first
+  face until then.
+- **Name language.** `Font::name` prefers any Windows Unicode record over a
+  Mac Roman English one, so a few Apple fonts (Al Tarikh, Al Nile) report
+  their family in Arabic and cannot be named in a configuration in English.
+  Preferring English on any platform before other languages would fix it.
+  (patter's old `sfnt.rs` made the same choice.)
+- **Copies.** `TtfBackend` copies the file it opens, and `Font::parse_index`
+  takes the bytes by value: reading the faces of a collection copies it once
+  per face, and a UI fallback font is held twice (patter's and the UI's). An
+  `Arc<[u8]>` (or `Rc`) way in would share one copy.
 
 ### T-3 Fonts in a collection other than the first (`.ttc`)
 

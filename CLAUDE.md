@@ -19,9 +19,9 @@ test, are in `design/escape-sequences.md`.
 
 ## Where things stand (picking up after a break)
 
-Last updated 2026-12-01. Steve pushes; commit locally, never push (give him
-the command if asked). Run `git log --oneline origin/main..` to see what he
-has not pushed yet.
+Last updated 2026-12-01 (after the Turbo Ferret font work). Steve pushes;
+commit locally, never push (give him the command if asked). Run
+`git log --oneline origin/main..` to see what he has not pushed yet.
 
 - **Waiting on Steve:** working through `try-me.md` (M4 to M6 by hand,
   macOS first, then X11). His reports come back as bug fixes; record each in
@@ -34,10 +34,16 @@ has not pushed yet.
   iTerm2 about 50%); color space (patter tags sRGB). He will send details.
   The side-by-side test given to him (run in both terminals):
   `for i in 0 1 2 3 4 5 6 7; do printf '\e[3%dmnormal \e[1mbold\e[22m \e[2mfaint\e[m \e[9%dmbright\e[m\n' $i $i; done`
-- **Next milestone:** M7 (Unicode and emoji completeness, `PLAN.md` 15).
-  It leans on Turbo Ferret's font work (tf-updates.md T-3 to T-5), which
-  Steve may do first; check what landed there and bump the pinned
-  `turbo-ferret` rev in the root `Cargo.toml` deliberately.
+- **Turbo Ferret's font work is in** (D-65, pinned at `7c44927`): every
+  face of a `.ttc` (Menlo's real bold and italic), CFF `.otf` fonts, CJK
+  fallbacks (Hiragino, Apple SD Gothic Neo; Noto Sans CJK on Linux), lazy
+  fallback loading, fallback fonts in the popups. Its color glyphs (T-5:
+  `Font::color_glyph`) are there for M7.
+- **Next milestone:** M7 (Unicode and emoji completeness, `PLAN.md` 15):
+  color emoji through `Font::color_glyph` into RGBA atlas pages
+  (`AtlasFormat::Rgba8` exists; the renderers skip those pages: "color
+  glyphs: M7"), the emoji font as a lazy fallback (Apple Color Emoji is
+  188 MB), mode 2027, ambiguous width, the Unicode test page.
 - **Known gaps (by design for now):** each milestone's "Not done" lists in
   `design/decisions.md` (M6: no match count in the search bar, unavailable
   menu items omitted, Reload Config waits for M9). X11/Wayland idle CPU waits
@@ -63,7 +69,7 @@ has not pushed yet.
 | `terminfo/patter.terminfo` | The terminfo entry (`patter --install-terminfo`) |
 | `tools/ucdgen` | Generates `patter-unicode/src/tables.rs` from the UCD (not published) |
 | `tools/vtreplay` | Replays recorded output into the core: final screen, or MB/s (not published) |
-| `tests/fonts` | Test fonts with their licences (DejaVu Sans Mono, a CJK subset); see its README |
+| `tests/fonts` | Test fonts with their licences (DejaVu Sans Mono, CJK subsets in TrueType and CFF, a CBDT emoji subset) and `ttc.rs` (builds a `.ttc` in tests); see its README |
 | `tests/golden` | Golden images written by `patter-render-soft`'s tests; `scenes.rs` defines them, `check.rs` compares a GPU backend with the soft renderer (both shared by `include!`) |
 | `tests/golden-ui` | Golden images of the popups (context menu, search bar, message window), written by `crates/patter`'s tests |
 | `tests/corpus` | Recorded output of ls, git, vim, nvim, less, tmux (`*.bin`) and the screens they produce (`*.snap`) |

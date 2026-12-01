@@ -234,16 +234,16 @@ versions). Missing programs skip with a note.
 
 `no_std` + `alloc`; the `std` feature (default) adds `FontData::load` and
 `discovery`. Depends on `turbo-ferret` (its `math`, for floats without libm)
-and `turbo-ferret-ttf` (parsing and rasterizing outlines), pinned by git
-revision in the root `Cargo.toml`.
+and `turbo-ferret-ttf` (parsing TrueType and CFF fonts and any face of a
+`.ttc`, their OS/2, post and name tables, rasterizing outlines), pinned by
+git revision in the root `Cargo.toml`.
 
 | File | What |
 |---|---|
-| `lib.rs` | `FontData` (a parsed file plus OS/2, post, name), `FontConfig`, `CellMetrics`, `Fonts` (faces, resolution, the glyph cache, rasterization), `compute_metrics` |
-| `sfnt.rs` | Reading the `OS/2`, `post`, `name` and `head` tables from the raw file; every read bounds-checked |
+| `lib.rs` | `FontData` (one parsed face, with its OS/2, post and names), `Fallback` (a face, or a `LazyFace` loaded when first needed), `FontConfig`, `CellMetrics`, `Fonts` (faces, resolution, the glyph cache, rasterization), `compute_metrics` |
 | `atlas.rs` | `Atlas`: square pages, shelf packing, 1 px padding, dirty rectangles (`take_updates`) |
 | `boxdraw.rs` | U+2500..U+259F, braille, Powerline, drawn to the cell size |
-| `discovery.rs` (`std`) | `FontIndex`: scan font directories, read names, cache in `fonts.idx` |
+| `discovery.rs` (`std`) | `FontIndex`: scan font directories, one `Entry` per face (path and face index), cache in `fonts.idx`; `read_file` lists one file's faces, `best_style` picks among them |
 
 **Metrics** (`compute_metrics`): cell width = advance of `0` (or the widest
 ASCII advance for a proportional font) rounded, plus `cell_width_adjust`;
@@ -252,12 +252,16 @@ else hhea) × `line_height`, rounded up; the baseline sits at the ascent plus
 half the extra height. Underline from `post`, strikeout from `OS/2`, at least
 1 px, kept inside the cell.
 
-**Faces:** `faces` holds the four style faces that exist, then the
-fallbacks; `styles[s]` says which face draws style `s` and whether to
-synthesize bold (the outline drawn twice, shifted by max(1, px/14)) or
-oblique (sheared 12° about the baseline). `resolve(c, style)` tries the
-styled face, then each fallback (with synthesized styles); misses draw the
-styled face's `.notdef` box.
+**Faces:** `faces` holds the style faces that exist (`style_faces` of
+them), then the fallbacks loaded so far; `fallback` is the chain in order,
+each slot loaded (an index into `faces`), lazy or failed. `styles[s]` says
+which face draws style `s` and whether to synthesize bold (the outline drawn
+twice, shifted by max(1, px/14)) or oblique (sheared 12° about the
+baseline). `resolve(c, style)` tries the styled face, then each fallback in
+order (with synthesized styles), loading a lazy one when the lookup reaches
+it (`fallback_face`); misses draw the styled face's `.notdef` box. Faces
+without outlines (color-bitmap fonts) never match until M7. CFF outlines
+arrive as cubics (`Sink::cubic_to`).
 
 **Glyphs:** `glyph_char(c, style, span)` and `glyph_cluster(text, style,
 span)` return a `GlyphSlot` (atlas page and position, size, offset from the
@@ -472,7 +476,8 @@ after any shader change, on X11 (and on macOS with the fallback).
   tested. `Outcome::used` is what `Term::event` returns for a key: the
   platform drops a used key's text (D-53).
 - `popups.rs`: Turbo Ferret's `Ui` (main thread only), its skin from the
-  terminal's colors and the terminal's font (D-62), the context menu, the
+  terminal's colors and the terminal's font (D-62; fallback fonts added by
+  `cover` when UI text needs them, D-65), the context menu, the
   search bar and message windows; input returns whether the UI used it;
   results come back as `UiEvent`s (`take_events`). `app/ui.rs` is the
   terminal's side (a second `impl Term`): routing input to the popups first,
@@ -491,8 +496,10 @@ after any shader change, on X11 (and on macOS with the fallback).
 - `config.rs`: the file format (a TOML subset), `Config` with defaults,
   keybindings, `DEFAULT_CONFIG` for `--print-default-config`.
 - `fonts.rs`: faces from paths or family names (discovery's index is built
-  only if a family name is used), the built-in defaults and fallbacks per
-  platform, `pixel_size` (D-41).
+  only if a family name is used), styled faces from the regular face's own
+  `.ttc` (`sibling`), the built-in defaults and fallbacks per platform (the
+  fallbacks lazy, shared by every font size through a `OnceLock`: D-65),
+  `pixel_size` (D-41).
 - `terminfo.rs`: `TERM` detection and `--install-terminfo`.
 
 ### Recipes

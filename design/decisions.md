@@ -15,6 +15,7 @@ things stand. Last updated 2026-11-30 (M0 to M3 implemented).*
 | Detour: native macOS window, Metal renderer (D-52) | Implemented 2026-11-30, awaiting Steve's use | Metal identical to the soft renderer on all golden scenes (a test now); miniquad stays for X11/Wayland and as `PATTER_BACKEND=miniquad` on macOS |
 | M5 Selection, clipboard, mouse | Implemented 2026-11-30, awaiting Steve's checklist (`try-me.md`) | Copy formatting and gestures unit tested; X11 PRIMARY tested under Xvfb in CI only |
 | M6 Popups with Turbo Ferret | Implemented 2026-12-01, awaiting Steve's checklist (`try-me.md`) | UI drawn by patter's own renderers, identical on soft/Metal/GL; golden images of the menu, search bar and a message window |
+| Turbo Ferret font work (D-65) | Done 2026-12-01 | Pinned at `7c44927`: `.ttc` faces, CFF fonts, lazy fallbacks, UI fallback fonts. Color glyphs are in TF and wait for M7 |
 | M7 to M9 | Not started | |
 
 ### M0 acceptance
@@ -851,7 +852,8 @@ there is one code path. Bitmap ids are patter's (slots reused).
 
 **D-62 The UI's font and skin** (2026-12-01). Turbo Ferret is built without
 its `std`, `png` and `default-font` features (as `patter-font` already used
-it), so: the UI text is the terminal's own font file (Turbo Ferret's
+it; since D-65 `png` is on, through `turbo-ferret-ttf`'s default feature, for
+color emoji), so: the UI text is the terminal's own font file (Turbo Ferret's
 TrueType backend reads the first face of a collection: Menlo works) at 13
 logical pixels; the skin is generated from the terminal's colors (a flat
 dark skin, no images: panels a little lighter than the background, the
@@ -912,6 +914,61 @@ passed on). The test now checks the answer, not only that text is accepted.
 Not done: a match count in the search bar; clicking the terminal does not
 take the focus from the search field (Esc does); message windows are sized
 by an estimate of the text width (monospace font).
+
+## Turbo Ferret font work (2026-12-01, before M7)
+
+**D-65 Fonts through Turbo Ferret's T-2 to T-5 and U-7** (2026-12-01).
+Turbo Ferret is pinned at `7c44927` (its hand-off: `tf-tonight-done.md`,
+its decisions 60 to 71). What patter does with it:
+
+- **Tables (T-2):** `patter-font`'s own `sfnt.rs` (OS/2, post, name, head)
+  is gone; `FontData` takes them from `Font::os2()`, `post()`,
+  `mac_style()`, `family_name()` and `subfamily_name()`. Behaviour is the
+  same (the old reader's choices are TF's), except that an OS/2 table of
+  version 0 (68 bytes) is now read for weight and style, its typographic
+  metrics absent.
+- **Collections (T-3):** discovery indexes every face of a `.ttc`
+  (`Entry::index`; index file format 4), `FontData::load_index` loads one.
+  A regular face given by path (Menlo.ttc, the macOS default) takes bold,
+  italic and bold italic from the other faces of its own file with the same
+  family, so Menlo's real faces replace the synthesized ones without a font
+  scan. A path in the configuration still means the first face.
+- **CFF (T-4):** `.otf` fonts load; the refusal, its error message and the
+  `--list-fonts` marker are gone. The rasterizer sink takes cubics
+  (`Raster::cubic_to`) instead of TF's quadratic fallback. Golden scene
+  `cff_cjk` (a CFF subset of Noto Sans CJK JP, copied from TF's tests).
+- **Fonts without outlines:** `Font::parse` now accepts color-bitmap fonts
+  (Noto Color Emoji). Lookups pass over them (`FontData::has_glyph` is
+  false) until M7 draws their color glyphs; one as the main font is an
+  error ("colour bitmaps only"). `--list-fonts` marks color fonts.
+- **Default fallbacks:** macOS: Apple Symbols, Hiragino Sans GB, Hiragino
+  Sans W3, Apple SD Gothic Neo, Arial Unicode (was Arial Unicode, Apple
+  Symbols): symbols first (a CJK font's arrows are full-width designs
+  shrunk into a cell), CJK fonts before the catch-all, whose CJK is
+  plainer. By path, so no scan at start. PingFang is not used: on macOS 15
+  it is not a file under `/System/Library/Fonts` (only in a private
+  framework). Linux: Noto Sans CJK SC and Source Han Sans SC before Droid
+  Sans Fallback.
+- **Lazy fallbacks** (a deviation: `PLAN.md` 8.3 loads the chain at start):
+  the built-in fallbacks are loaded the first time a lookup reaches them
+  (`patter_font::Fallback::Lazy`; the app's loader keeps what it read, so
+  each font size's `Fonts` shares it). Loading all five macOS fallbacks at
+  start took resident memory from 103 MB to about 175 MB (85 MB of font
+  files); lazily, a Latin-only session uses 84 to 89 MB, and CJK plus
+  Hangul on screen 154 MB. A missing character still loads every fallback
+  once. `fallback_fonts` from the configuration are loaded at start, so a
+  mistake there is reported at once. M7's emoji font (Apple Color Emoji is
+  188 MB) depends on this.
+- **UI fallback (U-7):** the popups get the terminal's fallback chain and
+  add a fallback to Turbo Ferret (`add_font_fallback`) only when UI text
+  (search text typed or given, a message's title or text) has a character
+  neither the main font nor an added fallback has: Turbo Ferret copies each
+  font it loads, so adding all of them would copy tens of megabytes for
+  nothing. The UI's fonts come from the loaded `FontData` (a loader over
+  them) instead of reading the font file again. Golden `ui_search_cjk`.
+  Known gap: Turbo Ferret's TrueType backend reads the first face of a
+  file, so a regular face further into a `.ttc` shows in the UI as that
+  file's first face (tf-updates.md T-6).
 
 ## Full code review (2026-11-30, after M5)
 

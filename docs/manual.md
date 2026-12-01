@@ -120,7 +120,7 @@ take effect the next time patter starts.
 |---|---|---|
 | `font` | Menlo (macOS), DejaVu Sans Mono or the first monospaced family found (Linux) | Family name or file path |
 | `bold_font`, `italic_font`, `bold_italic_font` | from the font's family, else synthesized | Family name or file path |
-| `fallback_fonts` | `[]` | Tried in order for characters the font lacks, after patter's built-in list |
+| `fallback_fonts` | `[]` | Tried in order for characters the font lacks, before patter's built-in list |
 | `font_size` | 13 (macOS), 11 (elsewhere) | Points |
 | `font_gamma` | 1.0 | Above 1 makes text heavier, below 1 lighter |
 | `line_height` | 1.0 | Multiplies the cell height |
@@ -352,21 +352,32 @@ starts.
 
 ## 6. Fonts
 
-patter draws text from TrueType fonts (`.ttf`, and the first face of a
-`.ttc` collection):
+patter draws text from TrueType and OpenType fonts (`.ttf`, `.otf`, and
+every face of a `.ttc` collection):
 
 - **Faces:** bold and italic come from the family's own faces, and are
-  synthesized when the family has none.
+  synthesized when the family has none. When `font` is the path of a
+  collection (such as `/System/Library/Fonts/Menlo.ttc`, the macOS default),
+  bold and italic come from the other faces in that file. A path means the
+  collection's first face; to pick another, use its family name.
 - **Missing characters:** a character the font lacks is taken from the
   fallback fonts:
-  1. patter's built-in list (on macOS Arial Unicode and Apple Symbols; on
-     Linux DejaVu Sans, Noto Sans Symbols, Symbols Nerd Font, Droid Sans
-     Fallback, WenQuanYi Zen Hei, Unifont, whichever are installed);
-  2. then `fallback_fonts`.
+  1. `fallback_fonts`, in order;
+  2. then patter's built-in list, whichever are installed: on macOS Apple
+     Symbols, Hiragino Sans GB, Hiragino Sans, Apple SD Gothic Neo (Korean)
+     and Arial Unicode; on Linux DejaVu Sans, Noto Sans Symbols, Noto Sans
+     Symbols 2, Symbols Nerd Font, Noto Sans CJK SC, Source Han Sans SC,
+     Droid Sans Fallback, WenQuanYi Zen Hei and Unifont. These are read from
+     disk only when a character first needs them.
+- **Popups** use the same font, and take characters it lacks from the same
+  fallback fonts.
 - **Box drawing, block elements, Braille and Powerline separators** are
   drawn by patter itself, so they line up exactly, whatever the font.
-- **Font names:** `patter --list-fonts` shows the families patter found.
-  `font` takes a family name from that list or a file path.
+- **Font names:** `patter --list-fonts` shows the families patter found,
+  each face with its file (and its place in a collection), marking
+  monospaced and colour fonts. `font` takes a family name from that list or
+  a file path. A font of colour bitmaps only (an emoji font) can't be the
+  main font.
 - **Size:** `font_size` is in points; on Retina displays the pixel size
   follows the scale.
 - **Look:** text weight is adjustable with `font_gamma`, and spacing with
@@ -374,8 +385,8 @@ patter draws text from TrueType fonts (`.ttf`, and the first face of a
 
 Not yet:
 
-- OpenType fonts with CFF outlines (most `.otf` files, PingFang, Noto CJK).
-- Colour emoji: emoji are drawn in one colour from the fallback fonts.
+- Colour emoji: emoji are drawn in one colour from the fallback fonts, and
+  colour-only emoji fonts (Apple Color Emoji, Noto Color Emoji) are skipped.
 - Ligatures, which aren't planned.
 
 ## 7. What programs can use
@@ -445,7 +456,7 @@ Environment variables patter reads:
 
 These are planned (see PLAN.md section 15):
 
-- **Text (M7):** colour emoji, and CJK fonts with CFF outlines.
+- **Text (M7):** colour emoji.
 - **Resizing (M8):** rewrapping lines when the window is resized. Until
   then, narrowing the window cuts long lines instead of rewrapping them.
 - **M9:** the kitty keyboard protocol, prompt marks (OSC 133), opening
@@ -458,7 +469,6 @@ These are planned (see PLAN.md section 15):
   `xterm-256color` means the terminfo entry isn't installed
   (`patter --install-terminfo`). Over ssh, see section 1.
 - **A font isn't found:** `patter --list-fonts` lists what patter sees.
-  OpenType fonts with CFF outlines aren't supported yet.
 - **A configuration line is ignored:** patter prints why on stderr when it
   starts. Run it from another terminal to see the message.
 - **It feels slow:** `patter --stats` prints frame times and throughput

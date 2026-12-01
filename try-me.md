@@ -63,6 +63,21 @@ compiles the shaders (cached after that). Nothing to report there.
       at once after a pause).
 - [ ] Scrolling back with the trackpad and the wheel, and Shift+PageUp/Down.
 
+### Fonts (D-65, new)
+
+- [ ] Bold and italic in the default font (Menlo) are Menlo's own faces
+      now, not synthesized: `printf 'plain \e[1mbold\e[m \e[3mitalic\e[m \e[1;3mboth\e[m\n'`.
+      Italic leans less and has its own shapes; bold is less smeared.
+- [ ] CJK and Korean come from Hiragino and Apple SD Gothic Neo (were Arial
+      Unicode): `echo 中文 日本語 あいう 한국어`. Say if a CJK font you'd
+      rather have is missing.
+- [ ] Symbols Menlo lacks (`echo '★ ✓ ⌘ ⇒ ∀'`) come from Apple Symbols.
+- [ ] An `.otf` font works now: e.g. `font = "Source Code Pro"` if you have
+      the OpenType build installed, or any `.otf` from `patter --list-fonts`.
+- [ ] Memory: Activity Monitor shows patter around 85 MB with Latin text,
+      more only after CJK has been on screen (fallback fonts load when
+      first needed).
+
 ## 3. Keyboard (macOS)
 
 - [ ] Plain typing, Shift, key repeat (hold a key).
@@ -246,6 +261,8 @@ Search bar:
 - [ ] Cmd+V pastes into the bar; Cmd+A/C/X work in it.
 - [ ] Output arriving while you search (`while sleep 1; do date; done`)
       keeps the highlights right.
+- [ ] Typing or pasting CJK into the bar shows it (it was left out before:
+      U-7, D-65).
 
 Message windows:
 
