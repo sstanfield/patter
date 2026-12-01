@@ -605,12 +605,20 @@ fn is_function_key_char(ch: char) -> bool {
     ch.is_control() || ('\u{F700}'..='\u{F8FF}').contains(&ch)
 }
 
+/// Device-dependent modifier bits (IOKit's `NX_DEVICELALTKEYMASK` and
+/// `NX_DEVICERALTKEYMASK`): which Option key is down.
+const LEFT_OPTION: usize = 0x20;
+const RIGHT_OPTION: usize = 0x40;
+
 fn mods(f: NSEventModifierFlags) -> Mods {
+    let alt = f.contains(NSEventModifierFlags::Option);
     Mods {
         shift: f.contains(NSEventModifierFlags::Shift),
         ctrl: f.contains(NSEventModifierFlags::Control),
-        alt: f.contains(NSEventModifierFlags::Option),
+        alt,
         logo: f.contains(NSEventModifierFlags::Command),
+        left_alt: alt && f.0 & LEFT_OPTION != 0,
+        right_alt: alt && f.0 & RIGHT_OPTION != 0,
     }
 }
 
@@ -1073,7 +1081,10 @@ mod tests {
 
     impl App for Recorder {
         fn event(&mut self, ev: PlatformEvent, _: &mut dyn Platform) -> bool {
-            self.0.borrow_mut().push(format!("{ev:?}"));
+            self.0.borrow_mut().push(match &ev {
+                PlatformEvent::Key { key, .. } => format!("key {key:?}"),
+                ev => format!("{ev:?}"),
+            });
             // AppKit calling back while the application is busy (it does
             // when the application sets the window size).
             if let PlatformEvent::Wheel { .. } = ev {
@@ -1126,13 +1137,7 @@ mod tests {
         STATE.with_borrow_mut(|s| *s = None);
         assert_eq!(
             *log.borrow(),
-            [
-                "Wheel { dx: 0.0, dy: 1.0 }",
-                "wheel handled",
-                "Resize { width: 2, height: 2 }",
-                "Key { key: Enter, mods: Mods { shift: false, ctrl: false, alt: false, logo: false }, repeat: false }",
-                "draw"
-            ]
+            ["Wheel { dx: 0.0, dy: 1.0 }", "wheel handled", "Resize { width: 2, height: 2 }", "key Enter", "draw"]
         );
     }
 
@@ -1165,6 +1170,21 @@ mod tests {
         assert!(draw_now(Some(ms(500)), ms(16), true), "after a pause: at once (typing latency)");
         assert!(!draw_now(Some(ms(3)), ms(16), true), "within a refresh: wait");
         assert!(draw_now(Some(ms(3)), ms(16), false), "hidden: the display link may never fire");
+    }
+
+    /// Which Option key is down comes from the device-dependent bits.
+    #[test]
+    fn left_and_right_option() {
+        let opt = NSEventModifierFlags::Option;
+        let m = mods(opt | NSEventModifierFlags(LEFT_OPTION));
+        assert!(m.alt && m.left_alt && !m.right_alt);
+        let m = mods(opt | NSEventModifierFlags(RIGHT_OPTION));
+        assert!(m.alt && !m.left_alt && m.right_alt);
+        let m = mods(opt | NSEventModifierFlags(LEFT_OPTION | RIGHT_OPTION));
+        assert!(m.left_alt && m.right_alt);
+        // A stale side bit without Option itself means nothing.
+        let m = mods(NSEventModifierFlags(LEFT_OPTION));
+        assert!(!m.alt && !m.left_alt);
     }
 
     #[test]

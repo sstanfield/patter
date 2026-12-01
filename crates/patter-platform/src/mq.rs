@@ -242,7 +242,8 @@ struct Stage {
 }
 
 fn mods(m: KeyMods) -> Mods {
-    Mods { shift: m.shift, ctrl: m.ctrl, alt: m.alt, logo: m.logo }
+    // miniquad does not say which Alt key: `left_alt`/`right_alt` unknown.
+    Mods { shift: m.shift, ctrl: m.ctrl, alt: m.alt, logo: m.logo, ..Mods::default() }
 }
 
 /// A platform-neutral key for a miniquad key code (X11 keysyms: printable

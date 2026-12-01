@@ -80,6 +80,11 @@ compiles the shaders (cached after that). Nothing to report there.
 - [ ] Option as Alt: set `macos_option_as_alt = "both"` in the config.
       - Option+b and Option+f move by word in bash/zsh.
       - Option+e doesn't start an accent.
+- [ ] One Option as Alt (D-56, new): `macos_option_as_alt = "left"`.
+      - Left Option+b moves back a word.
+      - Right Option+e then e still gives é.
+      - With `"right"`, the other way round.
+      - A binding like `"alt+enter" = "paste"` works with either Option key.
 - [ ] Cmd+= / Cmd+- / Cmd+0 change the font size. Then click another app:
       the cursor still turns hollow (a font change once reset that).
 - [ ] Cmd+N opens a new window (a new patter process).

@@ -763,6 +763,14 @@ transaction (`presentsWithTransaction`, set while the view is in live
 resize; the frame is committed, waited until scheduled, then presented), so
 contents do not lag or stretch behind the edge being dragged.
 
+**D-56 Left and right Option** (2026-11-30). The native macOS window
+tells the two Option keys apart (the device-dependent modifier bits), so
+`macos_option_as_alt = "left"` or `"right"` makes only that key Alt; the
+other keeps composing (é, å, dead keys) through the text system. `Mods`
+carries `left_alt`/`right_alt` (both false where unknown: the miniquad
+fallback, where any setting but `none` still means both, as D-47 had it).
+Keybindings ignore the side (`Mods::sideless`): `alt+enter` matches either.
+
 Measured after D-53 to D-55: `cat` 200 MB 103.5 MB/s (unchanged), idle CPU
 0.0%. First start after a new build compiles the shaders (90 ms; 2 ms once
 the system has cached them).

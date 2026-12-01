@@ -162,6 +162,19 @@ pub struct Mods {
     pub alt: bool,
     /// Super (Cmd on macOS).
     pub logo: bool,
+    /// The left Alt/Option key is down, where the platform can tell the two
+    /// apart (the native macOS window). Both false: not known.
+    pub left_alt: bool,
+    /// The right Alt/Option key is down (see `left_alt`).
+    pub right_alt: bool,
+}
+
+impl Mods {
+    /// The same modifiers without which Alt key is down (for comparing
+    /// with keybindings, which do not say).
+    pub fn sideless(self) -> Mods {
+        Mods { left_alt: false, right_alt: false, ..self }
+    }
 }
 
 /// Mouse buttons.

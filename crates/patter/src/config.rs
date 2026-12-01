@@ -256,9 +256,10 @@ pub fn parse(text: &str) -> (Vec<Entry>, Vec<Problem>) {
 pub enum OptionAsAlt {
     /// Option composes characters (é, å): what Mac users expect.
     None,
-    /// Left Option is Alt (miniquad cannot tell left from right yet: both are).
+    /// Left Option is Alt; right Option composes. Where the platform cannot
+    /// tell the two apart (the miniquad fallback), both are Alt.
     Left,
-    /// Right Option is Alt (as `Left`).
+    /// Right Option is Alt; left Option composes (as `Left`).
     Right,
     /// Both are Alt.
     Both,
@@ -716,6 +717,8 @@ impl Config {
     /// arrive as their unshifted character, so Shift + `=` also matches a
     /// binding written with `+` (`ctrl++`, `cmd+plus`; US layout).
     pub fn action(&self, key: patter_platform::KeyCode, mods: patter_platform::Mods) -> Option<Action> {
+        // Bindings do not say which Alt key.
+        let mods = mods.sideless();
         let find = |key, mods| self.keybindings.iter().rev().find(|(c, _)| c.key == key && c.mods == mods);
         let mut hit = find(key, mods);
         if hit.is_none()
@@ -862,8 +865,8 @@ pub const DEFAULT_CONFIG: &str = r##"# patter configuration. Location: $XDG_CONF
 # Width of East Asian Ambiguous characters: 1 or 2.
 # ambiguous_width = 1
 # macOS: "none" (Option types characters such as é), "left", "right" or
-# "both" (Option sends ESC prefixes like Alt; miniquad cannot yet tell the
-# two Option keys apart, so any of these means both).
+# "both": which Option keys send ESC prefixes like Alt (the other one keeps
+# typing characters; with PATTER_BACKEND=miniquad any of these means both).
 # macos_option_as_alt = "none"
 # Linux: "x11" or "wayland" (each falls back to the other).
 # backend = "x11"

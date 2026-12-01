@@ -37,22 +37,33 @@ impl Outcome {
 /// The keyboard state between events.
 #[derive(Debug)]
 pub struct Keyboard {
-    /// Option sends ESC prefixes (macOS, config `macos_option_as_alt`).
-    option_as_alt: bool,
-    /// Alt (Option) types characters: macOS unless Option is Alt.
-    alt_types_text: bool,
+    /// macOS: which Option keys send ESC prefixes (config
+    /// `macos_option_as_alt`); the others type characters. `None` elsewhere,
+    /// where Alt is always Alt (its ESC prefix comes with the text event).
+    option_as_alt: Option<OptionAsAlt>,
 }
 
 impl Keyboard {
     /// The platform's behaviour with the configuration.
     pub fn new(cfg: &Config) -> Keyboard {
-        let mac = cfg!(target_os = "macos");
-        let option_as_alt = mac && cfg.macos_option_as_alt != OptionAsAlt::None;
-        Keyboard::with(option_as_alt, mac && !option_as_alt)
+        Keyboard::with(cfg!(target_os = "macos").then_some(cfg.macos_option_as_alt))
     }
 
-    fn with(option_as_alt: bool, alt_types_text: bool) -> Keyboard {
-        Keyboard { option_as_alt, alt_types_text }
+    fn with(option_as_alt: Option<OptionAsAlt>) -> Keyboard {
+        Keyboard { option_as_alt }
+    }
+
+    /// macOS: the Option key held in `mods` acts as Alt. When the platform
+    /// does not say which one (`left_alt` and `right_alt` both false), any
+    /// setting but `None` means both, as before sides were known.
+    fn mac_option_is_alt(&self, mods: Mods) -> bool {
+        let unknown = !mods.left_alt && !mods.right_alt;
+        match self.option_as_alt {
+            None | Some(OptionAsAlt::None) => false,
+            Some(OptionAsAlt::Both) => true,
+            Some(OptionAsAlt::Left) => mods.left_alt || unknown,
+            Some(OptionAsAlt::Right) => mods.right_alt || unknown,
+        }
     }
 
     /// A key went down.
@@ -70,7 +81,7 @@ impl Keyboard {
                 }
                 if mods.ctrl {
                     encode_key(Key::Char(c), vt_mods, modes, &mut out);
-                } else if mods.alt && self.option_as_alt {
+                } else if mods.alt && self.mac_option_is_alt(mods) {
                     // macOS Option as Alt: the text event would be the composed
                     // character (å), so the key event sends ESC + the character.
                     let ch = if mods.shift { crate::config::shifted(c) } else { c };
@@ -93,7 +104,14 @@ impl Keyboard {
         if mods.ctrl || mods.logo {
             return Vec::new();
         }
-        let m = if mods.alt && !self.alt_types_text { VtMods::ALT } else { VtMods::NONE };
+        // Linux: Alt+x is ESC x (the text event knows Shift). macOS: text
+        // typed with Option is the composed character, unless that Option is
+        // Alt (then the key event already sent ESC + the key).
+        let alt_prefix = match self.option_as_alt {
+            None => true,
+            Some(_) => self.mac_option_is_alt(mods),
+        };
+        let m = if mods.alt && alt_prefix { VtMods::ALT } else { VtMods::NONE };
         let mut out = Vec::new();
         encode_key(Key::Char(ch), m, modes, &mut out);
         out
@@ -150,20 +168,30 @@ fn vt_key(k: KeyCode) -> Option<Key> {
 mod tests {
     use super::*;
 
+    /// Modifiers by letter: s, c, a (Alt, side unknown), l (logo), L / R
+    /// (left / right Option: Alt with its side).
     fn m(s: &str) -> Mods {
-        Mods { shift: s.contains('s'), ctrl: s.contains('c'), alt: s.contains('a'), logo: s.contains('l') }
+        let (left, right) = (s.contains('L'), s.contains('R'));
+        Mods {
+            shift: s.contains('s'),
+            ctrl: s.contains('c'),
+            alt: s.contains('a') || left || right,
+            logo: s.contains('l'),
+            left_alt: left,
+            right_alt: right,
+        }
     }
 
     fn cfg_no_bindings() -> Config {
         Config { keybindings: Vec::new(), ..Config::default() }
     }
 
-    const LINUX: (bool, bool) = (false, false);
-    const MAC: (bool, bool) = (false, true);
-    const MAC_OPT_ALT: (bool, bool) = (true, false);
+    const LINUX: Option<OptionAsAlt> = None;
+    const MAC: Option<OptionAsAlt> = Some(OptionAsAlt::None);
+    const MAC_OPT_ALT: Option<OptionAsAlt> = Some(OptionAsAlt::Both);
 
-    fn kb(p: (bool, bool)) -> Keyboard {
-        Keyboard::with(p.0, p.1)
+    fn kb(p: Option<OptionAsAlt>) -> Keyboard {
+        Keyboard::with(p)
     }
 
     fn send(b: &[u8]) -> Outcome {
@@ -222,6 +250,35 @@ mod tests {
         // The next plain key types normally.
         assert_eq!(k.key(KeyCode::Char('x'), m(""), &cfg, &modes), Outcome::Nothing);
         assert_eq!(k.text('x', m(""), &modes), b"x");
+    }
+
+    /// `left` / `right`: only that Option key is Alt; the other composes
+    /// (its key is not used, so the platform gives it to the text system).
+    /// Where the side is unknown (miniquad), either setting means both.
+    #[test]
+    fn left_and_right_option() {
+        let (cfg, modes) = (cfg_no_bindings(), Modes::default());
+        let mut k = kb(Some(OptionAsAlt::Left));
+        assert_eq!(k.key(KeyCode::Char('b'), m("L"), &cfg, &modes), send(b"\x1bb"));
+        assert_eq!(k.key(KeyCode::Char('e'), m("R"), &cfg, &modes), Outcome::Nothing);
+        assert_eq!(k.text('´', m("R"), &modes), "´".as_bytes());
+        assert_eq!(k.key(KeyCode::Char('b'), m("a"), &cfg, &modes), send(b"\x1bb"), "side unknown");
+        let mut k = kb(Some(OptionAsAlt::Right));
+        assert_eq!(k.key(KeyCode::Char('b'), m("R"), &cfg, &modes), send(b"\x1bb"));
+        assert_eq!(k.key(KeyCode::Char('a'), m("L"), &cfg, &modes), Outcome::Nothing);
+        assert_eq!(k.text('å', m("L"), &modes), "å".as_bytes());
+        // Both held: the Alt one wins.
+        assert_eq!(k.key(KeyCode::Char('f'), m("LR"), &cfg, &modes), send(b"\x1bf"));
+    }
+
+    /// A binding written `alt+...` matches either Option key.
+    #[test]
+    fn bindings_ignore_the_alt_side() {
+        let mut cfg = cfg_no_bindings();
+        cfg.keybindings.push((crate::config::Chord::parse("alt+enter").unwrap(), Action::Paste));
+        for side in ["a", "L", "R"] {
+            assert_eq!(cfg.action(KeyCode::Enter, m(side)), Some(Action::Paste), "{side}");
+        }
     }
 
     #[test]
