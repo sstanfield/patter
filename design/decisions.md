@@ -731,3 +731,12 @@ Ubuntu and macOS; three tests failed, none in patter itself:
     wake covering both is right. The test accepts that and checks a later
     deadline on its own.
 
+
+Second run: one failure left, on both runners.
+
+20. The vim test dumped the screen as soon as `hi` appeared; CI's vim builds
+    show the message before drawing the `~` lines, so the dump caught a
+    half-drawn screen (cursor hidden, no tildes). The shim runner gained
+    `Step::Quiet` (`--quiet MS`: process output until none arrives for that
+    long) and the test waits for vim to stop drawing. Local vim draws in
+    the other order, so this one cannot be made to fail here; CI is the test.

@@ -18,6 +18,9 @@ pub enum Step {
     Sleep(Duration),
     /// Process output until the screen contains this text.
     WaitFor(String),
+    /// Process output until none has arrived for this long (the program
+    /// has finished drawing, whatever order it drew in).
+    Quiet(Duration),
     /// Resize the terminal and tell the program.
     Resize(u16, u16),
     /// Record the screen now.
@@ -107,6 +110,25 @@ impl Session {
         }
     }
 
+    /// Processes output until none arrives for `gap`; false if `deadline`
+    /// passed first.
+    fn settle(&mut self, gap: Duration, deadline: Instant) -> bool {
+        while !self.eof {
+            if Instant::now() >= deadline {
+                return false;
+            }
+            match self.rx.recv_timeout(gap) {
+                Ok(chunk) => {
+                    let mut host = Replies { writer: &mut self.writer };
+                    self.term.advance(&chunk, &mut host);
+                }
+                Err(RecvTimeoutError::Timeout) => return true,
+                Err(RecvTimeoutError::Disconnected) => self.eof = true,
+            }
+        }
+        true
+    }
+
     fn contains(&self, text: &str) -> bool {
         debug::screen_text(&self.term).contains(text)
     }
@@ -159,6 +181,11 @@ pub fn run(opts: &Options) -> io::Result<Outcome> {
                         break;
                     }
                     s.pump(Duration::from_millis(20));
+                }
+            }
+            Step::Quiet(gap) => {
+                if !s.settle(*gap, Instant::now() + opts.timeout) {
+                    out.timed_out = Some(format!("waiting for {gap:?} without output"));
                 }
             }
             Step::Resize(cols, rows) => {

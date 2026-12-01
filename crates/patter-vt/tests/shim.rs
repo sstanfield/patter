@@ -112,7 +112,14 @@ fn vim_shows_and_quits() {
     let mut o = Options::new("vim", &args);
     o.cols = 40;
     o.rows = 8;
-    o.steps = vec![Step::WaitFor("hi".into()), Step::Dump, Step::Send(b":q\r".to_vec())];
+    // vim may show the message before drawing the rest (CI's builds do):
+    // dump once it has stopped drawing.
+    o.steps = vec![
+        Step::WaitFor("hi".into()),
+        Step::Quiet(Duration::from_millis(300)),
+        Step::Dump,
+        Step::Send(b":q\r".to_vec()),
+    ];
     let out = run(&o).unwrap();
     assert_eq!(out.timed_out, None);
     assert_eq!(out.exit, Some(0));

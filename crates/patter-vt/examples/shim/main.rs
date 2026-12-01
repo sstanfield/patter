@@ -12,6 +12,7 @@
 //!          --send TEXT     write to the program (\r \n \t \e \\ \xHH escapes)
 //!          --sleep MS      keep processing output for a while
 //!          --wait-for TEXT process output until the screen shows TEXT
+//!          --quiet MS      process output until none arrives for MS
 //!          --resize COLSxROWS
 //!          --dump          print the screen now
 //! ```
@@ -63,6 +64,10 @@ fn parse() -> Result<Options, String> {
                 let ms: u64 = value("--sleep")?.parse().map_err(|_| "bad --sleep")?;
                 o.steps.push(Step::Sleep(Duration::from_millis(ms)))
             }
+            "--quiet" => {
+                let ms: u64 = value("--quiet")?.parse().map_err(|_| "bad --quiet")?;
+                o.steps.push(Step::Quiet(Duration::from_millis(ms)))
+            }
             "--wait-for" => o.steps.push(Step::WaitFor(value("--wait-for")?)),
             "--resize" => {
                 let (c, r) = size(&value("--resize")?)?;
@@ -83,7 +88,7 @@ fn main() -> ExitCode {
         Err(e) => {
             eprintln!("shim: {e}");
             eprintln!(
-                "usage: shim [--size COLSxROWS] [--ansi] [--timeout SECS] [--no-final] [--env K=V] [--cwd DIR] [--send TEXT | --sleep MS | --wait-for TEXT | --resize COLSxROWS | --dump]... [--] COMMAND [ARGS...]"
+                "usage: shim [--size COLSxROWS] [--ansi] [--timeout SECS] [--no-final] [--env K=V] [--cwd DIR] [--send TEXT | --sleep MS | --wait-for TEXT | --quiet MS | --resize COLSxROWS | --dump]... [--] COMMAND [ARGS...]"
             );
             return ExitCode::from(2);
         }
