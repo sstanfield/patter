@@ -17,7 +17,7 @@ things stand. Last updated 2026-11-30 (M0 to M3 implemented).*
 | M6 Popups with Turbo Ferret | Implemented 2026-12-01, awaiting Steve's checklist (`try-me.md`) | UI drawn by patter's own renderers, identical on soft/Metal/GL; golden images of the menu, search bar and a message window |
 | Turbo Ferret font work (D-65) | Done 2026-12-01 | Pinned at `7c44927`: `.ttc` faces, CFF fonts, lazy fallbacks, UI fallback fonts. Color glyphs are in TF and wait for M7 |
 | M7 Unicode and emoji completeness | Implemented 2026-12-01, awaiting Steve's checklist (`try-me.md`) | Color emoji (D-66), sequences (D-67), the Unicode test page (D-68), identical on soft/Metal/GL; Linux (Noto Color Emoji) to check on Steve's X11 machine. See "M7 acceptance" |
-| M8 Reflow and performance | Implemented 2026-12-01 except the comparison with st/alacritty/kitty | Reflow (D-69), no allocation in steady-state frames (D-70), targets met ("M8 measurements"); other terminals not installed here |
+| M8 Reflow and performance | Implemented 2026-12-01 | Reflow (D-69), no allocation in steady-state frames (D-70), targets met; compared with Alacritty and kitty ("M8 measurements"); st and X11 numbers later |
 | M9 | Not started | |
 
 ### M0 acceptance
@@ -1220,19 +1220,24 @@ Against other terminals (2026-12-01; `cat` of a file inside each
 terminal, `/usr/bin/time`, best of three, 100×30 cells, Menlo 13 pt, no
 configuration, M1 Max, macOS 15; lower is better):
 
-| File | patter | Alacritty 0.17.0 |
-|---|---|---|
-| 64 MB of source-like ASCII lines | 0.46 s | 0.97 s |
-| 32 MB of `ls --color` output | 0.28 s | 0.48 s |
-| 16 MB of CJK, combining marks and Hangul | 0.25 s | 0.22 s |
-| the same with emoji and flags | 0.28 s | 0.22 s |
+| File | patter | Alacritty 0.17.0 | kitty 0.51.1 |
+|---|---|---|---|
+| 64 MB of source-like ASCII lines | 0.47 s | 0.96 s | 0.57 s |
+| 32 MB of `ls --color` output | 0.28 s | 0.49 s | 0.31 s |
+| 16 MB of CJK, combining marks and Hangul | 0.26 s | 0.24 s | 0.17 s |
+| the same with emoji and flags | 0.29 s | 0.23 s | 0.17 s |
 
-The emoji case pays for reading Apple Color Emoji whole (tf-updates.md
-T-7); the CJK gap is frame building for rows of non-ASCII cells (the core
-alone parses that file at 133 MB/s). Alacritty was built from source
-(`cargo install alacritty`: Homebrew disabled its cask, it fails
-Gatekeeper). Not measured yet: kitty (installed; macOS asks once before
-its first launch, which needs Steve), st (Linux), Steve's X11 machine.
+patter is fastest on ASCII and colored text; kitty is clearly faster on
+CJK and emoji (about 1.5×). Part of patter's emoji time is reading Apple
+Color Emoji whole (tf-updates.md T-7); the rest of the CJK gap is frame
+building for rows of non-ASCII cells (the core alone parses that file at
+133 MB/s), a candidate for M9 or later. A `cat` timing also rewards
+drawing fewer frames during a flood (kitty waits `repaint_delay`, 10 ms,
+between redraws; patter draws up to 100 per second). Alacritty was built
+from source (`cargo install alacritty`: Homebrew disabled its cask, it
+fails Gatekeeper); kitty from Homebrew, run with `--config NONE` and
+`macos_quit_when_last_window_closed=yes`. Not measured yet: st (Linux),
+Steve's X11 machine.
 
 ## Review (2026-12-01, after M8)
 
