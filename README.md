@@ -3,9 +3,9 @@
 A small, fast GPU terminal emulator for Unix-like systems (X11, macOS, Wayland
 best effort), in Rust. Work in progress: the plan is [PLAN.md](PLAN.md).
 
-What exists today (milestones M0 to M5): a working terminal window on macOS
-and X11 with selection, copy and paste, and mouse support
-(`cargo run --release -p patter`). **How to use it, every option and
+What exists today (milestones M0 to M6): a working terminal window on macOS
+and X11 with selection, copy and paste, mouse support, and popups (context
+menu, scrollback search, confirmations) (`cargo run --release -p patter`). **How to use it, every option and
 setting: [docs/manual.md](docs/manual.md).** It is built from:
 
 - **`patter-vt`**, the terminal emulation core: a `no_std` library with no
@@ -23,7 +23,8 @@ setting: [docs/manual.md](docs/manual.md).** It is built from:
 - **`patter-font`, `patter-render`, `patter-render-soft`**: fonts (TrueType
   through Turbo Ferret's rasterizer, synthetic bold and italic, fallback,
   procedural box drawing), the frame builder and a software renderer whose
-  golden images are in `tests/golden/`.
+  golden images are in `tests/golden/`. Popups (Turbo Ferret's UI) are
+  drawn by the same renderers (`tests/golden-ui/`).
 - **`patter-platform`, `patter-render-metal`, `patter-render-miniquad`,
   `patter`**: the window (native AppKit on macOS, miniquad on X11 and
   Wayland), the GPU renderers (Metal on macOS, OpenGL elsewhere; both checked
@@ -31,10 +32,9 @@ setting: [docs/manual.md](docs/manual.md).** It is built from:
 - **`tools/vtreplay`**: replays recorded terminal output into the core, prints
   the final screen or measures throughput.
 
-Selection, copy and paste, the X11 primary selection and mouse reporting
-(M5), and popups drawn with Turbo Ferret (M6: context menu, search bar,
-confirmations) are in, awaiting a day of use. Not yet: color emoji
-(M7); reflow on resize (M8). On X11 and Wayland the event loop does not yet
+M4 to M6 (the window, selection and mouse, popups drawn with Turbo
+Ferret) are awaiting a day of use. Not yet: color emoji and CFF fonts (M7);
+reflow on resize (M8); the extras of M9. On X11 and Wayland the event loop does not yet
 sleep when idle (it needs a small miniquad change, see
 [tf-updates.md](tf-updates.md)). For contributors and coding agents: start
 with [CLAUDE.md](CLAUDE.md).
