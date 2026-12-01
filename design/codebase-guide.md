@@ -486,7 +486,10 @@ after any shader change, on X11 (and on macOS with the fallback).
   `patter_platform::run` with an `app::Term`.
 - `io.rs`: `SharedLock` (the terminal and `HostState`, which collects what
   `advance` reports: replies, title, bell, OSC 52, OSC 7); the reader thread
-  (read up to 64 KiB, lock, parse, unlock, hand replies to the writer, wake);
+  (only reads, into a `ReadQueue` of at most 1 MiB) and the parser thread
+  (takes up to 64 KiB, lock, parse, unlock, hand replies to the writer,
+  wake). Two threads because a macOS PTY holds about 1 KiB: parsing between
+  reads stalled the child (see "Closing the CJK gap" in decisions.md);
   `Writer` (a thread that owns the PTY's write side; everything for the child
   goes through it, in order); `FrameWaker` (coalesces wakes and paces them,
   D-43); `Timers` (a thread that wakes the main thread at deadlines).

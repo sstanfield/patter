@@ -1,5 +1,6 @@
-//! The threads besides the main one (`PLAN.md` 5.1): the PTY reader parses
-//! into the shared terminal, a writer sends everything to the child (so a
+//! The threads besides the main one (`PLAN.md` 5.1): the PTY reader queues
+//! what the child writes and the parser parses it into the shared terminal,
+//! a writer sends everything to the child (so a
 //! child that stops reading never blocks the window), and a timer thread
 //! wakes the main thread at deadlines.
 
@@ -232,30 +233,39 @@ impl Writer {
     }
 }
 
-/// Starts the reader thread: read, parse under the lock, flush replies, wake.
-pub fn spawn_reader(mut pty: patter_pty::PtyReader, shared: Arc<SharedLock>, writer: Writer, waker: FrameWaker) {
+/// Bytes read from the PTY and not yet parsed, at most: past it the reader
+/// stops reading and the child waits (flow control, so Ctrl+C still acts
+/// soon: this much parses in a few milliseconds).
+const READ_AHEAD: usize = 1 << 20;
+
+/// Starts the reader: one thread reads the PTY into a bounded queue, a second
+/// parses from it under the lock, flushes replies and wakes the main thread.
+/// Two threads because a macOS terminal buffers about 1 KiB: a thread that
+/// parsed between reads left the child waiting on a full buffer for every
+/// kilobyte parsed (CJK text, at 130 MB/s in the core, came through at 75).
+pub fn spawn_reader(pty: impl Read + Send + 'static, shared: Arc<SharedLock>, writer: Writer, waker: FrameWaker) {
+    let queue = Arc::new(ReadQueue::default());
+    let q = queue.clone();
     std::thread::Builder::new()
         .name("patter-reader".into())
+        .spawn(move || q.fill(pty))
+        .expect("spawning the reader thread");
+    std::thread::Builder::new()
+        .name("patter-parser".into())
         .spawn(move || {
             // A panic in the core must not leave a window that silently stops
             // updating: it ends the session like the end of output does.
             let run = std::panic::AssertUnwindSafe(|| {
-                let mut buf = vec![0u8; 64 * 1024];
-                loop {
-                    let n = match pty.read(&mut buf) {
-                        Ok(0) => break,
-                        Ok(n) => n,
-                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                        Err(_) => break, // EIO: the child closed the terminal
-                    };
+                let mut buf = Vec::with_capacity(64 * 1024);
+                while queue.take(&mut buf, 64 * 1024) {
                     let replies = {
                         let mut g = shared.lock_reader();
                         let Shared { term, host, .. } = &mut *g;
                         // 64 KiB parses in well under the 2 ms budget (PLAN.md 5.1).
-                        term.advance(&buf[..n], host);
+                        term.advance(&buf, host);
                         std::mem::take(&mut host.replies)
                     };
-                    shared.parsed.fetch_add(n as u64, Ordering::Relaxed);
+                    shared.parsed.fetch_add(buf.len() as u64, Ordering::Relaxed);
                     writer.send_reply(replies);
                     waker.wake();
                 }
@@ -263,10 +273,76 @@ pub fn spawn_reader(mut pty: patter_pty::PtyReader, shared: Arc<SharedLock>, wri
             if std::panic::catch_unwind(run).is_err() {
                 eprintln!("patter: the terminal core failed; closing (please report the output above)");
             }
+            queue.close();
             shared.lock_reader().eof = true;
             waker.wake();
         })
-        .expect("spawning the reader thread");
+        .expect("spawning the parser thread");
+}
+
+/// The bytes between the reader and the parser thread.
+#[derive(Default)]
+struct ReadQueue {
+    state: Mutex<QueueState>,
+    /// Signalled when bytes arrive, space frees up, or either side ends.
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct QueueState {
+    bytes: std::collections::VecDeque<u8>,
+    /// The output ended (or the parser stopped).
+    done: bool,
+}
+
+impl ReadQueue {
+    /// The reader thread: reads until the end of output, waiting while the
+    /// queue is full.
+    fn fill(&self, mut pty: impl Read) {
+        let mut buf = vec![0u8; 64 * 1024];
+        loop {
+            let n = match pty.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => break, // EIO: the child closed the terminal
+            };
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            while st.bytes.len() >= READ_AHEAD && !st.done {
+                st = self.changed.wait(st).unwrap_or_else(|e| e.into_inner());
+            }
+            if st.done {
+                return; // the parser stopped
+            }
+            st.bytes.extend(&buf[..n]);
+            self.changed.notify_all();
+        }
+        self.close();
+    }
+
+    /// The parser thread: waits for bytes and moves up to `max` of them into
+    /// `out` (replacing what it held); false at the end of output.
+    fn take(&self, out: &mut Vec<u8>, max: usize) -> bool {
+        out.clear();
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        while st.bytes.is_empty() && !st.done {
+            st = self.changed.wait(st).unwrap_or_else(|e| e.into_inner());
+        }
+        let n = st.bytes.len().min(max);
+        let (front, back) = st.bytes.as_slices();
+        let f = front.len().min(n);
+        out.extend_from_slice(&front[..f]);
+        out.extend_from_slice(&back[..n - f]);
+        st.bytes.drain(..n);
+        self.changed.notify_all();
+        n > 0
+    }
+
+    /// Either side ends.
+    fn close(&self) {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).done = true;
+        self.changed.notify_all();
+    }
 }
 
 /// Wakes the main thread at deadlines (blink, bell, synchronized-output
@@ -335,6 +411,57 @@ mod tests {
         w.frame_started();
         w.wake();
         assert_eq!(n.load(Ordering::SeqCst), 2);
+    }
+
+    /// Output in many small reads (a macOS terminal's 1 KiB) reaches the
+    /// terminal whole and in order, and the end of output is reported.
+    #[test]
+    fn the_reader_queues_everything_in_order() {
+        struct Chunks(std::vec::IntoIter<Vec<u8>>);
+        impl Read for Chunks {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                let Some(c) = self.0.next() else { return Ok(0) };
+                buf[..c.len()].copy_from_slice(&c);
+                Ok(c.len())
+            }
+        }
+        let mut chunks = Vec::new();
+        for i in 0..3000 {
+            chunks.push(format!("\r\nline {i} 中文").into_bytes());
+        }
+        let term = Terminal::new(patter_vt::GridSize::new(40, 5), patter_vt::TermOptions::default());
+        let shared = Arc::new(SharedLock::new(Shared { term, host: HostState::default(), eof: false }));
+        let waker = FrameWaker::new(Waker::new(|| {}), Duration::ZERO);
+        spawn_reader(Chunks(chunks.into_iter()), shared.clone(), Writer::spawn(std::io::sink()), waker);
+        let start = Instant::now();
+        while !shared.lock_main().eof {
+            assert!(start.elapsed() < Duration::from_secs(10), "no end of output");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let g = shared.lock_main();
+        let n = g.term.line_count();
+        assert_eq!(g.term.line(n - 1).unwrap().to_text().trim_end(), "line 2999 中文");
+        assert_eq!(g.term.line(n - 2).unwrap().to_text().trim_end(), "line 2998 中文");
+        assert_eq!(
+            shared.parsed.load(Ordering::Relaxed),
+            (0..3000).map(|i| format!("\r\nline {i} 中文").len() as u64).sum()
+        );
+    }
+
+    /// The reader stops reading once `READ_AHEAD` bytes wait for the parser.
+    #[test]
+    fn the_read_ahead_is_bounded() {
+        let q = Arc::new(ReadQueue::default());
+        let q2 = q.clone();
+        let filler = std::thread::spawn(move || q2.fill(std::io::repeat(b'x').take(4 * READ_AHEAD as u64)));
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(q.state.lock().unwrap().bytes.len() <= READ_AHEAD + 64 * 1024);
+        let (mut buf, mut total) = (Vec::new(), 0);
+        while q.take(&mut buf, 64 * 1024) {
+            total += buf.len();
+        }
+        filler.join().unwrap();
+        assert_eq!(total, 4 * READ_AHEAD);
     }
 
     /// A wake right after a frame waits for the interval (through the timer

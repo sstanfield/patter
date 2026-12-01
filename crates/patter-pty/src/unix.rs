@@ -79,14 +79,41 @@ impl Read for Reader {
             if fds[0].revents == 0 {
                 continue;
             }
-            match self.file.read(buf) {
+            let n = match self.file.read(buf) {
                 // Linux reports the closed slave side as EIO: that is the end.
                 Err(e) if e.raw_os_error() == Some(libc::EIO) => return Ok(0),
                 // The master may be non-blocking (see `Writer::set_nonblocking`).
                 Err(e) if matches!(e.kind(), io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock) => continue,
-                r => return r,
+                Err(e) => return Err(e),
+                Ok(n) => n,
+            };
+            return Ok(n + self.drain(&mut buf[n..]));
+        }
+    }
+}
+
+impl Reader {
+    /// After a read, what else is ready, without waiting. A macOS terminal
+    /// holds about 1 KiB and hands over at most that per read; during a
+    /// flood the child refills it while we read, and taking those bytes now
+    /// halves the queueing per byte (64 MB of ASCII: 0.62 s to 0.47 s).
+    /// Errors and the end of output end the drain; the next `read` reports
+    /// them.
+    fn drain(&mut self, buf: &mut [u8]) -> usize {
+        let mut got = 0;
+        while got < buf.len() {
+            let mut fd = libc::pollfd { fd: self.file.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+            // SAFETY: poll reads and writes `fd`, one valid pollfd entry.
+            let r = unsafe { libc::poll(&mut fd, 1, 0) };
+            if r != 1 || fd.revents & libc::POLLIN == 0 {
+                break;
+            }
+            match self.file.read(&mut buf[got..]) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => got += n,
             }
         }
+        got
     }
 }
 

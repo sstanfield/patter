@@ -1231,7 +1231,8 @@ patter is fastest on ASCII and colored text; kitty is clearly faster on
 CJK and emoji (about 1.5×). Part of patter's emoji time is reading Apple
 Color Emoji whole (tf-updates.md T-7); the rest of the CJK gap is frame
 building for rows of non-ASCII cells (the core alone parses that file at
-133 MB/s), a candidate for M9 or later. A `cat` timing also rewards
+133 MB/s), a candidate for M9 or later. (It was not: see "Closing the CJK
+gap" below.) A `cat` timing also rewards
 drawing fewer frames during a flood (kitty waits `repaint_delay`, 10 ms,
 between redraws; patter draws up to 100 per second). Alacritty was built
 from source (`cargo install alacritty`: Homebrew disabled its cask, it
@@ -1349,6 +1350,31 @@ stripped (macOS arm64): 2,712,240 bytes (2.6 MB, under PLAN's ~3 MB).
   the supported escape sequences, with the full table linked.
 - Not done here: a Wayland testing round (no hardware); `--install-terminfo`
   and Metal by default were done earlier (M4, D-52).
+
+### Closing the CJK gap (2026-12-01, after M9)
+
+The CJK and emoji gap to kitty was not frame building. A sample of
+patter during a CJK flood showed the reader thread parsing only half the
+time and waiting in `poll`/`read` the other half: a macOS terminal holds
+about 1 KiB and hands over at most that per read, so while patter parsed a
+kilobyte the child sat blocked on a full buffer, and reading and parsing
+never overlapped (ASCII parses fast enough for it not to show). Now
+(`io.rs`, `spawn_reader`) one thread only reads, into a queue of at most
+1 MiB (`READ_AHEAD`: past it the child waits, so Ctrl+C still acts within
+milliseconds), and a second parses up to 64 KiB at a time from it; the PTY
+reader also takes whatever else is ready after each read (`Reader::drain`).
+Same method as the M8 table (best of three):
+
+| File | patter before | patter now | Alacritty 0.17.0 | kitty 0.51.1 |
+|---|---|---|---|---|
+| 64 MB ASCII | 0.47 s | 0.47 s | 0.78 s | 0.57 s |
+| 32 MB `ls --color` | 0.28 s | 0.27 s | 0.47 s | 0.29 s |
+| 16 MB CJK, combining, Hangul | 0.26 s | 0.15 s | 0.22 s | 0.15 s |
+| the same with emoji and flags | 0.29 s | 0.18 s | 0.22 s | 0.15 s |
+
+patter is now level with kitty on CJK and within 0.03 s with emoji (the
+rest is reading Apple Color Emoji, tf-updates.md T-7), and fastest on the
+others.
 
 ## Review (2026-12-01, after M8)
 

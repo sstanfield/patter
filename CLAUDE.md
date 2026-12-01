@@ -48,8 +48,8 @@ commit locally, never push (give him the command if asked). Run
   `tests/reflow.rs`), and frames allocate nothing in steady state (D-70).
   Profiled and measured ("M8 measurements" in `design/decisions.md`): every
   target met; fastest of patter, Alacritty and kitty on ASCII and colored
-  text, kitty about 1.5× faster on CJK and emoji (frame building for
-  non-ASCII rows: a candidate for later). st and X11 numbers later.
+  text, level with kitty on CJK since reading and parsing became two threads
+  ("Closing the CJK gap"). st and X11 numbers later.
 - **Post-M8 review done** (2026-12-01, "Review (2026-12-01, after M8)" in
   `design/decisions.md`): 14 bugs fixed, each with its test.
 - **Known gaps (by design for now):** each milestone's "Not done" lists in
