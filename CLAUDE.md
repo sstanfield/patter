@@ -15,7 +15,10 @@ decisions and deviations from the plan are in `design/decisions.md`; what
 patter needs from Turbo Ferret and miniquad is in `tf-updates.md`.
 
 **Read before changing anything substantial:** `design/codebase-guide.md` (how
-the code works, recipes, traps). The supported escape sequences, each with its
+the code works, recipes, traps). A companion multiplexer may come later:
+`design/multiplexer-notes.md` lists the seams to keep (pane versus window,
+frames into a region, a stable row API); keep it current when a change
+touches them. The supported escape sequences, each with its
 test, are in `design/escape-sequences.md`.
 
 ## Where things stand (picking up after a break)
