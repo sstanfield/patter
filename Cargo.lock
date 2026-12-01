@@ -262,6 +262,7 @@ dependencies = [
 name = "patter-platform"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "miniquad",
  "objc2",
  "objc2-app-kit",

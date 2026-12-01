@@ -4,19 +4,20 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use patter_font::Fonts;
-use patter_platform::{App, ClipboardKind, CursorIcon, Gpu, Platform, PlatformEvent};
+use patter_platform::{App, ClipboardKind, CursorIcon, Gpu, Mods, MouseButton, Platform, PlatformEvent};
 use patter_pty::{Pty, WinSize};
-use patter_render::{FrameBuilder, FrameOptions, Insets, Overlays, Size, WindowRenderer, render};
+use patter_render::{FrameBuilder, FrameOptions, Insets, Overlays, Size, Span, WindowRenderer, render};
 use patter_render_miniquad::MiniquadRenderer;
 use patter_vt::input::{
     Key, MouseButton as VtButton, MouseEvent, MouseEventKind, encode_focus, encode_key, encode_mouse, encode_paste,
 };
-use patter_vt::{GridSize, ScrollDelta};
+use patter_vt::{Anchor, GridSize, MouseTracking, ScrollDelta, Selection, SelectionKind, Terminal};
 
 use crate::config::{Action, Bell, Config};
 use crate::fonts::{FontSet, pixel_size};
 use crate::io::{FrameWaker, SharedLock, Timers, Writer, spawn_reader};
 use crate::keys::{Keyboard, Outcome};
+use crate::mouse::{Clicks, GridPos, Press, grid_pos};
 
 /// How long synchronized output (mode 2026) may hold the screen.
 const SYNC_TIMEOUT: Duration = Duration::from_millis(150);
@@ -29,6 +30,8 @@ const BLINK: Duration = Duration::from_millis(500);
 const FRAME_INTERVAL: Duration = Duration::from_micros(8_333);
 /// Lines per wheel notch.
 const WHEEL_LINES: f32 = 3.0;
+/// How often a drag outside the grid scrolls the selection.
+const AUTOSCROLL: Duration = Duration::from_millis(50);
 
 /// Everything `main` prepared before the window opened.
 pub struct Setup {
@@ -103,6 +106,21 @@ pub struct Term {
     wheel: f32,
     title: String,
     stats: Option<Stats>,
+    /// The selection (`PLAN.md` 10.4).
+    selection: Option<Selection>,
+    /// A drag is extending the selection.
+    selecting: bool,
+    clicks: Clicks,
+    /// The button whose press the program was told about (its motion and
+    /// release are reported too).
+    reported: Option<VtButton>,
+    /// The cell of the last motion report (motion is reported per cell).
+    last_motion: Option<(u16, u16)>,
+    /// The mouse cursor shown: the I-beam where a drag selects, the arrow
+    /// where the program has the mouse.
+    icon: CursorIcon,
+    /// Modifiers last seen (key and mouse events).
+    mods: Mods,
 }
 
 /// The renderer that goes with the window's backend.
@@ -183,6 +201,13 @@ impl Term {
             wheel: 0.0,
             title: s.title,
             stats: s.stats.then(Stats::default),
+            selection: None,
+            selecting: false,
+            clicks: Clicks::default(),
+            reported: None,
+            last_motion: None,
+            icon: CursorIcon::Text,
+            mods: Mods::default(),
         }
     }
 
@@ -269,16 +294,26 @@ impl Term {
 
     fn action(&mut self, a: Action, platform: &mut dyn Platform) {
         match a {
-            Action::Copy | Action::None => {} // selection: M5
-            Action::Paste => {
-                if let Some(text) = platform.clipboard().get(ClipboardKind::Clipboard) {
-                    let mut out = Vec::new();
-                    {
-                        let g = self.shared.lock_main();
-                        encode_paste(&text, g.term.modes(), self.cfg.paste_sanitize, &mut out);
-                    }
-                    self.send_input(out);
+            Action::None => {}
+            Action::Copy => {
+                let text = self.selection_text();
+                if !text.is_empty() {
+                    platform.clipboard().set(ClipboardKind::Clipboard, &text);
                 }
+            }
+            Action::Paste => self.paste(ClipboardKind::Clipboard, platform),
+            Action::PastePrimary => self.paste(ClipboardKind::Primary, platform),
+            Action::SelectAll => {
+                {
+                    let g = self.shared.lock_main();
+                    let last = g.term.line_count().saturating_sub(1);
+                    let (Some(first), Some(end)) = (g.term.line(0), g.term.line(last)) else { return };
+                    let mut s = Selection::new(SelectionKind::Cells, Anchor { row: first.id(), col: 0 });
+                    s.extend(Anchor { row: end.id(), col: g.term.size().cols as usize });
+                    self.selection = Some(s);
+                }
+                self.selection_changed();
+                self.finish_selection(platform);
             }
             Action::FontBigger | Action::FontSmaller | Action::FontReset => {
                 self.set_points(next_points(a, self.points, self.base_points))
@@ -290,6 +325,182 @@ impl Term {
             Action::ScrollTop => self.scroll(ScrollDelta::Top),
             Action::ScrollBottom => self.scroll(ScrollDelta::Bottom),
             Action::NewWindow => self.new_window(),
+        }
+    }
+
+    /// Pastes a clipboard (`PLAN.md` 10.5: newlines as CR, bracketed paste
+    /// stripped of ESC, controls removed without it).
+    fn paste(&mut self, kind: ClipboardKind, platform: &mut dyn Platform) {
+        if let Some(text) = platform.clipboard().get(kind) {
+            let mut out = Vec::new();
+            {
+                let g = self.shared.lock_main();
+                encode_paste(&text, g.term.modes(), self.cfg.paste_sanitize, &mut out);
+            }
+            self.send_input(out);
+        }
+    }
+
+    fn selection_text(&self) -> String {
+        let Some(s) = &self.selection else { return String::new() };
+        s.text(&self.shared.lock_main().term, &self.cfg.word_separators)
+    }
+
+    fn selection_changed(&mut self) {
+        self.dirty = true;
+        self.request_frame();
+    }
+
+    /// A selection was made: it becomes the primary selection (and the
+    /// clipboard with `copy_on_select`).
+    fn finish_selection(&mut self, platform: &mut dyn Platform) {
+        let text = self.selection_text();
+        if text.is_empty() {
+            return;
+        }
+        platform.clipboard().set(ClipboardKind::Primary, &text);
+        if self.cfg.copy_on_select {
+            platform.clipboard().set(ClipboardKind::Clipboard, &text);
+        }
+    }
+
+    fn grid_pos(&self, x: f32, y: f32) -> GridPos {
+        grid_pos(x, y, self.builder.options().padding, self.fonts.metrics(), self.grid)
+    }
+
+    /// An anchor for a selection of `kind` at `p` (view row `p.row`).
+    fn anchor(term: &Terminal, p: GridPos, kind: SelectionKind) -> Option<Anchor> {
+        let row = term.line(term.view_top() + p.row)?.id();
+        let col = match kind {
+            SelectionKind::Cells | SelectionKind::Block => p.boundary,
+            SelectionKind::Words | SelectionKind::Lines => p.col,
+        };
+        Some(Anchor { row, col })
+    }
+
+    /// Tells the program about a mouse event (it asked for them).
+    fn report(&mut self, kind: MouseEventKind, button: VtButton, p: GridPos, mods: Mods) {
+        let ev = MouseEvent {
+            kind,
+            button,
+            col: p.col as u16,
+            row: p.row as u16,
+            px: p.px,
+            py: p.py,
+            mods: crate::mouse::vt_mods(mods),
+        };
+        let mut out = Vec::new();
+        let modes = *self.shared.lock_main().term.modes();
+        if encode_mouse(ev, &modes, &mut out) {
+            self.writer.send(out);
+        }
+    }
+
+    fn mouse_down(&mut self, button: MouseButton, x: f32, y: f32, mods: Mods, platform: &mut dyn Platform) {
+        self.pointer = (x, y);
+        self.mods = mods;
+        let p = self.grid_pos(x, y);
+        let (reporting, line) = {
+            let g = self.shared.lock_main();
+            (g.term.modes().mouse != MouseTracking::None, g.term.view_top() + p.row)
+        };
+        let clicks = if button == MouseButton::Left { self.clicks.press(Instant::now(), (line, p.col)) } else { 1 };
+        match crate::mouse::press(button, clicks, mods, reporting, self.selection.is_some()) {
+            Press::Report => {
+                let b = vt_button(button);
+                self.reported = Some(b);
+                self.last_motion = Some((p.col as u16, p.row as u16));
+                self.report(MouseEventKind::Press, b, p, mods);
+            }
+            Press::Select(kind) => {
+                let a = Self::anchor(&self.shared.lock_main().term, p, kind);
+                self.selection = a.map(|a| Selection::new(kind, a));
+                self.selecting = self.selection.is_some();
+                self.selection_changed();
+            }
+            Press::Extend => {
+                let kind = self.selection.as_ref().map_or(SelectionKind::Cells, Selection::kind);
+                let a = Self::anchor(&self.shared.lock_main().term, p, kind);
+                if let (Some(s), Some(a)) = (&mut self.selection, a) {
+                    s.extend(a);
+                    self.selecting = true;
+                }
+                self.selection_changed();
+            }
+            Press::PastePrimary => self.paste(ClipboardKind::Primary, platform),
+            Press::Nothing => {}
+        }
+    }
+
+    fn mouse_up(&mut self, button: MouseButton, x: f32, y: f32, mods: Mods, platform: &mut dyn Platform) {
+        self.pointer = (x, y);
+        self.mods = mods;
+        let p = self.grid_pos(x, y);
+        if let Some(b) = self.reported
+            && b == vt_button(button)
+        {
+            self.reported = None;
+            self.report(MouseEventKind::Release, b, p, mods);
+        }
+        if self.selecting && button == MouseButton::Left {
+            self.selecting = false;
+            self.finish_selection(platform);
+        }
+    }
+
+    fn mouse_move(&mut self, x: f32, y: f32, mods: Mods, platform: &mut dyn Platform) {
+        self.pointer = (x, y);
+        self.mods = mods;
+        self.update_icon(platform);
+        let p = self.grid_pos(x, y);
+        if self.selecting {
+            self.extend_selection(p);
+            if p.outside != 0 {
+                self.timers.at(Instant::now() + AUTOSCROLL);
+            }
+            return;
+        }
+        let cell = (p.col as u16, p.row as u16);
+        let reporting = self.shared.lock_main().term.modes().mouse != MouseTracking::None;
+        if reporting && self.last_motion != Some(cell) && (self.reported.is_some() || !mods.shift) {
+            self.last_motion = Some(cell);
+            self.report(MouseEventKind::Motion, self.reported.unwrap_or(VtButton::None), p, mods);
+        }
+    }
+
+    fn extend_selection(&mut self, p: GridPos) {
+        let Some(kind) = self.selection.as_ref().map(Selection::kind) else { return };
+        let a = Self::anchor(&self.shared.lock_main().term, p, kind);
+        if let (Some(s), Some(a)) = (&mut self.selection, a) {
+            s.extend(a);
+            self.selection_changed();
+        }
+    }
+
+    /// Dragging a selection above or below the grid scrolls (every
+    /// `AUTOSCROLL`, more lines the further away).
+    fn autoscroll(&mut self, now: Instant) {
+        if !self.selecting {
+            return;
+        }
+        let p = self.grid_pos(self.pointer.0, self.pointer.1);
+        if p.outside == 0 {
+            return;
+        }
+        let lines = (-p.outside).clamp(-10, 10) as isize;
+        self.shared.lock_main().term.scroll_display(ScrollDelta::Lines(lines));
+        self.extend_selection(p);
+        self.timers.at(now + AUTOSCROLL);
+    }
+
+    /// The I-beam where a drag selects; the arrow where the program has
+    /// the mouse (Shift takes it back: the I-beam again).
+    fn update_icon(&mut self, platform: &mut dyn Platform) {
+        let reporting = self.shared.lock_main().term.modes().mouse != MouseTracking::None;
+        let want = if reporting && !self.mods.shift { CursorIcon::Default } else { CursorIcon::Text };
+        if want != self.icon {
+            self.icon = want;
+            platform.set_cursor_icon(want);
         }
     }
 
@@ -323,7 +534,7 @@ impl Term {
         Some(std::path::PathBuf::from(percent_decode(path)))
     }
 
-    fn wheel(&mut self, dy: f32) {
+    fn wheel(&mut self, dy: f32, mods: Mods) {
         // Raw units per notch: miniquad scales a macOS notch to 10 (trackpads
         // send points); Wayland sends about 10; X11 sends 1.
         let per_notch =
@@ -338,21 +549,24 @@ impl Term {
         let mut g = self.shared.lock_main();
         let modes = *g.term.modes();
         let mut out = Vec::new();
-        if modes.mouse != patter_vt::MouseTracking::None {
+        if modes.mouse != MouseTracking::None && !mods.shift {
             // One wheel event per notch, at the pointer.
-            let m = self.fonts.metrics();
-            let p = self.builder.options().padding;
-            let px = (self.pointer.0 - p.left as f32).max(0.0) as u32;
-            let py = (self.pointer.1 - p.top as f32).max(0.0) as u32;
-            let col = (px / m.width.max(1)).min(self.grid.0.saturating_sub(1) as u32) as u16;
-            let row = (py / m.height.max(1)).min(self.grid.1.saturating_sub(1) as u32) as u16;
+            let p = self.grid_pos(self.pointer.0, self.pointer.1);
             let button = if n > 0 { VtButton::WheelUp } else { VtButton::WheelDown };
             let notches = (n.unsigned_abs() as f32 / WHEEL_LINES).ceil() as u32;
             for _ in 0..notches {
-                let ev = MouseEvent { kind: MouseEventKind::Press, button, col, row, px, py, mods: Default::default() };
+                let ev = MouseEvent {
+                    kind: MouseEventKind::Press,
+                    button,
+                    col: p.col as u16,
+                    row: p.row as u16,
+                    px: p.px,
+                    py: p.py,
+                    mods: crate::mouse::vt_mods(mods),
+                };
                 encode_mouse(ev, &modes, &mut out);
             }
-        } else if modes.alt_screen {
+        } else if modes.alt_screen && !mods.shift {
             // Alternate scroll: arrows, so less and vim scroll.
             let key = if n > 0 { Key::Up } else { Key::Down };
             for _ in 0..n.unsigned_abs() {
@@ -370,11 +584,22 @@ impl Term {
 
     /// Host side effects collected by the reader thread.
     fn host_effects(&mut self, platform: &mut dyn Platform, now: Instant) {
-        let (title, bell, clips, eof) = {
+        let (title, bell, clips, queries, eof) = {
             let mut g = self.shared.lock_main();
             let h = &mut g.host;
-            (h.title.take(), std::mem::take(&mut h.bell), std::mem::take(&mut h.clipboard), g.eof)
+            let queries = std::mem::take(&mut h.clipboard_queries);
+            (h.title.take(), std::mem::take(&mut h.bell), std::mem::take(&mut h.clipboard), queries, g.eof)
         };
+        // OSC 52 reads (`osc52 = "copy-paste"`; confirming them comes with
+        // M6's popups).
+        for kind in queries {
+            let k = match kind {
+                patter_vt::ClipboardKind::Clipboard => ClipboardKind::Clipboard,
+                patter_vt::ClipboardKind::Primary => ClipboardKind::Primary,
+            };
+            let text = platform.clipboard().get(k).unwrap_or_default();
+            self.writer.send(patter_vt::osc52_reply(kind, text.as_bytes()));
+        }
         if let Some(t) = title {
             let t = if t.is_empty() { String::from("patter") } else { t };
             platform.set_title(&t);
@@ -474,6 +699,34 @@ impl Term {
             );
             *st = Stats { since: Some(now), parsed_at_start: parsed, ..Stats::default() };
         }
+    }
+}
+
+/// The selection's cells in view rows, for the frame. A selection whose
+/// rows changed or went away is dropped (`PLAN.md` 10.4).
+fn selection_spans(selection: &mut Option<Selection>, term: &Terminal, separators: &str) -> Vec<Span> {
+    let Some(s) = selection else { return Vec::new() };
+    if !s.still_valid(term, separators) {
+        *selection = None;
+        return Vec::new();
+    }
+    let Some(r) = s.resolve(term, separators) else { return Vec::new() };
+    let (cols, rows) = (term.size().cols as usize, term.size().rows as usize);
+    let top = term.view_top();
+    (0..rows)
+        .filter_map(|v| {
+            let (c0, c1) = r.columns(top + v, cols)?;
+            Some(Span { row: v as u16, col0: c0 as u16, col1: c1 as u16 })
+        })
+        .collect()
+}
+
+fn vt_button(b: MouseButton) -> VtButton {
+    match b {
+        MouseButton::Left => VtButton::Left,
+        MouseButton::Middle => VtButton::Middle,
+        MouseButton::Right => VtButton::Right,
+        MouseButton::Other => VtButton::None,
     }
 }
 
@@ -577,6 +830,8 @@ impl App for Term {
                 self.request_frame();
             }
             PlatformEvent::Key { key, mods, .. } => {
+                self.mods = mods;
+                self.update_icon(platform);
                 let out = {
                     let g = self.shared.lock_main();
                     let modes = *g.term.modes();
@@ -595,8 +850,14 @@ impl App for Term {
                 let out = self.keyboard.text(ch, mods, &modes);
                 self.send_input(out);
             }
-            PlatformEvent::Wheel { dy, .. } => self.wheel(dy),
-            PlatformEvent::MouseMove { x, y } => self.pointer = (x, y),
+            PlatformEvent::Wheel { dy, mods, .. } => self.wheel(dy, mods),
+            PlatformEvent::MouseMove { x, y, mods } => self.mouse_move(x, y, mods, platform),
+            PlatformEvent::MouseDown { button, x, y, mods } => self.mouse_down(button, x, y, mods, platform),
+            PlatformEvent::MouseUp { button, x, y, mods } => self.mouse_up(button, x, y, mods, platform),
+            PlatformEvent::KeyUp { mods, .. } => {
+                self.mods = mods;
+                self.update_icon(platform);
+            }
             PlatformEvent::QuitRequested => platform.quit(),
             PlatformEvent::Focus(focused) => {
                 let mut opts = *self.builder.options();
@@ -618,7 +879,6 @@ impl App for Term {
                     self.request_frame();
                 }
             }
-            PlatformEvent::KeyUp { .. } | PlatformEvent::MouseDown { .. } | PlatformEvent::MouseUp { .. } => {}
         }
         used
     }
@@ -634,6 +894,8 @@ impl App for Term {
         if self.relayout {
             self.relayout(platform);
         }
+        self.autoscroll(start);
+        self.update_icon(platform);
 
         let mut g = self.shared.lock_main();
         // Synchronized output: hold the screen until the application ends
@@ -671,8 +933,15 @@ impl App for Term {
             self.dirty = false;
             self.drawn_viewport = self.viewport;
             let area = self.cursor_cell(&g.term);
-            let overlays =
-                Overlays { preedit: Some(self.preedit.as_str()).filter(|p| !p.is_empty()), ..Overlays::default() };
+            let spans = selection_spans(&mut self.selection, &g.term, &self.cfg.word_separators);
+            if self.selection.is_none() {
+                self.selecting = false;
+            }
+            let overlays = Overlays {
+                selection: &spans,
+                preedit: Some(self.preedit.as_str()).filter(|p| !p.is_empty()),
+                ..Overlays::default()
+            };
             let frame = self.builder.build(&g.term, &mut self.fonts, self.viewport, &overlays);
             drop(g);
             render(&frame, &mut *self.renderer);

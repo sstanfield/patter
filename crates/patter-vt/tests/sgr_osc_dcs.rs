@@ -264,3 +264,11 @@ fn xtgettcap() {
 fn other_dcs_is_consumed() {
     check(snap(b"\x1bPq#0;2;0;0;0#0~~@@vv\x1b\\x", 3, 1), "|x··|\ncursor 1,0 visible block");
 }
+
+/// The reply a host sends later for an OSC 52 query: base64, ended by ST.
+#[test]
+fn osc52_reply_format() {
+    use patter_vt::{ClipboardKind, osc52_reply};
+    assert_eq!(osc52_reply(ClipboardKind::Clipboard, b"hi!"), b"\x1b]52;c;aGkh\x1b\\");
+    assert_eq!(osc52_reply(ClipboardKind::Primary, b""), b"\x1b]52;p;\x1b\\");
+}

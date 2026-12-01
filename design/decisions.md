@@ -13,7 +13,8 @@ things stand. Last updated 2026-11-30 (M0 to M3 implemented).*
 | M3 Fonts, glyph cache, soft renderer | Done 2026-11-30 | Frame times recorded on Steve's M1 Max only; the X11 machine at M4 |
 | M4 First window | Implemented 2026-11-30, awaiting Steve's day of use | macOS verified here; X11 runs non-blocking until miniquad can be woken (tf-updates.md M-1). See "M4 status" |
 | Detour: native macOS window, Metal renderer (D-52) | Implemented 2026-11-30, awaiting Steve's use | Metal identical to the soft renderer on all golden scenes (a test now); miniquad stays for X11/Wayland and as `PATTER_BACKEND=miniquad` on macOS |
-| M5 to M9 | Not started | |
+| M5 Selection, clipboard, mouse | Implemented 2026-11-30, awaiting Steve's checklist (`try-me.md`) | Copy formatting and gestures unit tested; X11 PRIMARY tested under Xvfb in CI only |
+| M6 to M9 | Not started | |
 
 ### M0 acceptance
 
@@ -774,6 +775,62 @@ Keybindings ignore the side (`Mods::sideless`): `alt+enter` matches either.
 Measured after D-53 to D-55: `cat` 200 MB 103.5 MB/s (unchanged), idle CPU
 0.0%. First start after a new build compiles the shaders (90 ms; 2 ms once
 the system has cached them).
+
+## M5 decisions
+
+**D-57 The selection model lives in `patter-vt`** (2026-11-30).
+`selection.rs`: anchors are `(RowId, column)` (`PLAN.md` 10.4), resolved to
+absolute lines (`Terminal::line`, `line_count`, `view_top`, `find_row`:
+scrollback oldest first, then the visible rows) whenever needed, so a
+selection follows its rows through scrolling and into scrollback. Columns
+are cell boundaries for cell and block selections (the pointer picks the
+nearest boundary, so a click without a drag selects nothing) and cells for
+word and line selections. Words: runs of one class (word characters, blanks,
+or one repeated separator), continuing over soft wraps; the separators are
+config `word_separators` (default `` \t`'"()[]{}<>|,;│``: not `:` or `/`, so
+paths and URLs select whole). Lines follow soft wraps. Copy (`text`) joins
+soft-wrapped rows, trims trailing blanks at hard line ends, keeps wide
+characters and clusters whole, copies a run of blanks as nothing. A
+selection ends when an anchor's row is gone (evicted, cleared, other
+screen) or a visible row inside it changes `seq` (st); rows scrolling into
+scrollback keep their `seq`, so output below a selection keeps it.
+
+**D-58 Mouse gestures** (2026-11-30). `crates/patter/src/mouse.rs`
+(pure): click counting in the app (400 ms, same cell; 1, 2, 3, then 1),
+the same on every platform rather than each system's setting; press
+decisions (`press`); pointer to grid (`grid_pos`). Left drag: cells;
+double: words; triple: lines; Alt/Option+drag: block; Shift+click: extend;
+middle: paste primary; right: nothing until M6's context menu. When the
+program asked for the mouse (1000/1002/1003), presses, releases, motion
+(once per cell) and the wheel go to it, with Ctrl/Alt in the report;
+Shift takes the mouse back (select, scroll the scrollback) and the pointer
+shows the I-beam then, the arrow otherwise. Dragging past the top or bottom
+scrolls every 50 ms, faster further out. Selecting sets the primary
+selection (`copy_on_select = true` also the clipboard); Cmd+C / Ctrl+Shift+C
+copy; Cmd+A / Ctrl+Shift+A select scrollback and screen; `paste_primary`
+is bindable. Platform mouse events now carry modifiers (miniquad: tracked
+from key events, `held`).
+
+**D-59 X11 PRIMARY with patter's own connection** (2026-11-30; D-7's
+fallback, chosen because the miniquad patch is not written and the code
+also serves a future X11 backend). `patter-platform/src/x11_primary.rs`:
+libX11 loaded with `dlopen`, a second display connection with an unmapped
+window on its own thread (poll on the X socket and a wake pipe). Setting
+PRIMARY takes ownership and answers `TARGETS`, `UTF8_STRING`, `STRING`,
+`TEXT`; reading asks the owner (`UTF8_STRING`, 300 ms timeout) or answers
+from patter's own text. Selections over 256 KiB stay in memory (no INCR).
+`libc` is now also a dependency of `patter-platform` on Linux (section 12
+lists it for the platform crate). Tested in CI under Xvfb (two connections
+pass the selection both ways); not run on a desktop yet. Wayland's primary
+selection protocol is not done: PRIMARY is in memory there, and on macOS.
+
+**D-60 OSC 52 reads are answered without asking, until M6** (2026-11-30).
+With `osc52 = "copy-paste"` the core reports the query to the host; the
+reader thread cannot reach the clipboard, so `HostState` queues it and the
+main thread replies (`osc52_reply`, ended by ST rather than the request's
+terminator). `PLAN.md` 10.6 asks for a confirmation popup once per
+session: that needs M6's popups. The default stays `copy`, so nothing can
+read the clipboard unless the user turned it on.
 
 ## Review of M4 (2026-11-30)
 

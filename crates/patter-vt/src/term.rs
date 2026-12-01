@@ -385,6 +385,38 @@ impl Terminal {
         self.st.display_offset
     }
 
+    /// Rows of the active screen including its scrollback: scrollback rows
+    /// first (oldest at 0), then the visible rows. The alternate screen has
+    /// no scrollback.
+    pub fn line_count(&self) -> usize {
+        let s = self.screen();
+        s.scrollback().len() + s.lines()
+    }
+
+    /// Row `abs` in the numbering of [`line_count`](Self::line_count).
+    pub fn line(&self, abs: usize) -> Option<&Row> {
+        let s = self.screen();
+        let n = s.scrollback().len();
+        if abs < n { s.scrollback().row(abs) } else { (abs - n < s.lines()).then(|| s.row(abs - n)) }
+    }
+
+    /// The absolute line shown at the top of the view.
+    pub fn view_top(&self) -> usize {
+        let n = self.screen().scrollback().len();
+        n - self.display_offset().min(n)
+    }
+
+    /// The absolute line of the row with this id, if it still exists
+    /// (visible rows are searched first, then scrollback from the newest).
+    pub fn find_row(&self, id: RowId) -> Option<usize> {
+        let s = self.screen();
+        let n = s.scrollback().len();
+        if let Some(i) = s.rows().position(|r| r.id() == id) {
+            return Some(n + i);
+        }
+        s.scrollback().iter().rev().position(|r| r.id() == id).map(|i| n - 1 - i)
+    }
+
     /// East Asian Ambiguous characters take two cells
     /// ([`TermOptions::ambiguous_wide`]).
     pub fn ambiguous_wide(&self) -> bool {
@@ -1985,6 +2017,17 @@ fn extended_color(params: &Params, i: &mut usize) -> Option<Color> {
 }
 
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/// The reply to an OSC 52 query (`OSC 52 ; c ; ? ST`): `data` base64
+/// encoded, ended with ST. For hosts that answer later, outside
+/// [`Host::clipboard_load`] (the clipboard lives on another thread).
+pub fn osc52_reply(kind: ClipboardKind, data: &[u8]) -> Vec<u8> {
+    let c = if kind == ClipboardKind::Clipboard { 'c' } else { 'p' };
+    let mut out = Vec::from(format!("\x1b]52;{c};").as_bytes());
+    base64_encode(data, &mut out);
+    out.extend_from_slice(b"\x1b\\");
+    out
+}
 
 pub(crate) fn base64_encode(data: &[u8], out: &mut Vec<u8>) {
     for chunk in data.chunks(3) {

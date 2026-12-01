@@ -115,7 +115,7 @@ All reportable with DECRQM (`modes.rs` `decrqm_reports_every_mode`).
 | 10, 11, 12, 110, 111, 112 | default fg/bg/cursor set/query/reset (chained `10;fg;bg`) | `osc_10_11_12_and_resets` |
 | 7 | `Host::set_cwd` | `osc_7_reports_the_working_directory` |
 | 8 | hyperlinks stored per cell | `osc_8_hyperlinks` |
-| 52 | clipboard set (default), query only with `Osc52::CopyPaste` | `osc_52_sets_the_clipboard`, `osc_52_query_is_off_by_default`, `osc_52_accepts_large_payloads` |
+| 52 | clipboard set (default), query only with `Osc52::CopyPaste` (patter answers from the main thread with `osc52_reply`, ended by ST) | `osc_52_sets_the_clipboard`, `osc_52_query_is_off_by_default`, `osc_52_accepts_large_payloads`, `osc52_reply_format` |
 | 9, 777, 133, others | ignored, counted | `unknown_osc_is_ignored` |
 
 ## DCS (6.7)

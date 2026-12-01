@@ -286,10 +286,14 @@ pub enum Backend {
 /// An application action a key can trigger.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
-    /// Copy the selection (M5).
+    /// Copy the selection to the clipboard.
     Copy,
     /// Paste the clipboard.
     Paste,
+    /// Paste the primary selection (what was last selected).
+    PastePrimary,
+    /// Select everything: scrollback and screen.
+    SelectAll,
     /// Bigger font.
     FontBigger,
     /// Smaller font.
@@ -315,9 +319,11 @@ pub enum Action {
 }
 
 impl Action {
-    const NAMES: [(&str, Action); 13] = [
+    const NAMES: [(&str, Action); 15] = [
         ("copy", Action::Copy),
         ("paste", Action::Paste),
+        ("paste_primary", Action::PastePrimary),
+        ("select_all", Action::SelectAll),
         ("font_bigger", Action::FontBigger),
         ("font_smaller", Action::FontSmaller),
         ("font_reset", Action::FontReset),
@@ -471,6 +477,11 @@ pub struct Config {
     pub osc52: Osc52,
     /// Strip control characters from pastes.
     pub paste_sanitize: bool,
+    /// Selecting also copies to the clipboard (it always sets the primary
+    /// selection).
+    pub copy_on_select: bool,
+    /// Characters that end a word for double-click selection.
+    pub word_separators: String,
     /// Key bindings (later entries win).
     pub keybindings: Vec<(Chord, Action)>,
 }
@@ -481,6 +492,7 @@ fn default_keybindings() -> Vec<(Chord, Action)> {
         &[
             ("cmd+c", Action::Copy),
             ("cmd+v", Action::Paste),
+            ("cmd+a", Action::SelectAll),
             ("cmd+=", Action::FontBigger),
             ("cmd+shift+=", Action::FontBigger),
             ("cmd+-", Action::FontSmaller),
@@ -497,6 +509,7 @@ fn default_keybindings() -> Vec<(Chord, Action)> {
         &[
             ("ctrl+shift+c", Action::Copy),
             ("ctrl+shift+v", Action::Paste),
+            ("ctrl+shift+a", Action::SelectAll),
             ("shift+insert", Action::Paste),
             ("ctrl+shift+=", Action::FontBigger),
             ("ctrl+shift+-", Action::FontSmaller),
@@ -545,13 +558,15 @@ impl Default for Config {
             bell: Bell::Visual,
             osc52: Osc52::Copy,
             paste_sanitize: true,
+            copy_on_select: false,
+            word_separators: patter_vt::DEFAULT_WORD_SEPARATORS.to_string(),
             keybindings: default_keybindings(),
         }
     }
 }
 
 /// Keys accepted now and used by later milestones (no warning for them).
-const LATER: &[&str] = &["copy_on_select", "confirm_multiline_paste", "confirm_close", "word_separators", "vsync"];
+const LATER: &[&str] = &["confirm_multiline_paste", "confirm_close", "vsync"];
 
 const COLOR_NAMES: [&str; 16] = [
     "black",
@@ -671,6 +686,8 @@ impl Config {
                 self.osc52 = one_of(v, &[("off", Osc52::Off), ("copy", Osc52::Copy), ("copy-paste", Osc52::CopyPaste)])?
             }
             ("", "paste_sanitize") => self.paste_sanitize = want_bool(v)?,
+            ("", "copy_on_select") => self.copy_on_select = want_bool(v)?,
+            ("", "word_separators") => self.word_separators = want_str(v)?.to_string(),
             ("", k) if LATER.contains(&k) => {}
             ("colors", "foreground") => self.colors.foreground = want_color(v)?,
             ("colors", "background") => self.colors.background = want_color(v)?,
@@ -877,6 +894,11 @@ pub const DEFAULT_CONFIG: &str = r##"# patter configuration. Location: $XDG_CONF
 # osc52 = "copy"
 # Remove control characters from pasted text.
 # paste_sanitize = true
+# Selecting always sets the primary selection (middle click pastes it);
+# this also puts the selection on the clipboard.
+# copy_on_select = false
+# Characters that end a word for double-click selection.
+# word_separators = " \t`'\"()[]{}<>|,;│"
 
 [colors]
 # foreground = "#e5e5e5"
@@ -890,14 +912,19 @@ pub const DEFAULT_CONFIG: &str = r##"# patter configuration. Location: $XDG_CONF
 
 [keybindings]
 # "ctrl+shift+c" = "copy"
-# Actions: copy, paste, font_bigger, font_smaller, font_reset,
-# scroll_page_up, scroll_page_down, scroll_line_up, scroll_line_down,
-# scroll_top, scroll_bottom, new_window, none (removes a default binding).
-# Defaults (macOS): cmd+c copy, cmd+v paste, cmd+= / cmd+shift+= bigger,
-# cmd+- smaller, cmd+0 reset, cmd+n new window, cmd+up/down one line.
+# Actions: copy, paste, paste_primary, select_all, font_bigger,
+# font_smaller, font_reset, scroll_page_up, scroll_page_down,
+# scroll_line_up, scroll_line_down, scroll_top, scroll_bottom, new_window,
+# none (removes a default binding).
+# Defaults (macOS): cmd+c copy, cmd+v paste, cmd+a select all,
+# cmd+= / cmd+shift+= bigger, cmd+- smaller, cmd+0 reset, cmd+n new window,
+# cmd+up/down one line.
 # Defaults (elsewhere): ctrl+shift+c copy, ctrl+shift+v / shift+insert paste,
-# ctrl+shift+= bigger, ctrl+shift+- smaller, ctrl+shift+0 reset,
-# ctrl+shift+n new window, ctrl+shift+up/down one line.
+# ctrl+shift+a select all, ctrl+shift+= bigger, ctrl+shift+- smaller,
+# ctrl+shift+0 reset, ctrl+shift+n new window, ctrl+shift+up/down one line.
+# Mouse: drag selects, double click a word, triple click a line, Shift+click
+# extends, Alt/Option+drag a rectangle, middle click pastes the selection.
+# When a program takes the mouse (vim, htop, tmux), hold Shift to select.
 # Everywhere: shift+pageup/pagedown a page, shift+home/end top/bottom.
 "##;
 

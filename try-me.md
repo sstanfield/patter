@@ -121,17 +121,89 @@ shortcut).
 - [ ] vim with `autoread`, or tmux with `focus-events on`, notices focus
       changes.
 
-## 6. Clipboard
+## 6. Selection, copy and paste (M5, new; D-57 to D-60)
 
+Shortcuts below are macOS's; on Linux read Cmd+C/V/A as Ctrl+Shift+C/V/A.
+
+Selecting:
+
+- [ ] Drag selects. The highlight follows the pointer; a plain click selects
+      nothing and clears the old highlight.
+- [ ] Double click selects a word. `/usr/local/bin` and
+      `https://example.com/a?b=c` select whole; `"quoted"` selects without
+      the quotes. A double click on a space selects the run of spaces.
+- [ ] Triple click selects the whole line, including the part soft-wrapped
+      onto the next row (make a long line by narrowing the window).
+- [ ] Double click then drag extends word by word; triple click then drag
+      extends line by line.
+- [ ] Shift+click extends the selection to the click.
+- [ ] Option+drag (Alt+drag on Linux) selects a rectangle.
+- [ ] Dragging past the top or bottom edge scrolls (faster further away)
+      and keeps selecting into the scrollback.
+- [ ] Wide characters (`echo 中文字`) are selected whole, even if you start
+      or end in the middle of one.
+
+Copying:
+
+- [ ] Cmd+C copies, then paste in another app. Check:
+      - lines end with exactly one newline;
+      - there are no trailing spaces;
+      - a soft-wrapped long line comes out as one line (no newline where
+        it wrapped);
+      - a rectangle comes out as one line per row.
+- [ ] Cmd+A selects everything (scrollback and screen) and Cmd+C copies it.
+- [ ] `copy_on_select = true` in the config: selecting alone puts it on the
+      clipboard.
+
+Keeping and dropping the selection:
+
+- [ ] With `while sleep 1; do date; done` running below it, a selection
+      higher up stays.
+- [ ] Typing on a selected line (or `clear`) removes the highlight.
+- [ ] Scrolling the view keeps it.
+
+Pasting:
+
+- [ ] Middle click pastes the last selection. On Linux/X11 this is the real
+      PRIMARY: select in patter, middle-click in another X11 app, and the
+      other way round. On macOS it's patter's own.
 - [ ] Copy text in another app, Cmd+V in patter: pasted as is (Unicode too,
       several lines). In bash or zsh, bracketed paste doesn't run lines as
       you paste.
-- [ ] OSC 52 (on by default as `osc52 = "copy"`):
-      `printf '\e]52;c;%s\a' "$(printf 'from patter' | base64)"`, then paste
-      in another app.
-- [ ] Copying a selection with the mouse comes in M5 (not yet).
+- [ ] A paste can't break out of bracketed paste. Copy text that tries
+      to end the bracket and then run a command:
+      `printf 'echo hi\e[201~echo pwned\n' | pbcopy` (Linux:
+      `xclip -selection clipboard`). Cmd+V at a zsh or bash prompt: the text
+      appears in the line editor but nothing runs until you press Enter, and
+      `pwned` is never printed on its own.
 
-## 7. Programs
+OSC 52 (programs setting the clipboard):
+
+- [ ] `printf '\e]52;c;%s\a' "$(printf 'from patter' | base64)"`, then paste
+      in another app.
+- [ ] tmux with `set -g set-clipboard on`, over ssh: copy in tmux's copy
+      mode, then paste locally (M5 acceptance).
+- [ ] Reading: with `osc52 = "copy-paste"`, `printf '\e]52;c;?\a'; cat -v`
+      shows `^[]52;c;<base64 of your clipboard>^[\`. There's no
+      confirmation yet (it comes with M6's popups). With the default
+      `"copy"`, nothing is shown.
+
+## 7. The mouse in programs (M5, new; D-58)
+
+- [ ] vim with `:set mouse=a`:
+      - clicking moves the cursor;
+      - dragging selects in visual mode;
+      - the wheel scrolls;
+      - Shift+drag makes a patter selection instead.
+- [ ] htop: clicking a process selects it, and clicking column headers sorts.
+- [ ] tmux with `set -g mouse on`: clicking switches panes, dragging a pane
+      border resizes, the wheel enters copy mode.
+- [ ] The pointer is an arrow over a program that has the mouse, and the
+      I-beam while you hold Shift (and outside such programs).
+- [ ] less and man (no mouse mode): the wheel scrolls them (sent as arrows).
+- [ ] At the shell prompt the wheel scrolls patter's scrollback.
+
+## 8. Programs
 
 Each should look and behave as it does in iTerm2:
 
@@ -146,13 +218,14 @@ Each should look and behave as it does in iTerm2:
 - [ ] vttest: go through the screens and note which pass (M4 acceptance;
       record in `design/decisions.md`)
 
-## 8. The miniquad fallback (macOS)
+## 9. The miniquad fallback (macOS)
 
 - [ ] `PATTER_BACKEND=miniquad`: opens, types, resizes and quits as before.
       Dead keys and input methods aren't expected to work there; keypad
-      digits still type once.
+      digits still type once. Selection and Shift/Option+drag work (the
+      modifiers come from key events there).
 
-## 9. Linux / X11 (the rest of the M4 day of use)
+## 10. Linux / X11 (the rest of the M4 day of use)
 
 - [ ] Builds and runs. Idle CPU isn't 0% yet (miniquad can't be woken from
       another thread, tf-updates.md M-1): note the figure.
@@ -163,6 +236,12 @@ Each should look and behave as it does in iTerm2:
       has focus. Also check the cursor doesn't go hollow just from moving
       the window.
 - [ ] Clipboard: Ctrl+Shift+C/V with other X11 apps.
+- [ ] PRIMARY (D-59, new):
+      - Select in patter, middle-click in another X11 app (xterm, a browser
+        text field): you get the selection.
+      - Select in another app, middle-click in patter: you get it.
+      - Select in patter again: the other app's highlight goes away (it lost
+        PRIMARY).
 - [ ] Wayland (`PATTER_BACKEND=wayland`): starts and types. No focus events
       expected there.
 - [ ] Throughput against alacritty: `time cat bigfile` in each (the plan

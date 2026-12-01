@@ -59,6 +59,7 @@ regenerate, and list any new difference from `unicode-width` in
 | `modes.rs` | `Modes`, `CursorView`, `Damage`, `BitSet` |
 | `palette.rs` | `Palette`, `Rgb`, X11 color-spec parsing |
 | `input.rs` | `encode_key`, `encode_mouse`, `encode_paste`, `encode_focus` |
+| `selection.rs` | `Selection` (D-57): anchors by `RowId`, resolved to absolute lines (`Terminal::line`/`find_row`); words, lines, blocks; the copy text; `still_valid` |
 | `debug.rs` | `snapshot` (the test format), `scrollback_text` |
 
 ### Data flow
@@ -374,7 +375,11 @@ window calls: `event`, `draw`), `PlatformEvent`, `KeyCode` and `Mods`,
   "minimized"/"restored" are focus out/in (D-54); quit requests are
   cancelled and passed to the app. `apple.rs`
   (macOS fallback only): the wake event, the title, activation and content
-  size through miniquad's Objective-C helpers.
+  size through miniquad's Objective-C helpers. Mouse events get the
+  modifiers tracked from key events (`held`). On X11 the clipboard's
+  primary selection is `x11_primary.rs` (D-59): a second X connection on a
+  thread of its own that owns PRIMARY and asks its owner, with libX11
+  loaded by `dlopen`.
 
 ## patter-render-metal
 
@@ -452,6 +457,14 @@ after any shader change, on X11 (and on macOS with the fallback).
 - `keys.rs`: key and text events to actions or bytes (D-47); pure and unit
   tested. `Outcome::used` is what `Term::event` returns for a key: the
   platform drops a used key's text (D-53).
+- `mouse.rs`: pointer to grid (`grid_pos`: cell, nearest boundary, rows
+  outside for autoscroll), click counting, what a press does (`press`);
+  pure and unit tested (D-58). `app.rs` applies it: `mouse_down`/`up`/
+  `move`, `report` (to the program, when it asked), the selection
+  (`selection_spans` each frame drops a stale one), `autoscroll`,
+  `update_icon`, `paste`, `finish_selection` (primary, and clipboard with
+  `copy_on_select`). OSC 52 queries queued by the reader thread are
+  answered in `host_effects`.
 - `config.rs`: the file format (a TOML subset), `Config` with defaults,
   keybindings, `DEFAULT_CONFIG` for `--print-default-config`.
 - `fonts.rs`: faces from paths or family names (discovery's index is built

@@ -46,10 +46,26 @@ pub fn run(cfg: WindowConfig, make: impl FnOnce(&mut dyn Platform, Gpu) -> Box<d
     let mut make = Some(make);
     ALIVE.store(true, std::sync::atomic::Ordering::Release);
     miniquad::start(conf, move || {
-        let mut plat = MqPlatform { clipboard: SystemClipboard::default(), title: cfg.title };
+        // X11: PRIMARY through a connection of patter's own.
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let clipboard = SystemClipboard {
+            primary: if text_first { crate::x11_primary::X11Primary::connect() } else { None },
+            ..SystemClipboard::default()
+        };
+        #[cfg(not(all(unix, not(target_os = "macos"))))]
+        let clipboard = SystemClipboard::default();
+        let mut plat = MqPlatform { clipboard, title: cfg.title };
         let gpu = Gpu::Gl(miniquad::window::new_rendering_backend());
         let app = (make.take().unwrap())(&mut plat, gpu);
-        Box::new(Stage { app, plat, text_first, pending_text: None, drop_text: false, activated: false })
+        Box::new(Stage {
+            app,
+            plat,
+            text_first,
+            pending_text: None,
+            drop_text: false,
+            mods: Mods::default(),
+            activated: false,
+        })
     });
     ALIVE.store(false, std::sync::atomic::Ordering::Release);
 }
@@ -61,11 +77,14 @@ struct MqPlatform {
 
 /// The system clipboard: miniquad's on X11 and Wayland; `pbcopy`/`pbpaste` on
 /// macOS, where miniquad's is a stub (tf-updates.md M-5). The primary
-/// selection lives in memory until M5. The last text set is remembered, so
-/// paste inside patter works even if the system clipboard fails.
+/// selection is X11's PRIMARY (`x11_primary.rs`), else in memory. The last
+/// text set is remembered, so paste inside patter works even if the system
+/// clipboard fails.
 #[derive(Default)]
 struct SystemClipboard {
     memory: MemoryClipboard,
+    #[cfg(all(unix, not(target_os = "macos")))]
+    primary: Option<crate::x11_primary::X11Primary>,
     /// macOS: `pbcopy` runs on a thread of its own (it takes milliseconds,
     /// and applications can set the clipboard with OSC 52 at will).
     copier: Option<std::sync::mpsc::Sender<String>>,
@@ -89,6 +108,10 @@ fn spawn_copier(sink: impl Fn(&str) + Send + 'static) -> std::sync::mpsc::Sender
 impl Clipboard for SystemClipboard {
     fn set(&mut self, kind: ClipboardKind, text: &str) {
         self.memory.set(kind, text);
+        #[cfg(all(unix, not(target_os = "macos")))]
+        if let (ClipboardKind::Primary, Some(p)) = (kind, &self.primary) {
+            p.set(text);
+        }
         if kind == ClipboardKind::Clipboard {
             if cfg!(target_os = "macos") {
                 let tx = self.copier.get_or_insert_with(|| spawn_copier(|t| pipe_to("pbcopy", t)));
@@ -116,10 +139,19 @@ impl Clipboard for SystemClipboard {
                 return system;
             }
         }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        if let (ClipboardKind::Primary, Some(p)) = (kind, &self.primary)
+            && let Some(text) = p.get()
+        {
+            return Some(text);
+        }
         self.memory.get(kind)
     }
 
     fn has_primary(&self) -> bool {
+        #[cfg(all(unix, not(target_os = "macos")))]
+        return self.primary.is_some();
+        #[cfg(not(all(unix, not(target_os = "macos"))))]
         false
     }
 }
@@ -237,6 +269,8 @@ struct Stage {
     pending_text: Option<PlatformEvent>,
     /// The application used the last key: its text is dropped.
     drop_text: bool,
+    /// Modifiers held, from key events (miniquad's mouse events have none).
+    mods: Mods,
     /// The window was brought to the front (on the first frame).
     activated: bool,
 }
@@ -313,6 +347,21 @@ pub(crate) fn key(k: MqKey) -> KeyCode {
     }
 }
 
+/// The modifiers held after a key event: the event's own, corrected for a
+/// modifier key itself (backends differ in whether its state is already
+/// included).
+fn held(k: MqKey, m: KeyMods, down: bool) -> Mods {
+    let mut out = mods(m);
+    match k {
+        MqKey::LeftShift | MqKey::RightShift => out.shift = down,
+        MqKey::LeftControl | MqKey::RightControl => out.ctrl = down,
+        MqKey::LeftAlt | MqKey::RightAlt => out.alt = down,
+        MqKey::LeftSuper | MqKey::RightSuper => out.logo = down,
+        _ => {}
+    }
+    out
+}
+
 fn button(b: miniquad::MouseButton) -> MouseButton {
     match b {
         miniquad::MouseButton::Left => MouseButton::Left,
@@ -354,19 +403,19 @@ impl EventHandler for Stage {
     }
 
     fn mouse_motion_event(&mut self, x: f32, y: f32) {
-        self.send(PlatformEvent::MouseMove { x, y });
+        self.send(PlatformEvent::MouseMove { x, y, mods: self.mods });
     }
 
     fn mouse_wheel_event(&mut self, dx: f32, dy: f32) {
-        self.send(PlatformEvent::Wheel { dx, dy });
+        self.send(PlatformEvent::Wheel { dx, dy, mods: self.mods });
     }
 
     fn mouse_button_down_event(&mut self, b: miniquad::MouseButton, x: f32, y: f32) {
-        self.send(PlatformEvent::MouseDown { button: button(b), x, y });
+        self.send(PlatformEvent::MouseDown { button: button(b), x, y, mods: self.mods });
     }
 
     fn mouse_button_up_event(&mut self, b: miniquad::MouseButton, x: f32, y: f32) {
-        self.send(PlatformEvent::MouseUp { button: button(b), x, y });
+        self.send(PlatformEvent::MouseUp { button: button(b), x, y, mods: self.mods });
     }
 
     fn char_event(&mut self, ch: char, m: KeyMods, _repeat: bool) {
@@ -386,6 +435,7 @@ impl EventHandler for Stage {
     }
 
     fn key_down_event(&mut self, k: MqKey, m: KeyMods, repeat: bool) {
+        self.mods = held(k, m, true);
         let text = self.pending_text.take();
         let used = self.app.event(PlatformEvent::Key { key: key(k), mods: mods(m), repeat }, &mut self.plat);
         self.drop_text = used;
@@ -397,6 +447,7 @@ impl EventHandler for Stage {
     }
 
     fn key_up_event(&mut self, k: MqKey, m: KeyMods) {
+        self.mods = held(k, m, false);
         self.send(PlatformEvent::KeyUp { key: key(k), mods: mods(m) });
     }
 
@@ -444,7 +495,16 @@ mod tests {
         let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let plat = MqPlatform { clipboard: SystemClipboard::default(), title: String::new() };
         let app = Box::new(Recorder(log.clone()));
-        (Stage { app, plat, text_first, pending_text: None, drop_text: false, activated: false }, log)
+        let stage = Stage {
+            app,
+            plat,
+            text_first,
+            pending_text: None,
+            drop_text: false,
+            mods: Mods::default(),
+            activated: false,
+        };
+        (stage, log)
     }
 
     fn names(log: &[PlatformEvent]) -> Vec<String> {
@@ -520,6 +580,21 @@ mod tests {
         s.key_down_event(MqKey::A, none, false);
         s.char_event('a', none, false);
         assert_eq!(names(&log.borrow()), ["key KpDigit(5)", "key Char('a')", "text a"]);
+    }
+
+    /// Mouse events carry the modifiers held, tracked from key events (a
+    /// Shift press reports Shift whether or not the backend counted it).
+    #[test]
+    fn mouse_events_carry_modifiers_from_key_events() {
+        let none = KeyMods { shift: false, ctrl: false, alt: false, logo: false };
+        let (mut s, log) = stage(true);
+        s.key_down_event(MqKey::LeftShift, none, false);
+        s.mouse_button_down_event(miniquad::MouseButton::Left, 1.0, 2.0);
+        s.key_up_event(MqKey::LeftShift, KeyMods { shift: true, ..none });
+        s.mouse_motion_event(3.0, 4.0);
+        let l = log.borrow();
+        assert!(matches!(&l[1], PlatformEvent::MouseDown { mods, .. } if mods.shift), "{l:?}");
+        assert!(matches!(&l[3], PlatformEvent::MouseMove { mods, .. } if !mods.shift), "{l:?}");
     }
 
     #[test]

@@ -32,6 +32,7 @@ mod palette;
 pub mod parser;
 mod row;
 mod screen;
+mod selection;
 mod term;
 
 pub use cell::{Attrs, Cell, CellChar, Color, ColorKind, UnderlineStyle};
@@ -39,4 +40,7 @@ pub use modes::{BitSet, CursorShape, CursorView, Damage, Modes, MouseEncoding, M
 pub use palette::{Palette, Rgb, parse_color_spec};
 pub use row::{CellExtra, CellText, Hyperlink, Row, RowId};
 pub use screen::{Grid, Screen, Scrollback};
-pub use term::{ClipboardKind, GridSize, Host, NoHost, Osc52, ScrollDelta, Stats, TermOptions, Terminal, VERSION};
+pub use selection::{Anchor, DEFAULT_WORD_SEPARATORS, Resolved, Selection, SelectionKind};
+pub use term::{
+    ClipboardKind, GridSize, Host, NoHost, Osc52, ScrollDelta, Stats, TermOptions, Terminal, VERSION, osc52_reply,
+};

@@ -5,7 +5,8 @@ is `PLAN.md` (the brief; section 15 is the milestone order). Done so far: **M0**
 (workspace, Unicode tables), **M1** (the terminal core, headless), **M2**
 (PTY and the headless shim) and **M3** (fonts, glyph cache, frame builder,
 software renderer). **M4** (the window: platform layer, GPU renderer, the
-application) is implemented and awaiting Steve's day of use. Since then macOS
+application) and **M5** (selection, clipboard, mouse) are implemented and
+awaiting Steve's checklist. Since then macOS
 has its own native backend (AppKit window, Metal renderer; D-52); X11 and
 Wayland stay on miniquad and OpenGL. What Steve should test by hand is in
 `try-me.md`; keep it current when a change needs a person to check it. Status,
@@ -29,10 +30,10 @@ test, are in `design/escape-sequences.md`.
 | `crates/patter-font/fuzz` | cargo-fuzz target for damaged fonts (not a workspace member) |
 | `crates/patter-render` | Frame builder (row cache, overlays), instance types, the `Renderer` trait. `no_std`. Example `bench_frame` |
 | `crates/patter-render-soft` | CPU `Renderer`: the reference for what a frame looks like; golden-image tests |
-| `crates/patter-platform` | Window, events, clipboard, wakeups (`Platform`/`App` traits): native AppKit on macOS (`macos.rs`, objc2), miniquad 0.4.11 on X11/Wayland and as the macOS fallback (`mq.rs`). `unsafe` allowed (Objective-C) |
+| `crates/patter-platform` | Window, events, clipboard, wakeups (`Platform`/`App` traits): native AppKit on macOS (`macos.rs`, objc2), miniquad 0.4.11 on X11/Wayland and as the macOS fallback (`mq.rs`), X11 PRIMARY (`x11_primary.rs`). `unsafe` allowed (Objective-C, Xlib) |
 | `crates/patter-render-metal` | GPU `Renderer` on Metal (macOS; empty elsewhere). `unsafe` allowed (Metal calls). Test `check`: Metal vs soft renderer on the golden scenes, no window needed |
 | `crates/patter-render-miniquad` | GPU `Renderer` on OpenGL (instanced, GLSL 100), for X11/Wayland. Example `check`: GL vs soft renderer on the golden scenes |
-| `crates/patter` | The application: CLI, config file, font choice, threads, frame pacing, keys (`src/`) |
+| `crates/patter` | The application: CLI, config file, font choice, threads, frame pacing, keys, mouse (`src/`) |
 | `terminfo/patter.terminfo` | The terminfo entry (`patter --install-terminfo`) |
 | `tools/ucdgen` | Generates `patter-unicode/src/tables.rs` from the UCD (not published) |
 | `tools/vtreplay` | Replays recorded output into the core: final screen, or MB/s (not published) |

@@ -20,3 +20,7 @@ objc2-core-graphics = { version = "0.3", default-features = false, features = ["
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSArray", "NSAttributedString", "NSGeometry", "NSNotification", "NSObject", "NSRange", "NSRunLoop", "NSThread", "NSValue", "NSEnumerator", "NSObjCRuntime"] }
 objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "objc2-metal", "objc2-core-foundation", "objc2-core-graphics", "CALayer", "CAMetalLayer", "CADisplayLink"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "objc2-quartz-core", "NSApplication", "NSResponder", "NSWindow", "NSView", "NSEvent", "NSScreen", "NSMenu", "NSMenuItem", "NSRunningApplication", "NSPasteboard", "NSCursor", "NSGraphics", "NSGraphicsContext", "NSTextInputClient", "NSTrackingArea", "NSWorkspace", "NSTextInputContext"] }
+
+# X11's PRIMARY selection (x11_primary.rs): dlopen, poll, a pipe.
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+libc = "0.2"

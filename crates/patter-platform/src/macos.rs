@@ -386,7 +386,7 @@ define_class!(
         fn mouse_moved(&self, event: &NSEvent) {
             // Not followed by a draw: moving the pointer changes nothing drawn.
             let (x, y) = self.position(event);
-            post(Msg::Event(PlatformEvent::MouseMove { x, y }));
+            post(Msg::Event(PlatformEvent::MouseMove { x, y, mods: mods(event.modifierFlags()) }));
         }
 
         #[unsafe(method(mouseDragged:))]
@@ -413,7 +413,7 @@ define_class!(
                 dx *= 10.0;
                 dy *= 10.0;
             }
-            post_event(PlatformEvent::Wheel { dx: dx as f32, dy: dy as f32 });
+            post_event(PlatformEvent::Wheel { dx: dx as f32, dy: dy as f32, mods: mods(event.modifierFlags()) });
         }
     }
 
@@ -581,15 +581,16 @@ impl PatterView {
 
     fn dragged(&self, event: &NSEvent) {
         let (x, y) = self.position(event);
-        post_event(PlatformEvent::MouseMove { x, y });
+        post_event(PlatformEvent::MouseMove { x, y, mods: mods(event.modifierFlags()) });
     }
 
     fn button(&self, event: &NSEvent, button: MouseButton, down: bool) {
         let (x, y) = self.position(event);
+        let mods = mods(event.modifierFlags());
         post_event(if down {
-            PlatformEvent::MouseDown { button, x, y }
+            PlatformEvent::MouseDown { button, x, y, mods }
         } else {
-            PlatformEvent::MouseUp { button, x, y }
+            PlatformEvent::MouseUp { button, x, y, mods }
         });
     }
 }
@@ -1083,6 +1084,7 @@ mod tests {
         fn event(&mut self, ev: PlatformEvent, _: &mut dyn Platform) -> bool {
             self.0.borrow_mut().push(match &ev {
                 PlatformEvent::Key { key, .. } => format!("key {key:?}"),
+                PlatformEvent::Wheel { dy, .. } => format!("wheel {dy}"),
                 ev => format!("{ev:?}"),
             });
             // AppKit calling back while the application is busy (it does
@@ -1130,15 +1132,13 @@ mod tests {
         let log = std::rc::Rc::new(RefCell::new(Vec::new()));
         let app = Box::new(Recorder(log.clone()));
         STATE.with_borrow_mut(|s| *s = Some(State { app, plat: Box::new(NoPlatform(MemoryClipboard::default())) }));
-        assert_eq!(post(Msg::Event(PlatformEvent::Wheel { dx: 0.0, dy: 1.0 })), Some(false));
+        let wheel = PlatformEvent::Wheel { dx: 0.0, dy: 1.0, mods: Mods::default() };
+        assert_eq!(post(Msg::Event(wheel)), Some(false));
         let key = PlatformEvent::Key { key: KeyCode::Enter, mods: Mods::default(), repeat: false };
         assert_eq!(post(Msg::Event(key)), Some(true), "the application's answer for a key");
         post(Msg::Draw);
         STATE.with_borrow_mut(|s| *s = None);
-        assert_eq!(
-            *log.borrow(),
-            ["Wheel { dx: 0.0, dy: 1.0 }", "wheel handled", "Resize { width: 2, height: 2 }", "key Enter", "draw"]
-        );
+        assert_eq!(*log.borrow(), ["wheel 1", "wheel handled", "Resize { width: 2, height: 2 }", "key Enter", "draw"]);
     }
 
     /// Text goes to the pasteboard and back (a private one: the test must

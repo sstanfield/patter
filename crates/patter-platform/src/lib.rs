@@ -19,6 +19,8 @@ mod apple;
 #[cfg(target_os = "macos")]
 mod macos;
 mod mq;
+#[cfg(all(unix, not(target_os = "macos")))]
+mod x11_primary;
 
 use std::sync::Arc;
 
@@ -245,6 +247,8 @@ pub enum PlatformEvent {
         x: f32,
         /// See `x`.
         y: f32,
+        /// Modifiers held.
+        mods: Mods,
     },
     /// A mouse button went up.
     MouseUp {
@@ -254,6 +258,8 @@ pub enum PlatformEvent {
         x: f32,
         /// See `x`.
         y: f32,
+        /// Modifiers held.
+        mods: Mods,
     },
     /// The pointer moved.
     MouseMove {
@@ -261,6 +267,8 @@ pub enum PlatformEvent {
         x: f32,
         /// See `x`.
         y: f32,
+        /// Modifiers held.
+        mods: Mods,
     },
     /// The wheel or trackpad scrolled (positive y: away from the user).
     Wheel {
@@ -268,6 +276,8 @@ pub enum PlatformEvent {
         dx: f32,
         /// Vertical.
         dy: f32,
+        /// Modifiers held.
+        mods: Mods,
     },
     /// The text an input method is composing (shown at the cursor, not yet
     /// typed); empty when composition ends.
