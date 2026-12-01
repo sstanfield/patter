@@ -8,6 +8,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+patter-unicode.workspace = true
 patter-vt.workspace = true
 patter-font.workspace = true
 

@@ -44,6 +44,7 @@ struct Scene {
     selection: Vec<Span>,
     search: Vec<Span>,
     search_current: Option<Span>,
+    preedit: Option<&'static str>,
 }
 
 impl Scene {
@@ -60,6 +61,7 @@ impl Scene {
             selection: Vec::new(),
             search: Vec::new(),
             search_current: None,
+            preedit: None,
         }
     }
 
@@ -79,8 +81,12 @@ impl Scene {
         let p = self.opts.padding;
         let viewport =
             Size::new(p.left + p.right + self.cols as u32 * m.width, p.top + p.bottom + self.rows as u32 * m.height);
-        let overlays =
-            Overlays { selection: &self.selection, search: &self.search, search_current: self.search_current };
+        let overlays = Overlays {
+            selection: &self.selection,
+            search: &self.search,
+            search_current: self.search_current,
+            preedit: self.preedit,
+        };
         let mut builder = FrameBuilder::new(self.opts);
         let frame = builder.build(&term, &mut fonts, viewport, &overlays);
         render(&frame, r);
@@ -153,6 +159,15 @@ fn scenes() -> Vec<Scene> {
     v.push(Scene::cursor("cursor_underline", "prompt$ ls\x1b[4 q\x1b[1;9H", true));
     v.push(Scene::cursor("cursor_bar", "prompt$ ls\x1b[6 q\x1b[1;9H", true));
     v.push(Scene::cursor("cursor_on_wide", "ab中文\x1b[1;5H", true));
+    // Input method text at the cursor, underlined, in place of the cursor
+    // (a dead key's accent, a CJK composition); near the right edge it
+    // shifts left to fit, over the text there.
+    let mut s = Scene::cursor("preedit", "$ ab\x1b[1;5H", true);
+    s.preedit = Some("é中x");
+    v.push(s);
+    let mut s = Scene::cursor("preedit_at_edge", "hello wor", true);
+    s.preedit = Some("中文");
+    v.push(s);
 
     let text = "The quick brown fox jumps\r\nover the lazy dog. The end.";
     let mut s = Scene::new("selection", text, 27, 2);

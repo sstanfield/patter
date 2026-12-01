@@ -7,7 +7,8 @@ is `PLAN.md` (the brief; section 15 is the milestone order). Done so far: **M0**
 software renderer). **M4** (the window: platform layer, GPU renderer, the
 application) is implemented and awaiting Steve's day of use. Since then macOS
 has its own native backend (AppKit window, Metal renderer; D-52); X11 and
-Wayland stay on miniquad and OpenGL. Status,
+Wayland stay on miniquad and OpenGL. What Steve should test by hand is in
+`try-me.md`; keep it current when a change needs a person to check it. Status,
 decisions and deviations from the plan are in `design/decisions.md`; what
 patter needs from Turbo Ferret and miniquad is in `tf-updates.md`.
 
@@ -153,7 +154,10 @@ cargo +nightly fuzz run advance -- -max_len=4096             # in crates/patter-
    (`post`); never call the `App` from a view method directly.
 11. **Key and text events arrive in a different order** on X11 (text first)
    than on macOS and Wayland (key first). `patter-platform` reorders X11's
-   so the key always comes first; `crates/patter/src/keys.rs` relies on that.
+   so the key always comes first. `App::event` returns whether the app used
+   a key; the platform then drops its text (and on macOS keeps it from
+   input methods). Never drop text in the app: input methods send text with
+   no key (D-53).
 12. **Never delete a miniquad texture** (OpenGL renderer; `delete_texture` leaves a stale
    binding-cache entry and the next texture with the reused GL name is never
    bound: tf-updates.md M-7). Reuse or retire it (`MiniquadRenderer::retired`).

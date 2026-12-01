@@ -5,7 +5,10 @@
 //! text event right after it (`patter-platform` holds X11's text back so the
 //! key always comes first). Typed text comes from text events (they know the
 //! layout and Shift); Ctrl chords, special keys and the keypad come from key
-//! events, and a key event that sent something drops its own text.
+//! events. A key event that did something is reported as used
+//! ([`Outcome::used`]), and the platform then drops its text (and keeps it
+//! from input methods). Text can also come with no key at all (an input
+//! method, the character viewer), so text is never dropped here.
 
 use patter_platform::{KeyCode, Mods};
 use patter_vt::Modes;
@@ -24,6 +27,13 @@ pub enum Outcome {
     Nothing,
 }
 
+impl Outcome {
+    /// The key did something: its text must not be typed.
+    pub fn used(&self) -> bool {
+        *self != Outcome::Nothing
+    }
+}
+
 /// The keyboard state between events.
 #[derive(Debug)]
 pub struct Keyboard {
@@ -31,8 +41,6 @@ pub struct Keyboard {
     option_as_alt: bool,
     /// Alt (Option) types characters: macOS unless Option is Alt.
     alt_types_text: bool,
-    /// The last key event was handled; its text event must be dropped.
-    swallow_text: bool,
 }
 
 impl Keyboard {
@@ -44,19 +52,11 @@ impl Keyboard {
     }
 
     fn with(option_as_alt: bool, alt_types_text: bool) -> Keyboard {
-        Keyboard { option_as_alt, alt_types_text, swallow_text: false }
+        Keyboard { option_as_alt, alt_types_text }
     }
 
     /// A key went down.
     pub fn key(&mut self, key: KeyCode, mods: Mods, cfg: &Config, modes: &Modes) -> Outcome {
-        self.swallow_text = false;
-        let out = self.key_inner(key, mods, cfg, modes);
-        // A key that did something owns its text event (which comes next).
-        self.swallow_text = out != Outcome::Nothing;
-        out
-    }
-
-    fn key_inner(&mut self, key: KeyCode, mods: Mods, cfg: &Config, modes: &Modes) -> Outcome {
         match cfg.action(key, mods) {
             Some(Action::None) | None => {}
             Some(a) => return Outcome::Action(a),
@@ -90,7 +90,7 @@ impl Keyboard {
 
     /// A character was typed. Returns the bytes for the child.
     pub fn text(&mut self, ch: char, mods: Mods, modes: &Modes) -> Vec<u8> {
-        if std::mem::take(&mut self.swallow_text) || mods.ctrl || mods.logo {
+        if mods.ctrl || mods.logo {
             return Vec::new();
         }
         let m = if mods.alt && !self.alt_types_text { VtMods::ALT } else { VtMods::NONE };
@@ -214,12 +214,11 @@ mod tests {
         assert_eq!(k.key(KeyCode::Char('k'), m("l"), &cfg, &modes), Outcome::Nothing);
         assert_eq!(k.text('k', m("l"), &modes), b"");
         assert_eq!(k.key(KeyCode::Up, m("l"), &cfg, &modes), Outcome::Nothing);
-        // Option as Alt: ESC + the key, and the composed text is dropped.
+        // Option as Alt: ESC + the key (used: the platform drops the
+        // composed text).
         let mut k = kb(MAC_OPT_ALT);
         assert_eq!(k.key(KeyCode::Char('b'), m("a"), &cfg, &modes), send(b"\x1bb"));
-        assert_eq!(k.text('∫', m("a"), &modes), b"");
         assert_eq!(k.key(KeyCode::Char('.'), m("as"), &cfg, &modes), send(b"\x1b>"));
-        assert_eq!(k.text('˘', m("as"), &modes), b"");
         // The next plain key types normally.
         assert_eq!(k.key(KeyCode::Char('x'), m(""), &cfg, &modes), Outcome::Nothing);
         assert_eq!(k.text('x', m(""), &modes), b"x");
@@ -239,30 +238,33 @@ mod tests {
         assert_eq!(k.key(KeyCode::PageUp, m("s"), &cfg, &modes), send(b"\x1b[5;2~"));
     }
 
-    /// The keypad comes from key events; its text ('5', '/') is dropped, in
-    /// numeric and application mode (once typed twice on Linux).
+    /// The keypad comes from key events, in numeric and application mode,
+    /// and is reported used so the platform drops its text ('5', '/'; once
+    /// typed twice on Linux).
     #[test]
     fn keypad_is_sent_once() {
         let cfg = cfg_no_bindings();
         for p in [LINUX, MAC] {
             let mut k = kb(p);
             let modes = Modes::default();
-            assert_eq!(k.key(KeyCode::KpDigit(5), m(""), &cfg, &modes), send(b"5"));
-            assert_eq!(k.text('5', m(""), &modes), b"");
+            let out = k.key(KeyCode::KpDigit(5), m(""), &cfg, &modes);
+            assert_eq!(out, send(b"5"));
+            assert!(out.used());
             let app = Modes { app_keypad: true, ..Modes::default() };
             assert_eq!(k.key(KeyCode::KpDivide, m(""), &cfg, &app), send(b"\x1bOo"));
-            assert_eq!(k.text('/', m(""), &app), b"");
         }
     }
 
-    /// A handled key swallows only its own text event, not the next one.
+    /// Text is typed even right after a used key: text from an input method
+    /// or the character viewer comes with no key of its own (dropping "the
+    /// next text" after a used key once lost it).
     #[test]
-    fn swallowing_is_per_key() {
+    fn text_after_a_used_key_is_typed() {
         let (cfg, modes) = (Config::default(), Modes::default());
-        let mut k = kb(LINUX);
-        // Shift+PageUp (an action) has no text event on macOS.
-        assert!(matches!(k.key(KeyCode::PageUp, m("s"), &cfg, &modes), Outcome::Action(_)));
-        assert_eq!(k.key(KeyCode::Char('q'), m(""), &cfg, &modes), Outcome::Nothing);
-        assert_eq!(k.text('q', m(""), &modes), b"q");
+        let mut k = kb(MAC);
+        let out = k.key(KeyCode::PageUp, m("s"), &cfg, &modes);
+        assert!(matches!(out, Outcome::Action(_)) && out.used());
+        assert_eq!(k.text('😀', m(""), &modes), "😀".as_bytes());
+        assert!(!k.key(KeyCode::Char('q'), m(""), &cfg, &modes).used());
     }
 }

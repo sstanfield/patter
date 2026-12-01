@@ -283,6 +283,7 @@ name = "patter-render"
 version = "0.1.0"
 dependencies = [
  "patter-font",
+ "patter-unicode",
  "patter-vt",
 ]
 

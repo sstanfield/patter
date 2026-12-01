@@ -15,7 +15,9 @@ upstream.
 Metal renderer.** The miniquad items below now matter to patter on X11 and
 Wayland, and on macOS only for the `PATTER_BACKEND=miniquad` fallback (and
 to Turbo Ferret everywhere). macOS-only items (M-8, the macOS halves of M-1,
-M-2 and M-5) no longer affect patter's default build.
+M-2 and M-5) no longer affect patter's default build. On X11, patter now takes miniquad's
+"minimized"/"restored" events as focus out/in (D-54), which covers M-3
+there until miniquad has real focus events.
 
 ## Show stoppers
 

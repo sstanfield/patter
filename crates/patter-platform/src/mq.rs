@@ -49,7 +49,7 @@ pub fn run(cfg: WindowConfig, make: impl FnOnce(&mut dyn Platform, Gpu) -> Box<d
         let mut plat = MqPlatform { clipboard: SystemClipboard::default(), title: cfg.title };
         let gpu = Gpu::Gl(miniquad::window::new_rendering_backend());
         let app = (make.take().unwrap())(&mut plat, gpu);
-        Box::new(Stage { app, plat, text_first, pending_text: None, activated: false })
+        Box::new(Stage { app, plat, text_first, pending_text: None, drop_text: false, activated: false })
     });
     ALIVE.store(false, std::sync::atomic::Ordering::Release);
 }
@@ -168,8 +168,9 @@ impl Platform for MqPlatform {
         });
     }
 
-    fn set_ime_position(&mut self, x: i32, y: i32) {
-        miniquad::window::set_ime_position(x, y);
+    fn set_ime_area(&mut self, x: i32, y: i32, _w: u32, h: u32) {
+        // miniquad takes a point: the bottom of the cursor cell.
+        miniquad::window::set_ime_position(x, y + h as i32);
     }
 
     fn quit(&mut self) {
@@ -230,9 +231,12 @@ struct Stage {
     plat: MqPlatform,
     /// The backend sends text before its key event (X11): hold the text
     /// until the key event has been delivered, so the application always
-    /// sees the key first and can claim the text that belongs to it.
+    /// sees the key first and can claim the text that belongs to it. Also
+    /// means X11's "minimized"/"restored" events are focus out/in.
     text_first: bool,
     pending_text: Option<PlatformEvent>,
+    /// The application used the last key: its text is dropped.
+    drop_text: bool,
     /// The window was brought to the front (on the first frame).
     activated: bool,
 }
@@ -375,15 +379,18 @@ impl EventHandler for Stage {
             if let Some(t) = self.pending_text.replace(ev) {
                 self.app.event(t, &mut self.plat);
             }
-        } else {
+        } else if !self.drop_text {
             self.send(ev);
         }
     }
 
     fn key_down_event(&mut self, k: MqKey, m: KeyMods, repeat: bool) {
         let text = self.pending_text.take();
-        self.app.event(PlatformEvent::Key { key: key(k), mods: mods(m), repeat }, &mut self.plat);
-        if let Some(t) = text {
+        let used = self.app.event(PlatformEvent::Key { key: key(k), mods: mods(m), repeat }, &mut self.plat);
+        self.drop_text = used;
+        if let Some(t) = text
+            && !used
+        {
             self.app.event(t, &mut self.plat);
         }
     }
@@ -393,11 +400,20 @@ impl EventHandler for Stage {
     }
 
     // miniquad calls these on X11 focus out / in, and on macOS when the
-    // window resigns or becomes key and when it moves: not minimizing, and
-    // not reliable focus either (tf-updates.md M-3, M-8). Ignored.
-    fn window_minimized_event(&mut self) {}
+    // window resigns or becomes key and when it moves: not minimizing.
+    // X11: focus. Elsewhere not reliable focus either (tf-updates.md M-3,
+    // M-8): ignored.
+    fn window_minimized_event(&mut self) {
+        if self.text_first {
+            self.send(PlatformEvent::Focus(false));
+        }
+    }
 
-    fn window_restored_event(&mut self) {}
+    fn window_restored_event(&mut self) {
+        if self.text_first {
+            self.send(PlatformEvent::Focus(true));
+        }
+    }
 
     fn quit_requested_event(&mut self) {
         // The application decides (it may ask first); it calls `quit`.
@@ -410,11 +426,15 @@ impl EventHandler for Stage {
 mod tests {
     use super::*;
 
+    /// Records events; uses keypad keys (as the terminal does in keypad
+    /// mode) and nothing else.
     struct Recorder(std::rc::Rc<std::cell::RefCell<Vec<PlatformEvent>>>);
 
     impl App for Recorder {
-        fn event(&mut self, ev: PlatformEvent, _: &mut dyn Platform) {
+        fn event(&mut self, ev: PlatformEvent, _: &mut dyn Platform) -> bool {
+            let used = matches!(ev, PlatformEvent::Key { key: KeyCode::KpDigit(_), .. });
             self.0.borrow_mut().push(ev);
+            used
         }
         fn draw(&mut self, _: &mut dyn Platform) {}
     }
@@ -422,7 +442,8 @@ mod tests {
     fn stage(text_first: bool) -> (Stage, std::rc::Rc<std::cell::RefCell<Vec<PlatformEvent>>>) {
         let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let plat = MqPlatform { clipboard: SystemClipboard::default(), title: String::new() };
-        (Stage { app: Box::new(Recorder(log.clone())), plat, text_first, pending_text: None, activated: false }, log)
+        let app = Box::new(Recorder(log.clone()));
+        (Stage { app, plat, text_first, pending_text: None, drop_text: false, activated: false }, log)
     }
 
     fn names(log: &[PlatformEvent]) -> Vec<String> {
@@ -459,22 +480,26 @@ mod tests {
     }
 
     /// miniquad's "minimized" and "restored" are not about minimizing (X11:
-    /// focus out and in; macOS: losing key status, and moving the window),
-    /// so they reach the application as nothing. patter once stopped drawing
-    /// on them: after a move (macOS) or in any unfocused window (X11).
+    /// focus out and in; macOS: losing key status, and moving the window).
+    /// patter once stopped drawing on them. On X11 they are focus; elsewhere
+    /// they reach the application as nothing.
     #[test]
-    fn minimized_and_restored_are_not_forwarded() {
+    fn minimized_and_restored_are_focus_on_x11_only() {
         let (mut s, log) = stage(false);
         s.window_minimized_event();
         s.window_restored_event();
         assert!(log.borrow().is_empty(), "{:?}", log.borrow());
+        let (mut s, log) = stage(true);
+        s.window_minimized_event();
+        s.window_restored_event();
+        assert_eq!(*log.borrow(), [PlatformEvent::Focus(false), PlatformEvent::Focus(true)]);
     }
 
     /// Every backend delivers a key event before its text (X11 sends the
-    /// text first; it is held back), so a key handled by the application can
-    /// drop its own text: keypad 5 must not type "55".
+    /// text first; it is held back), and the text of a key the application
+    /// used is dropped: keypad 5 must not type "55".
     #[test]
-    fn keys_come_before_their_text_on_every_backend() {
+    fn keys_come_before_their_text_and_used_keys_lose_it() {
         let none = KeyMods { shift: false, ctrl: false, alt: false, logo: false };
         // X11: text, key; text, key (auto-repeat keeps that order).
         let (mut s, log) = stage(true);
@@ -485,13 +510,15 @@ mod tests {
         s.key_down_event(MqKey::Up, none, false);
         s.char_event('a', none, false);
         s.key_down_event(MqKey::A, none, false);
-        let want = ["key KpDigit(5)", "text 5", "key KpDigit(5)", "text 5", "key Up", "key Char('a')", "text a"];
+        let want = ["key KpDigit(5)", "key KpDigit(5)", "key Up", "key Char('a')", "text a"];
         assert_eq!(names(&log.borrow()), want);
-        // macOS and Wayland: already key first, passed through.
+        // macOS and Wayland: already key first.
         let (mut s, log) = stage(false);
         s.key_down_event(MqKey::Kp5, none, false);
         s.char_event('5', none, false);
-        assert_eq!(names(&log.borrow()), ["key KpDigit(5)", "text 5"]);
+        s.key_down_event(MqKey::A, none, false);
+        s.char_event('a', none, false);
+        assert_eq!(names(&log.borrow()), ["key KpDigit(5)", "key Char('a')", "text a"]);
     }
 
     #[test]

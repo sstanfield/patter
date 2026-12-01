@@ -682,23 +682,20 @@ different from the GL build, say which looks right.
 Behaviour that changed with the backend:
 
 - Menu: Hide (Cmd+H), Hide Others (Cmd+Opt+H), Quit (Cmd+Q), Minimize
-  (Cmd+M), Close (Cmd+W). Quit and Close become `QuitRequested`. Under
-  miniquad Cmd+H/M/W reached the terminal as keys (unbound by default).
+  (Cmd+M). Quit and the close button become `QuitRequested`. Under miniquad
+  Cmd+H/M reached the terminal as keys (unbound by default). A Close item
+  (Cmd+W) was dropped at Steve's review: with one window it is Quit again;
+  Cmd+W reaches the terminal.
 - Control chords bypass AppKit's key equivalents (Ctrl+Tab reaches the
   terminal).
 - After each event a draw is requested (coalesced), except plain mouse
   moves; a resize draws at once, so live resizing redraws continuously.
-- Key codes and text as miniquad produced them (US-position `kVK_*` codes;
-  text from the event's `characters`), so `keys.rs` sees the same events.
+- Key codes as miniquad produced them (US-position `kVK_*` codes).
   Modifier keys alone arrive as `Key`/`KeyUp` with `KeyCode::Modifier`.
+  Text: see D-53.
 
-Not done (follow-ups): input methods and dead-key composition through
-`NSTextInputClient` (the platform must first learn whether the app used a
-key: with `macos_option_as_alt` the app consumes Option chords an input
-method would otherwise compose); focus in/out events; `presentsWithTransaction`
-if live resize shows jitter; pacing frames with a display link instead of
-`FrameWaker`'s 8.3 ms (vsync already applies: `nextDrawable` waits when
-frames queue up).
+The follow-ups first listed here (input methods, focus, live-resize
+presentation, display-link pacing) are D-53 to D-55.
 
 Checks and measurements (M1 Max, macOS 15):
 
@@ -716,6 +713,59 @@ Checks and measurements (M1 Max, macOS 15):
   application after it started and briefly halved the grid (`ls` laid out
   for 40 columns). Events before the application exists are now dropped;
   `events_are_delivered_one_at_a_time_and_only_to_an_application`.
+
+**D-53 Keys are offered to the application first; the platform drops a
+used key's text; input methods on macOS** (2026-11-30). `App::event`
+returns a bool: for a `Key`, whether the application used it
+(`keys::Outcome::used`: an action, or bytes sent). The platform then drops
+that key's text, on every backend (miniquad: X11's held text or the text
+event after the key), and on macOS the key never reaches the text system.
+`keys.rs` no longer drops "the next text event" after a used key: text can
+come with no key (an input method commits, the character viewer), and such
+text once would have been lost after any shortcut.
+
+On macOS a key the application did not use goes through
+`interpretKeyEvents`: the view is an `NSTextInputClient`, so dead keys
+compose (Option+e, e gives é), input methods work, and the character viewer
+can type. While an input method composes, keys go to it alone (Enter
+commits instead of reaching the shell). The composition arrives as
+`PlatformEvent::Preedit` and is drawn at the cursor, underlined, in place
+of the cursor (`Overlays::preedit`; golden scenes `preedit` and
+`preedit_at_edge`: shifted left when it would not fit, cut when wider than
+the row). The app gives the cursor cell to the platform
+(`Platform::set_ime_area`, which replaces `set_ime_position`) so candidate
+windows open at the cursor. With `macos_option_as_alt` the key is used
+(ESC + key), so Option chords do not compose: as before.
+
+`PlatformEvent` is no longer `Copy` (`Preedit` holds a `String`).
+
+**D-54 Focus events** (2026-11-30). `PlatformEvent::Focus(bool)`: macOS
+from the window becoming or resigning key; X11 from miniquad's
+"minimized"/"restored" events, which are focus out/in there (on macOS's
+miniquad fallback they also fire when the window moves, so they stay
+ignored; Wayland: none from miniquad). The app draws the block cursor
+hollow when unfocused (the frame builder already could) and sends focus
+reports when the program asked for them (mode 1004, `encode_focus`).
+Changing the font size keeps the focus state (it once reset the frame
+options).
+
+**D-55 macOS frame pacing and live resize** (2026-11-30). Draws are paced
+by a display link (`NSView::displayLinkWithTarget:selector:`, macOS 14+;
+older systems draw at once as before): a draw requested less than a refresh
+after the last one waits for the next refresh; otherwise (a key after a
+pause, the first frame) it happens at once, so typing latency is not
+traded for pacing (`draw_now`). A hidden window always draws at once (the
+link may not fire, and the app's draw handles the child's exit and the
+title). The interval comes from the screen (`maximumFramesPerSecond`), then
+from the link. `FrameWaker` still limits wakes from the reader thread to
+120 a second. During a live resize the layer presents with the window's own
+transaction (`presentsWithTransaction`, set while the view is in live
+resize; the frame is committed, waited until scheduled, then presented), so
+contents do not lag or stretch behind the edge being dragged.
+
+Measured after D-53 to D-55: `cat` 200 MB 103.5 MB/s (unchanged), idle CPU
+0.0%. First start after a new build compiles the shaders (90 ms; 2 ms once
+the system has cached them).
 
 ## Review of M4 (2026-11-30)
 

@@ -9,7 +9,7 @@ use patter_pty::{Pty, WinSize};
 use patter_render::{FrameBuilder, FrameOptions, Insets, Overlays, Size, WindowRenderer, render};
 use patter_render_miniquad::MiniquadRenderer;
 use patter_vt::input::{
-    Key, MouseButton as VtButton, MouseEvent, MouseEventKind, encode_key, encode_mouse, encode_paste,
+    Key, MouseButton as VtButton, MouseEvent, MouseEventKind, encode_focus, encode_key, encode_mouse, encode_paste,
 };
 use patter_vt::{GridSize, ScrollDelta};
 
@@ -96,6 +96,10 @@ pub struct Term {
     /// The grid the window should have, until the first layout checks it.
     want_grid: Option<(u16, u16)>,
     pointer: (f32, f32),
+    /// What an input method is composing (drawn at the cursor).
+    preedit: String,
+    /// The cursor cell last given to the platform for input methods.
+    ime_area: Option<(i32, i32, u32, u32)>,
     wheel: f32,
     title: String,
     stats: Option<Stats>,
@@ -174,6 +178,8 @@ impl Term {
             exit_shown: false,
             want_grid: Some(s.grid),
             pointer: (0.0, 0.0),
+            preedit: String::new(),
+            ime_area: None,
             wheel: 0.0,
             title: s.title,
             stats: s.stats.then(Stats::default),
@@ -184,10 +190,28 @@ impl Term {
         self.waker.wake();
     }
 
+    /// The cursor's cell in framebuffer pixels (where input methods show
+    /// their candidates), if it is on screen.
+    fn cursor_cell(&self, term: &patter_vt::Terminal) -> Option<(i32, i32, u32, u32)> {
+        let c = term.cursor();
+        let row = c.row + term.display_offset();
+        let (cols, rows) = (term.size().cols as usize, term.size().rows as usize);
+        if row >= rows || c.col >= cols {
+            return None;
+        }
+        let (m, p) = (self.fonts.metrics(), self.builder.options().padding);
+        let x = p.left + c.col as u32 * m.width;
+        let y = p.top + row as u32 * m.height;
+        Some((x as i32, y as i32, m.width, m.height))
+    }
+
     /// New fonts for the size and scale; the grid follows at the next frame.
     fn reload_fonts(&mut self) {
         self.fonts = Fonts::new(self.fontset.config(pixel_size(self.points, self.scale), &self.cfg));
-        self.builder.set_options(frame_options(&self.cfg, self.scale));
+        let old = *self.builder.options();
+        let opts =
+            FrameOptions { focused: old.focused, cursor_on: old.cursor_on, ..frame_options(&self.cfg, self.scale) };
+        self.builder.set_options(opts);
         self.relayout = true;
         self.dirty = true;
     }
@@ -539,7 +563,8 @@ fn percent_decode(s: &str) -> String {
 }
 
 impl App for Term {
-    fn event(&mut self, ev: PlatformEvent, platform: &mut dyn Platform) {
+    fn event(&mut self, ev: PlatformEvent, platform: &mut dyn Platform) -> bool {
+        let mut used = false;
         match ev {
             PlatformEvent::Resize { width, height } => {
                 self.viewport = Size::new(width.max(1), height.max(1));
@@ -558,6 +583,7 @@ impl App for Term {
                     drop(g);
                     self.keyboard.key(key, mods, &self.cfg, &modes)
                 };
+                used = out.used();
                 match out {
                     Outcome::Action(a) => self.action(a, platform),
                     Outcome::Send(b) => self.send_input(b),
@@ -572,8 +598,29 @@ impl App for Term {
             PlatformEvent::Wheel { dy, .. } => self.wheel(dy),
             PlatformEvent::MouseMove { x, y } => self.pointer = (x, y),
             PlatformEvent::QuitRequested => platform.quit(),
+            PlatformEvent::Focus(focused) => {
+                let mut opts = *self.builder.options();
+                if opts.focused != focused {
+                    opts.focused = focused;
+                    self.builder.set_options(opts);
+                    self.dirty = true;
+                    let modes = *self.shared.lock_main().term.modes();
+                    let mut out = Vec::new();
+                    encode_focus(focused, &modes, &mut out);
+                    self.send_input(out);
+                    self.request_frame();
+                }
+            }
+            PlatformEvent::Preedit(text) => {
+                if text != self.preedit {
+                    self.preedit = text;
+                    self.dirty = true;
+                    self.request_frame();
+                }
+            }
             PlatformEvent::KeyUp { .. } | PlatformEvent::MouseDown { .. } | PlatformEvent::MouseUp { .. } => {}
         }
+        used
     }
 
     fn draw(&mut self, platform: &mut dyn Platform) {
@@ -623,10 +670,19 @@ impl App for Term {
             }
             self.dirty = false;
             self.drawn_viewport = self.viewport;
-            let frame = self.builder.build(&g.term, &mut self.fonts, self.viewport, &Overlays::default());
+            let area = self.cursor_cell(&g.term);
+            let overlays =
+                Overlays { preedit: Some(self.preedit.as_str()).filter(|p| !p.is_empty()), ..Overlays::default() };
+            let frame = self.builder.build(&g.term, &mut self.fonts, self.viewport, &overlays);
             drop(g);
             render(&frame, &mut *self.renderer);
             built = true;
+            if area != self.ime_area {
+                self.ime_area = area;
+                if let Some((x, y, w, h)) = area {
+                    platform.set_ime_area(x, y, w, h);
+                }
+            }
         } else {
             drop(g);
             self.renderer.redraw_last();

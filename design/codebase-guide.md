@@ -305,9 +305,11 @@ The builder (`builder.rs`):
    (underline styles and colors from the cell's extra, strike, overline).
    Positions are row-relative; copying a cached row patches y and the row
    number.
-4. Overlays (selection, search, the current match, the cursor) are appended
-   every frame. The block cursor is a background plus the cell's glyph again in
-   the background color; unfocused it is hollow.
+4. Overlays (selection, search, the current match, input method text, the
+   cursor) are appended every frame. The block cursor is a background plus
+   the cell's glyph again in the background color; unfocused it is hollow.
+   Input method text (`Overlays::preedit`) replaces the cursor: default
+   colors, underlined, shifted left to fit the row and cut if wider.
 5. If the atlas was cleared during the build, everything is rebuilt once.
 6. New atlas pages and dirty regions come from `Fonts`.
 
@@ -346,20 +348,31 @@ window calls: `event`, `draw`), `PlatformEvent`, `KeyCode` and `Mods`,
   is requested (`request_draw`, coalesced): wakes from any thread and draw
   requests signal a `CFRunLoopSource` scheduled in the common modes, so they
   are handled during live resize and menu tracking too. A resize draws at
-  once. A delegate object is both the application's and the window's
-  delegate: Cmd+Q and the close button become `QuitRequested` (the app calls
-  `quit`, which stops the loop), and occlusion sets `MetalSurface::visible`
-  (the renderer skips drawing a hidden window). The menu has Hide, Hide
-  Others, Quit, Minimize and Close; Control chords bypass AppKit's key
-  equivalents and reach the terminal. Key codes are `kVK_*` (US positions,
-  as miniquad mapped them); text is the event's `characters`, minus control
-  and private-use characters. The pasteboard is `NSPasteboard`, in process.
+  once. The run-loop source does not always draw at once: with a display
+  link (macOS 14+) a draw within a refresh of the last one waits for the
+  next refresh (`draw_now`, D-55). A delegate object is both the
+  application's and the window's delegate: Cmd+Q and the close button
+  become `QuitRequested` (the app calls `quit`, which stops the loop),
+  becoming or resigning key is `Focus`, and occlusion sets
+  `MetalSurface::visible` (the renderer skips drawing a hidden window).
+  Live resize sets `MetalSurface::live_resize`. The menu has Hide, Hide
+  Others, Quit and Minimize; Control chords bypass AppKit's key equivalents
+  and reach the terminal. Key codes are `kVK_*` (US positions, as miniquad
+  mapped them). Keys (D-53): `key()` posts the `Key` and, if the app did
+  not use it, hands the event to `interpretKeyEvents`; the view's
+  `NSTextInputClient` methods turn what AppKit decides into `Text`
+  (`insertText:`, `unmarkText`) and `Preedit` (`setMarkedText:`). While
+  text is marked, keys skip the app. `firstRectForCharacterRange:` returns
+  the cursor cell the app gave `set_ime_area`. The pasteboard is
+  `NSPasteboard`, in process.
 - **`mq.rs`** (X11, Wayland; macOS with `PATTER_BACKEND=miniquad`): `run()`
   drives an `App` from miniquad's `EventHandler`; key codes become `KeyCode`
   (printable keys as their unshifted character: miniquad's key codes are X11
   keysyms); text events drop control characters and macOS's private-use
   function-key characters; X11's text is held back until its key event
-  (D-47); quit requests are cancelled and passed to the app. `apple.rs`
+  (D-47), and the text of a key the app used is dropped (D-53); X11's
+  "minimized"/"restored" are focus out/in (D-54); quit requests are
+  cancelled and passed to the app. `apple.rs`
   (macOS fallback only): the wake event, the title, activation and content
   size through miniquad's Objective-C helpers.
 
@@ -390,7 +403,9 @@ GPU first). Offscreen targets are BGRA like the drawables; `read_offscreen`
 swaps to RGBA.
 
 `tests/check.rs` renders every golden scene (`tests/golden/check.rs`,
-shared with the GL check) and requires identical pixels. It needs a Metal
+shared with the GL check) and requires identical pixels. During a live
+resize (`MetalSurface::live_resize`) the layer presents with AppKit's
+transaction: commit, wait until scheduled, then `present`. It needs a Metal
 device, not a window, so it runs in `cargo test` on any Mac.
 
 ## patter-render-miniquad
@@ -431,9 +446,12 @@ after any shader change, on X11 (and on macOS with the fallback).
   holds the screen (150 ms at most), works out the cursor blink phase, and
   either builds and renders a frame (damage, or something else changed) or
   redraws the last one. Font size changes and scale changes build a new
-  `Fonts`.
+  `Fonts`. `Focus` sets the frame option and sends focus reports (1004);
+  `Preedit` is kept and drawn as an overlay; after each frame built, the
+  cursor cell goes to `Platform::set_ime_area` when it moved.
 - `keys.rs`: key and text events to actions or bytes (D-47); pure and unit
-  tested.
+  tested. `Outcome::used` is what `Term::event` returns for a key: the
+  platform drops a used key's text (D-53).
 - `config.rs`: the file format (a TOML subset), `Config` with defaults,
   keybindings, `DEFAULT_CONFIG` for `--print-default-config`.
 - `fonts.rs`: faces from paths or family names (discovery's index is built
@@ -508,6 +526,9 @@ after any shader change, on X11 (and on macOS with the fallback).
 - **Key events and text events come in a different order** on X11 (text
   first) than on macOS and Wayland. `patter-platform`'s `Stage` holds X11's
   text back so the app always sees the key first (D-47); keep it that way.
+  Whether a key's text is typed is the platform's decision, from what
+  `App::event` returned for the key (D-53): never drop text in the app,
+  since text can arrive with no key (input methods).
 - **Never `delete_texture`** in the miniquad renderer: the GL backend's
   binding cache keeps the dead name and the next texture is never bound
   (tf-updates.md M-7). Reuse or retire textures.

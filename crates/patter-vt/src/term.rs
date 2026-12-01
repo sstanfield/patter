@@ -385,6 +385,12 @@ impl Terminal {
         self.st.display_offset
     }
 
+    /// East Asian Ambiguous characters take two cells
+    /// ([`TermOptions::ambiguous_wide`]).
+    pub fn ambiguous_wide(&self) -> bool {
+        self.st.opts.ambiguous_wide
+    }
+
     /// True while the application holds frames (mode 2026). The front end
     /// should still render after a timeout (150 ms) in case the app died.
     pub fn is_synchronized(&self) -> bool {

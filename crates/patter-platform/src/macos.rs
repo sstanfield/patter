@@ -11,28 +11,41 @@
 //! the window size, which resizes the view at once). Events are therefore
 //! queued and delivered one at a time: whatever arrives while the
 //! application runs is delivered when it returns ([`post`]).
+//!
+//! Keys go to the application first; a key it does not use goes to AppKit's
+//! text input system (`interpretKeyEvents`), which types it, composes it
+//! with a dead key, or hands it to an input method (the view is an
+//! `NSTextInputClient`). While an input method composes, keys go to it
+//! directly and the composition is sent as [`PlatformEvent::Preedit`].
+//!
+//! Draws are paced by a display link (macOS 14+): a draw requested within a
+//! refresh of the last one waits for the next refresh ([`draw_now`]).
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use objc2::rc::Retained;
-use objc2::runtime::{ProtocolObject, Sel};
+use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSApplicationTerminateReply,
     NSBackingStoreType, NSCursor, NSEvent, NSEventModifierFlags, NSEventType, NSMenu, NSMenuItem, NSPasteboard,
-    NSPasteboardTypeString, NSResponder, NSView, NSViewLayerContentsPlacement, NSViewLayerContentsRedrawPolicy,
-    NSWindow, NSWindowDelegate, NSWindowOcclusionState, NSWindowStyleMask,
+    NSPasteboardTypeString, NSResponder, NSTextInputClient, NSView, NSViewLayerContentsPlacement,
+    NSViewLayerContentsRedrawPolicy, NSWindow, NSWindowDelegate, NSWindowOcclusionState, NSWindowStyleMask,
 };
 use objc2_core_foundation::{
     CFRetained, CFRunLoop, CFRunLoopSource, CFRunLoopSourceContext, CGSize, kCFRunLoopCommonModes,
 };
 use objc2_core_graphics::{CGColorSpace, kCGColorSpaceSRGB};
-use objc2_foundation::{NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString};
-use objc2_quartz_core::{CALayer, CAMetalLayer};
+use objc2_foundation::{
+    NSArray, NSAttributedString, NSAttributedStringKey, NSNotFound, NSNotification, NSObject, NSObjectProtocol,
+    NSPoint, NSRange, NSRangePointer, NSRect, NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSUInteger,
+};
+use objc2_quartz_core::{CADisplayLink, CALayer, CAMetalLayer};
 
 use crate::{
     App, Clipboard, ClipboardKind, CursorIcon, Gpu, KeyCode, MemoryClipboard, MetalSurface, Mods, MouseButton,
@@ -57,6 +70,13 @@ thread_local! {
     /// Set by `quit`: nothing more is delivered.
     static QUITTING: Cell<bool> = const { Cell::new(false) };
     static WAKE: RefCell<Option<WakeSource>> = const { RefCell::new(None) };
+    /// Paces draws to the display (macOS 14+).
+    static LINK: RefCell<Option<Retained<CADisplayLink>>> = const { RefCell::new(None) };
+    /// The window can be seen (shared with the renderer).
+    static VISIBLE: RefCell<Option<Arc<AtomicBool>>> = const { RefCell::new(None) };
+    static LAST_DRAW: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// The display's refresh interval (from the display link once it runs).
+    static INTERVAL: Cell<Duration> = const { Cell::new(Duration::from_micros(16_667)) };
 }
 
 /// Delivers `msg` and everything queued. While the application is running
@@ -65,27 +85,42 @@ thread_local! {
 /// `msg` is dropped: AppKit resizes the view while the window is built, at
 /// a scale it does not know yet, and the application reads the real size
 /// when it starts (a stale resize once halved the first grid).
-fn post(msg: Msg) {
+///
+/// Returns what the application said about `msg` when it was delivered at
+/// once (for a key: whether the application used it), `None` when it was
+/// queued or dropped.
+fn post(msg: Msg) -> Option<bool> {
     if QUITTING.get() {
-        return;
+        return None;
     }
     STATE.with(|s| {
         let Ok(mut guard) = s.try_borrow_mut() else {
             QUEUE.with_borrow_mut(|q| q.push_back(msg));
-            return;
+            return None;
         };
-        let Some(st) = guard.as_mut() else { return };
-        QUEUE.with_borrow_mut(|q| q.push_back(msg));
+        // The queue is empty here: it only fills while the application
+        // runs, and is emptied before it is released.
+        let st = guard.as_mut()?;
+        let used = deliver(st, msg);
         while let Some(m) = QUEUE.with_borrow_mut(|q| q.pop_front()) {
             if QUITTING.get() {
                 break;
             }
-            match m {
-                Msg::Event(ev) => st.app.event(ev, &mut *st.plat),
-                Msg::Draw => st.app.draw(&mut *st.plat),
-            }
+            deliver(st, m);
         }
-    });
+        Some(used)
+    })
+}
+
+fn deliver(st: &mut State, m: Msg) -> bool {
+    match m {
+        Msg::Event(ev) => st.app.event(ev, &mut *st.plat),
+        Msg::Draw => {
+            LAST_DRAW.set(Some(Instant::now()));
+            st.app.draw(&mut *st.plat);
+            false
+        }
+    }
 }
 
 /// An event, then a draw once the current batch of events is handled.
@@ -94,7 +129,7 @@ fn post_event(ev: PlatformEvent) {
     request_draw();
 }
 
-/// Asks for a draw from the run loop (coalesced).
+/// Asks for a draw from the run loop (coalesced until it is drawn).
 fn request_draw() {
     if !DRAW_PENDING.replace(true) {
         WAKE.with_borrow(|w| {
@@ -119,11 +154,38 @@ unsafe impl Send for WakeSource {}
 // SAFETY: as for `Send`: `signal` is the only method, and it is thread-safe.
 unsafe impl Sync for WakeSource {}
 
+/// Draw at once, or wait for the display's next refresh? At once when the
+/// last frame is at least a refresh old (so a key typed after a pause shows
+/// without waiting), before the first frame, and when the window is hidden
+/// (the display link may not fire then, and the application's draw must
+/// still run: it notices the child's exit, the title, the bell).
+fn draw_now(since_last: Option<Duration>, interval: Duration, visible: bool) -> bool {
+    !visible || since_last.is_none_or(|d| d >= interval)
+}
+
+/// The wake source fired: a draw was requested here, or another thread
+/// woke the main thread.
+fn draw_requested() {
+    let waiting = LINK.with_borrow(|link| {
+        let link = link.as_ref()?;
+        let visible = VISIBLE.with_borrow(|v| v.as_ref().is_none_or(|v| v.load(Ordering::Acquire)));
+        if draw_now(LAST_DRAW.get().map(|t| t.elapsed()), INTERVAL.get(), visible) {
+            return None;
+        }
+        DRAW_PENDING.set(true);
+        link.setPaused(false);
+        Some(())
+    });
+    if waiting.is_none() {
+        DRAW_PENDING.set(false);
+        post(Msg::Draw);
+    }
+}
+
 impl WakeSource {
     fn new() -> WakeSource {
         unsafe extern "C-unwind" fn perform(_info: *mut c_void) {
-            DRAW_PENDING.set(false);
-            post(Msg::Draw);
+            draw_requested();
         }
         let mut ctx = CFRunLoopSourceContext {
             version: 0,
@@ -156,6 +218,14 @@ impl WakeSource {
 struct ViewIvars {
     layer: Retained<CAMetalLayer>,
     cursor: Cell<CursorIcon>,
+    /// A live resize is in progress (shared with the renderer).
+    live_resize: Arc<AtomicBool>,
+    /// The text an input method is composing.
+    marked: RefCell<String>,
+    /// The modifiers of the key being interpreted (text typed by it gets them).
+    key_mods: Cell<Option<Mods>>,
+    /// The cursor cell in framebuffer pixels (x, y, w, h), for input methods.
+    ime_area: Cell<[f64; 4]>,
 }
 
 define_class!(
@@ -199,6 +269,36 @@ define_class!(
         #[unsafe(method(viewDidChangeBackingProperties))]
         fn did_change_backing_properties(&self) {
             self.resized();
+        }
+
+        /// While the user drags the window's edge, frames are presented with
+        /// AppKit's resize (no stretched or misplaced contents).
+        #[unsafe(method(viewWillStartLiveResize))]
+        fn will_start_live_resize(&self) {
+            // SAFETY: the superclass method, no arguments.
+            let () = unsafe { msg_send![super(self), viewWillStartLiveResize] };
+            self.ivars().live_resize.store(true, Ordering::Release);
+        }
+
+        #[unsafe(method(viewDidEndLiveResize))]
+        fn did_end_live_resize(&self) {
+            // SAFETY: the superclass method, no arguments.
+            let () = unsafe { msg_send![super(self), viewDidEndLiveResize] };
+            self.ivars().live_resize.store(false, Ordering::Release);
+            request_draw();
+        }
+
+        /// The display link: the next refresh is due.
+        #[unsafe(method(displayLinkFired:))]
+        fn display_link_fired(&self, link: &CADisplayLink) {
+            link.setPaused(true);
+            let interval = link.targetTimestamp() - link.timestamp();
+            if interval.is_finite() && interval > 0.001 && interval < 0.1 {
+                INTERVAL.set(Duration::from_secs_f64(interval));
+            }
+            if DRAW_PENDING.replace(false) {
+                post(Msg::Draw);
+            }
         }
 
         #[unsafe(method(resetCursorRects))]
@@ -316,11 +416,107 @@ define_class!(
             post_event(PlatformEvent::Wheel { dx: dx as f32, dy: dy as f32 });
         }
     }
+
+    unsafe impl NSObjectProtocol for PatterView {}
+
+    // Text input: what AppKit's text system calls while interpreting a key
+    // the application did not use, or while an input method composes.
+    unsafe impl NSTextInputClient for PatterView {
+        #[unsafe(method(insertText:replacementRange:))]
+        fn insert_text(&self, string: &AnyObject, _replacement: NSRange) {
+            self.commit(&text_of(string));
+        }
+
+        /// Commands (moveUp:, insertNewline:, ...) for keys the application
+        /// was offered first and did not use: nothing to do.
+        #[unsafe(method(doCommandBySelector:))]
+        fn do_command_by_selector(&self, _selector: Sel) {}
+
+        #[unsafe(method(setMarkedText:selectedRange:replacementRange:))]
+        fn set_marked_text(&self, string: &AnyObject, _selected: NSRange, _replacement: NSRange) {
+            let text = text_of(string);
+            *self.ivars().marked.borrow_mut() = text.clone();
+            post_event(PlatformEvent::Preedit(text));
+        }
+
+        /// The composition is accepted as it stands.
+        #[unsafe(method(unmarkText))]
+        fn unmark_text(&self) {
+            let text = self.ivars().marked.borrow().clone();
+            self.commit(&text);
+        }
+
+        #[unsafe(method(selectedRange))]
+        fn selected_range(&self) -> NSRange {
+            NSRange::new(NSNotFound as NSUInteger, 0)
+        }
+
+        #[unsafe(method(markedRange))]
+        fn marked_range(&self) -> NSRange {
+            let len = self.ivars().marked.borrow().encode_utf16().count();
+            if len == 0 { NSRange::new(NSNotFound as NSUInteger, 0) } else { NSRange::new(0, len) }
+        }
+
+        #[unsafe(method(hasMarkedText))]
+        fn has_marked_text(&self) -> bool {
+            !self.ivars().marked.borrow().is_empty()
+        }
+
+        #[unsafe(method_id(attributedSubstringForProposedRange:actualRange:))]
+        fn attributed_substring(&self, _range: NSRange, _actual: NSRangePointer) -> Option<Retained<NSAttributedString>> {
+            None
+        }
+
+        #[unsafe(method_id(validAttributesForMarkedText))]
+        fn valid_attributes_for_marked_text(&self) -> Retained<NSArray<NSAttributedStringKey>> {
+            NSArray::new()
+        }
+
+        /// Where the input method shows its candidates: the cursor cell, in
+        /// screen coordinates.
+        #[unsafe(method(firstRectForCharacterRange:actualRange:))]
+        fn first_rect_for_character_range(&self, _range: NSRange, _actual: NSRangePointer) -> NSRect {
+            let [x, y, w, h] = self.ivars().ime_area.get();
+            let s = self.scale();
+            let local = NSRect::new(NSPoint::new(x / s, y / s), NSSize::new(w / s, h / s));
+            let in_window = self.convertRect_toView(local, None);
+            self.window().map_or(in_window, |win| win.convertRectToScreen(in_window))
+        }
+
+        #[unsafe(method(characterIndexForPoint:))]
+        fn character_index_for_point(&self, _point: NSPoint) -> NSUInteger {
+            NSNotFound as NSUInteger
+        }
+    }
 );
 
+/// The text of an `NSString` or `NSAttributedString` (input methods send
+/// either).
+fn text_of(string: &AnyObject) -> String {
+    if let Some(a) = string.downcast_ref::<NSAttributedString>() {
+        a.string().to_string()
+    } else if let Some(s) = string.downcast_ref::<NSString>() {
+        s.to_string()
+    } else {
+        String::new()
+    }
+}
+
 impl PatterView {
-    fn new(mtm: MainThreadMarker, frame: NSRect, layer: Retained<CAMetalLayer>) -> Retained<PatterView> {
-        let this = Self::alloc(mtm).set_ivars(ViewIvars { layer, cursor: Cell::new(CursorIcon::Default) });
+    fn new(
+        mtm: MainThreadMarker,
+        frame: NSRect,
+        layer: Retained<CAMetalLayer>,
+        live_resize: Arc<AtomicBool>,
+    ) -> Retained<PatterView> {
+        let this = Self::alloc(mtm).set_ivars(ViewIvars {
+            layer,
+            cursor: Cell::new(CursorIcon::Default),
+            live_resize,
+            marked: RefCell::new(String::new()),
+            key_mods: Cell::new(None),
+            ime_area: Cell::new([0.0; 4]),
+        });
         // SAFETY: NSView's designated initializer.
         unsafe { msg_send![super(this), initWithFrame: frame] }
     }
@@ -352,15 +548,33 @@ impl PatterView {
         ((p.x * s) as f32, (p.y * s) as f32)
     }
 
-    /// A key went down: the key, then its text (the order the application
-    /// relies on: a key it handles claims the text that follows).
+    /// A key went down. The application sees it first; if it does not use
+    /// it, AppKit's text system does (typing, dead keys, input methods).
+    /// While an input method composes, the key goes to it alone.
     fn key(&self, event: &NSEvent) {
         let m = mods(event.modifierFlags());
-        post(Msg::Event(PlatformEvent::Key { key: key(event.keyCode()), mods: m, repeat: event.isARepeat() }));
-        if let Some(ch) = event.characters().and_then(|s| s.to_string().chars().next())
-            && !is_function_key_char(ch)
-        {
-            post(Msg::Event(PlatformEvent::Text { ch, mods: m }));
+        if self.ivars().marked.borrow().is_empty() {
+            let ev = PlatformEvent::Key { key: key(event.keyCode()), mods: m, repeat: event.isARepeat() };
+            if post(Msg::Event(ev)) == Some(true) {
+                request_draw();
+                return;
+            }
+        }
+        self.ivars().key_mods.set(Some(m));
+        self.interpretKeyEvents(&NSArray::from_slice(&[event]));
+        self.ivars().key_mods.set(None);
+        request_draw();
+    }
+
+    /// Text is typed: the composition (if any) ends, and each character goes
+    /// to the application with the modifiers of the key that typed it.
+    fn commit(&self, text: &str) {
+        if !self.ivars().marked.take().is_empty() {
+            post(Msg::Event(PlatformEvent::Preedit(String::new())));
+        }
+        let mods = self.ivars().key_mods.get().unwrap_or_default();
+        for ch in text.chars().filter(|c| !is_function_key_char(*c)) {
+            post(Msg::Event(PlatformEvent::Text { ch, mods }));
         }
         request_draw();
     }
@@ -548,6 +762,16 @@ define_class!(
             false
         }
 
+        #[unsafe(method(windowDidBecomeKey:))]
+        fn did_become_key(&self, _: &NSNotification) {
+            post_event(PlatformEvent::Focus(true));
+        }
+
+        #[unsafe(method(windowDidResignKey:))]
+        fn did_resign_key(&self, _: &NSNotification) {
+            post_event(PlatformEvent::Focus(false));
+        }
+
         #[unsafe(method(windowDidChangeOcclusionState:))]
         fn did_change_occlusion_state(&self, notification: &NSNotification) {
             let Some(window) = notification.object().and_then(|o| o.downcast::<NSWindow>().ok()) else { return };
@@ -569,7 +793,8 @@ impl Delegate {
 }
 
 /// The application menu: Hide, Hide Others, Quit; a Window menu with
-/// Minimize and Close. Everything else reaches the terminal.
+/// Minimize. Everything else reaches the terminal (Close would be Quit
+/// again: there is one window).
 fn menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
     let item = |title: &str, action: Sel, key: &str| {
         // SAFETY: the actions are standard responder-chain selectors that
@@ -593,7 +818,6 @@ fn menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
     app_menu.addItem(&item("Quit patter", sel!(terminate:), "q"));
     let window_menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str("Window"));
     window_menu.addItem(&item("Minimize", sel!(performMiniaturize:), "m"));
-    window_menu.addItem(&item("Close", sel!(performClose:), "w"));
     for sub in [app_menu, window_menu] {
         let holder = NSMenuItem::new(mtm);
         holder.setSubmenu(Some(&sub));
@@ -651,7 +875,8 @@ pub fn run(cfg: WindowConfig, make: impl FnOnce(&mut dyn Platform, Gpu) -> Box<d
     window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
     window.setAcceptsMouseMovedEvents(true);
 
-    let view = PatterView::new(mtm, frame, layer.clone());
+    let live_resize = Arc::new(AtomicBool::new(false));
+    let view = PatterView::new(mtm, frame, layer.clone(), live_resize.clone());
     view.setWantsLayer(true);
     view.setLayerContentsRedrawPolicy(NSViewLayerContentsRedrawPolicy::DuringViewResize);
     view.setLayerContentsPlacement(NSViewLayerContentsPlacement::TopLeft);
@@ -663,6 +888,20 @@ pub fn run(cfg: WindowConfig, make: impl FnOnce(&mut dyn Platform, Gpu) -> Box<d
 
     let wake = WakeSource::new();
     WAKE.with_borrow_mut(|w| *w = Some(wake.clone()));
+    VISIBLE.with_borrow_mut(|v| *v = Some(visible.clone()));
+    if let Some(fps) = window.screen().map(|s| s.maximumFramesPerSecond()).filter(|f| *f > 0) {
+        INTERVAL.set(Duration::from_secs_f64(1.0 / fps as f64));
+    }
+    if view.respondsToSelector(sel!(displayLinkWithTarget:selector:)) {
+        // SAFETY: the view implements `displayLinkFired:` with the argument
+        // the display link passes; the link is invalidated before the view
+        // goes away (end of `run`).
+        let link = unsafe { view.displayLinkWithTarget_selector(&view, sel!(displayLinkFired:)) };
+        link.setPaused(true);
+        // SAFETY: the main run loop and a run-loop mode constant.
+        unsafe { link.addToRunLoop_forMode(&NSRunLoop::mainRunLoop(), NSRunLoopCommonModes) };
+        LINK.with_borrow_mut(|l| *l = Some(link));
+    }
     let mut plat = MacPlatform {
         mtm,
         window: window.clone(),
@@ -671,7 +910,7 @@ pub fn run(cfg: WindowConfig, make: impl FnOnce(&mut dyn Platform, Gpu) -> Box<d
         title: cfg.title,
         wake,
     };
-    let gpu = Gpu::Metal(MetalSurface { layer, visible });
+    let gpu = Gpu::Metal(MetalSurface { layer, visible, live_resize });
     let user = make(&mut plat, gpu);
     STATE.with_borrow_mut(|s| *s = Some(State { app: user, plat: Box::new(plat) }));
     request_draw();
@@ -681,6 +920,9 @@ pub fn run(cfg: WindowConfig, make: impl FnOnce(&mut dyn Platform, Gpu) -> Box<d
     // `quit` stopped the loop. Drop the application (and its renderer)
     // while the window still exists.
     QUITTING.set(true);
+    if let Some(link) = LINK.with_borrow_mut(|l| l.take()) {
+        link.invalidate();
+    }
     let state = STATE.with_borrow_mut(|s| s.take());
     drop(state);
     window.orderOut(None);
@@ -768,8 +1010,13 @@ impl Platform for MacPlatform {
         }
     }
 
-    fn set_ime_position(&mut self, _x: i32, _y: i32) {
-        // No input method support yet (decision D-52).
+    fn set_ime_area(&mut self, x: i32, y: i32, w: u32, h: u32) {
+        let area = [f64::from(x), f64::from(y), f64::from(w), f64::from(h)];
+        if self.view.ivars().ime_area.replace(area) != area
+            && let Some(ctx) = self.view.inputContext()
+        {
+            ctx.invalidateCharacterCoordinates();
+        }
     }
 
     fn quit(&mut self) {
@@ -825,14 +1072,15 @@ mod tests {
     struct Recorder(std::rc::Rc<RefCell<Vec<String>>>);
 
     impl App for Recorder {
-        fn event(&mut self, ev: PlatformEvent, _: &mut dyn Platform) {
+        fn event(&mut self, ev: PlatformEvent, _: &mut dyn Platform) -> bool {
             self.0.borrow_mut().push(format!("{ev:?}"));
             // AppKit calling back while the application is busy (it does
             // when the application sets the window size).
             if let PlatformEvent::Wheel { .. } = ev {
-                post(Msg::Event(PlatformEvent::Resize { width: 2, height: 2 }));
+                assert_eq!(post(Msg::Event(PlatformEvent::Resize { width: 2, height: 2 })), None);
                 self.0.borrow_mut().push(String::from("wheel handled"));
             }
+            matches!(ev, PlatformEvent::Key { .. })
         }
         fn draw(&mut self, _: &mut dyn Platform) {
             self.0.borrow_mut().push(String::from("draw"));
@@ -850,7 +1098,7 @@ mod tests {
         }
         fn set_title(&mut self, _: &str) {}
         fn set_cursor_icon(&mut self, _: CursorIcon) {}
-        fn set_ime_position(&mut self, _: i32, _: i32) {}
+        fn set_ime_area(&mut self, _: i32, _: i32, _: u32, _: u32) {}
         fn quit(&mut self) {}
         fn waker(&self) -> Waker {
             Waker::new(|| {})
@@ -867,16 +1115,24 @@ mod tests {
     /// delivered after the current one, in order.
     #[test]
     fn events_are_delivered_one_at_a_time_and_only_to_an_application() {
-        post(Msg::Event(PlatformEvent::Resize { width: 644, height: 376 }));
+        assert_eq!(post(Msg::Event(PlatformEvent::Resize { width: 644, height: 376 })), None);
         let log = std::rc::Rc::new(RefCell::new(Vec::new()));
         let app = Box::new(Recorder(log.clone()));
         STATE.with_borrow_mut(|s| *s = Some(State { app, plat: Box::new(NoPlatform(MemoryClipboard::default())) }));
-        post(Msg::Event(PlatformEvent::Wheel { dx: 0.0, dy: 1.0 }));
+        assert_eq!(post(Msg::Event(PlatformEvent::Wheel { dx: 0.0, dy: 1.0 })), Some(false));
+        let key = PlatformEvent::Key { key: KeyCode::Enter, mods: Mods::default(), repeat: false };
+        assert_eq!(post(Msg::Event(key)), Some(true), "the application's answer for a key");
         post(Msg::Draw);
         STATE.with_borrow_mut(|s| *s = None);
         assert_eq!(
             *log.borrow(),
-            ["Wheel { dx: 0.0, dy: 1.0 }", "wheel handled", "Resize { width: 2, height: 2 }", "draw"]
+            [
+                "Wheel { dx: 0.0, dy: 1.0 }",
+                "wheel handled",
+                "Resize { width: 2, height: 2 }",
+                "Key { key: Enter, mods: Mods { shift: false, ctrl: false, alt: false, logo: false }, repeat: false }",
+                "draw"
+            ]
         );
     }
 
@@ -898,6 +1154,17 @@ mod tests {
         // SAFETY: `releaseGlobally` takes no arguments and returns nothing;
         // the pasteboard is not used after it.
         let () = unsafe { msg_send![&*board, releaseGlobally] };
+    }
+
+    /// A draw waits for the next refresh only if the last one was less than
+    /// a refresh ago and the window can be seen.
+    #[test]
+    fn draws_wait_for_the_display_only_when_frames_come_fast() {
+        let ms = Duration::from_millis;
+        assert!(draw_now(None, ms(16), true), "first frame");
+        assert!(draw_now(Some(ms(500)), ms(16), true), "after a pause: at once (typing latency)");
+        assert!(!draw_now(Some(ms(3)), ms(16), true), "within a refresh: wait");
+        assert!(draw_now(Some(ms(3)), ms(16), false), "hidden: the display link may never fire");
     }
 
     #[test]

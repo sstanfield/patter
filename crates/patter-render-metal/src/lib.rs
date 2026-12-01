@@ -240,6 +240,10 @@ pub struct MetalRenderer {
     /// False while the window is hidden: frames are prepared but not drawn
     /// (asking for a drawable then can block for a second).
     visible: Arc<AtomicBool>,
+    /// True during a live resize: present inside AppKit's transaction.
+    live_resize: Arc<AtomicBool>,
+    /// The layer's `presentsWithTransaction`, as last set.
+    transaction: bool,
     pipes: Pipelines,
     slots: [Slot; SLOTS],
     pages: Vec<Option<Page>>,
@@ -291,6 +295,7 @@ impl MetalRenderer {
         surface.layer.setPixelFormat(FORMAT);
         r.layer = Some(surface.layer);
         r.visible = surface.visible;
+        r.live_resize = surface.live_resize;
         Ok(r)
     }
 
@@ -315,6 +320,8 @@ impl MetalRenderer {
             queue,
             layer: None,
             visible: Arc::new(AtomicBool::new(true)),
+            live_resize: Arc::new(AtomicBool::new(false)),
+            transaction: false,
             pipes,
             slots: Default::default(),
             pages: Vec::new(),
@@ -361,6 +368,11 @@ impl MetalRenderer {
             (None, Some(layer)) => {
                 if !self.visible.load(Ordering::Acquire) {
                     return;
+                }
+                let live = self.live_resize.load(Ordering::Acquire);
+                if live != self.transaction {
+                    layer.setPresentsWithTransaction(live);
+                    self.transaction = live;
                 }
                 match layer.nextDrawable() {
                     Some(d) => Some(d),
@@ -424,11 +436,21 @@ impl MetalRenderer {
             blit.synchronizeResource(ProtocolObject::from_ref(&**t));
             blit.endEncoding();
         }
-        if let Some(d) = &drawable {
-            let d: &ProtocolObject<dyn MTLDrawable> = ProtocolObject::from_ref(&**d);
-            cb.presentDrawable(d);
+        let drawable = drawable.as_deref().map(ProtocolObject::<dyn MTLDrawable>::from_ref);
+        match drawable {
+            // During a live resize: presented with AppKit's own changes, once
+            // the GPU has the work (Apple's recipe for `presentsWithTransaction`).
+            Some(d) if self.transaction => {
+                cb.commit();
+                cb.waitUntilScheduled();
+                d.present();
+            }
+            Some(d) => {
+                cb.presentDrawable(d);
+                cb.commit();
+            }
+            None => cb.commit(),
         }
-        cb.commit();
         if self.drew {
             self.slots[self.last.slot].busy = Some(cb.clone());
         }

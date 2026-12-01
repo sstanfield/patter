@@ -85,6 +85,9 @@ pub struct MetalSurface {
     /// False while the window cannot be seen (minimized, covered): asking
     /// for a drawable then may block for a second, so frames are not drawn.
     pub visible: Arc<std::sync::atomic::AtomicBool>,
+    /// True while the user resizes the window: frames are presented in step
+    /// with AppKit's resize (`presentsWithTransaction`).
+    pub live_resize: Arc<std::sync::atomic::AtomicBool>,
 }
 /// The miniquad version patter's backends are built against.
 pub use miniquad;
@@ -186,7 +189,7 @@ pub enum CursorIcon {
 }
 
 /// What happened. Coordinates are framebuffer pixels on every platform.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum PlatformEvent {
     /// The framebuffer size changed (also when the scale factor changes).
     Resize {
@@ -195,7 +198,9 @@ pub enum PlatformEvent {
         /// Height in pixels.
         height: u32,
     },
-    /// A key went down (or repeats).
+    /// A key went down (or repeats). [`App::event`] returns whether the
+    /// application used it: then its text is not typed and an input method
+    /// does not see it.
     Key {
         /// Which.
         key: KeyCode,
@@ -211,7 +216,8 @@ pub enum PlatformEvent {
         /// Modifiers held.
         mods: Mods,
     },
-    /// Text typed (one character).
+    /// Text typed (one character): a key's own text, or text an input
+    /// method committed.
     Text {
         /// The character.
         ch: char,
@@ -250,6 +256,11 @@ pub enum PlatformEvent {
         /// Vertical.
         dy: f32,
     },
+    /// The text an input method is composing (shown at the cursor, not yet
+    /// typed); empty when composition ends.
+    Preedit(String),
+    /// The window gained (true) or lost the keyboard focus.
+    Focus(bool),
     /// The user asked to close the window. Call [`Platform::quit`] to close it.
     QuitRequested,
 }
@@ -307,8 +318,9 @@ pub trait Platform {
     fn set_title(&mut self, title: &str);
     /// The mouse cursor shape.
     fn set_cursor_icon(&mut self, icon: CursorIcon);
-    /// Where an input method should show its window.
-    fn set_ime_position(&mut self, x: i32, y: i32);
+    /// The cursor cell (framebuffer pixels: left, top, width, height), where
+    /// an input method shows its candidates.
+    fn set_ime_area(&mut self, x: i32, y: i32, w: u32, h: u32);
     /// Closes the window (after a [`PlatformEvent::QuitRequested`], or on its own).
     fn quit(&mut self);
     /// A waker for other threads.
@@ -333,8 +345,10 @@ pub fn initial_scale() -> f32 {
 
 /// The application, driven by the platform.
 pub trait App {
-    /// An event.
-    fn event(&mut self, ev: PlatformEvent, platform: &mut dyn Platform);
+    /// An event. For [`PlatformEvent::Key`], true if the application used
+    /// the key (the platform then drops the key's text and keeps it from
+    /// input methods); ignored for other events.
+    fn event(&mut self, ev: PlatformEvent, platform: &mut dyn Platform) -> bool;
     /// Draw a frame (after events, a wake, or every vsync in the
     /// non-blocking loop). Must always draw: the back buffer is not kept.
     fn draw(&mut self, platform: &mut dyn Platform);

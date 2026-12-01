@@ -124,6 +124,12 @@ fn cursor_shapes() {
 }
 
 #[test]
+fn input_method_text() {
+    check("preedit");
+    check("preedit_at_edge");
+}
+
+#[test]
 fn selection_and_search() {
     check("selection");
     check("search");

@@ -222,3 +222,25 @@ fn underline_cursor_in_a_tiny_cell() {
     assert!(frame.decorations.iter().all(|d| d.size[1] <= h));
     eprintln!("tiny cell: {:?}", f.metrics());
 }
+
+/// Input method text wider than the row: only the clusters that fit are
+/// drawn, shifted left to end at the last column; a cursor off screen draws
+/// none of it.
+#[test]
+fn preedit_is_cut_to_the_row_and_needs_the_cursor_on_screen() {
+    let mut f = fonts();
+    let t = term(5, 2, "abc");
+    let mut b = FrameBuilder::new(FrameOptions::default());
+    let ov = Overlays { preedit: Some("中文字x"), ..Overlays::default() };
+    let frame = b.build(&t, &mut f, VIEW, &ov);
+    let pre = frame.bg.iter().find(|g| g.row == 0 && g.span == 4).copied();
+    // Cursor at column 3; two wide clusters (4 cells) fit in 5 columns.
+    assert_eq!(pre.map(|g| g.col), Some(1), "{:?}", frame.bg);
+    let underline = frame.decorations.iter().find(|d| d.style == RectInstance::SOLID).unwrap();
+    assert_eq!(underline.size[0] as u32, 4 * f.metrics().width);
+    // Scrolled back so the cursor's row is out of view: no preedit.
+    let mut t = term(5, 2, "1\r\n2\r\n3\r\n4");
+    t.scroll_display(ScrollDelta::Top);
+    let frame = b.build(&t, &mut f, VIEW, &ov);
+    assert!(frame.bg.iter().all(|g| g.span != 4), "{:?}", frame.bg);
+}

@@ -29,6 +29,9 @@ pub struct Overlays<'a> {
     pub search: &'a [Span],
     /// The current search match (drawn over `search`).
     pub search_current: Option<Span>,
+    /// Text an input method is composing: drawn at the cursor, underlined,
+    /// in place of the cursor (shifted left if it would not fit).
+    pub preedit: Option<&'a str>,
 }
 
 /// How frames look; changing any of it rebuilds every row.
@@ -411,6 +414,11 @@ impl FrameBuilder {
         if let Some(s) = &ov.search_current {
             span_bg(s, self.opts.search_current_bg, &mut self.bg);
         }
+        if let Some(text) = ov.preedit.filter(|t| !t.is_empty())
+            && self.preedit(term, fonts, text, ctx, m, cols, lines)
+        {
+            return;
+        }
 
         // The cursor.
         let c = term.cursor();
@@ -481,6 +489,100 @@ impl FrameBuilder {
             (CursorShape::Underline, _) => self.deco.push(rect(x, y.saturating_add((h - t) as i16), w, t)),
             (CursorShape::Bar, _) => self.deco.push(rect(x, y, t, h)),
         }
+    }
+}
+
+impl FrameBuilder {
+    /// Draws input method text at the cursor (see [`Overlays::preedit`]).
+    /// False if the cursor is not on screen (the text is not drawn).
+    #[allow(clippy::too_many_arguments)]
+    fn preedit(
+        &mut self,
+        term: &Terminal,
+        fonts: &mut Fonts,
+        text: &str,
+        ctx: &Ctx<'_>,
+        m: CellMetrics,
+        cols: usize,
+        lines: usize,
+    ) -> bool {
+        let c = term.cursor();
+        let drow = c.row + term.display_offset();
+        if drow >= lines || c.col >= cols || cols == 0 {
+            return false;
+        }
+        // Grapheme clusters and their widths, as many as fit in a row.
+        let ambiguous = term.ambiguous_wide();
+        let mut clusters: Vec<(&str, usize)> = Vec::new();
+        let mut seg = patter_unicode::GraphemeSegmenter::new();
+        let mut start = 0;
+        for (i, ch) in text.char_indices() {
+            if seg.feed(ch) && i > 0 {
+                clusters.push((&text[start..i], 0));
+                start = i;
+            }
+        }
+        clusters.push((&text[start..], 0));
+        let mut total = 0;
+        let mut fit = 0;
+        for cl in &mut clusters {
+            let wide =
+                cl.0.contains('\u{FE0F}') || cl.0.chars().any(|ch| patter_unicode::width(ch).cells(ambiguous) == 2);
+            cl.1 = if wide { 2 } else { 1 };
+            if total + cl.1 > cols {
+                break;
+            }
+            total += cl.1;
+            fit += 1;
+        }
+        clusters.truncate(fit);
+        let col0 = c.col.min(cols - total);
+        let pad = self.opts.padding;
+        let y = (pad.top + drow as u32 * m.height) as i16;
+        let mut flags = 0;
+        if col0 + total == cols {
+            flags |= BgInstance::EXTEND_RIGHT;
+        }
+        if drow + 1 == lines {
+            flags |= BgInstance::EXTEND_DOWN;
+        }
+        self.bg.push(BgInstance {
+            col: col0 as u16,
+            row: drow as u16,
+            span: total as u16,
+            flags,
+            color: rgba(ctx.default_bg),
+        });
+        let mut col = col0;
+        for &(cl, w) in &clusters {
+            let mut chars = cl.chars();
+            let slot = match (chars.next(), chars.next()) {
+                (Some(ch), None) => fonts.glyph_char(ch, Style::Regular, w as u8),
+                _ => fonts.glyph_cluster(cl, Style::Regular, w as u8),
+            };
+            if let Some(slot) = slot {
+                let x = (pad.left + col as u32 * m.width) as i16;
+                self.glyphs.push(GlyphInstance {
+                    pos: [x.saturating_add(slot.left), y.saturating_add(slot.top)],
+                    size: [slot.w, slot.h],
+                    uv: [slot.x, slot.y],
+                    color: rgba(ctx.default_fg),
+                    page: slot.page,
+                    kind: GlyphInstance::MASK,
+                    _pad: [0; 2],
+                });
+            }
+            col += w;
+        }
+        let t = m.underline_thickness.max(1);
+        self.deco.push(RectInstance {
+            pos: [(pad.left + col0 as u32 * m.width) as i16, y.saturating_add(m.underline_y.min(m.height - t) as i16)],
+            size: [(total as u32 * m.width).min(u16::MAX as u32) as u16, t as u16],
+            color: rgba(ctx.default_fg),
+            style: RectInstance::SOLID,
+            _pad: [0; 3],
+        });
+        true
     }
 }
 
