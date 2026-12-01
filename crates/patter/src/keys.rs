@@ -41,7 +41,14 @@ pub struct Keyboard {
     /// `macos_option_as_alt`); the others type characters. `None` elsewhere,
     /// where Alt is always Alt (its ESC prefix comes with the text event).
     option_as_alt: Option<OptionAsAlt>,
+    /// Keys whose press the program got (kitty protocol): only those get a
+    /// release. A key taken by a binding or a popup, or pressed before the
+    /// program asked, is never seen going down, so must not be seen going up.
+    down: Vec<KeyCode>,
 }
+
+/// Keys remembered as down, at most (a missed release must not grow it).
+const DOWN_MAX: usize = 16;
 
 impl Keyboard {
     /// The platform's behaviour with the configuration.
@@ -49,8 +56,13 @@ impl Keyboard {
         Keyboard::with(cfg!(target_os = "macos").then_some(cfg.macos_option_as_alt))
     }
 
+    /// A new configuration (reload): keys held down stay known.
+    pub fn reconfigure(&mut self, cfg: &Config) {
+        self.option_as_alt = Keyboard::new(cfg).option_as_alt;
+    }
+
     fn with(option_as_alt: Option<OptionAsAlt>) -> Keyboard {
-        Keyboard { option_as_alt }
+        Keyboard { option_as_alt, down: Vec::new() }
     }
 
     /// macOS: the Option key held in `mods` acts as Alt. When the platform
@@ -106,6 +118,8 @@ impl Keyboard {
     /// A key went up: bytes for the child only when a program asked for
     /// release events (kitty flag 2).
     pub fn key_up(&mut self, key: KeyCode, mods: Mods, modes: &Modes) -> Vec<u8> {
+        let Some(i) = self.down.iter().position(|&k| k == key) else { return Vec::new() };
+        self.down.remove(i);
         if !kitty_on(modes) || modes.kitty_keyboard & 2 == 0 {
             return Vec::new();
         }
@@ -121,8 +135,14 @@ impl Keyboard {
     /// else is encoded here.
     fn kitty(&mut self, key: KeyCode, mods: Mods, action: KeyAction, modes: &Modes) -> Outcome {
         let flags = modes.kitty_keyboard;
-        // macOS: an Option key that composes characters is not Alt.
-        let alt = mods.alt && (self.option_as_alt.is_none() || self.mac_option_is_alt(mods));
+        // macOS: an Option key that composes characters (on a character key,
+        // without Ctrl) is not Alt; on other keys it is, as without the
+        // protocol (Option+Backspace deletes a word).
+        let composes = self.option_as_alt.is_some()
+            && !self.mac_option_is_alt(mods)
+            && matches!(key, KeyCode::Char(_))
+            && !mods.ctrl;
+        let alt = mods.alt && !composes;
         let effective = Mods { alt, ..mods };
         let vk = match key {
             KeyCode::Char(c) => Key::Char(c),
@@ -132,11 +152,14 @@ impl Keyboard {
             },
         };
         let text_key = matches!(vk, Key::Char(_)) && !effective.ctrl && !effective.alt && !effective.logo;
-        if text_key && flags & 8 == 0 && action != KeyAction::Release {
+        if text_key && mods.alt && !alt {
+            // Composed text (macOS Option, dead keys): its text event types
+            // it, whatever the flags; the key itself is never reported.
             return Outcome::Nothing;
         }
-        if text_key && mods.alt && !alt && flags & 8 == 0 {
-            return Outcome::Nothing; // composed text (macOS Option): its text event
+        if text_key && flags & 8 == 0 && action != KeyAction::Release {
+            self.pressed(key); // typed through its text event
+            return Outcome::Nothing;
         }
         let mut buf = [0u8; 4];
         let (shifted, text) = match vk {
@@ -150,7 +173,23 @@ impl Keyboard {
         let ev = KeyEvent { key: vk, mods: vt_mods(effective), action, shifted, text };
         let mut out = Vec::new();
         encode_kitty_key(&ev, flags, modes, &mut out);
-        if out.is_empty() { Outcome::Nothing } else { Outcome::Send(out) }
+        if out.is_empty() {
+            return Outcome::Nothing;
+        }
+        if action != KeyAction::Release {
+            self.pressed(key);
+        }
+        Outcome::Send(out)
+    }
+
+    /// The program got `key`'s press.
+    fn pressed(&mut self, key: KeyCode) {
+        if !self.down.contains(&key) {
+            if self.down.len() == DOWN_MAX {
+                self.down.remove(0);
+            }
+            self.down.push(key);
+        }
     }
 
     /// A character was typed. Returns the bytes for the child.
@@ -403,6 +442,7 @@ mod tests {
         assert_eq!(k.key(KeyCode::Char('a'), m("s"), false, &cfg, &one), Outcome::Nothing);
         assert!(k.key_up(KeyCode::Char('a'), m(""), &one).is_empty(), "no releases without flag 2");
         let three = Modes { kitty_keyboard: 3, ..Modes::default() };
+        assert_eq!(k.key(KeyCode::Char('a'), m(""), false, &cfg, &three), Outcome::Nothing);
         assert_eq!(k.key_up(KeyCode::Char('a'), m(""), &three), b"\x1b[97;1:3u");
         assert_eq!(k.key(KeyCode::Up, m(""), true, &cfg, &three), send(b"\x1b[1;1:2A"));
         let all = Modes { kitty_keyboard: 25, ..Modes::default() };
@@ -415,5 +455,49 @@ mod tests {
         assert_eq!(mac_alt.key(KeyCode::Char('e'), m("L"), false, &cfg, &one), send(b"\x1b[101;3u"));
         // Cmd stays the application's.
         assert_eq!(k.key(KeyCode::Char('c'), m("l"), false, &cfg, &one), Outcome::Nothing);
+    }
+
+    /// macOS: Option on keys that type no character stays Alt with the
+    /// protocol on, as without it (review, after M9).
+    #[test]
+    fn kitty_mac_option_on_other_keys_is_alt() {
+        let (cfg, legacy) = (cfg_no_bindings(), Modes::default());
+        let one = Modes { kitty_keyboard: 1, ..Modes::default() };
+        let mut mac = kb(MAC);
+        assert_eq!(mac.key(KeyCode::Backspace, m("L"), false, &cfg, &legacy), send(b"\x1b\x7f"));
+        assert_eq!(mac.key(KeyCode::Left, m("L"), false, &cfg, &legacy), send(b"\x1b[1;3D"));
+        assert_eq!(mac.key(KeyCode::Left, m("L"), false, &cfg, &one), send(b"\x1b[1;3D"));
+        assert_eq!(mac.key(KeyCode::Backspace, m("L"), false, &cfg, &one), send(b"\x1b[127;3u"));
+        // Ctrl+Option+letter: Option composes nothing with Ctrl.
+        assert_eq!(mac.key(KeyCode::Char('x'), m("cL"), false, &cfg, &one), send(b"\x1b[120;7u"));
+    }
+
+    /// Under flag 8 a character composed with Option still types: the key
+    /// is not reported in its place (review, after M9).
+    #[test]
+    fn kitty_all_keys_keep_composed_text() {
+        let cfg = cfg_no_bindings();
+        let eight = Modes { kitty_keyboard: 8, ..Modes::default() };
+        let mut mac = kb(MAC);
+        assert_eq!(mac.key(KeyCode::Char('a'), m("L"), false, &cfg, &eight), Outcome::Nothing);
+        assert_eq!(mac.text('å', m("L"), &eight), "å".as_bytes());
+        let ten = Modes { kitty_keyboard: 10, ..Modes::default() };
+        assert!(mac.key_up(KeyCode::Char('a'), m("L"), &ten).is_empty(), "nor its release");
+    }
+
+    /// A release goes to the program only for a key whose press it got: not
+    /// for a binding's key, nor for one pressed before it asked (review,
+    /// after M9).
+    #[test]
+    fn kitty_releases_only_for_keys_the_program_saw() {
+        let cfg = Config::default();
+        let three = Modes { kitty_keyboard: 3, ..Modes::default() };
+        let mut k = Keyboard::new(&cfg);
+        assert!(matches!(k.key(KeyCode::PageUp, m("s"), false, &cfg, &three), Outcome::Action(_)));
+        assert_eq!(k.key_up(KeyCode::PageUp, m("s"), &three), b"");
+        assert_eq!(k.key_up(KeyCode::Up, m(""), &three), b"", "pressed before");
+        assert_eq!(k.key(KeyCode::Up, m(""), false, &cfg, &three), send(b"\x1b[A"));
+        assert_eq!(k.key_up(KeyCode::Up, m(""), &three), b"\x1b[1;1:3A");
+        assert_eq!(k.key_up(KeyCode::Up, m(""), &three), b"", "once");
     }
 }

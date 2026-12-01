@@ -27,3 +27,61 @@ fn an_osc_8_link_covers_its_cells() {
     assert_eq!((l.uri.as_str(), l.range), ("https://example.com", Match { start: (0, 4), end: (0, 12) }));
     assert_eq!(link_at(&t, 0, 13), None);
 }
+
+/// The padding a wide character leaves at a wrapped row's end is not a
+/// space: the URL and the OSC 8 link go on across it (review, after M9).
+#[test]
+fn links_cross_the_padding_of_a_wide_character() {
+    let mut t = term(10, 3);
+    t.advance("https://a例.jp".as_bytes(), &mut Rec::default());
+    let l = link_at(&t, 0, 0).map(|l| (l.uri, l.range));
+    assert_eq!(l, Some(("https://a例.jp".to_string(), Match { start: (0, 0), end: (1, 5) })));
+    let mut t = term(10, 3);
+    t.advance("\x1b]8;;https://x.y\x07abcdefghi例jk\x1b]8;;\x07".as_bytes(), &mut Rec::default());
+    assert_eq!(link_at(&t, 0, 0).map(|l| l.range), Some(Match { start: (0, 0), end: (1, 4) }));
+}
+
+/// A URL keeps every code point of its clusters: the link opened is the
+/// text shown.
+#[test]
+fn a_url_keeps_its_combining_marks() {
+    let mut t = term(30, 1);
+    t.advance("https://cafe\u{301}.com/".as_bytes(), &mut Rec::default());
+    assert_eq!(link_at(&t, 0, 0).map(|l| l.uri).as_deref(), Some("https://cafe\u{301}.com/"));
+}
+
+/// OSC 8 cells with the same id and target are one link, even drawn in
+/// pieces with a style change between them (as editors do).
+#[test]
+fn osc_8_pieces_with_one_id_are_one_link() {
+    let mut t = term(20, 1);
+    t.advance(
+        b"\x1b]8;id=1;https://x.y\x07foo\x1b]8;;\x07\x1b[1m\x1b]8;id=1;https://x.y\x07bar\x1b]8;;\x07",
+        &mut Rec::default(),
+    );
+    assert_eq!(link_at(&t, 0, 0).map(|l| l.range), Some(Match { start: (0, 0), end: (0, 6) }));
+    // Without ids, two separate links stay two.
+    let mut t = term(20, 1);
+    t.advance(b"\x1b]8;;https://x.y\x07foo\x1b]8;;\x07\x1b]8;;https://x.y\x07bar\x1b]8;;\x07", &mut Rec::default());
+    assert_eq!(link_at(&t, 0, 0).map(|l| l.range), Some(Match { start: (0, 0), end: (0, 3) }));
+}
+
+/// The lookup runs on every mouse move with the link modifier held: on one
+/// logical line of 10,000 rows it looks only near the pointer.
+#[test]
+fn a_huge_logical_line_is_looked_at_near_the_pointer() {
+    let opts = patter_vt::TermOptions { scrollback_lines: 10_000, ..patter_vt::TermOptions::default() };
+    let mut t = patter_vt::Terminal::new(patter_vt::GridSize::new(80, 24), opts);
+    let mut s = String::from("https://start.example/");
+    s.push_str(&"x".repeat(80 * 10_000));
+    t.advance(s.as_bytes(), &mut Rec::default());
+    let mid = t.line_count() / 2;
+    let start = std::time::Instant::now();
+    for _ in 0..20 {
+        let _ = link_at(&t, mid, 5);
+    }
+    let per = start.elapsed() / 20;
+    // A walk of the whole line took 10 ms per call in release (far more in
+    // a debug build); near the pointer it is microseconds.
+    assert!(per < std::time::Duration::from_millis(2), "{per:?} per lookup");
+}

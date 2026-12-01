@@ -24,10 +24,8 @@ fn wake_works() -> bool {
     cfg!(target_os = "macos")
 }
 
-/// Opens the window and runs until it closes. `make` builds the application
-/// once the window and its context exist.
-pub fn run(cfg: WindowConfig, make: impl FnOnce(&mut dyn Platform, Gpu) -> Box<dyn App> + 'static) {
-    let blocking = cfg.blocking.unwrap_or_else(wake_works);
+/// miniquad's configuration for `cfg`.
+fn mq_conf(cfg: &WindowConfig, blocking: bool) -> Conf {
     let platform = MqConf {
         blocking_event_loop: blocking,
         swap_interval: Some(1),
@@ -37,9 +35,11 @@ pub fn run(cfg: WindowConfig, make: impl FnOnce(&mut dyn Platform, Gpu) -> Box<d
             LinuxBackend::X11WithWaylandFallback
         },
         apple_gfx_api: miniquad::conf::AppleGfxApi::OpenGl,
+        // miniquad wants it for the program's life (one window, once).
+        linux_wm_class: Box::leak(cfg.class.clone().into_boxed_str()),
         ..Default::default()
     };
-    let conf = Conf {
+    Conf {
         window_title: cfg.title.clone(),
         window_width: cfg.width as i32,
         window_height: cfg.height as i32,
@@ -47,7 +47,13 @@ pub fn run(cfg: WindowConfig, make: impl FnOnce(&mut dyn Platform, Gpu) -> Box<d
         window_resizable: true,
         platform,
         ..Default::default()
-    };
+    }
+}
+
+/// Opens the window and runs until it closes. `make` builds the application
+/// once the window and its context exist.
+pub fn run(cfg: WindowConfig, make: impl FnOnce(&mut dyn Platform, Gpu) -> Box<dyn App> + 'static) {
+    let conf = mq_conf(&cfg, cfg.blocking.unwrap_or_else(wake_works));
     let text_first = x11_will_be_used(cfg.wayland);
     let mut make = Some(make);
     set_alive(true);
@@ -484,6 +490,18 @@ impl EventHandler for Stage {
 
 #[cfg(test)]
 mod tests {
+
+    /// The window class is patter's, not miniquad's "miniquad-application":
+    /// the desktop entry's `StartupWMClass=patter` and Wayland's app id
+    /// depend on it; `-c` changes it (review, after M9).
+    #[test]
+    fn the_window_class_is_patters() {
+        let cfg = WindowConfig::default();
+        assert_eq!(mq_conf(&cfg, false).platform.linux_wm_class, "patter");
+        let cfg = WindowConfig { class: "work".into(), ..WindowConfig::default() };
+        assert_eq!(mq_conf(&cfg, false).platform.linux_wm_class, "work");
+    }
+
     use super::*;
 
     /// Records events; uses keypad keys (as the terminal does in keypad

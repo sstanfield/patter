@@ -85,7 +85,7 @@ patter [options] [-e command [args...]]
 | `--install-terminfo` | Install the `patter` terminfo entry into `~/.terminfo` |
 | `--print-default-config` | Print a configuration file with every setting at its default |
 | `--list-fonts` | List the fonts patter can find |
-| `-c class` | The X11 window class (accepted, not applied yet) |
+| `-c class` | The window class on X11, the app id on Wayland (default `patter`, which the desktop entry expects); ignored on macOS |
 | `-v`, `--version` / `-h`, `--help` | Version / help |
 
 The command runs in a pseudo-terminal with these in its environment:
@@ -397,7 +397,7 @@ menu, the `reload_config` action (not bound by default), or
 file again. Fonts, font size, colours, padding, key bindings, the cursor
 shape and the other settings apply at once. Colours or a cursor shape a
 program set (your shell's theme through OSC 4, say) stay as the program
-set them. `scrollback_lines` and `shell` take effect in a new window.
+set them. `scrollback_lines`, `shell`, `term` and `backend` take effect in a new window.
 `-f` and `-s` on the command line keep overriding the file.
 
 ## 6. Fonts

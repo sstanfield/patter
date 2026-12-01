@@ -6,8 +6,8 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use crate::row::{CellText, Hyperlink};
-use crate::search::Match;
+use crate::row::Hyperlink;
+use crate::search::{Match, push_row};
 use crate::term::Terminal;
 
 /// A link and the cells it covers.
@@ -22,8 +22,15 @@ pub struct Link {
 /// URL schemes recognized in plain text.
 const TEXT_SCHEMES: [&str; 3] = ["https://", "http://", "file://"];
 
-/// One logical line: each character with the cell it came from (absolute
-/// line, column, width) and the cell's hyperlink.
+/// Rows looked at on each side of the pointer's row: the lookup runs on
+/// every mouse move, and a logical line can be the whole scrollback (a URL
+/// longer than this many rows is cut, which no real one is).
+const NEAR_ROWS: usize = 32;
+
+/// One logical line (or the part near the pointer): each character with the
+/// cell it came from (absolute line, column, width) and the cell's
+/// hyperlink. Every code point of a cluster is there, against its cell, and
+/// the padding a wide character leaves at a row's end is not.
 struct Logical {
     chars: Vec<char>,
     cells: Vec<(usize, usize, usize)>,
@@ -31,38 +38,31 @@ struct Logical {
 }
 
 fn logical_line(term: &Terminal, line: usize) -> Option<Logical> {
+    term.line(line)?;
     let mut first = line;
-    while first > 0 && term.line(first - 1).is_some_and(|r| r.wrapped()) {
+    while first > 0 && line - first < NEAR_ROWS && term.line(first - 1).is_some_and(|r| r.wrapped()) {
         first -= 1;
     }
     let cols = term.size().cols as usize;
     let mut l = Logical { chars: Vec::new(), cells: Vec::new(), links: Vec::new() };
     let mut at = first;
     while let Some(row) = term.line(at) {
-        for col in 0..cols {
-            let cell = row.cell(col);
-            if cell.is_spacer() {
-                continue;
-            }
-            let w = if cell.is_wide() { 2 } else { 1 };
-            let link = row.extra(&cell).and_then(|e| e.link.clone());
-            let mut push = |c: char| {
-                l.chars.push(c);
-                l.cells.push((at, col, w));
-                l.links.push(link.clone());
-            };
-            match row.text_of(cell.ch) {
-                CellText::Empty => push(' '),
-                CellText::Char(c) => push(c),
-                CellText::Cluster(s) => s.chars().take(1).for_each(&mut push),
-            }
-        }
+        let from = l.cells.len();
+        push_row(row, at, cols, false, &mut l.chars, &mut l.cells);
+        l.links
+            .extend(l.cells[from..].iter().map(|&(_, col, _)| row.extra(&row.cell(col)).and_then(|e| e.link.clone())));
         at += 1;
-        if !row.wrapped() {
+        if !row.wrapped() || at > line + NEAR_ROWS {
             break;
         }
     }
     (!l.chars.is_empty()).then_some(l)
+}
+
+/// Cells belong to one link: the same hyperlink, or (drawn in pieces) the
+/// same `id=` and target.
+fn same_link(a: &Hyperlink, b: &Arc<Hyperlink>) -> bool {
+    core::ptr::eq(a, &**b) || (a.id.is_some() && a.id == b.id && a.uri == b.uri)
 }
 
 /// The link at absolute line `line`, column `col`: the cell's OSC 8
@@ -77,7 +77,7 @@ pub fn link_at(term: &Terminal, line: usize, col: usize) -> Option<Link> {
         Match { start: (l0, c0), end: (l1, c1 + w1) }
     };
     if let Some(link) = &l.links[i] {
-        let same = |k: usize| l.links[k].as_ref().is_some_and(|o| Arc::ptr_eq(o, link));
+        let same = |k: usize| l.links[k].as_ref().is_some_and(|o| same_link(link, o));
         let a = (0..=i).rev().take_while(|&k| same(k)).last().unwrap_or(i);
         let b = (i..l.links.len()).take_while(|&k| same(k)).last().unwrap_or(i) + 1;
         return Some(Link { uri: link.uri.clone(), range: range(a, b) });

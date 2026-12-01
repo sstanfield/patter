@@ -54,6 +54,9 @@ pub struct WindowConfig {
     pub blocking: Option<bool>,
     /// macOS: use the miniquad backend (OpenGL) instead of the native one.
     pub miniquad: bool,
+    /// X11: the window class (instance and class name); Wayland: the app
+    /// id. Desktop entries match windows by it (`StartupWMClass`).
+    pub class: String,
 }
 
 impl Default for WindowConfig {
@@ -65,6 +68,7 @@ impl Default for WindowConfig {
             wayland: false,
             blocking: None,
             miniquad: false,
+            class: String::from("patter"),
         }
     }
 }

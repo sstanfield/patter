@@ -31,43 +31,52 @@ impl Match {
     }
 }
 
-/// Every match of `needle`, oldest first (at most `limit`).
+/// Every match of `needle`, oldest first: the newest `limit` of them when
+/// there are more (the ones on the screen matter most).
 pub fn find_all(term: &Terminal, needle: &str, limit: usize) -> Vec<Match> {
     let mut out = Vec::new();
-    if needle.is_empty() {
+    if needle.is_empty() || limit == 0 {
         return out;
     }
     let fold = !needle.chars().any(char::is_uppercase);
     let needle: Vec<char> = needle.chars().map(|c| if fold { lower(c) } else { c }).collect();
-    let total = term.line_count();
     let cols = term.size().cols as usize;
-    // One logical line at a time: its characters and the cell each came from.
+    // One logical line at a time, newest first: its characters and the cell
+    // each came from; `out` is built newest first and reversed at the end.
     let mut chars: Vec<char> = Vec::new();
     let mut cells: Vec<(usize, usize, usize)> = Vec::new(); // (line, col, width)
-    let mut line = 0;
-    while line < total && out.len() < limit {
+    let mut found: Vec<Match> = Vec::new();
+    let mut end = term.line_count();
+    while end > 0 && out.len() < limit {
+        let mut first = end - 1;
+        while first > 0 && term.line(first - 1).is_some_and(|r| r.wrapped()) {
+            first -= 1;
+        }
         chars.clear();
         cells.clear();
-        while let Some(row) = term.line(line) {
-            push_row(row, line, cols, fold, &mut chars, &mut cells);
-            line += 1;
-            if !row.wrapped() || line >= total {
-                break;
+        for line in first..end {
+            if let Some(row) = term.line(line) {
+                push_row(row, line, cols, fold, &mut chars, &mut cells);
             }
         }
+        end = first;
         let n = needle.len();
+        found.clear();
         let mut i = 0;
-        while i + n <= chars.len() && out.len() < limit {
+        while i + n <= chars.len() {
             if chars[i..i + n] == needle[..] {
                 let (l0, c0, _) = cells[i];
                 let (l1, c1, w1) = cells[i + n - 1];
-                out.push(Match { start: (l0, c0), end: (l1, c1 + w1) });
+                found.push(Match { start: (l0, c0), end: (l1, c1 + w1) });
                 i += n;
             } else {
                 i += 1;
             }
         }
+        let room = limit - out.len();
+        out.extend(found.iter().rev().take(room));
     }
+    out.reverse();
     out
 }
 
@@ -77,7 +86,7 @@ fn lower(c: char) -> char {
 
 /// The row's characters (empty cells as spaces, spacers skipped), each with
 /// its cell and the cell's width.
-fn push_row(
+pub(crate) fn push_row(
     row: &Row,
     line: usize,
     cols: usize,

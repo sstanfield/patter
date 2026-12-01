@@ -373,3 +373,29 @@ fn new_options_keep_what_programs_set() {
     t.advance(b"\x1b]104;1\x07", &mut Rec::default());
     assert_eq!(t.palette().colors[1], Rgb::new(9, 9, 9));
 }
+
+/// Erasing the screen (`clear`, Ctrl+L) erases the rows' prompt marks too:
+/// output later written there is not a prompt (review, after M9).
+#[test]
+fn erasing_rows_erases_their_marks() {
+    let opts = TermOptions { scrollback_lines: 100, ..TermOptions::default() };
+    let mut t = patter_vt::Terminal::new(GridSize::new(10, 3), opts);
+    t.advance(b"out0\r\n\x1b]133;A\x07$ x\r\n", &mut Rec::default());
+    t.advance(b"\x1b[H\x1b[2J\x1b]133;A\x07$ \r\nfoo\r\nbar\r\nbaz", &mut Rec::default());
+    let p: Vec<usize> = (0..t.line_count()).filter(|&l| t.line(l).unwrap().marks().has(RowMarks::PROMPT)).collect();
+    assert_eq!(p, [0]);
+    assert_eq!(t.prompt_line(4, true), Some(0));
+    // ED 0 and ED 1 erase whole rows below and above the cursor too.
+    let mut t = patter_vt::Terminal::new(GridSize::new(10, 3), TermOptions::default());
+    t.advance(b"\x1b]133;A\x07a\r\n\x1b]133;A\x07b\r\n\x1b]133;A\x07c\x1b[2;1H\x1b[J\x1b[1J", &mut Rec::default());
+    assert_eq!((0..3).map(|l| t.line(l).unwrap().marks().0).collect::<Vec<_>>(), [0, 1, 0]);
+}
+
+/// XTGETTCAP echoes a name it does not know only when it is hex: output
+/// could otherwise put a command line into the shell's input (the class of
+/// iTerm2's CVE-2022-45872; review, after M9).
+#[test]
+fn xtgettcap_does_not_echo_names_that_are_not_hex() {
+    assert_eq!(replies(b"\x1bP+q\rtouch /tmp/x\r\x1b\\"), "^[P0+r^[\\");
+    assert_eq!(replies(b"\x1bP+q7878;\x01\x1b\\"), "^[P0+r7878^[\\^[P0+r^[\\");
+}

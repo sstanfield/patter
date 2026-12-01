@@ -344,3 +344,33 @@ fn scrolling_a_whole_region_that_starts_at_the_top() {
         check(snap(&s, 2, 4), "|··|\n|··|\n|··|\n|4·|\ncursor 0,0 visible block");
     }
 }
+
+/// Huge counts for REP, CHT and CBT cost what they change, not what they
+/// ask: 64 KiB of `CSI 65535 b` took 5.6 s with the lock held (review,
+/// after M9).
+#[test]
+fn huge_repeat_and_tab_counts_are_cheap() {
+    let mut t = term(80, 24);
+    let mut s = b"x".to_vec();
+    for _ in 0..1000 {
+        s.extend_from_slice(b"\x1b[65535b\x1b[65535I\x1b[65535Z");
+    }
+    let start = std::time::Instant::now();
+    t.advance(&s, &mut Rec::default());
+    assert!(start.elapsed() < std::time::Duration::from_millis(300), "took {:?}", start.elapsed());
+}
+
+/// REP of a wide character and of an ASCII one, wrapping as printing does.
+#[test]
+fn rep_repeats_wide_and_ascii_characters() {
+    check(snap("中\x1b[2b".as_bytes(), 4, 2), "|中›中›|\\\n|中›··|\ncursor 2,1 visible block");
+    check(snap(b"ab\x1b[2b\x1b[1b", 4, 2), "|abbb|\\\n|b···|\ncursor 1,1 visible block");
+    // Far more than a screenful: the same screen and cursor as printing
+    // the character that many times.
+    for (cols, rows, ch, n) in [(3, 2, "x", 65535), (7, 3, "x", 1000), (5, 2, "中", 999), (4, 3, "中", 1001)] {
+        let mut many = ch.repeat(n + 1);
+        many.insert_str(0, "\x1b[?7h");
+        let rep = format!("{ch}\x1b[{n}b");
+        assert_eq!(snap(rep.as_bytes(), cols, rows), snap(many.as_bytes(), cols, rows), "{ch} x {n} at {cols}x{rows}");
+    }
+}

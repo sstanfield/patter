@@ -644,16 +644,22 @@ impl State {
 
     fn tab_forward(&mut self, n: usize) {
         for _ in 0..n {
-            let next = (self.cur.col + 1..self.cols).find(|&c| self.tabs[c]);
-            self.cur.col = next.unwrap_or(self.cols - 1);
+            let next = (self.cur.col + 1..self.cols).find(|&c| self.tabs[c]).unwrap_or(self.cols - 1);
+            if next == self.cur.col {
+                break; // at the margin: more tabs change nothing
+            }
+            self.cur.col = next;
         }
         self.cur.wrap_pending = false;
     }
 
     fn tab_backward(&mut self, n: usize) {
         for _ in 0..n {
-            let prev = (0..self.cur.col).rev().find(|&c| self.tabs[c]);
-            self.cur.col = prev.unwrap_or(0);
+            let prev = (0..self.cur.col).rev().find(|&c| self.tabs[c]).unwrap_or(0);
+            if prev == self.cur.col {
+                break;
+            }
+            self.cur.col = prev;
         }
         self.cur.wrap_pending = false;
     }
@@ -745,6 +751,7 @@ impl State {
         for r in from..to {
             self.erase_cells(r, 0, self.cols);
             self.row_mut(r).set_wrapped(false);
+            self.row_mut(r).clear_marks();
         }
     }
 
@@ -892,6 +899,22 @@ impl State {
         } else {
             c
         }
+    }
+
+    /// How many times REP must print `c` to leave what `n` times would.
+    /// Once the screen is full of it, every `k` more (as many as fit in a
+    /// row) only scroll identical rows into the scrollback or rewrite the
+    /// last column: a large `n` is cut to a screenful and the same
+    /// remainder, so `CSI 65535 b` in a loop cannot hold the lock for
+    /// seconds.
+    fn rep_count(&self, c: char, n: usize) -> usize {
+        let w = match patter_unicode::props(c).width() {
+            Width::Ambiguous if self.cur.charsets[self.cur.gl] == Charset::DecGraphics => 1,
+            w => w.cells(self.opts.ambiguous_wide).max(1),
+        };
+        let k = (self.cols / w).max(1);
+        let cap = k * (self.lines + 1);
+        if n <= cap { n } else { cap + (n - cap) % k }
     }
 
     fn print(&mut self, c: char) {
@@ -1499,11 +1522,23 @@ impl Perform for Handler<'_> {
             ([], b'a') => self.st.move_right(p0(1)),
             ([], b'b') => {
                 if let Some(c) = self.st.last_char {
-                    let n = p0(1).min(65535);
-                    for _ in 0..n {
-                        self.st.print(c);
-                        self.st.break_cluster();
+                    let n = self.st.rep_count(c, p0(1));
+                    self.st.break_cluster();
+                    if c == ' ' || c.is_ascii_graphic() {
+                        let run = [c as u8; 256];
+                        let mut left = n;
+                        while left > 0 {
+                            let k = left.min(run.len());
+                            self.st.print_ascii(&run[..k]);
+                            left -= k;
+                        }
+                    } else {
+                        for _ in 0..n {
+                            self.st.print(c);
+                            self.st.break_cluster();
+                        }
                     }
+                    self.st.break_cluster();
                 }
             }
             ([], b'c') if params.value(0) == 0 => self.host.write_to_pty(b"\x1b[?62;22c"),
@@ -2187,7 +2222,11 @@ impl Handler<'_> {
                 }
                 None => {
                     reply.extend_from_slice(b"\x1bP0+r");
-                    reply.extend_from_slice(name_hex);
+                    // Echoed only when it is hex: anything else (a CR and a
+                    // command line) would be typed into the shell's input.
+                    if name.is_some() {
+                        reply.extend_from_slice(name_hex);
+                    }
                 }
             }
             reply.extend_from_slice(b"\x1b\\");

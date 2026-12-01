@@ -215,6 +215,14 @@ impl Row {
         self.marks
     }
 
+    /// Erases the row's marks (its prompt was erased).
+    pub(crate) fn clear_marks(&mut self) {
+        if self.marks.0 != 0 {
+            self.marks.0 = 0;
+            self.touch();
+        }
+    }
+
     pub(crate) fn add_marks(&mut self, m: u8) {
         if self.marks.0 | m != self.marks.0 {
             self.marks.0 |= m;

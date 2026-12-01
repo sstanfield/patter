@@ -54,12 +54,12 @@ Parameters in `<>`; a missing or 0 count means 1.
 | `E` `F` | CNL, CPL | `cnl_cpl_move_lines_and_return` |
 | `G` `` ` `` `a` | CHA, HPA, HPR | `cha_hpa_hpr` |
 | `H` `f` `d` `e` | CUP, HVP, VPA, VPR (origin-mode aware) | `cup_hvp_vpa_vpr`, `origin_mode_addresses_inside_the_region` |
-| `I` `Z` | CHT, CBT | `cht_cbt` |
+| `I` `Z` | CHT, CBT (stop at the margin) | `cht_cbt`, `huge_repeat_and_tab_counts_are_cheap` |
 | `J`, `? J` | ED 0/1/2, ED 3 clears scrollback; DECSED as ED | `ed_erases_display`, `ed3_clears_scrollback_only` |
 | `K`, `? K` | EL 0/1/2; DECSEL as EL | `el_erases_line`, `erase_uses_the_current_background` |
 | `L` `M` | IL, DL (inside the region only) | `il_dl_inside_the_scroll_region` |
 | `S` `T` | SU, SD (SU on the full screen feeds scrollback) | `su_sd_scroll_the_region`, `su_on_the_full_screen_feeds_scrollback` |
-| `b` | REP | `rep_repeats_the_last_character` |
+| `b` | REP (past a screenful: a screenful and the remainder, the same result) | `rep_repeats_the_last_character`, `rep_repeats_wide_and_ascii_characters`, `huge_repeat_and_tab_counts_are_cheap` |
 | `c`, `> c` | DA1 `CSI ? 62 ; 22 c`, DA2 `CSI > 1 ; 100 ; 0 c` | `da1_da2` |
 | `g` | TBC 0, 3 | `tbc_clears_tab_stops` |
 | `h` `l` | SM / RM: IRM (4), LNM (20) | `irm_inserts`, `irm_pushes_text_off_the_edge`; `c0_esc.rs` `lnm_makes_lf_return_too` |
@@ -124,7 +124,7 @@ All reportable with DECRQM (`modes.rs` `decrqm_reports_every_mode`).
 | DCS | Action | Test (`sgr_osc_dcs.rs`) |
 |---|---|---|
 | `$ q m`, `$ q r`, `$ q SP q` | DECRQSS; anything else invalid | `decrqss` |
-| `+ q` | XTGETTCAP `TN`/`name`, `Co`/`colors`, `RGB`; others not found | `xtgettcap` |
+| `+ q` | XTGETTCAP `TN`/`name`, `Co`/`colors`, `RGB`; others not found (the name echoed only if it is hex) | `xtgettcap`, `xtgettcap_does_not_echo_names_that_are_not_hex` |
 | others (sixel, ...) | consumed | `other_dcs_is_consumed` |
 
 ## Input encoding (6.4, 10.5)

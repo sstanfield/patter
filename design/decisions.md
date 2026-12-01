@@ -1330,7 +1330,8 @@ square with a prompt; no image checked in), signed ad hoc. An app started
 from the Dock or the Finder gets `/` as its directory: the shell then
 starts in `$HOME` (`main::start_dir`). `packaging/linux/patter.desktop`
 (category TerminalEmulator, class `patter`). `docs/patter.1` in mdoc,
-clean under `mandoc -T lint`. The README lists every configuration key
+clean under `mandoc -T lint -W warning` (plain `-T lint` adds a style
+note when st(1) is not installed). The README lists every configuration key
 (a test checks it against `--print-default-config`) and summarizes the
 escape sequences, pointing to the full table. Binary size, release,
 stripped (macOS arm64): 2,712,240 bytes (2.6 MB, under PLAN's ~3 MB).
@@ -1375,6 +1376,83 @@ Same method as the M8 table (best of three):
 patter is now level with kitty on CJK and within 0.03 s with emoji (the
 rest is reading Apple Color Emoji, tf-updates.md T-7), and fastest on the
 others.
+
+## Review (2026-12-01, after M9)
+
+Four independent reviewers (the kitty keyboard protocol; prompt marks,
+links and reflow; reload, signals and packaging; a cross-cutting bug
+hunt), each confirming findings with a failing test. Fixed, each with its
+test:
+
+- **Security: XTGETTCAP echoed input.** A capability name that was not
+  hex was copied into the reply unchanged, and a DCS keeps CR: output could
+  type a command line into the shell (`printf '\033P+q\rtouch x\r\033\\'`;
+  the class of iTerm2's CVE-2022-45872). Only hex names are echoed now
+  (`xtgettcap_does_not_echo_names_that_are_not_hex`). No other reply
+  echoes what a program sent: DECRQSS answers from patter's own state, the
+  OSC colour replies format patter's own values.
+- **Lock held for seconds:** `CSI 65535 b` (REP) printed 65,535 times;
+  64 KiB of them parsed in 5.6 s with the terminal locked, freezing the
+  window. REP now prints a screenful and the remainder modulo a row
+  (`State::rep_count`: the result is the same as printing every one,
+  checked against literal printing), through the ASCII fast path when it
+  can. CHT and CBT stop at the margin.
+- **Search** kept the oldest 20,000 matches when there were more, so
+  nothing on the screen was highlighted and the search jumped thousands of
+  lines up; it now scans newest first and keeps the newest.
+- **Prompt marks:** ED (`clear`, Ctrl+L) left the erased rows' OSC 133
+  marks, so output later written there counted as prompts.
+- **Links:** the padding a wide character leaves at a wrapped row's end
+  cut URLs and OSC 8 links in two; a URL lost its clusters' combining marks
+  (the link opened was not the text shown); OSC 8 pieces with the same
+  `id=` (drawn with a style change between) were separate links; and the
+  lookup walked the whole logical line on every mouse move with the link
+  modifier held (10 ms for one line of 10,000 rows): it looks 32 rows each
+  way now. `links.rs` builds its line with `search::push_row`, so the two
+  agree on padding and clusters.
+- **Kitty keyboard (app):** on macOS, Option stopped being Alt on keys
+  that type no character once a program pushed flag 1 (Option+Backspace,
+  Option+Left lost their Alt); under flag 8 an Option-composed character
+  (å, dead keys) was sent as its key and the text dropped; and releases went
+  to the program for keys whose press it never got (a binding's key such
+  as Shift+PageUp, the Escape that closed a popup). `Keyboard` now
+  remembers the keys whose press the program got (at most 16) and sends
+  releases for those only; a reload keeps them.
+- **Reload:** a changed `font_size` did not move the size Cmd/Ctrl+0
+  returns to; fonts that failed to load left the new font settings in
+  place, so the next reload never tried them again (the old fonts and their
+  settings stay now, and the message says so); a new window lost
+  `--config`, `-f` and `-s`. The manual lists `term` and `backend` with the
+  settings that need a new window.
+- **Packaging:** the Linux window class was miniquad's
+  "miniquad-application", so `StartupWMClass=patter` never matched and
+  Wayland's app id was wrong; `-c` did nothing. `WindowConfig::class`
+  (default `patter`, `-c` sets it) goes to miniquad. `make-app.sh` copied
+  from `target/` even when `CARGO_TARGET_DIR` moved the build.
+
+Not changed: SIGUSR1's reader thread ending on EINTR (the handler is
+installed with `SA_RESTART`, so reads are not interrupted), and a failed
+`sigaction` leaving the pipe set (it does not fail for SIGUSR1).
+`set_options` replacing a program's value that equals the old configured
+one (nvim's `CSI 2 q` with `cursor_shape = "block"`) is D-74's rule:
+patter cannot tell them apart.
+
+Later, noted by the reviewers:
+
+- The search bar runs `find_all` again on every frame with damage while it
+  has text: 11 ms at 10,000 lines, 113 ms at 100,000 (200 columns). Once
+  the scrollback is full, absolute line numbers shift with each new line
+  and the current match is lost. Both want incremental search keyed by
+  `(RowId, seq)` (also what a multiplexer would reuse).
+- Memory bounds: OSC 8 links are one `Arc` each with a URI up to 4 KiB,
+  up to `cols + 16` per row, with no total cap; reflow of one very long
+  logical line builds a vector of every cell.
+- Kitty protocol details outside the spec: non-US layouts under flag 8
+  (the key code is the US position), releases of keys an input method
+  used while composing.
+- OSC 52 replies always end with ST, even after a query ending with BEL;
+  clipboard reads are answered after later queries (DA1 used as a
+  sentinel arrives first).
 
 ## Review (2026-12-01, after M8)
 

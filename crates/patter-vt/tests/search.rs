@@ -52,3 +52,23 @@ fn search_skips_wrap_padding() {
     let t = term(4, 3, "abc日");
     assert_eq!(find_all(&t, "c日", 10).len(), 1);
 }
+
+/// More matches than the limit: the newest are kept, so the ones on the
+/// screen are highlighted and the search starts there (review, after M9).
+#[test]
+fn the_limit_keeps_the_newest_matches() {
+    let opts = TermOptions { scrollback_lines: 1000, ..TermOptions::default() };
+    let mut t = Terminal::new(GridSize::new(20, 3), opts);
+    for i in 0..100 {
+        t.advance(format!("hit {i}\r\n").as_bytes(), &mut NoHost);
+    }
+    t.advance(b"hit on screen hit", &mut NoHost);
+    let screen_line = t.line_count() - 1;
+    let found = find_all(&t, "hit", 10);
+    assert_eq!(found.len(), 10);
+    assert_eq!(found[9].start, (screen_line, 14), "the newest match is kept");
+    assert_eq!(found[8].start, (screen_line, 0));
+    assert_eq!(found[7].start, (screen_line - 1, 0), "oldest first, as before");
+    // A limit inside one logical line keeps its last matches.
+    assert_eq!(find_all(&t, "hit", 1)[0].start, (screen_line, 14));
+}

@@ -129,6 +129,7 @@ compiles the shaders (cached after that). Nothing to report there.
       then Cmd+Shift+Up (Ctrl+Shift+Z) steps back prompt by prompt, and
       Cmd+Shift+Down (Ctrl+Shift+X) forward and finally to the live screen.
 - [ ] Still right after making the window narrower (reflow).
+- [ ] After `clear` (or Ctrl+L), the jumps go only to real prompts.
 
 ### Kitty keyboard protocol (M9, D-71, new)
 
@@ -139,6 +140,20 @@ compiles the shaders (cached after that). Nothing to report there.
       window), the shell still types normally and Ctrl+C still works.
 - [ ] fish 3.7+ (if you use it) and other kitty-aware programs keep working
       with Alt and Ctrl chords.
+- [ ] macOS, in neovim's insert mode: Option+Backspace deletes a word and
+      Option+Left/Right move by words (if your nvim maps them); Option+e e
+      still types é (fixed in the after-M9 review).
+
+### Packaging (M9, D-75, new)
+
+- [ ] `packaging/macos/make-app.sh`, copy `target/release/Patter.app` to
+      `/Applications`: starts from Spotlight and the Dock with its icon,
+      the shell in your home directory; Cmd+N opens another window.
+- [ ] `man ./docs/patter.1` reads well.
+- [ ] Linux: `packaging/linux/patter.desktop` in
+      `~/.local/share/applications/`: patter appears in the launcher, and
+      its window groups with the launcher's icon in the dock or taskbar
+      (window class `patter`).
 
 ## 3. Keyboard (macOS)
 

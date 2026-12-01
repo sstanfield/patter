@@ -97,7 +97,8 @@ fn main() {
     };
     // macOS: the native backend (Metal) unless asked for miniquad (OpenGL).
     let miniquad = backend == "miniquad";
-    let window = WindowConfig { title: title.clone(), width: win_w, height: win_h, wayland, blocking, miniquad };
+    let class = cli.class.clone().unwrap_or_else(|| String::from("patter"));
+    let window = WindowConfig { title: title.clone(), width: win_w, height: win_h, wayland, blocking, miniquad, class };
     let setup = app::Setup {
         cfg,
         fontset,

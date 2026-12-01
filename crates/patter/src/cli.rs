@@ -9,7 +9,7 @@ pub struct Cli {
     pub command: Option<Vec<String>>,
     /// `-t title`.
     pub title: Option<String>,
-    /// `-c class` (the X11 window class; accepted, not yet applied: miniquad sets it).
+    /// `-c class`: the window class on X11, the app id on Wayland (default `patter`).
     pub class: Option<String>,
     /// `-d dir`: working directory.
     pub dir: Option<PathBuf>,
@@ -43,7 +43,7 @@ usage: patter [options] [-e command [args...]]
 
   -e command [args...]   run command instead of the shell (must be last)
   -t title               window title
-  -c class               window class (X11)
+  -c class               window class (X11) or app id (Wayland)
   -d dir                 working directory
   -f font                font family or file
   -s size                font size in points

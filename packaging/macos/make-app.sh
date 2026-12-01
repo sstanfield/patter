@@ -6,11 +6,13 @@ set -eu
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"
 cargo build --release -p patter
+# Where cargo put it (CARGO_TARGET_DIR or build.target-dir may move it).
+target=$(cargo metadata --format-version 1 --no-deps | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-app=target/release/Patter.app
+app=$target/release/Patter.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp target/release/patter "$app/Contents/MacOS/patter"
+cp "$target/release/patter" "$app/Contents/MacOS/patter"
 strip -x "$app/Contents/MacOS/patter"
 sed "s/@VERSION@/$version/g" packaging/macos/Info.plist > "$app/Contents/Info.plist"
 # The icon: drawn by make-icon.py at every size an .icns wants.

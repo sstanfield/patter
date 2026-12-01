@@ -441,27 +441,23 @@ impl Term {
                 return;
             }
         };
-        let font_keys = |c: &Config| {
-            (
-                c.font.clone(),
-                c.bold_font.clone(),
-                c.italic_font.clone(),
-                c.bold_italic_font.clone(),
-                c.fallback_fonts.clone(),
-            )
-        };
+        let mut cfg = cfg;
         let mut font_problem = None;
-        if font_keys(&cfg) != font_keys(&self.cfg) {
+        if !same_fonts(&cfg, &self.cfg) {
             match crate::fonts::load_set(&cfg, self.cli_font.as_deref()) {
                 Ok(set) => self.fontset = set,
-                Err(e) => font_problem = Some(e),
+                Err(e) => {
+                    // The fonts in use stay, and so do their settings: the
+                    // next reload tries the file's fonts again.
+                    keep_fonts(&mut cfg, &self.cfg);
+                    font_problem = Some(format!("{e} (the font in use stays)"));
+                }
             }
         }
-        if self.cli_size.is_none() && cfg.font_size != self.cfg.font_size {
-            self.points = cfg.font_size;
-        }
+        (self.points, self.base_points) =
+            reloaded_size(self.cfg.font_size, cfg.font_size, self.cli_size, self.points, self.base_points);
         self.shared.lock_main().term.set_options(cfg.term_options());
-        self.keyboard = Keyboard::new(&cfg);
+        self.keyboard.reconfigure(&cfg);
         self.cfg = cfg;
         self.reload_fonts();
         self.request_frame();
@@ -753,9 +749,8 @@ impl Term {
     fn new_window(&mut self) {
         let Ok(exe) = std::env::current_exe() else { return };
         let mut cmd = std::process::Command::new(exe);
-        if let Some(dir) = self.pty.foreground_cwd().or_else(|| self.osc7_dir()) {
-            cmd.arg("-d").arg(dir);
-        }
+        let dir = self.pty.foreground_cwd().or_else(|| self.osc7_dir());
+        cmd.args(new_window_args(self.config_path.as_deref(), self.cli_font.as_deref(), self.cli_size, dir.as_deref()));
         let child = cmd
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
@@ -1040,6 +1035,52 @@ fn exit_title(title: &str, pty: &Pty) -> Option<String> {
 
 /// The font size after a size action: one point steps within the range the
 /// configuration and `-s` accept (1 to 500).
+/// The font settings that need the fonts loaded again are the same.
+fn same_fonts(a: &Config, b: &Config) -> bool {
+    (&a.font, &a.bold_font, &a.italic_font, &a.bold_italic_font, &a.fallback_fonts)
+        == (&b.font, &b.bold_font, &b.italic_font, &b.bold_italic_font, &b.fallback_fonts)
+}
+
+/// Keeps `old`'s font settings in `new` (its fonts could not be loaded).
+fn keep_fonts(new: &mut Config, old: &Config) {
+    new.font = old.font.clone();
+    new.bold_font = old.bold_font.clone();
+    new.italic_font = old.italic_font.clone();
+    new.bold_italic_font = old.bold_italic_font.clone();
+    new.fallback_fonts = old.fallback_fonts.clone();
+}
+
+/// The size in points and the one Cmd/Ctrl+0 returns to, after a reload
+/// changed `font_size` from `old` to `new`: both move to it (a zoom is
+/// dropped) unless `-s` fixed the size.
+fn reloaded_size(old: f32, new: f32, cli_size: Option<f32>, points: f32, base: f32) -> (f32, f32) {
+    if cli_size.is_none() && new != old { (new, new) } else { (points, base) }
+}
+
+/// The command line of a new window: the same configuration file and `-f`
+/// and `-s`, starting in `dir`.
+fn new_window_args(
+    config: Option<&std::path::Path>,
+    font: Option<&str>,
+    size: Option<f32>,
+    dir: Option<&std::path::Path>,
+) -> Vec<std::ffi::OsString> {
+    let mut a: Vec<std::ffi::OsString> = Vec::new();
+    if let Some(c) = config {
+        a.extend(["--config".into(), c.into()]);
+    }
+    if let Some(f) = font {
+        a.extend(["-f".into(), f.into()]);
+    }
+    if let Some(s) = size {
+        a.extend(["-s".into(), s.to_string().into()]);
+    }
+    if let Some(d) = dir {
+        a.extend(["-d".into(), d.into()]);
+    }
+    a
+}
+
 fn next_points(a: Action, current: f32, base: f32) -> f32 {
     match a {
         Action::FontBigger => (current + 1.0).min(500.0).max(current),
@@ -1298,6 +1339,41 @@ impl App for Term {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A reload that changes `font_size` moves Cmd/Ctrl+0's size too, and
+    /// `-s` keeps winning (review, after M9).
+    #[test]
+    fn a_reloaded_font_size_is_the_new_reset_size() {
+        // Started at 13, zoomed to 15; the file now says 16.
+        assert_eq!(reloaded_size(13.0, 16.0, None, 15.0, 13.0), (16.0, 16.0));
+        assert_eq!(next_points(Action::FontReset, 16.0, 16.0), 16.0);
+        // Unchanged in the file: the zoom stays.
+        assert_eq!(reloaded_size(13.0, 13.0, None, 15.0, 13.0), (15.0, 13.0));
+        assert_eq!(reloaded_size(13.0, 16.0, Some(12.0), 12.0, 12.0), (12.0, 12.0));
+    }
+
+    /// Fonts that failed to load leave the old font settings in place, so
+    /// the next reload tries the file's fonts again (review, after M9).
+    #[test]
+    fn fonts_that_failed_are_tried_again() {
+        let old = Config { font: Some("Menlo".into()), ..Config::default() };
+        let mut new = Config { font: Some("Not Installed Yet".into()), ..Config::default() };
+        let file = new.clone();
+        keep_fonts(&mut new, &old);
+        assert!(same_fonts(&new, &old));
+        assert!(!same_fonts(&file, &new), "the next reload sees a change");
+    }
+
+    /// A new window gets the same configuration file, `-f` and `-s`
+    /// (review, after M9).
+    #[test]
+    fn a_new_window_keeps_the_command_line() {
+        use std::path::Path;
+        let a = new_window_args(Some(Path::new("/c/p.conf")), Some("Menlo"), Some(14.5), Some(Path::new("/src")));
+        let a: Vec<&str> = a.iter().map(|s| s.to_str().unwrap()).collect();
+        assert_eq!(a, ["--config", "/c/p.conf", "-f", "Menlo", "-s", "14.5", "-d", "/src"]);
+        assert!(new_window_args(None, None, None, None).is_empty());
+    }
 
     /// Steps never jump to a clamp outside the accepted range, and reset
     /// returns to the size patter started with.

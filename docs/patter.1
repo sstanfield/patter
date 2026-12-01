@@ -45,7 +45,9 @@ Must be the last option.
 .It Fl t Ar title
 The window title (programs may change it).
 .It Fl c Ar class
-The window class (X11).
+The window class on X11, the app id on Wayland (default
+.Cm patter ,
+which the desktop entry expects).
 .It Fl d Ar dir
 The working directory of the shell.
 Without it the shell starts in the current directory, or in the home
