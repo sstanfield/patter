@@ -786,7 +786,8 @@ impl State {
             // An empty last cell is marked as padding (reflow drops it).
             let (r, last) = (self.cur.row, cols - 1);
             let row = self.row_mut(r);
-            if row.cell(last).ch.is_empty() {
+            // (Not a wide character's spacer: that is its second half.)
+            if row.cell(last).ch.is_empty() && !row.cell(last).is_spacer() {
                 row.cells_mut_to(last + 1)[last].attrs.set(Attrs::WRAP_PAD, true);
             }
             self.wrap();
@@ -1204,7 +1205,9 @@ impl State {
         rows.truncate(keep);
         let mut new = reflow::reflow(rows, cols, &mut points, &mut self.ids);
         let mut top = new.len().saturating_sub(lines);
-        if let Some(p) = points.first() {
+        // Only the active cursor holds the grid down: a saved cursor can be
+        // old (mode 47 does not save on entry) and would drop newer rows.
+        if let Some(p) = points.first().filter(|_| active) {
             top = top.min(p.row);
         }
         let mut grid: Vec<Row> = new.drain(top..).take(lines).collect();

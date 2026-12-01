@@ -68,7 +68,11 @@ const MAX_CLUSTER_BYTES: usize = 64;
 
 #[derive(Clone, Debug, Default)]
 struct Side {
+    /// Cluster texts; only the first `live` are in use. The rest are kept
+    /// (with their allocations) for the row's next use: a recycled row
+    /// stores new clusters without allocating (`PLAN.md` 3.8).
     clusters: Vec<String>,
+    live: usize,
     extras: Vec<CellExtra>,
 }
 
@@ -117,7 +121,7 @@ impl Row {
     #[cold]
     fn clear_side(&mut self) {
         if let Some(side) = &mut self.side {
-            side.clusters.clear();
+            side.live = 0;
             side.extras.clear();
         }
     }
@@ -160,7 +164,7 @@ impl Row {
         }
         match (ch.cluster_handle(), &self.side) {
             (Some(h), Some(side)) => {
-                side.clusters.get(h as usize).map_or(CellText::Empty, |s| CellText::Cluster(s.as_str()))
+                side.clusters[..side.live].get(h as usize).map_or(CellText::Empty, |s| CellText::Cluster(s.as_str()))
             }
             _ => CellText::Empty,
         }
@@ -273,7 +277,7 @@ impl Row {
     pub(crate) fn put_from(&mut self, col: usize, src: &Row, mut cell: Cell) {
         if cell.ch.cluster_handle().is_some() {
             cell.ch = match src.text_of(cell.ch) {
-                CellText::Cluster(s) => CellChar::cluster(self.add_cluster(String::from(s))),
+                CellText::Cluster(s) => CellChar::cluster(self.add_cluster(|t| t.push_str(s))),
                 CellText::Char(c) => CellChar::from_char(c),
                 CellText::Empty => CellChar::EMPTY,
             };
@@ -302,25 +306,33 @@ impl Row {
             self.touch();
             return true;
         }
-        let mut s = String::new();
-        match ch.as_char() {
-            Some(base) => s.push(base),
-            None => return false, // empty cell: nothing to attach to
-        }
-        s.push(c);
-        let h = self.add_cluster(s);
+        let Some(base) = ch.as_char() else {
+            return false; // empty cell: nothing to attach to
+        };
+        let h = self.add_cluster(|s| {
+            s.push(base);
+            s.push(c);
+        });
         self.cells_mut()[col].ch = CellChar::cluster(h);
         true
     }
 
-    fn add_cluster(&mut self, s: String) -> u32 {
+    /// A new cluster, its text written by `fill` into a kept string if
+    /// there is one.
+    fn add_cluster(&mut self, fill: impl FnOnce(&mut String)) -> u32 {
         let limit = 2 * self.cells.len() + 8;
-        if self.side.as_ref().is_some_and(|side| side.clusters.len() >= limit) {
+        if self.side.as_ref().is_some_and(|side| side.live >= limit) {
             self.compact();
         }
         let side = self.side.get_or_insert_with(Default::default);
-        side.clusters.push(s);
-        (side.clusters.len() - 1) as u32
+        if side.live == side.clusters.len() {
+            side.clusters.push(String::new());
+        }
+        let s = &mut side.clusters[side.live];
+        s.clear();
+        fill(s);
+        side.live += 1;
+        (side.live - 1) as u32
     }
 
     /// The side-table index (+1) for `e`, adding it if new. `e` must not be empty.
@@ -361,6 +373,7 @@ impl Row {
                 cell.extra = i as u16 + 1;
             }
         }
+        side.live = clusters.len();
         side.clusters = clusters;
         side.extras = extras;
     }

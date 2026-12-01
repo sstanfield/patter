@@ -43,3 +43,12 @@ fn wide_characters() {
     let t = term(10, 1, "a中文b");
     assert_eq!(find_all(&t, "文b", 10), [m(0, 3, 0, 6)]);
 }
+
+/// Review (2026-12-01): a match across a row that wrapped because a wide
+/// character did not fit; the padding cell left at the row's end is not
+/// text (copy already skipped it, search did not).
+#[test]
+fn search_skips_wrap_padding() {
+    let t = term(4, 3, "abc日");
+    assert_eq!(find_all(&t, "c日", 10).len(), 1);
+}

@@ -4,7 +4,7 @@
 
 mod common;
 use common::*;
-use patter_vt::{Attrs, CellText, GridSize, NoHost, TermOptions, Terminal};
+use patter_vt::{Anchor, Attrs, CellText, GridSize, NoHost, Selection, SelectionKind, TermOptions, Terminal};
 
 struct Rng(u64);
 impl Rng {
@@ -246,4 +246,68 @@ fn without_scrollback_rows_above_the_screen_are_dropped() {
     assert_eq!(t.primary_screen().scrollback().len(), 0);
     t.resize(GridSize::new(6, 2));
     check(patter_vt::debug::snapshot(&t), "|def···|\n|gh····|\ncursor 2,1 visible block");
+}
+
+/// Every row of the primary screen (scrollback, then the grid), as text.
+fn rows_text(t: &patter_vt::Terminal) -> Vec<String> {
+    let s = t.primary_screen();
+    s.scrollback().iter().chain(s.rows()).map(|r| r.to_text()).collect()
+}
+
+/// Review (2026-12-01): a wide character written with the cursor on the
+/// spacer of another wide character in the last column wraps; the spacer
+/// was marked as padding and a reflow then deleted the first character.
+#[test]
+fn wide_char_before_a_wrap_survives_reflow() {
+    let mut t = term(4, 3);
+    // "ab中" fills the row; CHA 4 puts the cursor on 中's spacer; 日 wraps.
+    t.advance("ab中\x1b[4G日".as_bytes(), &mut NoHost);
+    assert_eq!(rows_text(&t)[..2], ["ab中", "日"]);
+    t.resize(GridSize::new(6, 3));
+    assert_eq!(rows_text(&t)[0], "ab中日");
+}
+
+/// Review: DCH moves a padding cell into the middle of the row, where it is
+/// a real empty cell; a shrink and grow dropped it (a space lost).
+#[test]
+fn shifted_wrap_pad_is_not_dropped_by_reflow() {
+    let mut t = term(4, 3);
+    t.advance("abc日\x1b[1;1H\x1b[P".as_bytes(), &mut NoHost);
+    let copy = |t: &patter_vt::Terminal| {
+        let at = |row: usize, col: usize| Anchor { row: t.screen().row(row).id(), col };
+        let mut s = Selection::new(SelectionKind::Cells, at(0, 0));
+        s.extend(at(1, 4));
+        s.text(t, patter_vt::DEFAULT_WORD_SEPARATORS)
+    };
+    let before = copy(&t);
+    t.resize(GridSize::new(3, 3));
+    t.resize(GridSize::new(4, 3));
+    assert_eq!(copy(&t), before);
+}
+
+/// Review: while the alternate screen (mode 47, no cursor save) is active, a
+/// stale DECSC position of the primary screen held the placement up and the
+/// newest primary lines were dropped.
+#[test]
+fn stale_saved_cursor_does_not_drop_primary_lines() {
+    let mut t = term(10, 4);
+    t.advance(b"\x1b7l1\r\nl2\r\nl3\r\nl4\r\nl5\r\nl6\x1b[?47h", &mut NoHost);
+    t.resize(GridSize::new(10, 2));
+    t.advance(b"\x1b[?47l", &mut NoHost);
+    let text = rows_text(&t);
+    assert!(text.iter().any(|l| l == "l6"), "{text:?}");
+}
+
+/// Review: a cursor on the spacer of a wide character that becomes a blank
+/// in a one-column grid kept its old position instead of moving with it.
+#[test]
+fn cursor_on_spacer_placed_in_one_column() {
+    let mut t = term(4, 3);
+    // Lines of text, then 中 with the cursor moved back onto its spacer.
+    t.advance("ab中\x1b[4G".as_bytes(), &mut NoHost);
+    assert_eq!((t.cursor().row, t.cursor().col), (0, 3));
+    t.resize(GridSize::new(1, 3));
+    // The blank that replaced 中 is the last row; the cursor is on it.
+    let c = t.cursor();
+    assert_eq!((c.row, c.col), (2, 0));
 }

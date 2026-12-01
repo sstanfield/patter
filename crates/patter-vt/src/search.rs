@@ -87,7 +87,9 @@ fn push_row(
 ) {
     for col in 0..cols {
         let cell = row.cell(col);
-        if cell.is_spacer() {
+        // Spacers, and the padding a wide character left at a row's end.
+        let pad = row.wrapped() && col + 1 == cols && cell.attrs.has(crate::Attrs::WRAP_PAD);
+        if cell.is_spacer() || pad {
             continue;
         }
         let w = if cell.is_wide() { 2 } else { 1 };

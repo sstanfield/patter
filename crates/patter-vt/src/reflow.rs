@@ -125,7 +125,10 @@ fn wrap_line(
                 fill = Cell::blank(last.bg);
             }
         }
-        cells.extend(row.cells()[..n].iter().map(|&c| (k, c)));
+        // The padding mark belongs to the old layout: a marked cell moved
+        // inside a row (DCH) is text now, and the new layout marks its own.
+        let unmarked = |c: Cell| Cell { attrs: Attrs(c.attrs.0 & !Attrs::WRAP_PAD), ..c };
+        cells.extend(row.cells()[..n].iter().map(|&c| (k, unmarked(c))));
     }
     let len = cells.len();
     // Offsets of the points on this line.
@@ -165,8 +168,10 @@ fn wrap_line(
         }
         let here = out.len();
         for &(p, off) in &offsets {
-            if off == i || (w == 2 && off == i + 1) {
-                moved[p] = Point { row: here, col: col + (off - i), pending: false };
+            // A point on the spacer goes to the second cell, or to the blank
+            // that replaced a pair in a one-column grid.
+            if off == i || (pair && off == i + 1) {
+                moved[p] = Point { row: here, col: col + (off - i).min(w - 1), pending: false };
             }
         }
         if w == 2 {
