@@ -10,8 +10,9 @@
 //!
 //! The images must be identical. `--tolerance N` allows each channel to
 //! differ by N, for a GPU whose blending rounds differently from the
-//! software renderer's integer `(c·a + d·(255 − a) + 127) / 255`; report such
-//! a GPU (decision D-40). The Metal backend's check is a test
+//! software renderer's whole-byte `s + round(d · (255 − a) / 255)` (every
+//! source is premultiplied in whole bytes, D-77); report such a GPU
+//! (decision D-40). The Metal backend's check is a test
 //! (`patter-render-metal/tests/check.rs`): it needs no window.
 
 use patter_platform::{Gpu, WindowConfig, run};

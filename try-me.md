@@ -85,11 +85,14 @@ compiles the shaders (cached after that). Nothing to report there.
       `echo '❤ ☺ ©'` stays text, in the text colour. On coloured and
       selected backgrounds they keep their colours. Sizes look right next
       to text?
-- [ ] Emoji sequences (D-67, new): `printf '\e[?2027h🇺🇸 👍🏽 👨‍⚕️ ❤️‍🔥 1️⃣ 🏳️‍🌈\n'`
-      shows six emoji, each two cells. Without the `\e[?2027h` (a new
-      shell), 👍🏽 is a thumb and a swatch and 👨‍⚕️ a man and a staff, and
-      the cursor still lines up after them (type after the output, and
-      edit a command line containing them in zsh).
+- [ ] Emoji sequences (D-67, D-76 new): `echo '🇺🇸 👍🏽 👨‍⚕️ ❤️‍🔥 1️⃣ 🏳️‍🌈'`
+      shows six emoji, each two cells, with or without mode 2027. From
+      the emoji picker (Ctrl+Cmd+Space), skin tones (👍🏽, 👩🏽‍💻) are one
+      emoji, no swatch after (your report). In Claude Code's input the
+      cursor lines up after them; in zsh it may be two cells off (zsh
+      counts 4), as in iTerm2.
+- [ ] Claude Code's bullets ⏺ show as dots in the text colour (were
+      boxes): `echo '⏺ ⏵ ⏸ ⏻'`. They come from STIX Two Math.
 - [ ] The Unicode test page (M7 acceptance, D-68): `cat tests/unicode/test-page.txt`,
       then `printf '\e[?2027h'; cat tests/unicode/test-page.txt`. Compare
       with `tests/golden/unicode_page.png` and `unicode_page_2027.png`
@@ -390,6 +393,8 @@ Each should look and behave as it does in iTerm2:
       another thread, tf-updates.md M-1): note the figure.
 - [ ] `cargo run -p patter-render-miniquad --example check`: says
       "all scenes match". If not, send the output and the images it names.
+      (Your first run had 18 scenes one level off; text blending changed
+      to whole bytes, D-77, which should make them exact.)
 - [ ] Keypad digits type once; arrows and Ctrl chords as on macOS.
 - [ ] Focus (D-54, new on X11): the cursor turns hollow when another window
       has focus. Also check the cursor doesn't go hollow just from moving

@@ -414,10 +414,10 @@ every face of a `.ttc` collection):
   fallback fonts:
   1. `fallback_fonts`, in order;
   2. then patter's built-in list, whichever are installed: on macOS Apple
-     Symbols, Symbols Nerd Font (Mono or not, if you installed one),
+     Symbols, STIX Two Math, Symbols Nerd Font (Mono or not, if you installed one),
      Hiragino Sans GB, Hiragino Sans, Apple SD Gothic Neo (Korean) and Arial
      Unicode; on Linux DejaVu Sans, Noto Sans Symbols, Noto Sans
-     Symbols 2, Symbols Nerd Font, Noto Sans CJK SC, Source Han Sans SC,
+     Symbols 2, STIX Two Math, Symbols Nerd Font, Noto Sans CJK SC, Source Han Sans SC,
      Droid Sans Fallback, WenQuanYi Zen Hei and Unifont. These are read from
      disk only when a character first needs them.
 - **Popups** use the same font, and take characters it lacks from the same
@@ -430,11 +430,13 @@ every face of a `.ttc` collection):
   as text where a text font has it. Emoji fonts listed in `fallback_fonts`
   are used the same way.
 - **Emoji sequences** (flags 🇺🇸, skin tones 👍🏽, ZWJ sequences 👨‍⚕️ ❤️‍🔥,
-  keycaps 1️⃣, tag flags 🏴󠁧󠁢󠁥󠁮󠁧󠁿) are drawn as one emoji when they occupy
-  one cell pair. By default a sequence takes the cells `wcwidth` gives it
-  (so 👍🏽 is a thumb and a skin-tone swatch, as shells expect); programs
-  that turn on mode 2027 (`printf '\e[?2027h'`) get each sequence as one
-  two-cell emoji.
+  keycaps 1️⃣, tag flags 🏴󠁧󠁢󠁥󠁮󠁧󠁿) are each one emoji, two cells wide, as
+  in most terminals. Shells that count with `wcwidth` (zsh, bash) think
+  👍🏽 is four cells and a family six, so editing a command line holding
+  one can put the cursor two cells off. Other clusters (accents, Indic
+  scripts) take the cells `wcwidth` gives them unless a program turns on
+  mode 2027 (`printf '\e[?2027h'`), which makes each cluster one
+  character.
 - **Box drawing, block elements, Braille and Powerline separators** are
   drawn by patter itself, so they line up exactly, whatever the font.
 - **Font names:** `patter --list-fonts` shows the families patter found,

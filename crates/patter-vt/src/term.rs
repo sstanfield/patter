@@ -954,6 +954,11 @@ impl State {
         let cell = row.cell(col);
         let cur_w = if cell.is_wide() { 2 } else { 1 };
         let vs16 = c == '\u{FE0F}' && base.is_emoji();
+        // An emoji sequence (D-76): VS16, a skin-tone modifier, or an emoji
+        // joined by ZWJ (the segmenter only continues a cluster with an
+        // Extended_Pictographic code point after `ExtPict Extend* ZWJ`).
+        let emoji_seq =
+            base.is_emoji() && (vs16 || ('\u{1F3FB}'..='\u{1F3FF}').contains(&c) || p.is_extended_pictographic());
         let new_w = if self.modes.grapheme_clusters {
             // Mode 2027: the cluster's width; emoji presentation makes it 2.
             let ri_pair = p.grapheme_break() == GraphemeBreak::RegionalIndicator
@@ -964,12 +969,14 @@ impl State {
             } else {
                 cur_w
             }
-        } else if vs16 {
-            // Default mode: an emoji presentation sequence is wide...
+        } else if emoji_seq {
+            // Default mode: an emoji sequence is one wide emoji, as in other
+            // terminals and Node's string-width (not wcswidth's sum)...
             2
         } else {
             // ...otherwise the cluster grows by the code point's wcwidth and
-            // must stay within two cells, so cursors line up with wcswidth.
+            // must stay within two cells, so cursors line up with wcswidth
+            // (Indic conjuncts, combining marks).
             cur_w + p.width().cells(self.opts.ambiguous_wide)
         };
         if new_w > 2 {
@@ -983,7 +990,7 @@ impl State {
             // Widen: the cursor must be right after the cell, with room for a spacer.
             let room = col + 1 < self.cols && self.cur.row == r && self.cur.col == col + 1 && !self.cur.wrap_pending;
             if !room {
-                if self.modes.grapheme_clusters || vs16 {
+                if self.modes.grapheme_clusters || emoji_seq {
                     // No room: keep it narrow rather than lose the code point.
                     self.row_mut(r).push_to_cluster(col, c);
                     return true;

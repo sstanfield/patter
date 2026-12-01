@@ -59,6 +59,9 @@ fn default_fallback() -> &'static [&'static str] {
     if cfg!(target_os = "macos") {
         &[
             "/System/Library/Fonts/Apple Symbols.ttf",
+            // Media symbols (⏺ ⏵ ⏸ ⏻: Claude Code's bullets) and much of
+            // Miscellaneous Technical, which nothing else here has.
+            "/System/Library/Fonts/Supplemental/STIXTwoMath.otf",
             "Symbols Nerd Font Mono",
             "Symbols Nerd Font",
             "/System/Library/Fonts/Hiragino Sans GB.ttc",
@@ -71,6 +74,7 @@ fn default_fallback() -> &'static [&'static str] {
             "DejaVu Sans",
             "Noto Sans Symbols",
             "Noto Sans Symbols 2",
+            "STIX Two Math",
             "Symbols Nerd Font",
             "Noto Sans CJK SC",
             "Source Han Sans SC",
@@ -412,6 +416,22 @@ mod tests {
         let (f, _) = resolve_fallback("TF Test Emoji CBDT", &mut idx).unwrap();
         assert!(f.has_color_glyphs() && !f.has_outlines());
         assert!(resolve_fallback("No Such Family", &mut idx).is_err());
+    }
+
+    /// ⏺ (Claude Code's bullet) and the other media symbols come from a
+    /// built-in fallback on macOS: Menlo, Apple Symbols and the CJK fonts
+    /// lack them, and Apple Color Emoji only has them as emoji, so ⏺ was a
+    /// missing-glyph box (Steve, 2026-12-01).
+    #[test]
+    fn macos_fallbacks_have_the_media_symbols() {
+        if !cfg!(target_os = "macos") {
+            return;
+        }
+        let fonts: Vec<FontData> =
+            default_fallback().iter().filter(|s| is_path(s)).filter_map(|p| FontData::load(p).ok()).collect();
+        for c in ['\u{23FA}', '\u{23F5}', '\u{23F8}', '\u{23FB}'] {
+            assert!(fonts.iter().any(|f| f.can_draw(c)), "no built-in fallback draws {c:?}");
+        }
     }
 
     #[test]

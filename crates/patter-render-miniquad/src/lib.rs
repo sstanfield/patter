@@ -79,16 +79,24 @@ void main() {
 
 /// Coverage through the gamma table (`patter_render::gamma_table`, the soft
 /// renderer's own, as a 256×1 texture), then `color × coverage`
-/// premultiplied, blended (One, OneMinusSrcAlpha): what the soft renderer does.
+/// premultiplied and rounded to whole bytes (`mul255`), blended (One,
+/// OneMinusSrcAlpha): what the soft renderer does. Whole bytes, because
+/// some GPUs round or dither a fractional source differently (D-77).
 const GLYPH_FS: &str = "
 uniform sampler2D tex;
 uniform sampler2D gamma;
 varying vec2 v_uv;
 varying vec4 v_color;
+// floor(a / b) for whole numbers a and b > 0, exact on any GPU.
+float idiv(float a, float b) { return floor((a + 0.5) / b); }
 void main() {
     float c = floor(texture2D(tex, v_uv).a * 255.0 + 0.5);
-    float a = texture2D(gamma, vec2((c + 0.5) / 256.0, 0.5)).a;
-    gl_FragColor = vec4(v_color.rgb * a, a);
+    float a = floor(texture2D(gamma, vec2((c + 0.5) / 256.0, 0.5)).a * 255.0 + 0.5);
+    vec3 k = floor(v_color.rgb * 255.0 + 0.5);
+    // round(k * a / 255), ties up: floor((2ka + 255) / 510).
+    vec3 s = vec3(idiv(2.0 * k.r * a + 255.0, 510.0), idiv(2.0 * k.g * a + 255.0, 510.0),
+                  idiv(2.0 * k.b * a + 255.0, 510.0));
+    gl_FragColor = vec4(s, a) / 255.0;
 }
 ";
 

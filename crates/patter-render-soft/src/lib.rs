@@ -98,13 +98,15 @@ impl SoftRenderer {
     }
 }
 
-/// Blends `c` over a pixel with coverage `a` (0 to 255).
+/// Blends `c` over a pixel with coverage `a` (0 to 255): `c` premultiplied
+/// by `a` in bytes (`round(c · a / 255)`), then over the pixel as UI quads
+/// and color glyphs are. Every source a GPU blends is then a whole byte,
+/// which it blends exactly; `c · a / 255²` as a float was rounded or
+/// dithered differently by some (Mesa: one level off, 2026-12-01; D-77).
 #[inline]
 fn blend(dst: &mut [u8], c: Rgba, a: u8) {
     let a = a as u32;
-    for k in 0..3 {
-        dst[k] = ((c[k] as u32 * a + dst[k] as u32 * (255 - a) + 127) / 255) as u8;
-    }
+    blend_over(dst, [mul255(c[0] as u32, a), mul255(c[1] as u32, a), mul255(c[2] as u32, a), a]);
     dst[3] = 255;
 }
 

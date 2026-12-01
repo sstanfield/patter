@@ -203,9 +203,9 @@ fn scenes() -> Vec<Scene> {
     }
 
     // Emoji sequences (M7) from a GSUB font: flags, keycap, skin tone, ZWJ
-    // sequences, a tag flag. First in the default width mode (a sequence
-    // wider than two cells by wcwidth is split, as shells count it), then in
-    // mode 2027 (each sequence one cluster of two cells).
+    // sequences, a tag flag. First in the default width mode, then in mode
+    // 2027: both make each sequence one cluster of two cells (D-76; the
+    // default mode used to split them where wcwidth adds up past two).
     let seqs = "\u{1F1FA}\u{1F1F8} \u{1F1EF}\u{1F1F5} 1\u{FE0F}\u{20E3} \u{1F44D}\u{1F3FD} \u{1F468}\u{200D}\u{2695}\u{FE0F} \u{2764}\u{FE0F}\u{200D}\u{1F525} \u{1F3F3}\u{FE0F}\u{200D}\u{1F308} \u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}|";
     let text = format!("{seqs}\r\n\x1b[?2027h{seqs}");
     let mut s = Scene::new("emoji_sequences", text, 34, 2);

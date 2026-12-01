@@ -88,13 +88,16 @@ vertex GlyphOut glyph_vs(uint vid [[vertex_id]], uint iid [[instance_id]],
 }
 
 // Coverage through the gamma table (`patter_render::gamma_table`), then
-// `color × coverage` premultiplied, blended (One, OneMinusSourceAlpha).
+// `color × coverage` premultiplied in whole bytes (the soft renderer's
+// mul255), blended (One, OneMinusSourceAlpha).
 fragment float4 glyph_fs(GlyphOut in [[stage_in]], texture2d<float, access::read> tex [[texture(0)]],
                          constant uchar* gamma [[buffer(0)]]) {
     int2 p = int2(floor(in.pos.xy));
     uint c = uint(tex.read(uint2(in.uv + p - in.origin)).r * 255.0 + 0.5);
-    float a = float(gamma[c]) / 255.0;
-    return float4(in.color.rgb * a, a);
+    uint a = gamma[c];
+    uint3 s = uint3(in.color.rgb * 255.0 + 0.5) * a + 128;
+    s = (s + (s >> 8)) >> 8;
+    return float4(float3(s), float(a)) / 255.0;
 }
 
 // A color glyph: its premultiplied texel as it is, blended (One,

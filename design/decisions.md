@@ -209,7 +209,8 @@ Emoji_Presentation code point (except a lone regional indicator), VS16 after an
 Emoji base, or a regional-indicator pair. A cluster that would need to widen
 with no room (last column) stays narrow (mode 2027, VS16) or starts a new cell
 on the next line (default mode), matching `wcswidth`. Clusters are capped at 64
-bytes; further combining code points are dropped.
+bytes; further combining code points are dropped. *Emoji sequences changed
+by D-76: they are two cells in the default mode too.*
 
 **D-17 Parser: differences from `vte`, and string termination** (2026-11-30).
 CAN/SUB inside an OSC or DCS string dispatch the string before executing (the
@@ -351,7 +352,7 @@ now allowed. Turbo Ferret's lower MSRV is no constraint: a dependent may
 require a newer compiler than its dependencies.
 
 **D-16 confirmed** (Steve, 2026-11-30): cluster widths in the default mode
-follow `wcswidth`, as implemented.
+follow `wcswidth`, as implemented. (Emoji sequences since D-76.)
 
 ## M2 decisions
 
@@ -533,7 +534,7 @@ atStart:]`, thread-safe; GLFW's `glfwPostEmptyEvent` does the same) from
 0%. X11 and Wayland: the non-blocking loop with vsync until miniquad is
 patched; `PATTER_BLOCKING=1` forces blocking mode to try a patched miniquad.
 
-**D-40 The GPU check** (2026-11-30). An example of `patter-render-miniquad`
+**D-40 The GPU check** (2026-11-30; glyph blending since D-77). An example of `patter-render-miniquad`
 (`cargo run -p patter-render-miniquad --example check`), not a `patter
 --check` flag: it needs the repository's test fonts and golden scenes
 (`tests/golden/scenes.rs`, shared with the golden test through `include!`).
@@ -950,7 +951,8 @@ its decisions 60 to 71). What patter does with it:
   (Noto Color Emoji). Lookups pass over them (`FontData::has_glyph` is
   false) until M7 draws their color glyphs; one as the main font is an
   error ("colour bitmaps only"). `--list-fonts` marks color fonts.
-- **Default fallbacks:** macOS: Apple Symbols, Hiragino Sans GB, Hiragino
+- **Default fallbacks** (STIX Two Math added after Apple Symbols later:
+  "Steve's reports (2026-12-01, after M9)"): macOS: Apple Symbols, Hiragino Sans GB, Hiragino
   Sans W3, Apple SD Gothic Neo, Arial Unicode (was Arial Unicode, Apple
   Symbols): symbols first (a CJK font's arrows are full-width designs
   shrunk into a cell), CJK fonts before the catch-all, whose CJK is
@@ -1453,6 +1455,49 @@ Later, noted by the reviewers:
 - OSC 52 replies always end with ST, even after a query ending with BEL;
   clipboard reads are answered after later queries (DA1 used as a
   sentinel arrives first).
+
+## Steve's reports (2026-12-01, after M9)
+
+**D-76 Emoji sequences are two cells in the default mode too** (revises
+D-16). From the macOS emoji picker, 👍🏽 showed as a thumb and a skin-tone
+swatch (Apple Color Emoji draws a lone modifier as a coloured square),
+where iTerm2 shows one emoji. iTerm2, Terminal.app, kitty, WezTerm and
+Node's `string-width` (Claude Code, Ink apps) all make an emoji sequence
+one emoji two cells wide; only `wcswidth` (zsh, readline) adds 2 + 2. Now,
+in the default mode, a cluster starting with an emoji is two cells when it
+continues with VS16 (as before), a skin-tone modifier (U+1F3FB–U+1F3FF) or
+an emoji after ZWJ: 👍🏽, 👩🏽‍💻, 👨‍👩‍👧 and ❤️‍🔥 are each one emoji. A
+narrow base in the last column stays narrow rather than lose the code
+point (as VS16 did). Everything else in D-16 stands (Indic conjuncts,
+combining marks, flags). The cost: zsh counts 4 for 👍🏽 and 6 for a
+family, so editing a command line holding them can leave the cursor two
+cells off, as in iTerm2. Tests: `skin_tone_modifier`,
+`zwj_family_in_default_mode_is_one_wide_emoji`, the Unicode test page's
+cursor columns (now equal in both modes for its emoji lines), goldens
+`emoji_sequences` and `unicode_page`.
+
+**D-77 Glyph coverage blends in whole bytes** (revises D-40's arithmetic).
+The GL check on Linux (Mesa 26.2, OpenGL 4.6) failed 18 scenes, every
+difference exactly one level, all on text over a colour: the glyph shader
+gave the blender `c · a / 255²`, a fraction, which that GPU rounds (or
+dithers) before blending, where the soft renderer rounded once over the
+whole sum. Color glyphs and UI quads, whose sources are whole bytes,
+matched exactly. Now text is the same as those: `c` premultiplied by the
+coverage in bytes (`mul255`, `round(c · a / 255)`), then `blend_over`. In
+the soft renderer, the GL shader (exact `idiv`) and the Metal shader. The
+goldens moved by one level in a few pixels; the ones that changed (596 in
+`selection`, 188 `search`, 165 `colors`, 40 `reverse_video`, 13
+`glyph_order_pages`) are exactly the pixels Steve's GPU drew differently.
+Metal and macOS GL still match exactly; the Linux check needs a rerun.
+
+**⏺ was a missing-glyph box.** Claude Code's bullet (U+23FA) and the
+other media symbols (⏵ ⏸ ⏻) are in no built-in fallback on macOS: Menlo,
+Apple Symbols and the CJK fonts lack them; Apple Color Emoji has them only
+as emoji (an earlier build drew them from it, squeezed into one cell).
+STIX Two Math (`/System/Library/Fonts/Supplemental/STIXTwoMath.otf`,
+shipped with macOS) has them as text, so it joins the macOS list after
+Apple Symbols; on Linux the family "STIX Two Math", if installed, after
+Noto Sans Symbols 2. Test: `macos_fallbacks_have_the_media_symbols`.
 
 ## Review (2026-12-01, after M8)
 

@@ -102,7 +102,8 @@ and `csi_dispatch` / `esc_dispatch` / `osc_dispatch` / `dcs_dispatch` /
 
 - `State::print(c)`: DEC graphics translation, then the segmenter. If `c`
   continues the cluster, `attach` appends it to the cell in `last` (widening
-  the cell if the width rules say so, D-16); otherwise a new cell of width 1
+  the cell if the width rules say so, D-16, D-76: emoji sequences are two
+  cells); otherwise a new cell of width 1
   or 2 is written by `put_cell` (wrap, insert mode, wide in the last column,
   then the cell and its spacer). Zero-width code points with nothing to attach
   to are dropped.

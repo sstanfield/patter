@@ -121,10 +121,17 @@ fn flags_are_one_cluster_of_two_cells() {
     check(snap(&s("🇩🇪🇫"), 4, 1), "|🇩🇪›🇫·|\ncursor 3,0 visible block");
 }
 
+/// D-76: an emoji ZWJ sequence is one wide emoji in the default mode too
+/// (wcswidth would say 2+0+2+0+2 = 6; other terminals and Node's
+/// string-width say 2).
 #[test]
-fn zwj_family_in_default_mode_follows_wcswidth() {
-    // man ZWJ woman ZWJ girl: wcswidth is 2+0+2+0+2 = 6.
-    check(snap(&s("👨\u{200d}👩\u{200d}👧x"), 8, 1), "|👨\u{200d}›👩\u{200d}›👧›x·|\ncursor 7,0 visible block");
+fn zwj_family_in_default_mode_is_one_wide_emoji() {
+    check(snap(&s("👨\u{200d}👩\u{200d}👧x"), 8, 1), "|👨\u{200d}👩\u{200d}👧›x·····|\ncursor 3,0 visible block");
+    // Text-presentation parts: ❤ VS16 ZWJ 🔥 and 👨 ZWJ ⚕ VS16.
+    check(snap(&s("\u{2764}\u{fe0f}\u{200d}🔥x"), 4, 1), "|\u{2764}\u{fe0f}\u{200d}🔥›x·|\ncursor 3,0 visible block");
+    check(snap(&s("👨\u{200d}\u{2695}\u{fe0f}x"), 4, 1), "|👨\u{200d}\u{2695}\u{fe0f}›x·|\ncursor 3,0 visible block");
+    // A ZWJ followed by something that is not an emoji does not join.
+    check(snap(&s("👨\u{200d}ax"), 5, 1), "|👨\u{200d}›ax·|\ncursor 4,0 visible block");
 }
 
 #[test]
@@ -137,8 +144,15 @@ fn zwj_family_in_mode_2027_is_one_wide_cluster() {
 
 #[test]
 fn skin_tone_modifier() {
-    // Default: thumbs up (2) + modifier (2) = 4 cells, as wcswidth says.
-    check(snap(&s("👍🏽x"), 6, 1), "|👍›🏽›x·|\ncursor 5,0 visible block");
+    // D-76: one wide emoji in the default mode too (Steve saw 👍 and a
+    // skin-tone swatch from the macOS emoji picker).
+    check(snap(&s("👍🏽x"), 6, 1), "|👍🏽›x···|\ncursor 3,0 visible block");
+    // A narrow (text-presentation) base becomes a wide emoji...
+    check(snap(&s("\u{261d}🏽x"), 4, 1), "|\u{261d}🏽›x·|\ncursor 3,0 visible block");
+    // ...or stays narrow in the last column rather than lose the modifier.
+    check(snap(&s("abc\u{261d}🏽"), 4, 1), "|abc\u{261d}🏽|\ncursor 3,0 visible block pending");
+    // A lone modifier is its own wide character.
+    check(snap(&s("a🏽"), 4, 1), "|a🏽›·|\ncursor 3,0 visible block");
     check(snap(&s("\x1b[?2027h👍🏽x"), 6, 1), "|👍🏽›x···|\ncursor 3,0 visible block");
 }
 
@@ -255,8 +269,8 @@ fn a_dropped_wide_character_is_nothing_to_attach_to() {
 }
 
 /// M7 acceptance: the cursor after each line of the checked-in Unicode test
-/// page (`tests/unicode/test-page.txt`), in the default mode (where
-/// readline, zsh and fish put it: wcwidth per code point, VS16 widens) and in
+/// page (`tests/unicode/test-page.txt`), in the default mode (wcwidth per
+/// code point, except that emoji sequences are two cells: D-76) and in
 /// mode 2027 (each cluster the width of its first code point, two for emoji
 /// presentation). Expected columns worked out by hand from `PLAN.md` 3.4.
 #[test]
@@ -281,9 +295,9 @@ fn unicode_test_page_cursor_positions() {
     };
     // Label (11 columns) + text + "|". Default: Devanagari's spacing matras
     // count one each; box drawing and the private-use Nerd Font symbols are
-    // East Asian Ambiguous (narrow by default); 🏳️‍🌈, 👍🏽, 👨‍⚕️, ❤️‍🔥 and
-    // 👨‍❤️‍👨 split where their wcwidths add up past two.
-    assert_eq!(columns(false), want([39, 41, 29, 16, 28, 38, 26, 32, 25, 33]));
+    // East Asian Ambiguous (narrow by default); every emoji sequence is two
+    // cells (D-76), as in mode 2027.
+    assert_eq!(columns(false), want([39, 41, 29, 16, 28, 38, 26, 32, 23, 23]));
     // Mode 2027: a Devanagari cluster is one cell, every emoji sequence two.
     assert_eq!(columns(true), want([39, 41, 29, 16, 22, 38, 26, 32, 23, 23]));
 }
