@@ -17,9 +17,11 @@
 extern crate alloc;
 
 mod builder;
+mod ui;
 
 pub use builder::{FrameBuilder, FrameOptions, FrameStats, Overlays, Span};
 pub use patter_font::{AtlasFormat, AtlasUpdate, CellMetrics};
+pub use ui::{UiBatch, UiBitmapOp, UiFrame, UiLayer, UiQuad, blend_over, mul255, ui_texel};
 
 /// A size in pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
@@ -169,6 +171,9 @@ pub struct Frame<'a> {
     pub atlas_updates: &'a [AtlasUpdate],
     /// Coverage gamma: displayed coverage is `coverage ^ (1 / gamma)`.
     pub font_gamma: f32,
+    /// The UI (popups), drawn last; `None` when none is shown. Set by the
+    /// application after building (the builder leaves it `None`).
+    pub ui: Option<&'a UiFrame>,
 }
 
 /// A backend. The frame builder decides everything; a backend uploads and
@@ -180,8 +185,11 @@ pub trait Renderer {
     fn create_atlas_page(&mut self, page: u8, format: AtlasFormat, size: u32);
     /// Replaces a region of a page with tightly packed pixels.
     fn update_atlas(&mut self, update: &AtlasUpdate);
-    /// Draws backgrounds, glyphs and decorations, in that order.
+    /// Draws backgrounds, glyphs, decorations and the UI, in that order.
     fn draw_grid(&mut self, frame: &Frame<'_>);
+    /// Applies a change to a UI bitmap (before `draw_grid`; in order). Every
+    /// backend also keeps bitmap [`UiFrame::WHITE`], 1×1 white.
+    fn ui_bitmap(&mut self, op: &UiBitmapOp);
     /// Ends the frame (presents).
     fn end_frame(&mut self);
     /// True if the backend lost its textures (call
@@ -219,6 +227,11 @@ pub fn render(frame: &Frame<'_>, r: &mut dyn Renderer) {
     }
     for u in frame.atlas_updates {
         r.update_atlas(u);
+    }
+    if let Some(ui) = frame.ui {
+        for op in &ui.ops {
+            r.ui_bitmap(op);
+        }
     }
     r.draw_grid(frame);
     r.end_frame();

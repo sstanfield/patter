@@ -124,6 +124,11 @@ fn cursor_shapes() {
 }
 
 #[test]
+fn ui_layer() {
+    check("ui_quads");
+}
+
+#[test]
 fn input_method_text() {
     check("preedit");
     check("preedit_at_edge");

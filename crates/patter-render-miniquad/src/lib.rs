@@ -20,7 +20,8 @@ use patter_platform::miniquad::{
     VertexStep,
 };
 use patter_render::{
-    AtlasFormat, AtlasUpdate, BgInstance, Frame, GlyphInstance, RectInstance, Renderer, Rgba, Size, WindowRenderer,
+    AtlasFormat, AtlasUpdate, BgInstance, Frame, GlyphInstance, RectInstance, Renderer, Rgba, Size, UiBatch,
+    UiBitmapOp, UiFrame, UiQuad, WindowRenderer,
 };
 
 const HEADER_VS: &str = "#version 100\n";
@@ -32,6 +33,7 @@ uniform vec2 u_viewport;
 uniform vec2 u_cell;
 uniform vec2 u_pad;
 uniform float u_page;
+uniform vec2 u_texsize;
 vec4 clip(vec2 p) { return vec4(p.x / u_viewport.x * 2.0 - 1.0, 1.0 - p.y / u_viewport.y * 2.0, 0.0, 1.0); }
 // miniquad passes 16-bit attributes unsigned: undo two's complement.
 float s16(float v) { return v >= 32768.0 ? v - 65536.0 : v; }
@@ -152,6 +154,62 @@ void main() {
 }
 ";
 
+/// The UI (Turbo Ferret's quads): `patter_render`'s `ui` module docs and the
+/// soft renderer's `draw_ui_quad` are the specification. Pixel positions come
+/// from the quad (`v_local`), not `gl_FragCoord` (bottom-left origin).
+const UI_VS: &str = "
+attribute vec2 a_corner;
+attribute vec4 a_dst;
+attribute vec4 a_src;
+attribute vec4 a_clip;
+attribute vec4 a_color;
+varying vec2 v_local;
+varying vec4 v_dst;
+varying vec4 v_src;
+varying vec4 v_clip;
+varying vec4 v_color;
+varying vec2 v_texsize;
+void main() {
+    vec4 dst = vec4(s16(a_dst.x), s16(a_dst.y), s16(a_dst.z), s16(a_dst.w));
+    gl_Position = clip(dst.xy + a_corner * dst.zw);
+    v_local = a_corner * dst.zw;
+    v_dst = dst;
+    v_src = vec4(s16(a_src.x), s16(a_src.y), s16(a_src.z), s16(a_src.w));
+    v_clip = vec4(s16(a_clip.x), s16(a_clip.y), s16(a_clip.z), s16(a_clip.w));
+    v_color = a_color;
+    v_texsize = u_texsize;
+}
+";
+
+const UI_FS: &str = "
+uniform sampler2D tex;
+varying vec2 v_local;
+varying vec4 v_dst;
+varying vec4 v_src;
+varying vec4 v_clip;
+varying vec4 v_color;
+varying vec2 v_texsize;
+// floor(a / b) for whole numbers a and b > 0, exact on any GPU.
+float idiv(float a, float b) { return floor((a + 0.5) / b); }
+float texel(float i, float sx, float sw, float dw, float size) {
+    float d = 2.0 * max(dw, 1.0);
+    return clamp(idiv(2.0 * sx * dw + (2.0 * i + 1.0) * sw, d), 0.0, size - 1.0);
+}
+void main() {
+    vec2 i = floor(v_local);
+    vec2 p = floor(v_dst.xy + 0.5) + i;
+    if (p.x < v_clip.x || p.y < v_clip.y || p.x >= v_clip.z || p.y >= v_clip.w) { discard; }
+    float tx = texel(i.x, v_src.x, v_src.z, v_dst.z, v_texsize.x);
+    float ty = texel(i.y, v_src.y, v_src.w, v_dst.w, v_texsize.y);
+    vec4 t = floor(texture2D(tex, (vec2(tx, ty) + 0.5) / v_texsize) * 255.0 + 0.5);
+    vec4 c = floor(v_color + 0.5);
+    // round(t * c / 255), ties up: floor((2tc + 255) / 510).
+    vec4 s = vec4(idiv(2.0 * t.r * c.r + 255.0, 510.0), idiv(2.0 * t.g * c.g + 255.0, 510.0),
+                  idiv(2.0 * t.b * c.b + 255.0, 510.0), idiv(2.0 * t.a * c.a + 255.0, 510.0));
+    gl_FragColor = s / 255.0;
+}
+";
+
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 struct Uniforms {
@@ -159,6 +217,8 @@ struct Uniforms {
     cell: [f32; 2],
     pad: [f32; 2],
     page: f32,
+    /// The UI bitmap's size (UI shader only).
+    texsize: [f32; 2],
 }
 
 fn uniforms_layout() -> UniformBlockLayout {
@@ -168,6 +228,7 @@ fn uniforms_layout() -> UniformBlockLayout {
             UniformDesc::new("u_cell", UniformType::Float2),
             UniformDesc::new("u_pad", UniformType::Float2),
             UniformDesc::new("u_page", UniformType::Float1),
+            UniformDesc::new("u_texsize", UniformType::Float2),
         ],
     }
 }
@@ -227,6 +288,11 @@ pub struct MiniquadRenderer {
     last: Last,
     /// The visual bell: a translucent color over everything.
     flash: Option<Rgba>,
+    ui_pipe: Pipeline,
+    /// One instance buffer per UI batch (no base-instance draws).
+    ui_bufs: Vec<Instances>,
+    /// UI bitmaps by id: texture and size ([`UiFrame::WHITE`] is 1×1 white).
+    ui_textures: Vec<Option<(TextureId, u32, u32)>>,
     flash_pipe: Pipeline,
     flash_buf: BufferId,
     /// `patter_render::gamma_table` for `gamma_of`, 256×1.
@@ -250,6 +316,8 @@ struct Last {
     /// (page, instances) per glyph draw.
     glyphs: Vec<(usize, usize)>,
     rects: usize,
+    /// The UI's batches (buffer `k` holds batch `k`'s quads).
+    ui: Vec<UiBatch>,
 }
 
 fn shader(ctx: &mut dyn RenderingBackend, vs: &str, fs: &str, images: &[&str]) -> patter_platform::miniquad::ShaderId {
@@ -347,6 +415,35 @@ impl MiniquadRenderer {
                 ..Default::default()
             },
         );
+        let s = shader(c, UI_VS, UI_FS, &["tex"]);
+        let ui_pipe = c.new_pipeline(
+            &[BufferLayout::default(), per_instance(std::mem::size_of::<UiQuad>())],
+            &[
+                VertexAttribute::with_buffer("a_corner", VertexFormat::Float2, 0),
+                VertexAttribute::with_buffer("a_dst", VertexFormat::Short4, 1),
+                VertexAttribute::with_buffer("a_src", VertexFormat::Short4, 1),
+                VertexAttribute::with_buffer("a_clip", VertexFormat::Short4, 1),
+                VertexAttribute::with_buffer("a_color", VertexFormat::Byte4, 1),
+            ],
+            s,
+            blended,
+        );
+        let white = c.new_texture(
+            TextureAccess::Static,
+            TextureSource::Bytes(&[255; 4]),
+            TextureParams {
+                kind: TextureKind::Texture2D,
+                format: TextureFormat::RGBA8,
+                wrap: TextureWrap::Clamp,
+                min_filter: FilterMode::Nearest,
+                mag_filter: FilterMode::Nearest,
+                mipmap_filter: MipmapFilterMode::None,
+                width: 1,
+                height: 1,
+                allocate_mipmaps: false,
+                sample_count: 1,
+            },
+        );
         let flash_buf = c.new_buffer(
             BufferType::VertexBuffer,
             BufferUsage::Stream,
@@ -391,6 +488,9 @@ impl MiniquadRenderer {
             flash_buf,
             gamma_tex,
             gamma_of: 1.0,
+            ui_pipe,
+            ui_bufs: Vec::new(),
+            ui_textures: vec![Some((white, 1, 1))],
             retired: Vec::new(),
             retired_passes: Vec::new(),
         }
@@ -418,6 +518,11 @@ impl MiniquadRenderer {
         }
         if last.rects > 0 {
             self.draw(self.rect_pipe, self.rects.buffer, None, &u, last.rects);
+        }
+        for (k, batch) in last.ui.iter().enumerate() {
+            let Some(Some((tex, w, h))) = self.ui_textures.get(batch.bitmap as usize).copied() else { continue };
+            u.texsize = [w as f32, h as f32];
+            self.draw(self.ui_pipe, self.ui_bufs[k].buffer, Some(tex), &u, batch.count as usize);
         }
         self.last = last;
     }
@@ -510,6 +615,55 @@ impl WindowRenderer for MiniquadRenderer {
 }
 
 impl Renderer for MiniquadRenderer {
+    fn ui_bitmap(&mut self, op: &UiBitmapOp) {
+        match op {
+            UiBitmapOp::Create { id, w, h, data } => {
+                let i = *id as usize;
+                if i == UiFrame::WHITE as usize {
+                    return;
+                }
+                if self.ui_textures.len() <= i {
+                    self.ui_textures.resize_with(i + 1, || None);
+                }
+                if let Some((old, _, _)) = self.ui_textures[i].take() {
+                    self.retired.push(old); // never deleted (M-7)
+                }
+                let tex = self.ctx.new_texture(
+                    TextureAccess::Static,
+                    TextureSource::Bytes(data),
+                    TextureParams {
+                        kind: TextureKind::Texture2D,
+                        format: TextureFormat::RGBA8,
+                        wrap: TextureWrap::Clamp,
+                        min_filter: FilterMode::Nearest,
+                        mag_filter: FilterMode::Nearest,
+                        mipmap_filter: MipmapFilterMode::None,
+                        width: *w,
+                        height: *h,
+                        allocate_mipmaps: false,
+                        sample_count: 1,
+                    },
+                );
+                self.ui_textures[i] = Some((tex, *w, *h));
+            }
+            UiBitmapOp::Update { id, data } => {
+                if *id != UiFrame::WHITE
+                    && let Some(Some((tex, w, h))) = self.ui_textures.get(*id as usize).copied()
+                {
+                    self.ctx.texture_update_part(tex, 0, 0, w as i32, h as i32, data);
+                }
+            }
+            UiBitmapOp::Destroy { id } => {
+                if *id != UiFrame::WHITE
+                    && let Some(slot) = self.ui_textures.get_mut(*id as usize)
+                    && let Some((tex, _, _)) = slot.take()
+                {
+                    self.retired.push(tex);
+                }
+            }
+        }
+    }
+
     fn begin_frame(&mut self, viewport: Size, clear: Rgba) {
         self.viewport = viewport;
         self.clear = clear;
@@ -576,6 +730,7 @@ impl Renderer for MiniquadRenderer {
             cell: [f.cell.width as f32, f.cell.height as f32],
             pad: [f.padding.left as f32, f.padding.top as f32],
             page: 1.0,
+            texsize: [1.0; 2],
         };
         if f.font_gamma != self.gamma_of {
             self.gamma_of = f.font_gamma;
@@ -583,7 +738,8 @@ impl Renderer for MiniquadRenderer {
             self.ctx.texture_update_part(self.gamma_tex, 0, 0, 256, 1, &t);
         }
         self.ctx.apply_viewport(0, 0, f.viewport.w as i32, f.viewport.h as i32);
-        let mut last = Last { uniforms, bg: f.bg.len(), glyphs: Vec::new(), rects: f.decorations.len() };
+        let mut last =
+            Last { uniforms, bg: f.bg.len(), glyphs: Vec::new(), rects: f.decorations.len(), ui: Vec::new() };
         self.bg.upload(&mut *self.ctx, f.bg);
         // Glyphs: one buffer and one draw per page.
         for pi in 0..self.pages.len() {
@@ -604,6 +760,17 @@ impl Renderer for MiniquadRenderer {
             last.glyphs.push((pi, self.scratch.len()));
         }
         self.rects.upload(&mut *self.ctx, f.decorations);
+        if let Some(ui) = f.ui {
+            for (k, b) in ui.batches.iter().enumerate() {
+                while self.ui_bufs.len() <= k {
+                    let inst = Instances::new(&mut *self.ctx, std::mem::size_of::<UiQuad>());
+                    self.ui_bufs.push(inst);
+                }
+                let quads = &ui.quads[b.first as usize..(b.first + b.count) as usize];
+                self.ui_bufs[k].upload(&mut *self.ctx, quads);
+            }
+            last.ui = ui.batches.clone();
+        }
         self.last = last;
         self.issue_draws();
     }
@@ -619,7 +786,7 @@ impl Renderer for MiniquadRenderer {
             };
             self.ctx.buffer_update(self.flash_buf, BufferSource::slice(std::slice::from_ref(&inst)));
             let vp = [self.viewport.w as f32, self.viewport.h as f32];
-            let u = Uniforms { viewport: vp, cell: vp, pad: [0.0; 2], page: 1.0 };
+            let u = Uniforms { viewport: vp, cell: vp, pad: [0.0; 2], page: 1.0, texsize: [1.0; 2] };
             self.ctx.apply_viewport(0, 0, self.viewport.w as i32, self.viewport.h as i32);
             self.draw(self.flash_pipe, self.flash_buf, None, &u, 1);
         }

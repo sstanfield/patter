@@ -286,6 +286,7 @@ dependencies = [
  "patter-font",
  "patter-unicode",
  "patter-vt",
+ "turbo-ferret",
 ]
 
 [[package]]

@@ -12,7 +12,17 @@ extern crate alloc;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use patter_render::{AtlasFormat, AtlasUpdate, BgInstance, Frame, GlyphInstance, RectInstance, Renderer, Rgba, Size};
+use patter_render::{
+    AtlasFormat, AtlasUpdate, BgInstance, Frame, GlyphInstance, RectInstance, Renderer, Rgba, Size, UiBitmapOp,
+    UiFrame, UiQuad, blend_over, mul255, ui_texel,
+};
+
+/// A UI bitmap: RGBA8, premultiplied.
+struct UiBitmap {
+    w: i32,
+    h: i32,
+    data: Vec<u8>,
+}
 
 struct Page {
     format: AtlasFormat,
@@ -28,6 +38,8 @@ pub struct SoftRenderer {
     pages: Vec<Option<Page>>,
     gamma: [u8; 256],
     gamma_of: f32,
+    /// UI bitmaps by id; [`UiFrame::WHITE`] is 1×1 white.
+    ui_bitmaps: Vec<Option<UiBitmap>>,
 }
 
 impl core::fmt::Debug for SoftRenderer {
@@ -38,7 +50,14 @@ impl core::fmt::Debug for SoftRenderer {
 
 impl Default for SoftRenderer {
     fn default() -> Self {
-        SoftRenderer { size: Size::default(), pixels: Vec::new(), pages: Vec::new(), gamma: [0; 256], gamma_of: 0.0 }
+        SoftRenderer {
+            size: Size::default(),
+            pixels: Vec::new(),
+            pages: Vec::new(),
+            gamma: [0; 256],
+            gamma_of: 0.0,
+            ui_bitmaps: vec![Some(UiBitmap { w: 1, h: 1, data: vec![255; 4] })],
+        }
     }
 }
 
@@ -176,12 +195,72 @@ impl Renderer for SoftRenderer {
                 }
             }
         }
+        if let Some(ui) = f.ui {
+            for b in &ui.batches {
+                for q in &ui.quads[b.first as usize..(b.first + b.count) as usize] {
+                    self.draw_ui_quad(b.bitmap, q);
+                }
+            }
+        }
+    }
+
+    fn ui_bitmap(&mut self, op: &UiBitmapOp) {
+        match op {
+            UiBitmapOp::Create { id, w, h, data } => {
+                let i = *id as usize;
+                if self.ui_bitmaps.len() <= i {
+                    self.ui_bitmaps.resize_with(i + 1, || None);
+                }
+                if i != UiFrame::WHITE as usize {
+                    self.ui_bitmaps[i] = Some(UiBitmap { w: *w as i32, h: *h as i32, data: data.clone() });
+                }
+            }
+            UiBitmapOp::Update { id, data } => {
+                if *id != UiFrame::WHITE
+                    && let Some(Some(b)) = self.ui_bitmaps.get_mut(*id as usize)
+                    && data.len() >= b.data.len()
+                {
+                    let n = b.data.len();
+                    b.data.copy_from_slice(&data[..n]);
+                }
+            }
+            UiBitmapOp::Destroy { id } => {
+                if *id != UiFrame::WHITE
+                    && let Some(slot) = self.ui_bitmaps.get_mut(*id as usize)
+                {
+                    *slot = None;
+                }
+            }
+        }
     }
 
     fn end_frame(&mut self) {}
 }
 
 impl SoftRenderer {
+    /// One UI quad: the specification the GPU backends follow (`patter_render`
+    /// `ui` module docs; the arithmetic of `turbo-ferret-soft`).
+    fn draw_ui_quad(&mut self, bitmap: u32, q: &UiQuad) {
+        let Some(Some(tex)) = self.ui_bitmaps.get(bitmap as usize) else { return };
+        let (vw, vh) = (self.size.w as i32, self.size.h as i32);
+        let [dx, dy, dw, dh] = q.dst.map(i32::from);
+        let [sx, sy, sw, sh] = q.src.map(i32::from);
+        let [cx0, cy0, cx1, cy1] = q.clip.map(i32::from);
+        let (x0, x1) = (dx.max(cx0).max(0), (dx + dw).min(cx1).min(vw));
+        let (y0, y1) = (dy.max(cy0).max(0), (dy + dh).min(cy1).min(vh));
+        let c = q.color.map(u32::from);
+        for y in y0..y1 {
+            let ty = ui_texel(y - dy, sy, sh, dh, tex.h);
+            for x in x0..x1 {
+                let tx = ui_texel(x - dx, sx, sw, dw, tex.w);
+                let t = &tex.data[((ty * tex.w + tx) * 4) as usize..][..4];
+                let s = [0, 1, 2, 3].map(|k| mul255(u32::from(t[k]), c[k]));
+                let i = ((y * vw + x) * 4) as usize;
+                blend_over(&mut self.pixels[i..i + 4], s);
+            }
+        }
+    }
+
     fn draw_glyph(&mut self, g: &GlyphInstance) {
         let Some(Some(page)) = self.pages.get(g.page as usize) else { return };
         let size = page.size as i32;

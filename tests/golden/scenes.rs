@@ -7,7 +7,9 @@
 #[allow(unused_imports)]
 use patter_font::{FontConfig, FontData, Fonts};
 #[allow(unused_imports)]
-use patter_render::{FrameBuilder, FrameOptions, Insets, Overlays, Renderer, Size, Span, render};
+use patter_render::{
+    FrameBuilder, FrameOptions, Insets, Overlays, Renderer, Size, Span, UiBatch, UiBitmapOp, UiFrame, UiQuad, render,
+};
 #[allow(unused_imports)]
 use patter_vt::{GridSize, NoHost, TermOptions, Terminal};
 
@@ -45,6 +47,8 @@ struct Scene {
     search: Vec<Span>,
     search_current: Option<Span>,
     preedit: Option<&'static str>,
+    /// UI quads drawn over the frame (Turbo Ferret's popups).
+    ui: Option<fn() -> UiFrame>,
 }
 
 impl Scene {
@@ -62,6 +66,7 @@ impl Scene {
             search: Vec::new(),
             search_current: None,
             preedit: None,
+            ui: None,
         }
     }
 
@@ -87,8 +92,10 @@ impl Scene {
             search_current: self.search_current,
             preedit: self.preedit,
         };
+        let ui = self.ui.map(|make| make());
         let mut builder = FrameBuilder::new(self.opts);
-        let frame = builder.build(&term, &mut fonts, viewport, &overlays);
+        let mut frame = builder.build(&term, &mut fonts, viewport, &overlays);
+        frame.ui = ui.as_ref();
         render(&frame, r);
         viewport
     }
@@ -190,6 +197,43 @@ fn scenes() -> Vec<Scene> {
     text.push_str("\r\n\x1b[38;5;196;48;5;21m fg+bg \x1b[m \x1b[5mblink\x1b[m");
     v.push(Scene::new("colors", text, 44, 4));
 
+    // The UI layer: a translucent solid fill, a bitmap with alpha drawn 1:1,
+    // scaled up, mirrored and scaled down, a tinted copy, and a clipped quad.
+    let mut s = Scene::new("ui_quads", "terminal text under the UI", 28, 3);
+    s.ui = Some(ui_test_frame);
+    v.push(s);
+
     v.push(Scene::new("reverse_video", "\x1b[?5hreverse video\r\n\x1b[31mred\x1b[m \x1b[7minverse\x1b[m", 16, 2));
     v
+}
+
+/// A 4×4 bitmap (premultiplied: color channels never above alpha) and quads
+/// using it every way the UI does.
+fn ui_test_frame() -> UiFrame {
+    let mut data = Vec::new();
+    for y in 0..4u8 {
+        for x in 0..4u8 {
+            let a = 60 + 60 * x;
+            data.extend_from_slice(&[a / (1 + y), a / 2, a.saturating_sub(40 * y), a]);
+        }
+    }
+    let q = |dst: [i16; 4], src: [i16; 4], clip: [i16; 4], color: [u8; 4]| UiQuad { dst, src, clip, color };
+    let all = [0, 0, 1000, 1000];
+    let quads = vec![
+        q([2, 2, 120, 30], [0, 0, 1, 1], all, [10, 40, 90, 128]),
+        q([130, 4, 4, 4], [0, 0, 4, 4], all, [255; 4]),
+        q([140, 4, 12, 12], [0, 0, 4, 4], all, [255; 4]),
+        q([160, 4, 12, 12], [4, 0, -4, 4], all, [255; 4]),
+        q([180, 4, 3, 3], [0, 0, 4, 4], all, [255; 4]),
+        q([190, 4, 16, 16], [0, 0, 4, 4], all, [255, 128, 64, 200]),
+        q([210, 4, 40, 40], [0, 0, 4, 4], [215, 10, 240, 30], [255; 4]),
+    ];
+    UiFrame {
+        ops: vec![UiBitmapOp::Create { id: 1, w: 4, h: 4, data }],
+        batches: vec![
+            UiBatch { bitmap: UiFrame::WHITE, first: 0, count: 1 },
+            UiBatch { bitmap: 1, first: 1, count: 6 },
+        ],
+        quads,
+    }
 }

@@ -11,6 +11,7 @@ publish = false
 patter-unicode.workspace = true
 patter-vt.workspace = true
 patter-font.workspace = true
+turbo-ferret.workspace = true
 
 [dev-dependencies]
 patter-font = { workspace = true, features = ["std"] }

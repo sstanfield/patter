@@ -38,7 +38,8 @@ use objc2_metal::{
 use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
 use patter_platform::MetalSurface;
 use patter_render::{
-    AtlasFormat, AtlasUpdate, BgInstance, Frame, GlyphInstance, RectInstance, Renderer, Rgba, Size, WindowRenderer,
+    AtlasFormat, AtlasUpdate, BgInstance, Frame, GlyphInstance, RectInstance, Renderer, Rgba, Size, UiBatch,
+    UiBitmapOp, UiFrame, UiQuad, WindowRenderer,
 };
 
 /// The shaders (Metal Shading Language, compiled when the renderer starts;
@@ -138,6 +139,51 @@ fragment float4 rect_fs(RectOut in [[stage_in]]) {
     if (!on) { discard_fragment(); }
     return in.color;
 }
+
+// The UI (Turbo Ferret's quads): `patter_render`'s `ui` module docs and the
+// soft renderer's `draw_ui_quad` are the specification.
+struct UiQ { short dst[4]; short src[4]; short clip[4]; uchar4 color; };
+
+struct UiOut {
+    float4 pos [[position]];
+    int4 dst [[flat]];
+    int4 src [[flat]];
+    int4 clip [[flat]];
+    uint4 color [[flat]];
+};
+
+vertex UiOut ui_vs(uint vid [[vertex_id]], uint iid [[instance_id]],
+                   constant U& u [[buffer(0)]], const device UiQ* inst [[buffer(1)]]) {
+    UiQ q = inst[iid];
+    UiOut o;
+    float2 p = float2(q.dst[0], q.dst[1]) + corner(vid) * float2(q.dst[2], q.dst[3]);
+    o.pos = clip(p, u.viewport);
+    o.dst = int4(q.dst[0], q.dst[1], q.dst[2], q.dst[3]);
+    o.src = int4(q.src[0], q.src[1], q.src[2], q.src[3]);
+    o.clip = int4(q.clip[0], q.clip[1], q.clip[2], q.clip[3]);
+    o.color = uint4(q.color);
+    return o;
+}
+
+// floor((2·sx·dw + (2i + 1)·sw) / (2·dw)), clamped to the bitmap.
+static int ui_texel(int i, int sx, int sw, int dw, int size) {
+    int d = 2 * max(dw, 1);
+    int num = 2 * sx * dw + (2 * i + 1) * sw;
+    int t = num >= 0 ? num / d : -((-num + d - 1) / d);
+    return clamp(t, 0, size - 1);
+}
+
+fragment float4 ui_fs(UiOut in [[stage_in]], texture2d<float, access::read> tex [[texture(0)]]) {
+    int2 p = int2(floor(in.pos.xy));
+    if (p.x < in.clip.x || p.y < in.clip.y || p.x >= in.clip.z || p.y >= in.clip.w) { discard_fragment(); }
+    int tx = ui_texel(p.x - in.dst.x, in.src.x, in.src.z, in.dst.z, int(tex.get_width()));
+    int ty = ui_texel(p.y - in.dst.y, in.src.y, in.src.w, in.dst.w, int(tex.get_height()));
+    uint4 t = uint4(tex.read(uint2(tx, ty)) * 255.0 + 0.5);
+    // round(t · c / 255), exactly as the soft renderer's mul255.
+    uint4 s = t * in.color + 128;
+    s = (s + (s >> 8)) >> 8;
+    return float4(s) / 255.0;
+}
 "#;
 
 /// The drawable and offscreen pixel format.
@@ -190,6 +236,7 @@ impl Instances {
 /// One frame's instance buffers.
 #[derive(Default)]
 struct Slot {
+    ui: Instances,
     bg: Instances,
     glyphs: Instances,
     rects: Instances,
@@ -222,6 +269,8 @@ struct Last {
     /// (page, first instance, instances) per glyph draw.
     glyphs: Vec<(usize, usize, usize)>,
     rects: usize,
+    /// The UI's batches (quads in the slot's `ui` buffer).
+    ui: Vec<UiBatch>,
 }
 
 struct Pipelines {
@@ -229,6 +278,7 @@ struct Pipelines {
     glyph: Retained<Pipeline>,
     rect: Retained<Pipeline>,
     flash: Retained<Pipeline>,
+    ui: Retained<Pipeline>,
 }
 
 /// The renderer.
@@ -255,6 +305,8 @@ pub struct MetalRenderer {
     last: Last,
     scratch: Vec<GlyphInstance>,
     flash: Option<Rgba>,
+    /// UI bitmaps by id ([`UiFrame::WHITE`] is 1×1 white).
+    ui_textures: Vec<Option<Retained<Texture>>>,
     gamma: [u8; 256],
     gamma_of: f32,
 }
@@ -314,6 +366,7 @@ impl MetalRenderer {
             glyph: pipeline(&device, &library, "glyph_vs", "glyph_fs", premultiplied)?,
             rect: pipeline(&device, &library, "rect_vs", "rect_fs", None)?,
             flash: pipeline(&device, &library, "bg_vs", "bg_fs", alpha)?,
+            ui: pipeline(&device, &library, "ui_vs", "ui_fs", premultiplied)?,
         };
         Ok(MetalRenderer {
             device,
@@ -334,6 +387,15 @@ impl MetalRenderer {
             flash: None,
             gamma: patter_render::gamma_table(1.0),
             gamma_of: 1.0,
+            ui_textures: Vec::new(),
+        })
+        .map(|mut r| {
+            let white = r.texture(MTLPixelFormat::RGBA8Unorm, Size::new(1, 1), MTLTextureUsage::ShaderRead);
+            if let Some(t) = &white {
+                replace(t, 0, 0, 1, 1, 4, &[255; 4]);
+            }
+            r.ui_textures.push(white);
+            r
         })
     }
 
@@ -493,6 +555,18 @@ impl MetalRenderer {
             set_vertex_buffer(enc, b, 0);
             draw(enc, n);
         }
+        if let (false, Some(b)) = (last.ui.is_empty(), &slot.ui.buffer) {
+            enc.setRenderPipelineState(&self.pipes.ui);
+            set_vertex_bytes(enc, &u, 0);
+            for batch in &last.ui {
+                let Some(Some(tex)) = self.ui_textures.get(batch.bitmap as usize) else { continue };
+                // SAFETY: an RGBA8 texture the UI shader reads at index 0;
+                // texel indices are clamped to its size in the shader.
+                unsafe { enc.setFragmentTexture_atIndex(Some(tex), 0) };
+                set_vertex_buffer(enc, b, batch.first as usize * std::mem::size_of::<UiQuad>());
+                draw(enc, batch.count as usize);
+            }
+        }
     }
 }
 
@@ -593,6 +667,43 @@ impl WindowRenderer for MetalRenderer {
 }
 
 impl Renderer for MetalRenderer {
+    fn ui_bitmap(&mut self, op: &UiBitmapOp) {
+        match op {
+            UiBitmapOp::Create { id, w, h, data } => {
+                let i = *id as usize;
+                if i == UiFrame::WHITE as usize {
+                    return;
+                }
+                if self.ui_textures.len() <= i {
+                    self.ui_textures.resize_with(i + 1, || None);
+                }
+                let t = self.texture(MTLPixelFormat::RGBA8Unorm, Size::new(*w, *h), MTLTextureUsage::ShaderRead);
+                if let Some(t) = &t {
+                    replace(t, 0, 0, *w, *h, 4, data);
+                }
+                // A frame in flight keeps the texture it was given alive.
+                self.ui_textures[i] = t;
+            }
+            UiBitmapOp::Update { id, data } => {
+                if *id != UiFrame::WHITE
+                    && let Some(Some(t)) = self.ui_textures.get(*id as usize)
+                {
+                    let (w, h) = (t.width() as u32, t.height() as u32);
+                    // Turbo Ferret only adds to a bitmap mid-use: texels a
+                    // frame in flight reads keep their values.
+                    replace(t, 0, 0, w, h, 4, data);
+                }
+            }
+            UiBitmapOp::Destroy { id } => {
+                if *id != UiFrame::WHITE
+                    && let Some(slot) = self.ui_textures.get_mut(*id as usize)
+                {
+                    *slot = None;
+                }
+            }
+        }
+    }
+
     fn begin_frame(&mut self, viewport: Size, clear: Rgba) {
         self.viewport = viewport;
         self.clear = clear;
@@ -658,6 +769,7 @@ impl Renderer for MetalRenderer {
             bg: f.bg.len(),
             glyphs: Vec::new(),
             rects: f.decorations.len(),
+            ui: f.ui.map(|ui| ui.batches.clone()).unwrap_or_default(),
         };
         // Glyphs in the frame's order (overlapping glyphs blend as in the soft
         // renderer), one draw per run of the same page.
@@ -678,6 +790,9 @@ impl Renderer for MetalRenderer {
         slot.bg.upload(&self.device, f.bg);
         slot.glyphs.upload(&self.device, &self.scratch);
         slot.rects.upload(&self.device, f.decorations);
+        if let Some(ui) = f.ui {
+            slot.ui.upload(&self.device, &ui.quads);
+        }
         self.last = last;
         self.drew = true;
     }
@@ -692,3 +807,4 @@ const _: () = assert!(std::mem::size_of::<Uniforms>() == 24);
 const _: () = assert!(std::mem::size_of::<BgInstance>() == 12);
 const _: () = assert!(std::mem::size_of::<GlyphInstance>() == 20);
 const _: () = assert!(std::mem::size_of::<RectInstance>() == 16);
+const _: () = assert!(std::mem::size_of::<UiQuad>() == 28);

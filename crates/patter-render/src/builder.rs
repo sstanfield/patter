@@ -389,6 +389,7 @@ impl FrameBuilder {
             new_pages: &self.new_pages,
             atlas_updates: &self.updates,
             font_gamma: self.opts.font_gamma,
+            ui: None,
         }
     }
 
