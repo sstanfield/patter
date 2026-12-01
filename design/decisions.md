@@ -685,6 +685,13 @@ Whether the miniquad/GL window was tagged could not be measured here
 (`screencapture` lacks screen-recording permission); Steve: if colours look
 different from the GL build, say which looks right.
 
+Closed 2026-12-01: Steve's report that with his Solarized palette (set
+through `OSC 4`) "subdued colors look bright" next to iTerm2. The palette
+reached the pixels exactly; side by side (normal, bold, faint and bright of
+each color) the difference was bold: patter draws bold text with a bold
+face, and his iTerm2 does not. No change: colours, faint (66%) and the
+sRGB tag stay as they are; `bold_is_bright` stays off by default.
+
 Behaviour that changed with the backend:
 
 - Menu: Hide (Cmd+H), Hide Others (Cmd+Opt+H), Quit (Cmd+Q), Minimize

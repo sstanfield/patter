@@ -27,14 +27,6 @@ commit locally, never push (give him the command if asked). Run
 - **Waiting on Steve:** working through `try-me.md` (M4 to M7 by hand,
   macOS first, then X11). His reports come back as bug fixes; record each in
   `design/decisions.md` next to the decision it touches.
-- **Open question from Steve:** with his Solarized palette (set by his shell
-  through `OSC 4;0..15`), "subdued colors look bright" compared with iTerm2.
-  The palette path is verified exact (pixels read back match the values
-  sent). Suspects, in order: iTerm2's "Brighten bold text" vs patter's
-  `bold_is_bright = false`; faint (SGR 2: patter keeps 66% of the color,
-  iTerm2 about 50%); color space (patter tags sRGB). He will send details.
-  The side-by-side test given to him (run in both terminals):
-  `for i in 0 1 2 3 4 5 6 7; do printf '\e[3%dmnormal \e[1mbold\e[22m \e[2mfaint\e[m \e[9%dmbright\e[m\n' $i $i; done`
 - **Turbo Ferret's font work is in** (D-65, pinned at `7c44927`): every
   face of a `.ttc` (Menlo's real bold and italic), CFF `.otf` fonts, CJK
   fallbacks (Hiragino, Apple SD Gothic Neo; Noto Sans CJK on Linux), lazy
