@@ -17,6 +17,32 @@ patter needs from Turbo Ferret and miniquad is in `tf-updates.md`.
 the code works, recipes, traps). The supported escape sequences, each with its
 test, are in `design/escape-sequences.md`.
 
+## Where things stand (picking up after a break)
+
+Last updated 2026-12-01. Steve pushes; commit locally, never push (give him
+the command if asked). Run `git log --oneline origin/main..` to see what he
+has not pushed yet.
+
+- **Waiting on Steve:** working through `try-me.md` (M4 to M6 by hand,
+  macOS first, then X11). His reports come back as bug fixes; record each in
+  `design/decisions.md` next to the decision it touches.
+- **Open question from Steve:** with his Solarized palette (set by his shell
+  through `OSC 4;0..15`), "subdued colors look bright" compared with iTerm2.
+  The palette path is verified exact (pixels read back match the values
+  sent). Suspects, in order: iTerm2's "Brighten bold text" vs patter's
+  `bold_is_bright = false`; faint (SGR 2: patter keeps 66% of the color,
+  iTerm2 about 50%); color space (patter tags sRGB). He will send details.
+  The side-by-side test given to him (run in both terminals):
+  `for i in 0 1 2 3 4 5 6 7; do printf '\e[3%dmnormal \e[1mbold\e[22m \e[2mfaint\e[m \e[9%dmbright\e[m\n' $i $i; done`
+- **Next milestone:** M7 (Unicode and emoji completeness, `PLAN.md` 15).
+  It leans on Turbo Ferret's font work (tf-updates.md T-3 to T-5), which
+  Steve may do first; check what landed there and bump the pinned
+  `turbo-ferret` rev in the root `Cargo.toml` deliberately.
+- **Known gaps (by design for now):** each milestone's "Not done" lists in
+  `design/decisions.md` (M6: no match count in the search bar, unavailable
+  menu items omitted, Reload Config waits for M9). X11/Wayland idle CPU waits
+  for tf-updates.md M-1.
+
 ## Layout
 
 | Path | What |
@@ -167,6 +193,12 @@ cargo +nightly fuzz run advance -- -max_len=4096             # in crates/patter-
 12. **Never delete a miniquad texture** (OpenGL renderer; `delete_texture` leaves a stale
    binding-cache entry and the next texture with the reused GL name is never
    bound: tf-updates.md M-7). Reuse or retire it (`MiniquadRenderer::retired`).
+13. **Turbo Ferret's `Ui` is single-threaded and not re-entrant from its
+   own handlers.** Listeners only queue `UiEvent`s; the app acts after the
+   UI call returned (`app/ui.rs` `handle_ui_events`). A popup's key answer
+   has three outcomes (`Popups::key`: terminal's / used / the UI's with its
+   text to follow): reporting a key "used" makes the platform drop its
+   text, which once made the search bar untypeable.
 9. **The ASCII fast path** (`State::print_ascii`) skips segmentation and width
    lookups. Anything it cannot handle (charsets, insert mode, a pending Prepend)
    must fall back to `State::print`.

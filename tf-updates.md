@@ -121,6 +121,23 @@ front on the first frame, and ignores both events. **Change.** Activate with
 
 ## turbo-ferret-ttf
 
+Suggested order (2026-12-01): T-3, then T-4, then T-5. What patter does once
+each lands:
+
+- **T-3:** `patter-font` loads the Bold/Italic faces of a `.ttc`
+  (discovery already reads each font's `name` table) instead of
+  synthesizing them for Menlo. Touches `crates/patter-font/src/discovery.rs`
+  (index faces per collection entry) and `fonts.rs` (pick faces by family).
+- **T-4:** drop the "CFF: not usable yet" refusal (`sfnt.rs`, discovery's
+  `cff` flag, `--list-fonts` marker); add PingFang / Noto Sans CJK to the
+  default fallbacks (`crates/patter/src/fonts.rs`); a golden scene with a
+  CFF font from `tests/fonts` (add one with an open licence).
+- **T-5:** M7's color emoji: RGBA atlas pages (`AtlasFormat::Rgba8` exists;
+  the renderers skip those pages today: "color glyphs: M7" in each).
+
+The popups (M6) also use `turbo-ferret-ttf` for UI text, with the
+terminal's font file.
+
 ### T-3 Fonts in a collection other than the first (`.ttc`)
 
 **Need.** `Font::parse` uses the first font of a `.ttc`. On macOS the
@@ -150,10 +167,44 @@ let both projects share them; nothing in patter is blocked.
 `COLR` v0 (`PLAN.md` 8.7). patter can do this on its own from `Font::data()`;
 listed in case it belongs upstream.
 
+## Turbo Ferret UI (found while building M6's popups)
+
+None blocks patter; each has a workaround in `crates/patter/src/popups.rs`.
+
+- **U-1 Disabled menu items.** `StringItemSource` cannot mark an item
+  disabled; patter leaves unavailable items out (Copy without a selection).
+  A `disabled` flag on `StringItem` would let menus keep a stable shape.
+- **U-2 Menu keyboard.** A menu's `SelectList` never has the focus, so the
+  host forwards Up/Down/Enter/Esc itself (as `turbo-ferret-miniquad` does).
+  Giving the list the focus when a menu opens would remove that.
+- **U-3 Message window width.** `show_message` sizes the window from the
+  text field's default preferred width, so any line wraps at about 180
+  logical pixels. patter widens the field afterwards (`widen_message`,
+  an estimate from the character count). Measuring the longest line, up to
+  a fraction of the root, would do it properly.
+- **U-4 Button labels.** `MessageButtons` has fixed sets whose labels come
+  from language strings shared by every window; patter rewrites
+  `TBMessageWindow.ok`/`.cancel` before each `show_message`. Per-window
+  labels in `MessageSettings` would be cleaner.
+- **U-5 Listeners and bubbling.** Per-widget listeners hear only events
+  whose original target is their widget, not events bubbling through it
+  (menus and message windows answer through their target by bubbling).
+  patter uses a global listener. Worth a sentence in the docs, or calling
+  per-widget listeners while bubbling.
+- **U-6 Without `std`/`png`.** With `default-features = false` (as patter
+  uses it) there is no image decoder, so skins are flat colors only. A
+  `no_std` PNG path, or skins drawing borders from colors, would allow a
+  nicer look.
+- **U-7 UI text fallback.** UI text has no fallback font: a character the
+  UI font lacks is skipped. Matters for file names and search text in other
+  scripts.
+
 ## Later milestones (listed early so they can be planned together)
 
-- **M-5 Clipboard (M5).** macOS: miniquad's clipboard is a stub; patter will
-  use `NSPasteboard` itself. X11: no PRIMARY selection (`PLAN.md` D-7: a
-  miniquad patch adding `clipboard_get/set` for PRIMARY).
+- **M-5 Clipboard (M5).** macOS: miniquad's clipboard is a stub (patter's
+  native backend uses `NSPasteboard`). X11: no PRIMARY selection in
+  miniquad; patter now keeps its own X connection for it (D-59), so a
+  miniquad patch would only matter to Turbo Ferret.
 - **M-6 IME preedit.** No preedit (composition) events in miniquad; committed
-  text works.
+  text works. patter's native macOS backend has full input methods (D-53);
+  this matters for X11/Wayland and Turbo Ferret.
