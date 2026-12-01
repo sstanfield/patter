@@ -10,7 +10,7 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       # The toolchain pinned in rust-toolchain.toml; keep the two in step.
       - uses: dtolnay/rust-toolchain@1.100
         with:
@@ -38,6 +38,6 @@ jobs:
   msrv:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@1.96
       - run: cargo +1.96 check --workspace --all-targets

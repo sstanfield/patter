@@ -718,3 +718,16 @@ Found by Steve on first use (macOS 15.8):
     stopped drawing while minimized, so the shell's echo never appeared.
     Those events are ignored now: `minimized_and_restored_are_not_forwarded`.
 
+First CI run (GitHub Actions, 2026-12-01): fmt, clippy and MSRV passed on
+Ubuntu and macOS; three tests failed, none in patter itself:
+
+17. Ubuntu's vim shows the ruler with `-u NONE`: the shim test sets
+    `noruler` (its snapshot, written from the spec, has no ruler).
+18. less paints a full screen by scrolling up from the bottom unless given
+    `-c`, so on Ubuntu the short test file sat just above the prompt; the
+    test runs less with `LESS=-c` (macOS's less painted from the top anyway).
+19. `timers_wake_at_deadlines` assumed two wakes for two deadlines 40 ms
+    apart; on a slow runner the timer thread first ran after both, and one
+    wake covering both is right. The test accepts that and checks a later
+    deadline on its own.
+

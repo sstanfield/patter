@@ -355,8 +355,17 @@ mod tests {
         t.at(start + Duration::from_millis(20));
         let first = rx.recv_timeout(Duration::from_secs(2)).unwrap();
         assert!(first >= start + Duration::from_millis(20), "woke too early");
-        let second = rx.recv_timeout(Duration::from_secs(2)).unwrap();
-        assert!(second >= start + Duration::from_millis(60));
+        // On a slow machine the thread may first run after both deadlines:
+        // one wake then covers both (CI's macOS runner did this).
+        if first < start + Duration::from_millis(60) {
+            let second = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+            assert!(second >= start + Duration::from_millis(60));
+        }
+        // A deadline added while the thread waits is still met.
+        let later = Instant::now() + Duration::from_millis(30);
+        t.at(later);
+        let third = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(third >= later, "woke too early");
     }
 
     /// A child that does not read: replies stop queueing at the limit,

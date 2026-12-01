@@ -107,7 +107,9 @@ fn vim_shows_and_quits() {
         eprintln!("vim not installed: skipped");
         return;
     }
-    let mut o = Options::new("vim", &["-u", "NONE", "-i", "NONE", "-N", "--cmd", "set shm+=I", "-c", "echo \"hi\""]);
+    // `noruler`: some builds turn the ruler on even with `-u NONE` (Ubuntu's).
+    let args = ["-u", "NONE", "-i", "NONE", "-N", "--cmd", "set shm+=I noruler", "-c", "echo \"hi\""];
+    let mut o = Options::new("vim", &args);
     o.cols = 40;
     o.rows = 8;
     o.steps = vec![Step::WaitFor("hi".into()), Step::Dump, Step::Send(b":q\r".to_vec())];
@@ -134,7 +136,10 @@ fn less_shows_a_file_and_quits() {
     std::fs::write(dir.join("five.txt"), "line 1\nline 2\nline 3\nline 4\nline 5\n").unwrap();
     let mut o = Options::new("less", &["five.txt"]);
     o.cwd = Some(dir.clone());
-    o.env = vec![("LESS".into(), String::new()), ("LESSHISTFILE".into(), "-".into())];
+    // `-c`: paint from the top line down. By default less paints a full
+    // screen by scrolling up from the bottom, so a short file ends up just
+    // above the prompt (Ubuntu's less does; macOS's paints from the top).
+    o.env = vec![("LESS".into(), "-c".into()), ("LESSHISTFILE".into(), "-".into())];
     o.cols = 40;
     o.rows = 10;
     o.steps = vec![Step::WaitFor("(END)".into()), Step::Dump, Step::Send(b"q".to_vec())];
