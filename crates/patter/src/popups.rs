@@ -523,12 +523,15 @@ impl Popups {
         self.start.elapsed().as_millis() as u64
     }
 
-    /// A key while something is open; true if the UI used it (then it must
-    /// not reach the terminal). `clipboard` is the system clipboard's text,
-    /// for pasting into the search bar.
-    pub fn key(&mut self, key: KeyCode, m: Mods, clipboard: Option<String>) -> bool {
+    /// A key while something is open. `None`: not the UI's (it goes to the
+    /// terminal). `Some(used)`: the UI's, never the terminal's; `used` false
+    /// means the UI wants the key's text too (typing into the search field:
+    /// the platform must deliver it as text, so the key must not be reported
+    /// used). `clipboard` is the system clipboard's text, for pasting into
+    /// the search bar.
+    pub fn key(&mut self, key: KeyCode, m: Mods, clipboard: Option<String>) -> Option<bool> {
         if !self.is_open() {
-            return false;
+            return None;
         }
         self.ui.set_time(self.now_ms());
         let tm = mods(m);
@@ -551,7 +554,7 @@ impl Popups {
                 _ => {}
             }
             self.after_input();
-            return true; // modal
+            return Some(true); // modal
         }
         // Shortcuts in the search field: Cmd (macOS) or Ctrl with a letter.
         let chord = if cfg!(target_os = "macos") { m.logo } else { m.ctrl };
@@ -569,9 +572,12 @@ impl Popups {
                 self.clip.borrow_mut().text = clipboard;
                 self.ui.shortcut(id, tm);
                 self.after_input();
-                return true;
+                return Some(true);
             }
         }
+        // Whose key it is is decided before the UI handles it (Escape closes
+        // the window or field it went to: it was still theirs).
+        let takes = self.dialog.is_some() || self.ui.focused().is_some();
         let used = match special(key) {
             Some(sk) => {
                 let down = self.ui.key(None, sk, tm, true);
@@ -581,9 +587,9 @@ impl Popups {
             None => false,
         };
         self.after_input();
-        // Everything goes to a message window or a focused search field
-        // (typed text comes as text events).
-        used || self.dialog.is_some() || self.ui.focused().is_some()
+        // Everything goes to a message window or a focused search field;
+        // a key the UI did not use there brings its text next.
+        takes.then_some(used)
     }
 
     /// Typed text while something is open; true if the UI took it.
@@ -747,20 +753,22 @@ mod tests {
         p.open_search("");
         let none = Mods::default();
         for ch in "ls".chars() {
-            assert!(p.key(KeyCode::Char(ch), none, None), "key {ch}");
+            // The UI's key, but not used: the platform must still deliver
+            // its text (reporting it used once dropped every letter).
+            assert_eq!(p.key(KeyCode::Char(ch), none, None), Some(false), "key {ch}");
             assert!(p.text(ch, none), "text {ch}");
         }
-        assert!(p.key(KeyCode::Backspace, none, None));
-        assert!(p.key(KeyCode::Char('x'), Mods { ctrl: true, ..none }, None));
+        assert_eq!(p.key(KeyCode::Backspace, none, None), Some(true));
+        assert!(p.key(KeyCode::Char('x'), Mods { ctrl: true, ..none }, None).is_some());
         let ev = p.take_events();
         assert!(ev.contains(&UiEvent::SearchText("ls".into())), "{ev:?}");
         assert!(ev.contains(&UiEvent::SearchText("l".into())), "{ev:?}");
-        assert!(p.key(KeyCode::Enter, Mods { shift: true, ..none }, None));
-        assert!(p.key(KeyCode::Escape, none, None));
+        assert_eq!(p.key(KeyCode::Enter, Mods { shift: true, ..none }, None), Some(true));
+        assert_eq!(p.key(KeyCode::Escape, none, None), Some(true));
         let ev = p.take_events();
         assert_eq!(ev, [UiEvent::SearchNext { newer: true }, UiEvent::SearchClosed]);
         assert!(!p.is_open());
-        assert!(!p.key(KeyCode::Char('q'), none, None), "closed: keys go to the terminal again");
+        assert_eq!(p.key(KeyCode::Char('q'), none, None), None, "closed: keys go to the terminal again");
     }
 
     /// The context menu: arrows and Enter choose; a press outside closes it
@@ -849,7 +857,7 @@ mod tests {
         p.ask(Dialog::CloseRunning, "Close?", "A program is running.", "Close", Some("Cancel"));
         p.paint_at(0);
         assert!(p.is_modal());
-        assert!(p.key(KeyCode::Escape, none, None));
+        assert_eq!(p.key(KeyCode::Escape, none, None), Some(true));
         let ev = p.take_events();
         assert_eq!(ev, [UiEvent::Answer(Dialog::CloseRunning, false)]);
         p.ask(Dialog::CloseRunning, "Close?", "A program is running.", "Close", Some("Cancel"));

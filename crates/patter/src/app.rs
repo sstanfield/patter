@@ -951,8 +951,8 @@ impl App for Term {
                 self.update_icon(platform);
                 // An open popup takes keys first (they never reach the
                 // child: M6 acceptance).
-                if self.popup_key(key, mods, platform) {
-                    return true;
+                if let Some(used) = self.popup_key(key, mods, platform) {
+                    return used;
                 }
                 let out = {
                     let g = self.shared.lock_main();

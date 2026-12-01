@@ -901,6 +901,14 @@ over terminal text. They are outside `tests/golden` (whose images must each
 be a render scene); the GPU side of UI drawing is covered by `ui_quads`.
 `PATTER_SCREENSHOT` includes open popups.
 
+Fixed after Steve's first try (2026-12-01): typing into the search bar did
+nothing. The popups reported every key they took as used, and the platform
+then drops a used key's text (D-53), so letters never arrived. `Popups::key`
+now answers `None` (the terminal's key), `Some(true)` (used: no text) or
+`Some(false)` (the UI's, but its text should follow); whose key it is is
+decided before handling it (Escape that closes a window was otherwise
+passed on). The test now checks the answer, not only that text is accepted.
+
 Not done: a match count in the search bar; clicking the terminal does not
 take the focus from the search field (Esc does); message windows are sized
 by an estimate of the text width (monospace font).

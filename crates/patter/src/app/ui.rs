@@ -27,11 +27,13 @@ pub(super) struct Search {
 const LINK_SCHEMES: [&str; 4] = ["http://", "https://", "mailto:", "file://"];
 
 impl Term {
-    /// A key while a popup is open: true if it went to the popup.
-    pub(super) fn popup_key(&mut self, key: KeyCode, mods: Mods, platform: &mut dyn Platform) -> bool {
-        let Some(p) = &mut self.popups else { return false };
+    /// A key while a popup is open: `None` if it is the terminal's, else
+    /// what to tell the platform (see `Popups::key`; the terminal never
+    /// sees it).
+    pub(super) fn popup_key(&mut self, key: KeyCode, mods: Mods, platform: &mut dyn Platform) -> Option<bool> {
+        let p = self.popups.as_mut()?;
         if !p.is_open() {
-            return false;
+            return None;
         }
         let paste_chord = key == KeyCode::Char('v') && (mods.logo || mods.ctrl);
         let clipboard = if paste_chord { platform.clipboard().get(ClipboardKind::Clipboard) } else { None };
