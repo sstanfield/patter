@@ -227,6 +227,10 @@ shortcut).
 
 Shortcuts below are macOS's; on Linux read Cmd+C/V/A as Ctrl+Shift+C/V/A.
 
+- [ ] (new) The Linux keys work on macOS too: Ctrl+Shift+C / V copy and
+      paste, Ctrl+Shift+A, F, N, Z/X, = and - as on Linux; Cmd+C/V still
+      work.
+
 Selecting:
 
 - [ ] Drag selects. The highlight follows the pointer; a plain click selects

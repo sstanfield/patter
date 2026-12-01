@@ -1499,6 +1499,16 @@ shipped with macOS) has them as text, so it joins the macOS list after
 Apple Symbols; on Linux the family "STIX Two Math", if installed, after
 Noto Sans Symbols 2. Test: `macos_fallbacks_have_the_media_symbols`.
 
+**The Ctrl+Shift shortcuts on every platform** (Steve, 2026-12-01: to
+switch between macOS and Linux without changing habits). The Linux set
+(Ctrl+Shift+C/V/A/F/N/=/-/0/Up/Down/Z/X, Shift+Insert) is now bound on
+macOS as well, alongside the Cmd keys. macOS reports keys by their US
+position (`KeyCode::Char('c')` with Ctrl+Shift), as X11 does, so one set
+of chords matches both; Ctrl and Shift chords reach the app past AppKit's
+key equivalents (native macOS backend). A program using the kitty protocol no longer
+sees those chords on macOS, as on Linux. Test:
+`ctrl_shift_shortcuts_work_everywhere`.
+
 ## Review (2026-12-01, after M8)
 
 Four independent reviewers (core resize and reflow; fonts; renderers and

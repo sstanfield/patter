@@ -507,50 +507,46 @@ pub struct Config {
     pub keybindings: Vec<(Chord, Action)>,
 }
 
-/// The default key bindings.
+/// The default key bindings. The Ctrl+Shift set is bound on every platform,
+/// so the same keys work on macOS and Linux (Steve switches between them);
+/// macOS adds its usual Cmd shortcuts.
 fn default_keybindings() -> Vec<(Chord, Action)> {
-    let list: &[(&str, Action)] = if cfg!(target_os = "macos") {
-        &[
-            ("cmd+c", Action::Copy),
-            ("cmd+v", Action::Paste),
-            ("cmd+a", Action::SelectAll),
-            ("cmd+f", Action::Find),
-            ("cmd+=", Action::FontBigger),
-            ("cmd+shift+=", Action::FontBigger),
-            ("cmd+-", Action::FontSmaller),
-            ("cmd+0", Action::FontReset),
-            ("cmd+n", Action::NewWindow),
-            ("shift+pageup", Action::ScrollPageUp),
-            ("shift+pagedown", Action::ScrollPageDown),
-            ("shift+home", Action::ScrollTop),
-            ("shift+end", Action::ScrollBottom),
-            ("cmd+up", Action::ScrollLineUp),
-            ("cmd+down", Action::ScrollLineDown),
-            ("cmd+shift+up", Action::PreviousPrompt),
-            ("cmd+shift+down", Action::NextPrompt),
-        ]
-    } else {
-        &[
-            ("ctrl+shift+c", Action::Copy),
-            ("ctrl+shift+v", Action::Paste),
-            ("ctrl+shift+a", Action::SelectAll),
-            ("ctrl+shift+f", Action::Find),
-            ("shift+insert", Action::Paste),
-            ("ctrl+shift+=", Action::FontBigger),
-            ("ctrl+shift+-", Action::FontSmaller),
-            ("ctrl+shift+0", Action::FontReset),
-            ("ctrl+shift+n", Action::NewWindow),
-            ("shift+pageup", Action::ScrollPageUp),
-            ("shift+pagedown", Action::ScrollPageDown),
-            ("shift+home", Action::ScrollTop),
-            ("shift+end", Action::ScrollBottom),
-            ("ctrl+shift+up", Action::ScrollLineUp),
-            ("ctrl+shift+down", Action::ScrollLineDown),
-            ("ctrl+shift+z", Action::PreviousPrompt),
-            ("ctrl+shift+x", Action::NextPrompt),
-        ]
-    };
-    list.iter().map(|(c, a)| (Chord::parse(c).expect("default chord"), *a)).collect()
+    const EVERYWHERE: &[(&str, Action)] = &[
+        ("ctrl+shift+c", Action::Copy),
+        ("ctrl+shift+v", Action::Paste),
+        ("ctrl+shift+a", Action::SelectAll),
+        ("ctrl+shift+f", Action::Find),
+        ("shift+insert", Action::Paste),
+        ("ctrl+shift+=", Action::FontBigger),
+        ("ctrl+shift+-", Action::FontSmaller),
+        ("ctrl+shift+0", Action::FontReset),
+        ("ctrl+shift+n", Action::NewWindow),
+        ("shift+pageup", Action::ScrollPageUp),
+        ("shift+pagedown", Action::ScrollPageDown),
+        ("shift+home", Action::ScrollTop),
+        ("shift+end", Action::ScrollBottom),
+        ("ctrl+shift+up", Action::ScrollLineUp),
+        ("ctrl+shift+down", Action::ScrollLineDown),
+        ("ctrl+shift+z", Action::PreviousPrompt),
+        ("ctrl+shift+x", Action::NextPrompt),
+    ];
+    const MACOS: &[(&str, Action)] = &[
+        ("cmd+c", Action::Copy),
+        ("cmd+v", Action::Paste),
+        ("cmd+a", Action::SelectAll),
+        ("cmd+f", Action::Find),
+        ("cmd+=", Action::FontBigger),
+        ("cmd+shift+=", Action::FontBigger),
+        ("cmd+-", Action::FontSmaller),
+        ("cmd+0", Action::FontReset),
+        ("cmd+n", Action::NewWindow),
+        ("cmd+up", Action::ScrollLineUp),
+        ("cmd+down", Action::ScrollLineDown),
+        ("cmd+shift+up", Action::PreviousPrompt),
+        ("cmd+shift+down", Action::NextPrompt),
+    ];
+    let mac: &[(&str, Action)] = if cfg!(target_os = "macos") { MACOS } else { &[] };
+    EVERYWHERE.iter().chain(mac).map(|(c, a)| (Chord::parse(c).expect("default chord"), *a)).collect()
 }
 
 impl Default for Config {
@@ -988,14 +984,14 @@ pub const DEFAULT_CONFIG: &str = r##"# patter configuration. Location: $XDG_CONF
 # previous_prompt, next_prompt (shell integration: OSC 133), reload_config
 # (not bound by default; also in the context menu and on SIGUSR1), none
 # (removes a default binding).
-# Defaults (macOS): cmd+c copy, cmd+v paste, cmd+a select all, cmd+f find,
+# Defaults (every platform, macOS too): ctrl+shift+c copy, ctrl+shift+v /
+# shift+insert paste, ctrl+shift+a select all, ctrl+shift+f find,
+# ctrl+shift+= bigger, ctrl+shift+- smaller, ctrl+shift+0 reset,
+# ctrl+shift+n new window, ctrl+shift+up/down one line, ctrl+shift+z/x
+# previous/next prompt.
+# Also on macOS: cmd+c copy, cmd+v paste, cmd+a select all, cmd+f find,
 # cmd+= / cmd+shift+= bigger, cmd+- smaller, cmd+0 reset, cmd+n new window,
 # cmd+up/down one line, cmd+shift+up/down previous/next prompt.
-# Defaults (elsewhere): ctrl+shift+c copy, ctrl+shift+v / shift+insert paste,
-# ctrl+shift+a select all, ctrl+shift+f find, ctrl+shift+= bigger,
-# ctrl+shift+- smaller,
-# ctrl+shift+0 reset, ctrl+shift+n new window, ctrl+shift+up/down one line,
-# ctrl+shift+z/x previous/next prompt.
 # Mouse: drag selects, double click a word, triple click a line, Shift+click
 # extends, Alt/Option+drag a rectangle, middle click pastes the selection.
 # When a program takes the mouse (vim, htop, tmux), hold Shift to select.
@@ -1074,6 +1070,32 @@ mod tests {
         assert!(Chord::parse("ctrl+").is_none());
         assert!(Chord::parse("ctrl+ab").is_none());
         assert!(Chord::parse("f99").is_none());
+    }
+
+    /// The Ctrl+Shift shortcuts work on every platform, so the same keys
+    /// serve on macOS and Linux (Steve, 2026-12-01: only Cmd worked on
+    /// macOS); macOS keeps its Cmd ones too.
+    #[test]
+    fn ctrl_shift_shortcuts_work_everywhere() {
+        use patter_platform::{KeyCode as K, Mods};
+        let c = Config::default();
+        let ctrl_shift = Mods { ctrl: true, shift: true, ..Mods::default() };
+        for (k, a) in [
+            ('c', Action::Copy),
+            ('v', Action::Paste),
+            ('a', Action::SelectAll),
+            ('f', Action::Find),
+            ('n', Action::NewWindow),
+            ('z', Action::PreviousPrompt),
+        ] {
+            assert_eq!(c.action(K::Char(k), ctrl_shift), Some(a), "ctrl+shift+{k}");
+        }
+        assert_eq!(c.action(K::Up, ctrl_shift), Some(Action::ScrollLineUp));
+        let cmd = Mods { logo: true, ..Mods::default() };
+        let want = if cfg!(target_os = "macos") { Some(Action::Copy) } else { None };
+        assert_eq!(c.action(K::Char('c'), cmd), want);
+        // Ctrl+C alone still goes to the program.
+        assert_eq!(c.action(K::Char('c'), Mods { ctrl: true, ..Mods::default() }), None);
     }
 
     /// Keys arrive unshifted: `ctrl++` is Ctrl + Shift + `=`.

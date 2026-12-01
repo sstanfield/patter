@@ -197,22 +197,25 @@ Shift plus its key on a US layout (`ctrl++` is Ctrl+Shift+=).
 
 Actions:
 
-| Action | macOS default | Linux default |
+The Linux keys work on macOS too, so the same fingers work on both;
+macOS adds its usual Cmd keys.
+
+| Action | Every platform | Also on macOS |
 |---|---|---|
-| `copy` | Cmd+C | Ctrl+Shift+C |
-| `paste` | Cmd+V | Ctrl+Shift+V, Shift+Insert |
-| `paste_primary` | (middle click) | (middle click) |
-| `select_all` | Cmd+A | Ctrl+Shift+A |
-| `find` | Cmd+F | Ctrl+Shift+F |
-| `font_bigger` | Cmd+=, Cmd+Shift+= | Ctrl+Shift+= |
-| `font_smaller` | Cmd+- | Ctrl+Shift+- |
-| `font_reset` | Cmd+0 | Ctrl+Shift+0 |
-| `scroll_page_up` / `scroll_page_down` | Shift+PageUp / PageDown | the same |
-| `scroll_line_up` / `scroll_line_down` | Cmd+Up / Down | Ctrl+Shift+Up / Down |
-| `scroll_top` / `scroll_bottom` | Shift+Home / End | the same |
-| `new_window` | Cmd+N | Ctrl+Shift+N |
-| `previous_prompt` / `next_prompt` | Cmd+Shift+Up / Down | Ctrl+Shift+Z / X |
-| `none` | | Removes a default binding |
+| `copy` | Ctrl+Shift+C | Cmd+C |
+| `paste` | Ctrl+Shift+V, Shift+Insert | Cmd+V |
+| `paste_primary` | (middle click) | |
+| `select_all` | Ctrl+Shift+A | Cmd+A |
+| `find` | Ctrl+Shift+F | Cmd+F |
+| `font_bigger` | Ctrl+Shift+= | Cmd+=, Cmd+Shift+= |
+| `font_smaller` | Ctrl+Shift+- | Cmd+- |
+| `font_reset` | Ctrl+Shift+0 | Cmd+0 |
+| `scroll_page_up` / `scroll_page_down` | Shift+PageUp / PageDown | |
+| `scroll_line_up` / `scroll_line_down` | Ctrl+Shift+Up / Down | Cmd+Up / Down |
+| `scroll_top` / `scroll_bottom` | Shift+Home / End | |
+| `new_window` | Ctrl+Shift+N | Cmd+N |
+| `previous_prompt` / `next_prompt` | Ctrl+Shift+Z / X | Cmd+Shift+Up / Down |
+| `none` | Removes a default binding | |
 
 A new window is a new patter process, started in the current program's
 working directory.
