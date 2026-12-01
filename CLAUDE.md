@@ -6,8 +6,10 @@ is `PLAN.md` (the brief; section 15 is the milestone order). Done so far: **M0**
 (PTY and the headless shim) and **M3** (fonts, glyph cache, frame builder,
 software renderer). **M4** (the window: platform layer, GPU renderer, the
 application), **M5** (selection, clipboard, mouse), **M6** (popups with
-Turbo Ferret) and **M7** (color emoji, emoji sequences, the Unicode test
-page) are implemented and awaiting Steve's checklist. Since then macOS
+Turbo Ferret), **M7** (color emoji, emoji sequences, the Unicode test
+page), **M8** (reflow, performance) and **M9** (kitty keyboard protocol,
+prompt marks, links, configuration reload, packaging, man page) are
+implemented and awaiting Steve's checklist. Since then macOS
 has its own native backend (AppKit window, Metal renderer; D-52); X11 and
 Wayland stay on miniquad and OpenGL. What Steve should test by hand is in
 `try-me.md`; keep it current when a change needs a person to check it. Status,
@@ -27,7 +29,7 @@ Last updated 2026-12-01 (after the Turbo Ferret font work). Steve pushes;
 commit locally, never push (give him the command if asked). Run
 `git log --oneline origin/main..` to see what he has not pushed yet.
 
-- **Waiting on Steve:** working through `try-me.md` (M4 to M7 by hand,
+- **Waiting on Steve:** working through `try-me.md` (M4 to M9 by hand,
   macOS first, then X11). His reports come back as bug fixes; record each in
   `design/decisions.md` next to the decision it touches.
 - **Turbo Ferret's font work is in** (D-65, pinned at `7c44927`): every

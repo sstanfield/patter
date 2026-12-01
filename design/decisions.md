@@ -18,7 +18,7 @@ things stand. Last updated 2026-11-30 (M0 to M3 implemented).*
 | Turbo Ferret font work (D-65) | Done 2026-12-01 | Pinned at `7c44927`: `.ttc` faces, CFF fonts, lazy fallbacks, UI fallback fonts. Color glyphs are in TF and wait for M7 |
 | M7 Unicode and emoji completeness | Implemented 2026-12-01, awaiting Steve's checklist (`try-me.md`) | Color emoji (D-66), sequences (D-67), the Unicode test page (D-68), identical on soft/Metal/GL; Linux (Noto Color Emoji) to check on Steve's X11 machine. See "M7 acceptance" |
 | M8 Reflow and performance | Implemented 2026-12-01 | Reflow (D-69), no allocation in steady-state frames (D-70), targets met; compared with Alacritty and kitty ("M8 measurements"); st and X11 numbers later |
-| M9 Modern extras and polish | In progress (2026-12-01) | Kitty keyboard protocol (D-71), prompt marks (D-72), links (D-73), configuration reload (D-74), packaging (D-75) |
+| M9 Modern extras and polish | Implemented 2026-12-01, awaiting Steve's checklist (`try-me.md`) | Kitty keyboard protocol (D-71), prompt marks (D-72), links (D-73), configuration reload (D-74), packaging (D-75); vttest recorded. See "M9 acceptance" |
 
 ### M0 acceptance
 
@@ -1333,6 +1333,22 @@ clean under `mandoc -T lint`. The README lists every configuration key
 (a test checks it against `--print-default-config`) and summarizes the
 escape sequences, pointing to the full table. Binary size, release,
 stripped (macOS arm64): 2,712,240 bytes (2.6 MB, under PLAN's ~3 MB).
+
+### M9 acceptance
+
+- Kitty keyboard protocol: neovim 0.12 detects and uses it, Ctrl+I and
+  Tab distinguished (`neovim_uses_the_kitty_keyboard_protocol`). Helix not
+  installed here (Steve's checklist).
+- A full vttest run is recorded: `design/vttest/` (tests 1, 2, 8 in full;
+  3, 6, 11 their menus), reviewed screen by screen and against tmux: no
+  screen wrong. DECCOLM stays ignored as in st (no 132 columns, no clear);
+  the 132-column screens and the borders left on test 1's autowrap
+  screens follow from that.
+- Binary size: 2.6 MB stripped (macOS arm64), under ~3 MB (D-75).
+- The README documents every configuration key (checked by a test) and
+  the supported escape sequences, with the full table linked.
+- Not done here: a Wayland testing round (no hardware); `--install-terminfo`
+  and Metal by default were done earlier (M4, D-52).
 
 ## Review (2026-12-01, after M8)
 
