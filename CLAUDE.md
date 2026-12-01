@@ -25,7 +25,7 @@ test, are in `design/escape-sequences.md`.
 
 ## Where things stand (picking up after a break)
 
-Last updated 2026-12-01 (after the Turbo Ferret font work). Steve pushes;
+Last updated 2026-12-01 (after M9 and its review). Steve pushes;
 commit locally, never push (give him the command if asked). Run
 `git log --oneline origin/main..` to see what he has not pushed yet.
 
@@ -43,15 +43,25 @@ commit locally, never push (give him the command if asked). Run
   goldens and live on macOS. Awaiting Steve's checklist, including the
   Linux half (Noto Color Emoji on X11). Open: memory of big fonts
   (tf-updates.md T-7).
-- **M8 (reflow and performance) in progress:** reflow on resize is done
+- **M8 (reflow and performance) is implemented:** reflow on resize
   (D-69: `patter-vt`'s `reflow.rs`, the round-trip property test in
   `tests/reflow.rs`), and frames allocate nothing in steady state (D-70).
   Profiled and measured ("M8 measurements" in `design/decisions.md`): every
   target met; fastest of patter, Alacritty and kitty on ASCII and colored
-  text, level with kitty on CJK since reading and parsing became two threads
-  ("Closing the CJK gap"). st and X11 numbers later.
+  text. st and X11 numbers later.
+- **M9 is implemented** (D-71 to D-75): kitty keyboard protocol, prompt
+  marks, links, configuration reload, `Patter.app`, the desktop entry, the
+  man page; vttest recorded in `design/vttest/`. Helix untested (not
+  installed). Next: Steve's daily use on both platforms; then plan the
+  multiplexer from `design/multiplexer-notes.md`.
 - **Post-M8 review done** (2026-12-01, "Review (2026-12-01, after M8)" in
   `design/decisions.md`): 14 bugs fixed, each with its test.
+- **Post-M9 review done** (2026-12-01, "Review (2026-12-01, after M9)"): 16
+  fixes including a security one (XTGETTCAP echoed input); its "Later" list
+  holds what is left (search rescans per frame, memory bounds).
+- **Perf vs kitty closed** ("Closing the CJK gap"): reading and parsing are
+  separate threads (a macOS PTY holds 1 KiB); patter is level with kitty on
+  CJK, 0.03 s behind with emoji (T-7), fastest elsewhere.
 - **Known gaps (by design for now):** each milestone's "Not done" lists in
   `design/decisions.md` (M6: no match count in the search bar, unavailable
   menu items omitted). X11/Wayland idle CPU waits

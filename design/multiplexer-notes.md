@@ -52,6 +52,35 @@ interfaces. Add to it when a change touches these seams.*
    binding syntax (with its own actions). Moving the parser (not the
    settings) into a small shared crate would keep them consistent.
 
+6. **One logical-line builder.** Search, links, selection and copy each
+   join wrapped rows into characters with their cells; three copies had
+   drifted (links did not skip a wide character's padding until the
+   after-M9 review). `search::push_row` is now shared by search and links;
+   selection and copy should use it too, as one `patter-vt` API a
+   multiplexer's copy mode would reuse.
+7. **Incremental search keyed by rows.** `find_all` rescans everything on
+   each damaged frame and reports absolute line numbers, which shift once
+   the scrollback is full. Keyed by `(RowId, seq)` and rescanning only
+   changed rows, it would be cheaper and stable, and a pane could own it.
+8. **Per-pane state now in the window.** Besides the terminal and PTY,
+   these belong to a pane: the link hover, the context menu's link, prompt
+   jumps, the search, and `Keyboard`'s set of keys whose press the program
+   got (kitty releases). The policy in `Keyboard::kitty` (which keys type
+   through text, Option as Alt) could move into `patter-vt` as a pure
+   function, so a multiplexer re-encoding keys per pane uses the same.
+9. **Threads per pane.** Each terminal has its reader (PTY to a bounded
+   queue), parser and writer threads (`io.rs`); a multiplexer with many
+   panes may want one poll loop for all PTYs instead (the queue and parser
+   stay the same). The reload signal wakes one window (`RELOAD_WAKER`);
+   several windows or panes in one process need a list. Reload decisions
+   (fonts changed, size, terminal options) could be one pure function in
+   `config.rs` that both use.
+10. **Replies through one gate.** Every reply to the program goes to
+    `Host::write_to_pty`; building them through one function that refuses
+    control bytes from the program's own input would make echo bugs like
+    the XTGETTCAP one (after-M9 review) impossible, also for a multiplexer
+    forwarding replies.
+
 ## Not to do now
 
 No code for any of this until patter is Steve's daily driver on both
