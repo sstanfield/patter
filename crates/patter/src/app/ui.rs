@@ -350,7 +350,7 @@ impl Term {
             None => {
                 self.pending_queries.extend(queries);
                 self.pending_queries.truncate(8);
-                let asking = self.popups.as_ref().is_some_and(|p| p.dialog() == Some(Dialog::ClipboardRead));
+                let asking = self.popups.as_ref().is_some_and(|p| p.asks(Dialog::ClipboardRead));
                 match &mut self.popups {
                     Some(p) if !asking => {
                         p.ask(

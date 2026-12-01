@@ -157,6 +157,17 @@ fn resolve(spec: &str, bold: bool, italic: bool, idx: &mut Index) -> Result<(Fon
     }
 }
 
+/// A fallback face spec (path or family). A family of color bitmaps only
+/// (Noto Color Emoji) has no face `resolve` would pick for text: its color
+/// face is taken then.
+fn resolve_fallback(spec: &str, idx: &mut Index) -> Result<(FontData, PathBuf), String> {
+    resolve(spec, false, false, idx).or_else(|e| {
+        let color = if is_path(spec) { None } else { idx.get().find_color(spec).map(|e| (e.path.clone(), e.index)) };
+        let (p, i) = color.ok_or(e)?;
+        load(&p, i).map(|f| (f, p))
+    })
+}
+
 /// The styled face from the other faces of the regular face's own file (a
 /// `.ttc` such as Menlo.ttc holds Regular, Bold, Italic and Bold Italic):
 /// for a regular face given by path, which has no family to look up.
@@ -282,7 +293,7 @@ pub fn load_set(cfg: &Config, font: Option<&str>) -> Result<FontSet, String> {
     // The configured fallbacks are loaded now (a mistake shows at start);
     // the built-in ones when a character first needs them.
     for spec in &cfg.fallback_fonts {
-        match resolve(spec, false, false, &mut idx) {
+        match resolve_fallback(spec, &mut idx) {
             Ok((f, _)) => fallback.push(f.into()),
             Err(e) => eprintln!("patter: fallback font: {e}"),
         }
@@ -390,6 +401,17 @@ mod tests {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fonts/TFTestEmojiCBDT.ttf");
         let err = load_set(&Config { font: Some(path.display().to_string()), ..Config::default() }, None);
         assert!(err.err().is_some_and(|e| e.contains("colour bitmaps only")));
+    }
+
+    /// A family of color bitmaps only named in `fallback_fonts` is used
+    /// (it was refused: "has no regular face").
+    #[test]
+    fn a_bitmap_emoji_family_as_a_configured_fallback() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fonts");
+        let mut idx = Index { idx: Some(FontIndex::scan(&[dir])) };
+        let (f, _) = resolve_fallback("TF Test Emoji CBDT", &mut idx).unwrap();
+        assert!(f.has_color_glyphs() && !f.has_outlines());
+        assert!(resolve_fallback("No Such Family", &mut idx).is_err());
     }
 
     #[test]

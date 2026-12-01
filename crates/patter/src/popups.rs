@@ -236,6 +236,16 @@ impl ResourceLoader for Loader {
 /// UI text size in logical pixels.
 const UI_FONT_PX: f32 = 13.0;
 
+/// A question for a message window.
+#[derive(Clone, Debug)]
+struct Question {
+    dialog: Dialog,
+    title: String,
+    message: String,
+    ok: String,
+    cancel: Option<String>,
+}
+
 /// The popups (see the module docs).
 pub struct Popups {
     ui: Ui,
@@ -246,6 +256,8 @@ pub struct Popups {
     search: Option<WidgetId>,
     search_text: String,
     dialog: Option<(WidgetId, Dialog)>,
+    /// Questions waiting for the open one to be answered.
+    queued: VecDeque<Question>,
     scale: f32,
     start: Instant,
     /// The last paint drew something (one more frame erases it).
@@ -385,6 +397,7 @@ impl Popups {
             search: None,
             search_text: String::new(),
             dialog: None,
+            queued: VecDeque::new(),
             scale: 0.0,
             start: Instant::now(),
             drawn: false,
@@ -504,7 +517,37 @@ impl Popups {
 
     /// Asks `d` in a message window: `ok` and `cancel` are the button labels
     /// (`cancel` `None`: one button).
+    /// While another question is open, this one waits for its answer (a
+    /// replaced question was never answered: a program reading the
+    /// clipboard waited for ever); the same question asked again replaces
+    /// its earlier text.
     pub fn ask(&mut self, d: Dialog, title: &str, message: &str, ok: &str, cancel: Option<&str>) {
+        let q = Question {
+            dialog: d,
+            title: title.to_string(),
+            message: message.to_string(),
+            ok: ok.to_string(),
+            cancel: cancel.map(str::to_string),
+        };
+        match self.dialog {
+            Some((_, open)) if open != d => {
+                match self.queued.iter_mut().find(|w| w.dialog == d) {
+                    Some(w) => *w = q,
+                    None => self.queued.push_back(q),
+                }
+            }
+            _ => self.show(&q),
+        }
+    }
+
+    /// True if question `d` is open or waiting.
+    pub fn asks(&self, d: Dialog) -> bool {
+        self.dialog() == Some(d) || self.queued.iter().any(|q| q.dialog == d)
+    }
+
+    fn show(&mut self, q: &Question) {
+        let (d, title, message, ok, cancel) =
+            (q.dialog, q.title.as_str(), q.message.as_str(), q.ok.as_str(), q.cancel.as_deref());
         if let Some((w, _)) = self.dialog.take() {
             self.ui.close_window(w);
         }
@@ -561,7 +604,9 @@ impl Popups {
         let fallback = self.fallback.clone();
         for c in text.chars().filter(|c| !c.is_control() && !c.is_whitespace()) {
             // A lazy fallback is loaded here as the terminal would load it.
-            let has = |i: usize| fallback[i].get().is_some_and(|f| f.has_glyph(c));
+            // Color fonts too: Turbo Ferret draws their images (Noto Color
+            // Emoji has no outlines at all).
+            let has = |i: usize| fallback[i].get().is_some_and(|f| f.can_draw(c));
             if self.main.has_glyph(c) || (0..fallback.len()).any(|i| self.added[i] && has(i)) {
                 continue;
             }
@@ -573,7 +618,7 @@ impl Popups {
         }
     }
 
-    /// The dialog that is open, if any.
+    /// The dialog that is open, if any (see also [`asks`](Self::asks)).
     pub fn dialog(&self) -> Option<Dialog> {
         self.dialog.map(|(_, d)| d)
     }
@@ -740,6 +785,11 @@ impl Popups {
                 UiEvent::SearchClosed => self.close_search(),
                 _ => {}
             }
+        }
+        if self.dialog.is_none()
+            && let Some(q) = self.queued.pop_front()
+        {
+            self.show(&q);
         }
         events
     }
@@ -934,6 +984,43 @@ mod tests {
         p.open_search("中文 字符");
         assert_eq!(p.added, [true]);
         golden("ui_search_cjk", &mut p);
+    }
+
+    /// U-7 with an emoji font of bitmaps only (Noto Color Emoji on Linux):
+    /// it is added to the UI for an emoji (it was passed over: no outlines).
+    #[test]
+    fn ui_emoji_from_a_bitmap_color_fallback() {
+        for name in ["TFTestEmojiCBDT.ttf", "TFTestEmojiSbix.ttf"] {
+            let mut p = Popups::new(font(), vec![test_font(name).into()], theme(), 1.0, (400, 300));
+            p.set_animate(false);
+            p.open_search("\u{1F600}");
+            assert_eq!(p.added, [true], "{name}: the emoji's font is added to the UI");
+        }
+    }
+
+    /// A question asked while another is open waits for it instead of
+    /// replacing it unanswered (a program reading the clipboard waited for
+    /// ever); asked again, it replaces its own earlier text.
+    #[test]
+    fn a_question_waits_for_the_open_one() {
+        let mut p = popups();
+        let none = Mods::default();
+        p.ask(Dialog::ClipboardRead, "Allow clipboard reading?", "A program asks.", "Allow", Some("Deny"));
+        p.paint_at(0);
+        p.ask(Dialog::MultilinePaste, "Paste 2 lines?", "a\nb", "Paste", Some("Cancel"));
+        p.ask(Dialog::MultilinePaste, "Paste 3 lines?", "a\nb\nc", "Paste", Some("Cancel"));
+        assert_eq!(p.dialog(), Some(Dialog::ClipboardRead));
+        assert!(p.asks(Dialog::MultilinePaste));
+        p.paint_at(10);
+        p.key(KeyCode::Escape, none, None);
+        assert_eq!(p.take_events(), [UiEvent::Answer(Dialog::ClipboardRead, false)]);
+        // The paste question comes next, once.
+        assert_eq!(p.dialog(), Some(Dialog::MultilinePaste));
+        p.paint_at(20);
+        p.key(KeyCode::Enter, none, None);
+        assert_eq!(p.take_events(), [UiEvent::Answer(Dialog::MultilinePaste, true)]);
+        assert_eq!(p.dialog(), None);
+        assert!(!p.asks(Dialog::MultilinePaste));
     }
 
     /// A message window answers with the button pressed (Enter: the first,

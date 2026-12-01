@@ -1215,8 +1215,68 @@ Frame builder (`bench_frame`, 300×80, 18,032 glyphs): full rebuild 268 µs
 5 µs. Reflow (`vtreplay --bench-resize`, 10,000 rows): 1.1 to 2.8 ms per
 resize at 80 columns, 3 to 4 ms at 200.
 
-Not measured here: st, alacritty and kitty (none installed on this
-machine); and Steve's X11 machine.
+Against other terminals (2026-12-01; `cat` of a file inside each
+terminal, `/usr/bin/time`, best of three, 100×30 cells, Menlo 13 pt, no
+configuration, M1 Max, macOS 15; lower is better):
+
+| File | patter | Alacritty 0.17.0 |
+|---|---|---|
+| 64 MB of source-like ASCII lines | 0.46 s | 0.97 s |
+| 32 MB of `ls --color` output | 0.28 s | 0.48 s |
+| 16 MB of CJK, combining marks and Hangul | 0.25 s | 0.22 s |
+| the same with emoji and flags | 0.28 s | 0.22 s |
+
+The emoji case pays for reading Apple Color Emoji whole (tf-updates.md
+T-7); the CJK gap is frame building for rows of non-ASCII cells (the core
+alone parses that file at 133 MB/s). Alacritty was built from source
+(`cargo install alacritty`: Homebrew disabled its cask, it fails
+Gatekeeper). Not measured yet: kitty (installed; macOS asks once before
+its first launch, which needs Steve), st (Linux), Steve's X11 machine.
+
+## Review (2026-12-01, after M8)
+
+Four independent reviewers (core resize and reflow; fonts; renderers and
+frame builder; the application's fonts and popups), each confirming
+findings with a failing test. Fixed, each with its test:
+
+- **Reflow and padding** (`patter-vt`): a wide character wrapping with the
+  cursor on another wide character's spacer marked that spacer as padding,
+  and reflow then deleted the first character; the padding mark was kept on
+  cells that DCH moved inside a row (and on cells reflow copied), so a
+  later reflow dropped a real empty cell; while the alternate screen was
+  active, a stale primary saved cursor (mode 47 does not save on entry)
+  held the placement up and dropped the newest primary lines (only the
+  active cursor holds the grid now); in a one-column grid a cursor on a
+  wide character's spacer kept its old position; search did not skip the
+  padding cell (copy did).
+- **OpenGL glyph order**: GL drew glyphs page by page, the soft renderer
+  and Metal in frame order, so overlapping glyphs on different atlas pages
+  blended differently. GL now draws runs in frame order (a buffer per
+  draw: miniquad has no base instance). New golden scene
+  `glyph_order_pages` (64-pixel pages, overlapping oblique glyphs): the old
+  GL code fails it by 3 pixels, the new matches.
+- **Popups**: a question asked while another was open replaced it
+  unanswered (a program reading the clipboard then waited for its reply for
+  ever); questions now wait in a queue, the same question asked again
+  replacing its earlier text. An emoji font of bitmaps only (Noto Color
+  Emoji, the Linux default) was never added to the UI (`FontData::can_draw`
+  counts color glyphs now).
+- **Configuration**: `fallback_fonts = ["Noto Color Emoji"]` was refused
+  ("has no regular face": family lookup skips faces without outlines);
+  `resolve_fallback` takes the family's color face.
+- **Allocations with clusters** (found while comparing with Alacritty):
+  every multi-code-point cluster allocated twice per rebuilt row, once in
+  the core (each new cluster a fresh `String`) and once in the glyph cache
+  (an owned key per lookup). Recycled rows now keep their cluster strings,
+  and clusters have their own glyph cache keyed by text (lookups borrow).
+  `no_alloc_frame.rs` covers clusters: 12,000 allocations before, 0 now.
+
+Reported and left (by design or unconfirmed): trailing blanks of mixed
+colors repainted with the last cell's fill on a reflow (D-69's rule); the
+UI's Turbo Ferret copies each added fallback again for every window scale
+(T-6, T-7); a font listed both in `fallback_fonts` and as a built-in
+default is read twice in the worst case; per-frame allocations in the GPU
+backends' bookkeeping.
 
 ## Full code review (2026-11-30, after M5)
 
