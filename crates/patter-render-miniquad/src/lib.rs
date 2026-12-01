@@ -752,24 +752,32 @@ impl Renderer for MiniquadRenderer {
         let mut last =
             Last { uniforms, bg: f.bg.len(), glyphs: Vec::new(), rects: f.decorations.len(), ui: Vec::new() };
         self.bg.upload(&mut *self.ctx, f.bg);
-        // Glyphs: one buffer and one draw per page; coverage pages (from 0)
-        // come before color pages (from `COLOR_PAGE_BASE`), as in the soft
-        // renderer.
-        for pi in 0..self.pages.len() {
-            let Some(page) = &self.pages[pi] else { continue };
-            let kind = if page.format == AtlasFormat::R8 { GlyphInstance::MASK } else { GlyphInstance::COLOR };
-            self.scratch.clear();
-            self.scratch.extend(f.glyphs.iter().filter(|g| g.page as usize == pi && g.kind == kind));
-            if self.scratch.is_empty() {
-                continue;
+        // Glyphs: coverage glyphs, then color glyphs, each in the frame's
+        // order (overlapping glyphs blend as in the soft renderer), one draw
+        // per run of the same page. miniquad has no base instance, so each
+        // draw has its own instance buffer (kept for the next frames).
+        let mut runs: Vec<(usize, usize, usize)> = Vec::new(); // (page, first, count) in scratch
+        self.scratch.clear();
+        for (kind, format) in [(GlyphInstance::MASK, AtlasFormat::R8), (GlyphInstance::COLOR, AtlasFormat::Rgba8)] {
+            for g in f.glyphs.iter().filter(|g| g.kind == kind) {
+                let pi = g.page as usize;
+                if !matches!(self.pages.get(pi), Some(Some(p)) if p.format == format) {
+                    continue;
+                }
+                match runs.last_mut() {
+                    Some((page, _, n)) if *page == pi => *n += 1,
+                    _ => runs.push((pi, self.scratch.len(), 1)),
+                }
+                self.scratch.push(*g);
             }
-            let k = last.glyphs.len();
+        }
+        for (k, &(pi, first, n)) in runs.iter().enumerate() {
             while self.glyphs.len() <= k {
                 let inst = Instances::new(&mut *self.ctx, std::mem::size_of::<GlyphInstance>());
                 self.glyphs.push(inst);
             }
-            self.glyphs[k].upload(&mut *self.ctx, &self.scratch);
-            last.glyphs.push((pi, self.scratch.len()));
+            self.glyphs[k].upload(&mut *self.ctx, &self.scratch[first..first + n]);
+            last.glyphs.push((pi, n));
         }
         self.rects.upload(&mut *self.ctx, f.decorations);
         if let Some(ui) = f.ui {

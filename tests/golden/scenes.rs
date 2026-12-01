@@ -30,6 +30,9 @@ enum Faces {
     Emoji(&'static str),
     /// Every test font: the Unicode test page.
     Page,
+    /// The regular file only, with 64-pixel atlas pages: one screen's
+    /// glyphs spread over several pages.
+    SmallPages,
 }
 
 fn test_fonts(faces: Faces, px: f32) -> Fonts {
@@ -41,6 +44,10 @@ fn test_fonts(faces: Faces, px: f32) -> Fonts {
     cfg.fallback.push(test_font(cjk).into());
     if let Faces::Emoji(name) = faces {
         cfg.fallback.push(test_font(name).into());
+    }
+    if let Faces::SmallPages = faces {
+        cfg.atlas_page_size = 64;
+        cfg.atlas_max_pages = 32;
     }
     if let Faces::Page = faces {
         for name in [
@@ -199,6 +206,20 @@ fn scenes() -> Vec<Scene> {
     let text = format!("{seqs}\r\n\x1b[?2027h{seqs}");
     let mut s = Scene::new("emoji_sequences", text, 34, 2);
     s.faces = Faces::Emoji("PatterTestEmojiSeq.ttf");
+    s.px = 24.0;
+    v.push(s);
+
+    // Glyphs over several atlas pages, overlapping (synthesized oblique
+    // overhangs), each in another color, the second row the first backwards
+    // (its neighbours come from pages in decreasing order): every backend
+    // must draw them in frame order (review 2026-12-01: GL drew page by page).
+    let chars: Vec<char> = ('A'..='Z').chain('a'..='z').chain('0'..='9').collect();
+    let mut text = String::new();
+    for (i, ch) in chars.iter().chain(chars.iter().rev()).enumerate() {
+        text.push_str(&format!("\x1b[1;3;3{}m{ch}", 1 + i % 6));
+    }
+    let mut s = Scene::new("glyph_order_pages", text, 62, 2);
+    s.faces = Faces::SmallPages;
     s.px = 24.0;
     v.push(s);
 

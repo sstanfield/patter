@@ -124,6 +124,12 @@ fn emoji_sequences() {
     check("emoji_sequences");
 }
 
+/// Glyphs spread over several atlas pages, drawn in frame order.
+#[test]
+fn glyph_order_over_pages() {
+    check("glyph_order_pages");
+}
+
 /// M7 acceptance: the Unicode test page, both width modes.
 #[test]
 fn unicode_test_page() {
