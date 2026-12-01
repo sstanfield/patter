@@ -1,0 +1,435 @@
+# patter user manual
+
+patter is a small, fast terminal emulator that draws with the GPU: Metal on
+macOS, OpenGL on Linux (X11, and Wayland best effort). This manual describes
+what it does today. Work in progress is marked as such; the plan for the
+rest is [PLAN.md](../PLAN.md).
+
+## Contents
+
+1. [Building and installing](#1-building-and-installing)
+2. [Running patter](#2-running-patter)
+3. [Configuration](#3-configuration)
+4. [The keyboard](#4-the-keyboard)
+5. [The mouse, selection and the clipboard](#5-the-mouse-selection-and-the-clipboard)
+6. [Fonts](#6-fonts)
+7. [What programs can use](#7-what-programs-can-use)
+8. [Platforms and environment variables](#8-platforms-and-environment-variables)
+9. [Not yet](#9-not-yet)
+10. [Troubleshooting](#10-troubleshooting)
+
+## 1. Building and installing
+
+patter is built with Cargo (the Rust toolchain version is pinned in
+`rust-toolchain.toml`):
+
+```sh
+cargo build --release -p patter
+./target/release/patter
+```
+
+Copy `target/release/patter` anywhere on your `PATH`. There's no macOS
+`.app` bundle yet, so start it from another terminal, a launcher or a
+shortcut.
+
+Linux needs the X11 (or Wayland) and OpenGL libraries every desktop has.
+patter loads them at run time, so the binary itself has no link-time
+dependency on them.
+
+**Terminfo.** Programs learn what the terminal can do from its terminfo
+entry. Install patter's once:
+
+```sh
+patter --install-terminfo        # compiles it into ~/.terminfo with tic
+```
+
+From then on patter sets `TERM=patter`. Until it's installed patter uses
+`TERM=xterm-256color`, which works, but programs then don't know about
+styled underlines, synchronized output and the other extras. For `ssh` to
+another machine, copy the entry there:
+
+```sh
+infocmp -x patter | ssh host 'tic -x -'
+```
+
+or set `term = "xterm-256color"` in the configuration.
+
+## 2. Running patter
+
+```
+patter [options] [-e command [args...]]
+```
+
+| Option | Meaning |
+|---|---|
+| `-e command [args...]` | Run `command` instead of your shell (must come last) |
+| `-t title` | The window title (programs can still change it) |
+| `-d dir` | Start in `dir` |
+| `-f font` | Font: a family name or a file path |
+| `-s size` | Font size in points |
+| `-g COLSxROWS` | Window size in cells (default 80x24) |
+| `--config path` | Use this configuration file |
+| `--hold` | Keep the window after the command exits; the title shows the exit status |
+| `--stats` | Print frame timings and throughput to stderr every second |
+| `--install-terminfo` | Install the `patter` terminfo entry into `~/.terminfo` |
+| `--print-default-config` | Print a configuration file with every setting at its default |
+| `--list-fonts` | List the fonts patter can find |
+| `-c class` | The X11 window class (accepted, not applied yet) |
+| `-v`, `--version` / `-h`, `--help` | Version / help |
+
+The command runs in a pseudo-terminal with these in its environment:
+
+- `TERM` (see above)
+- `COLORTERM=truecolor`
+- `TERM_PROGRAM=patter`
+- `TERM_PROGRAM_VERSION`
+
+`LINES` and `COLUMNS` are removed, so programs ask the terminal for its
+size.
+
+When the command exits, the window closes, unless you used `--hold`.
+Closing the window (the close button, or Cmd+Q on macOS) ends the command.
+
+## 3. Configuration
+
+patter reads the first of these that exists:
+
+1. the file given with `--config`
+2. `$XDG_CONFIG_HOME/patter/patter.conf` (usually
+   `~/.config/patter/patter.conf`)
+3. on macOS, `~/Library/Application Support/patter/patter.conf`
+
+The format is a subset of TOML: `key = value` lines, `[colors]` and
+`[keybindings]` sections, and `#` comments. Strings are in double quotes
+and understand `\"`, `\\`, `\n`, `\t` and `\uXXXX`.
+
+Start from the full default file:
+
+```sh
+mkdir -p ~/.config/patter
+patter --print-default-config > ~/.config/patter/patter.conf
+```
+
+A mistake in the file never stops patter. Each problem is printed as
+`file:line:column: message` and that setting keeps its default. Changes
+take effect the next time patter starts.
+
+### Settings
+
+| Key | Default | Meaning |
+|---|---|---|
+| `font` | Menlo (macOS), DejaVu Sans Mono or the first monospaced family found (Linux) | Family name or file path |
+| `bold_font`, `italic_font`, `bold_italic_font` | from the font's family, else synthesized | Family name or file path |
+| `fallback_fonts` | `[]` | Tried in order for characters the font lacks, after patter's built-in list |
+| `font_size` | 13 (macOS), 11 (elsewhere) | Points |
+| `font_gamma` | 1.0 | Above 1 makes text heavier, below 1 lighter |
+| `line_height` | 1.0 | Multiplies the cell height |
+| `cell_width_adjust` | 0 | Pixels added to (or taken from) the cell width |
+| `padding` | 2 | Space around the text, in logical pixels |
+| `bold_is_bright` | false | Bold text in colours 0–7 uses 8–15 |
+| `cursor_shape` | `"block"` | `"block"`, `"underline"` or `"bar"` (programs can change it) |
+| `cursor_blink` | false | Blink when a program asks for a blinking cursor |
+| `scrollback_lines` | 10000 | Lines kept above the screen |
+| `shell` | `$SHELL` | The program to run |
+| `term` | `"patter"` if installed, else `"xterm-256color"` | `TERM` for the program |
+| `ambiguous_width` | 1 | Width of East Asian Ambiguous characters: 1 or 2 |
+| `macos_option_as_alt` | `"none"` | Which Option keys act as Alt (section 4) |
+| `backend` | `"x11"` | Linux: `"x11"` or `"wayland"`; each falls back to the other |
+| `bell` | `"visual"` | `"visual"` (a short flash) or `"none"` |
+| `osc52` | `"copy"` | Clipboard access for programs: `"off"`, `"copy"` (set it), `"copy-paste"` (also read it) |
+| `paste_sanitize` | true | Remove control characters from pastes (when the program doesn't use bracketed paste) |
+| `copy_on_select` | false | Selecting also copies to the clipboard (it always sets the primary selection) |
+| `word_separators` | ``" \t`'\"()[]{}<>\|,;│"`` | Characters that end a word for double-click selection |
+
+### Colours: `[colors]`
+
+```toml
+[colors]
+foreground = "#e5e5e5"
+background = "#000000"
+cursor = "#e5e5e5"         # default: the foreground
+selection = "#445a80"
+red = "#cd0000"            # the 16 ANSI colours by name or as color0 ... color15
+bright_blue = "#5c5cff"
+```
+
+The names are `black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`,
+`white` and the same with `bright_`. Programs can change colours while they
+run (OSC 4/10/11/12). Shell themes that do this override the file, which is
+how a theme set by your shell in another terminal shows up in patter too.
+
+### Key bindings: `[keybindings]`
+
+```toml
+[keybindings]
+"cmd+k" = "scroll_top"
+"ctrl+shift+v" = "paste"
+"shift+insert" = "none"     # remove a default: the key goes to the program
+```
+
+A chord is made of modifiers and a key, joined with `+`:
+
+- **Modifiers:** `ctrl`, `shift`, `alt` (also `option`), `cmd` (also
+  `super`, `logo`).
+- **Keys:**
+  - a single character
+  - `enter`, `tab`, `backspace`, `escape`, `space`
+  - `up`, `down`, `left`, `right`
+  - `home`, `end`, `pageup`, `pagedown`, `insert`, `delete`
+  - `f1` to `f25`
+  - `plus`, `minus`, `equal`
+
+`ctrl++` also works. A binding written with a shifted character means
+Shift plus its key on a US layout (`ctrl++` is Ctrl+Shift+=).
+
+Actions:
+
+| Action | macOS default | Linux default |
+|---|---|---|
+| `copy` | Cmd+C | Ctrl+Shift+C |
+| `paste` | Cmd+V | Ctrl+Shift+V, Shift+Insert |
+| `paste_primary` | (middle click) | (middle click) |
+| `select_all` | Cmd+A | Ctrl+Shift+A |
+| `font_bigger` | Cmd+=, Cmd+Shift+= | Ctrl+Shift+= |
+| `font_smaller` | Cmd+- | Ctrl+Shift+- |
+| `font_reset` | Cmd+0 | Ctrl+Shift+0 |
+| `scroll_page_up` / `scroll_page_down` | Shift+PageUp / PageDown | the same |
+| `scroll_line_up` / `scroll_line_down` | Cmd+Up / Down | Ctrl+Shift+Up / Down |
+| `scroll_top` / `scroll_bottom` | Shift+Home / End | the same |
+| `new_window` | Cmd+N | Ctrl+Shift+N |
+| `none` | | Removes a default binding |
+
+A new window is a new patter process, started in the current program's
+working directory.
+
+## 4. The keyboard
+
+Everything not bound to an action goes to the program, encoded as xterm
+does:
+
+- **Ctrl chords:** Ctrl+letter, Ctrl+Space, Ctrl+[ and the rest.
+- **Special keys:** arrows, Home/End, PageUp/PageDown, Insert/Delete,
+  F1–F12, with modifiers in the standard `CSI 1;m` form.
+- **Keypad:** in both numeric and application mode.
+- **Cursor keys:** in application cursor mode.
+
+On Linux, Alt+key sends ESC followed by the key.
+
+**macOS Option key.** By default Option types characters, as in every Mac
+app: Option+a gives å, and Option+e then e gives é. Terminal users often
+want Option to work as Alt instead, sending ESC prefixes (Option+b and
+Option+f move by word in the shell):
+
+| `macos_option_as_alt` | Effect |
+|---|---|
+| `"none"` (default) | Both Option keys type characters |
+| `"both"` | Both Option keys are Alt |
+| `"left"` | Left Option is Alt, right Option types characters |
+| `"right"` | Right Option is Alt, left Option types characters |
+
+With `PATTER_BACKEND=miniquad` patter can't tell the two Option keys
+apart, so `"left"` and `"right"` act as `"both"` there.
+
+**Cmd** never reaches the program. Cmd+Q quits, Cmd+H hides, Cmd+Opt+H
+hides other apps, Cmd+M minimizes, and the rest are the key bindings above.
+
+**Input methods (macOS).** Input sources for Japanese, Chinese, Korean and
+other languages work:
+
+- What you're composing shows at the cursor, underlined.
+- The candidate window opens next to the cursor.
+- Enter commits the composition (it doesn't also run the command), and
+  Escape cancels it.
+
+Dead keys and the emoji and symbol viewer (Ctrl+Cmd+Space) work too.
+Input methods on Linux aren't supported yet.
+
+## 5. The mouse, selection and the clipboard
+
+**Selecting text:**
+
+| Gesture | Selects |
+|---|---|
+| Drag | Characters |
+| Double click (then drag) | Words (then word by word) |
+| Triple click (then drag) | Lines, including their soft-wrapped continuation |
+| Shift+click | Extends the selection to the click |
+| Option+drag (macOS), Alt+drag (Linux) | A rectangle |
+| Drag past the top or bottom | Scrolls through the scrollback while selecting |
+
+Double click keeps paths and URLs whole. `word_separators` sets which
+characters end a word.
+
+A selection stays put while output appears below it or you scroll. It goes
+away when a line inside it changes (typing on it, `clear`), or when it
+scrolls out of the scrollback.
+
+**Copying.** Copy (Cmd+C, Ctrl+Shift+C) puts the selection on the
+clipboard:
+
+- Lines are separated by one newline.
+- Spaces at the end of lines are dropped.
+- A long line that wrapped onto several rows is copied as one line.
+- Wide characters, accents and emoji are copied whole.
+- A rectangle is copied one row per line.
+
+**The primary selection.** Selecting always sets the *primary* selection,
+and a middle click pastes it. On Linux with X11 this is the system's
+PRIMARY selection, shared with every other X11 program: select in patter,
+middle-click in a browser, and the other way round. On macOS and Wayland
+it's patter's own. `copy_on_select = true` also puts every selection on the
+clipboard.
+
+**Pasting.** Paste (Cmd+V, Ctrl+Shift+V, Shift+Insert, or the middle click
+for the primary selection) sends the text to the program:
+
+- Newlines become carriage returns, as a typed Enter would.
+- If the program uses bracketed paste (modern shells, vim), the text is
+  marked as pasted. Any ESC inside it is removed, so pasted text can't end
+  the bracket early and run commands.
+- Without bracketed paste, `paste_sanitize` removes control characters
+  other than tab and newline.
+
+**Programs that use the mouse.** Some programs ask for the mouse: vim with
+`set mouse=a`, htop, tmux with `set -g mouse on`, midnight commander. They
+get clicks, drags, motion and the wheel, including Ctrl and Alt, in the
+X10, SGR and SGR-pixel formats (modes 1000, 1002, 1003, 1006, 1016).
+
+- **Hold Shift to take the mouse back:** with Shift, dragging selects in
+  patter and the wheel scrolls patter's scrollback.
+- **The pointer shows who has the mouse:** an arrow over a program that
+  has it, the I-beam where a drag selects.
+
+**The wheel and the trackpad:**
+
+- In a program that uses the mouse, the wheel goes to it.
+- In full-screen programs that don't (less, man), it sends arrow keys.
+- Otherwise it scrolls the scrollback.
+
+**Programs setting the clipboard (OSC 52).** Programs can put text on your
+clipboard. This is how tmux (`set -g set-clipboard on`) and vim plugins
+copy, even over ssh. Reading the clipboard is off by default, because a
+remote machine could read what you copied. `osc52 = "copy-paste"` allows
+it; there's no confirmation prompt yet. `osc52 = "off"` blocks both.
+
+## 6. Fonts
+
+patter draws text from TrueType fonts (`.ttf`, and the first face of a
+`.ttc` collection):
+
+- **Faces:** bold and italic come from the family's own faces, and are
+  synthesized when the family has none.
+- **Missing characters:** a character the font lacks is taken from the
+  fallback fonts:
+  1. patter's built-in list (on macOS Arial Unicode and Apple Symbols; on
+     Linux DejaVu Sans, Noto Sans Symbols, Symbols Nerd Font, Droid Sans
+     Fallback, WenQuanYi Zen Hei, Unifont, whichever are installed);
+  2. then `fallback_fonts`.
+- **Box drawing, block elements, Braille and Powerline separators** are
+  drawn by patter itself, so they line up exactly, whatever the font.
+- **Font names:** `patter --list-fonts` shows the families patter found.
+  `font` takes a family name from that list or a file path.
+- **Size:** `font_size` is in points; on Retina displays the pixel size
+  follows the scale.
+- **Look:** text weight is adjustable with `font_gamma`, and spacing with
+  `line_height` and `cell_width_adjust`.
+
+Not yet:
+
+- OpenType fonts with CFF outlines (most `.otf` files, PingFang, Noto CJK).
+- Colour emoji: emoji are drawn in one colour from the fallback fonts.
+- Ligatures, which aren't planned.
+
+## 7. What programs can use
+
+patter implements st's escape sequences and what current software relies
+on. The complete list, each sequence with its test, is
+[design/escape-sequences.md](../design/escape-sequences.md). Highlights:
+
+- **Colour and text styles:**
+  - 24-bit colour and 256 colours;
+  - bold, dim, italic, strikethrough, overline, inverse, hidden;
+  - underline styles (single, double, curly, dotted, dashed) with their own
+    colour (`CSI 4:3 m`, `CSI 58:2::r:g:b m`).
+- **Screens:** the alternate screen with the primary screen's scrollback
+  kept; scroll regions; insert and delete of characters and lines.
+- **Cursor:** the cursor shape (`DECSCUSR`) and blinking.
+- **Input modes:**
+  - bracketed paste (2004) and focus reporting (1004);
+  - mouse reporting, as in section 5;
+  - application cursor keys and keypad.
+- **Synchronized output (2026):** programs can draw a frame at a time
+  without flicker. patter holds the screen at most 150 ms per update.
+- **Unicode:**
+  - grapheme clusters, combining marks, wide CJK characters, emoji with
+    variation selectors (Unicode 17);
+  - mode 2027 for cluster-aware programs;
+  - `ambiguous_width` for CJK setups.
+- **Title and directory:** window title (OSC 0/2) and the working directory
+  (OSC 7), which a new window starts in.
+- **Hyperlinks:** OSC 8 hyperlinks are kept with the text; opening them
+  comes later.
+- **Clipboard:** OSC 52, as in section 5.
+- **Queries:** DA, DSR, DECRQM, XTVERSION and colour queries (OSC 10/11
+  and others), so programs can detect features and the background colour.
+
+## 8. Platforms and environment variables
+
+- **macOS** (tested on macOS 15, Apple silicon): a native window drawn
+  with Metal.
+  - Frames are paced to the display (macOS 14 or later), and the window
+    sleeps when idle (0% CPU).
+  - The window stops drawing while hidden or minimized, but keeps up with
+    the program.
+  - Colours are treated as sRGB.
+- **Linux, X11:** a miniquad window drawn with OpenGL 3.3. Clipboard and
+  PRIMARY selection are as in section 5.
+- **Linux, Wayland:** set `backend = "wayland"` (or
+  `PATTER_BACKEND=wayland`). It runs, but has had less testing. There's no
+  primary selection between programs, and no focus events.
+
+On X11 and Wayland patter redraws at the display's rate even when idle, so
+it uses a little CPU. Fixing that needs a small change in miniquad.
+
+Environment variables patter reads:
+
+| Variable | Effect |
+|---|---|
+| `PATTER_BACKEND` | `x11` / `wayland` (Linux); `miniquad` (macOS: the OpenGL window instead of the native one, as a fallback) |
+| `PATTER_BLOCKING` | `1` / `0`: force the miniquad event loop to wait for events, or not |
+| `PATTER_SCREENSHOT` | `file.ppm`: when the program exits, write the final screen as an image (for bug reports and tests) |
+| `XDG_CONFIG_HOME`, `HOME` | Where the configuration is looked for |
+| `SHELL` | The default program |
+| `DISPLAY`, `WAYLAND_DISPLAY` | Which window system is used on Linux |
+
+## 9. Not yet
+
+These are planned (see PLAN.md section 15):
+
+- **Popups (M6):** the right-click menu, search in the scrollback, a
+  confirmation before closing with a program running and before pasting
+  many lines, and a prompt before a program reads the clipboard.
+- **Text (M7):** colour emoji, and CJK fonts with CFF outlines.
+- **Resizing (M8):** rewrapping lines when the window is resized. Until
+  then, narrowing the window cuts long lines instead of rewrapping them.
+- **M9:** the kitty keyboard protocol, prompt marks (OSC 133), opening
+  URLs and hyperlinks, a macOS app bundle, a `.desktop` file, configuration
+  reload, and a man page.
+
+## 10. Troubleshooting
+
+- **Colours or styles look wrong in a program:** check `echo $TERM`.
+  `xterm-256color` means the terminfo entry isn't installed
+  (`patter --install-terminfo`). Over ssh, see section 1.
+- **A font isn't found:** `patter --list-fonts` lists what patter sees.
+  OpenType fonts with CFF outlines aren't supported yet.
+- **A configuration line is ignored:** patter prints why on stderr when it
+  starts. Run it from another terminal to see the message.
+- **It feels slow:** `patter --stats` prints frame times and throughput
+  every second. Include its output in a report.
+- **macOS: something is wrong with the window or drawing:** try
+  `PATTER_BACKEND=miniquad patter` and say whether the problem is there
+  too.
+- **Report a rendering problem with a picture:**
+  `PATTER_SCREENSHOT=/tmp/s.ppm patter -e your-command` writes the final
+  screen.

@@ -41,6 +41,7 @@ test, are in `design/escape-sequences.md`.
 | `tests/golden` | Golden images written by `patter-render-soft`'s tests; `scenes.rs` defines them, `check.rs` compares a GPU backend with the soft renderer (both shared by `include!`) |
 | `tests/corpus` | Recorded output of ls, git, vim, nvim, less, tmux (`*.bin`) and the screens they produce (`*.snap`) |
 | `design` | Decisions, codebase guide, escape-sequence table |
+| `docs/manual.md` | The user manual: building, options, configuration, keyboard, mouse and clipboard, fonts, platforms |
 
 ## Commands
 
@@ -107,7 +108,9 @@ cargo +nightly fuzz run advance -- -max_len=4096             # in crates/patter-
   `patter-unicode/tests/data/GraphemeBreakTest.txt` come from `tools/ucdgen`;
   never edit them by hand.
 - **Documents stay current:** this file, `design/codebase-guide.md`,
-  `design/decisions.md` and `design/escape-sequences.md`. When the code departs
+  `design/decisions.md`, `design/escape-sequences.md`, the user manual
+  `docs/manual.md` (every option, setting, shortcut and gesture a user can
+  rely on) and `try-me.md`. When the code departs
   from `PLAN.md`, add a numbered entry to `design/decisions.md` saying why.
 - **Commits:** small, described by what changed and why. End the message with
   the `Co-Authored-By` line the session gives you.

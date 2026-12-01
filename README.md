@@ -3,10 +3,10 @@
 A small, fast GPU terminal emulator for Unix-like systems (X11, macOS, Wayland
 best effort), in Rust. Work in progress: the plan is [PLAN.md](PLAN.md).
 
-What exists today (milestones M0 to M4): a working terminal window on macOS
-and X11 (`cargo run --release -p patter`; `patter --help` for options,
-`patter --print-default-config` for the configuration file, `patter
---install-terminfo` for the `patter` terminfo entry), built from:
+What exists today (milestones M0 to M5): a working terminal window on macOS
+and X11 with selection, copy and paste, and mouse support
+(`cargo run --release -p patter`). **How to use it, every option and
+setting: [docs/manual.md](docs/manual.md).** It is built from:
 
 - **`patter-vt`**, the terminal emulation core: a `no_std` library with no
   dependencies besides `patter-unicode`. It parses what programs write
