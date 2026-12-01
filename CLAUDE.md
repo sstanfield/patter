@@ -41,8 +41,9 @@ commit locally, never push (give him the command if asked). Run
 - **M8 (reflow and performance) in progress:** reflow on resize is done
   (D-69: `patter-vt`'s `reflow.rs`, the round-trip property test in
   `tests/reflow.rs`), and frames allocate nothing in steady state (D-70).
-  Left: profiling and the benchmarks (numbers against st, alacritty and
-  kitty need those installed: ask Steve).
+  Profiled and measured ("M8 measurements" in `design/decisions.md`): every
+  target met, nothing the benchmarks justify optimizing. Left: numbers
+  against st, alacritty and kitty (not installed here: ask Steve).
 - **Known gaps (by design for now):** each milestone's "Not done" lists in
   `design/decisions.md` (M6: no match count in the search bar, unavailable
   menu items omitted, Reload Config waits for M9). X11/Wayland idle CPU waits

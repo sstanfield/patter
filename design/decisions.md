@@ -17,7 +17,7 @@ things stand. Last updated 2026-11-30 (M0 to M3 implemented).*
 | M6 Popups with Turbo Ferret | Implemented 2026-12-01, awaiting Steve's checklist (`try-me.md`) | UI drawn by patter's own renderers, identical on soft/Metal/GL; golden images of the menu, search bar and a message window |
 | Turbo Ferret font work (D-65) | Done 2026-12-01 | Pinned at `7c44927`: `.ttc` faces, CFF fonts, lazy fallbacks, UI fallback fonts. Color glyphs are in TF and wait for M7 |
 | M7 Unicode and emoji completeness | Implemented 2026-12-01, awaiting Steve's checklist (`try-me.md`) | Color emoji (D-66), sequences (D-67), the Unicode test page (D-68), identical on soft/Metal/GL; Linux (Noto Color Emoji) to check on Steve's X11 machine. See "M7 acceptance" |
-| M8 Reflow and performance | In progress (2026-12-01) | Reflow done (D-69); the performance pass next |
+| M8 Reflow and performance | Implemented 2026-12-01 except the comparison with st/alacritty/kitty | Reflow (D-69), no allocation in steady-state frames (D-70), targets met ("M8 measurements"); other terminals not installed here |
 | M9 | Not started | |
 
 ### M0 acceptance
@@ -1189,6 +1189,34 @@ scratch buffers in the builder now (`Scratch`), and
 scrolling colored text with a frame built after each line allocate nothing
 (18,000 allocations before). The GPU backends' per-frame bookkeeping is not
 counted (Objective-C and GL drivers allocate on their own).
+
+### M8 measurements (2026-12-01, release, Apple M1 Max, macOS 15)
+
+Core throughput (`vtreplay --bench`, 80×24, 10,000 lines of scrollback):
+
+| Input | MB/s | Target (`PLAN.md` 3.8) |
+|---|---|---|
+| synthetic ASCII | 520 to 546 | ≥ 500 |
+| synthetic SGR | 216 | ≥ 100 |
+| synthetic Unicode (CJK, combining, emoji) | 108 | none |
+| recorded `ls --color` | 433 | ≥ 100 |
+| recorded vim / nvim / tmux / less / `git log --graph` | 302 / 515 / 129 / 670 / 326 | ≥ 100 |
+
+Profile of the ASCII case (`sample`, 3 s): `print_ascii` 35%,
+`Row::reset` 33% (clearing rows recycled from a full scrollback: cold
+memory, so mostly cache misses), the parser 16%, C0 controls 9%. Skipping
+the clear for cells about to be overwritten would need a "lazy reset"
+through the ASCII fast path; at 520+ MB/s (M1 measured 502 to 1,110 by line
+length) the benchmark does not justify it (`PLAN.md`: optimize what the
+benchmarks justify).
+
+Frame builder (`bench_frame`, 300×80, 18,032 glyphs): full rebuild 268 µs
+(target 1 ms), one-row change 20 µs (target 50 µs), scroll by one line
+5 µs. Reflow (`vtreplay --bench-resize`, 10,000 rows): 1.1 to 2.8 ms per
+resize at 80 columns, 3 to 4 ms at 200.
+
+Not measured here: st, alacritty and kitty (none installed on this
+machine); and Steve's X11 machine.
 
 ## Full code review (2026-11-30, after M5)
 
