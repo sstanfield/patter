@@ -238,6 +238,8 @@ pub struct MiniquadRenderer {
     /// uploads go astray; tf-updates.md M-7). Pages and targets are reused
     /// when the size allows, so this stays small.
     retired: Vec<TextureId>,
+    /// Render passes no longer used (kept for the same reason).
+    retired_passes: Vec<RenderPass>,
 }
 
 /// The draws of the last frame: the instance buffers still hold their data.
@@ -390,6 +392,7 @@ impl MiniquadRenderer {
             gamma_tex,
             gamma_of: 1.0,
             retired: Vec::new(),
+            retired_passes: Vec::new(),
         }
     }
 
@@ -467,7 +470,9 @@ impl WindowRenderer for MiniquadRenderer {
                 self.target = Some((pass, tex, old));
                 return;
             }
-            self.ctx.delete_render_pass(pass);
+            // Not `delete_render_pass`: it deletes the texture too, which
+            // miniquad's binding cache does not survive (tf-updates.md M-7).
+            self.retired_passes.push(pass);
             self.retired.push(tex);
         }
         if let Some(size) = size {
@@ -556,8 +561,8 @@ impl Renderer for MiniquadRenderer {
 
     fn update_atlas(&mut self, u: &AtlasUpdate) {
         if let Some(Some(p)) = self.pages.get(u.page as usize)
-            && u.x + u.w <= p.size
-            && u.y + u.h <= p.size
+            && u64::from(u.x) + u64::from(u.w) <= u64::from(p.size)
+            && u64::from(u.y) + u64::from(u.h) <= u64::from(p.size)
             && u.w > 0
             && u.h > 0
         {

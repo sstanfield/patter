@@ -123,6 +123,9 @@ pub struct FrameBuilder {
     bg: Vec<BgInstance>,
     glyphs: Vec<GlyphInstance>,
     deco: Vec<RectInstance>,
+    /// Per display row, where its glyphs and decorations start in `glyphs`
+    /// and `deco` (overlays blank cells they cover: `clear_cells`).
+    row_starts: Vec<(usize, usize)>,
     pages_announced: usize,
     fonts_id: u32,
     new_pages: Vec<(u8, AtlasFormat, u32)>,
@@ -312,6 +315,7 @@ impl FrameBuilder {
             self.bg.clear();
             self.glyphs.clear();
             self.deco.clear();
+            self.row_starts.clear();
             let generation = fonts.generation();
             let opts = self.opts;
             let ctx = Ctx { palette, default_fg, default_bg, opts: &opts };
@@ -327,6 +331,7 @@ impl FrameBuilder {
                     self.stats.rows_cached += 1;
                 }
                 let y = (pad.top + i as u32 * m.height) as i16;
+                self.row_starts.push((self.glyphs.len(), self.deco.len()));
                 self.bg.extend(cache.bg.iter().map(|b| {
                     let mut b = *b;
                     b.row = i as u16;
@@ -353,8 +358,14 @@ impl FrameBuilder {
                 break;
             }
             // The atlas was cleared while building: slots used earlier in this
-            // frame are stale. Rebuild everything once.
+            // frame are stale. Rebuild everything once, with more room and
+            // without emptying the atlas again (a glyph that still does not
+            // fit is left out: clearing again would leave stale slots in this
+            // frame and make every later one rebuild).
+            fonts.atlas_overflowed();
+            fonts.set_evict(false);
         }
+        fonts.set_evict(true);
         self.stats.glyphs = self.glyphs.len() as u32;
 
         self.new_pages.clear();
@@ -464,7 +475,11 @@ impl FrameBuilder {
                     flags: 0,
                     color: rgba(cursor),
                 });
-                // The character under the cursor, in the cell's background.
+                // The character under the cursor, in the cell's background,
+                // instead of (not over) the row's copy: drawn over it, the
+                // edges kept some of the text color when the cursor color
+                // differs from it.
+                self.clear_cells(drow, x as i32, x as i32 + w as i32, false);
                 if !colors.hidden
                     && let Some(slot) = glyph(fonts, row, &cell, span as u8)
                 {
@@ -493,6 +508,42 @@ impl FrameBuilder {
 }
 
 impl FrameBuilder {
+    /// Blanks pixel columns `[x0, x1)` of display row `drow`: its glyphs whose
+    /// middle lies there are emptied, and (with `decorations`) its
+    /// decorations are cut around them. For overlays drawn in place of the
+    /// row's content.
+    fn clear_cells(&mut self, drow: usize, x0: i32, x1: i32, decorations: bool) {
+        let Some(&(g0, d0)) = self.row_starts.get(drow) else { return };
+        let (g1, d1) = self.row_starts.get(drow + 1).copied().unwrap_or((self.glyphs.len(), self.deco.len()));
+        let (g1, d1) = (g1.min(self.glyphs.len()), d1.min(self.deco.len()));
+        for g in &mut self.glyphs[g0..g1] {
+            let mid = g.pos[0] as i32 + g.size[0] as i32 / 2;
+            if (x0..x1).contains(&mid) {
+                g.size = [0, 0];
+            }
+        }
+        if !decorations {
+            return;
+        }
+        let mut right_parts = Vec::new();
+        for d in &mut self.deco[d0..d1] {
+            let (dx0, dx1) = (d.pos[0] as i32, d.pos[0] as i32 + d.size[0] as i32);
+            if dx1 <= x0 || dx0 >= x1 {
+                continue;
+            }
+            if dx1 > x1 {
+                // The part right of the area, phase kept (patterns use the
+                // absolute x).
+                let mut r = *d;
+                r.pos[0] = x1 as i16;
+                r.size[0] = (dx1 - x1) as u16;
+                right_parts.push(r);
+            }
+            d.size[0] = (x0 - dx0).max(0) as u16;
+        }
+        self.deco.extend(right_parts);
+    }
+
     /// Draws input method text at the cursor (see [`Overlays::preedit`]).
     /// False if the cursor is not on screen (the text is not drawn).
     #[allow(clippy::too_many_arguments)]
@@ -536,9 +587,16 @@ impl FrameBuilder {
             fit += 1;
         }
         clusters.truncate(fit);
+        if total == 0 {
+            return false; // not even one character fits: the cursor stays
+        }
         let col0 = c.col.min(cols - total);
         let pad = self.opts.padding;
         let y = (pad.top + drow as u32 * m.height) as i16;
+        // The row's own text and decorations under it go: the composition
+        // replaces them (a background alone let them show through).
+        let x0 = (pad.left + col0 as u32 * m.width) as i32;
+        self.clear_cells(drow, x0, x0 + (total as u32 * m.width) as i32, true);
         let mut flags = 0;
         if col0 + total == cols {
             flags |= BgInstance::EXTEND_RIGHT;

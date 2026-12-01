@@ -144,6 +144,17 @@ impl Atlas {
         Some(((self.pages.len() - 1) as u8, x as u16, y as u16))
     }
 
+    /// Allows more pages (up to `limit`): a screen needed more glyphs than
+    /// fit.
+    pub fn grow(&mut self, limit: usize) {
+        self.max_pages = (self.max_pages * 2).min(limit.clamp(1, 256)).max(self.max_pages);
+    }
+
+    /// The most pages it may have.
+    pub fn max_pages(&self) -> usize {
+        self.max_pages
+    }
+
     /// Empties every page (the pages stay; their contents are cleared).
     pub fn clear(&mut self) {
         let size = self.size;

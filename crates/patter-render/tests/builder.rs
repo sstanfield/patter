@@ -244,3 +244,71 @@ fn preedit_is_cut_to_the_row_and_needs_the_cursor_on_screen() {
     let frame = b.build(&t, &mut f, VIEW, &ov);
     assert!(frame.bg.iter().all(|g| g.span != 4), "{:?}", frame.bg);
 }
+
+/// The character under a focused block cursor is drawn once, by the cursor
+/// (in the cell's background color), not also by its row in the text color
+/// underneath: with a cursor color of its own, the row's copy showed at the
+/// glyph's edges.
+#[test]
+fn the_block_cursor_replaces_its_character() {
+    let mut f = fonts();
+    let t = term(5, 1, "ab\x1b]12;#ff0000\x07\x1b[1;1H");
+    let mut b = FrameBuilder::new(FrameOptions::default());
+    let frame = b.build(&t, &mut f, VIEW, &Overlays::default());
+    let w = f.metrics().width as i32;
+    let pad = FrameOptions::default().padding.left as i32;
+    let in_cell = |g: &&patter_render::GlyphInstance| {
+        let mid = g.pos[0] as i32 + g.size[0] as i32 / 2;
+        g.size[0] > 0 && (pad..pad + w).contains(&mid)
+    };
+    assert_eq!(frame.glyphs.iter().filter(in_cell).count(), 1, "{:?}", frame.glyphs);
+}
+
+/// Composition over underlined text: the underline is cut around it (and
+/// the rest of the row keeps its underline).
+#[test]
+fn preedit_cuts_decorations_under_it() {
+    let mut f = fonts();
+    let t = term(10, 1, "\x1b[4mabcdefgh\x1b[m\x1b[1;3H");
+    let mut b = FrameBuilder::new(FrameOptions { cursor_on: false, ..Default::default() });
+    let ov = Overlays { preedit: Some("xy"), ..Overlays::default() };
+    let frame = b.build(&t, &mut f, VIEW, &ov);
+    let w = f.metrics().width as i32;
+    let pad = FrameOptions::default().padding.left as i32;
+    let (x0, x1) = (pad + 2 * w, pad + 4 * w);
+    let underline_color = frame.decorations.last().unwrap().color; // the preedit's own
+    for d in frame.decorations.iter().filter(|d| d.size[0] > 0) {
+        let (dx0, dx1) = (d.pos[0] as i32, d.pos[0] as i32 + d.size[0] as i32);
+        let is_preedit = (dx0, dx1) == (x0, x1) && d.color == underline_color;
+        assert!(is_preedit || dx1 <= x0 || dx0 >= x1, "{d:?} overlaps the composition");
+    }
+    // Underline remains on both sides.
+    assert!(frame.decorations.iter().any(|d| d.size[0] > 0 && (d.pos[0] as i32) < x0));
+    assert!(frame.decorations.iter().any(|d| d.size[0] > 0 && (d.pos[0] as i32) >= x1));
+}
+
+/// A screen that needs more glyphs than the atlas holds: the atlas grows,
+/// the frame is rebuilt once, and later frames are cached (it once emptied
+/// the atlas again in the retry, so every frame rebuilt everything with
+/// stale slots).
+#[test]
+fn an_atlas_overflow_grows_it_and_does_not_thrash() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fonts");
+    let mut cfg = FontConfig::new(FontData::load(dir.join("DejaVuSansMono.ttf")).unwrap(), 16.0);
+    cfg.atlas_page_size = 64;
+    cfg.atlas_max_pages = 1;
+    let mut f = Fonts::new(cfg);
+    let text: String = ('!'..='~').chain('À'..='ÿ').collect();
+    let t = term(40, 5, &text);
+    let mut b = FrameBuilder::new(FrameOptions { cursor_on: false, ..Default::default() });
+    let ov = Overlays::default();
+    b.build(&t, &mut f, VIEW, &ov);
+    assert!(f.evictions() >= 1, "the test needs an overflow");
+    assert!(f.atlas_max_pages() > 1, "the atlas grew");
+    let generation = f.generation();
+    let glyphs = b.build(&t, &mut f, VIEW, &ov).glyphs.len();
+    assert_eq!(f.generation(), generation, "no further clearing");
+    assert!(!b.stats().full && b.stats().rows_rebuilt == 0, "{:?}", b.stats());
+    // Every character is drawn (none dropped once the atlas had grown).
+    assert!(glyphs >= text.chars().count() - 1, "{glyphs}");
+}

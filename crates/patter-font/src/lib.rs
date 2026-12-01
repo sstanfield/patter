@@ -276,6 +276,10 @@ enum GlyphKey {
     Cluster(String, u8, u8),
 }
 
+/// How far the atlas may grow when one screen needs more than it holds
+/// (pages of the configured size: 16 MiB at the default 1024²).
+pub const MAX_GROWN_PAGES: usize = 16;
+
 /// The font stack: faces, metrics, the glyph cache and its atlas.
 #[derive(Debug)]
 pub struct Fonts {
@@ -296,6 +300,8 @@ pub struct Fonts {
     coverage: Vec<u8>,
     generation: u32,
     evictions: u32,
+    /// A full atlas is emptied to make room (else the glyph is not drawn).
+    evict: bool,
     id: u32,
 }
 
@@ -354,6 +360,7 @@ impl Fonts {
             coverage: Vec::new(),
             generation: 0,
             evictions: 0,
+            evict: true,
             id: NEXT_ID.fetch_add(1, core::sync::atomic::Ordering::Relaxed),
         }
     }
@@ -400,6 +407,26 @@ impl Fonts {
         self.evictions
     }
 
+    /// One screen needed more glyphs than the atlas holds: allow more pages
+    /// (up to [`MAX_GROWN_PAGES`]). While `evict` is false the atlas keeps
+    /// growing as needed and, at the limit, glyphs that do not fit are left
+    /// out instead of emptying the atlas again (which made the frame use
+    /// stale slots and every later frame rebuild everything).
+    pub fn atlas_overflowed(&mut self) {
+        self.atlas.grow(MAX_GROWN_PAGES);
+    }
+
+    /// Whether a full atlas may be emptied to make room (see
+    /// [`atlas_overflowed`](Self::atlas_overflowed)).
+    pub fn set_evict(&mut self, evict: bool) {
+        self.evict = evict;
+    }
+
+    /// The most atlas pages it may use now.
+    pub fn atlas_max_pages(&self) -> usize {
+        self.atlas.max_pages()
+    }
+
     /// The glyph for one code point spanning `span` cells (1 or 2), rasterized
     /// on first use. `None` for blanks (space and the like).
     pub fn glyph_char(&mut self, c: char, style: Style, span: u8) -> Option<GlyphSlot> {
@@ -436,12 +463,9 @@ impl Fonts {
     }
 
     fn glyph_uncached(&mut self, key: GlyphKey) -> Option<GlyphSlot> {
-        let generation = self.generation;
+        // If the atlas was cleared while adding this glyph, the slot was
+        // taken after the clear (valid) and the caches were reset.
         let slot = self.rasterize(&key);
-        if self.generation != generation {
-            // The atlas was cleared while adding this glyph: the slot was
-            // taken after the clear and is valid; the caches were reset.
-        }
         self.cache.insert(key, slot);
         slot
     }
@@ -476,9 +500,6 @@ impl Fonts {
         let style = [Style::Regular, Style::Bold, Style::Italic, Style::BoldItalic][style as usize & 3];
         let m = self.metrics;
         if let Some(bitmap) = boxdraw::draw(text_first, m.width * span.max(1) as u32, m.height, m.underline_thickness) {
-            if bitmap.w == 0 {
-                return None;
-            }
             return self.store(bitmap.w, bitmap.h, 0, 0, &bitmap.data);
         }
         // The parts drawn at one origin: the base, then combining marks.
@@ -505,7 +526,6 @@ impl Fonts {
         let scale = base.scale(self.size_px);
         let room = (m.width * span.max(1) as u32) as f32;
         let advance = base.font.advance_width(base_glyph) as f32 * scale;
-        // Too wide for its cells (a fallback symbol): scale down, never up.
         // Glyphs from a fallback face, and wide ones, are centred in their cells.
         let is_fallback = base_ref.face as usize >= self.faces.len() - self.fallbacks;
         // A fallback glyph too wide for its cells is scaled down (never up).
@@ -567,6 +587,18 @@ impl Fonts {
         }
         let pos = match self.atlas.insert(w, h, data) {
             Some(p) => p,
+            // While a frame is rebuilt after an overflow: grow (up to the
+            // limit) rather than empty the atlas again.
+            None if !self.evict => loop {
+                let before = self.atlas.max_pages();
+                self.atlas.grow(MAX_GROWN_PAGES);
+                if self.atlas.max_pages() == before {
+                    return None;
+                }
+                if let Some(p) = self.atlas.insert(w, h, data) {
+                    break p;
+                }
+            },
             None => {
                 self.atlas.clear();
                 self.cache.clear();

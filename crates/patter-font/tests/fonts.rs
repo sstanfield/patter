@@ -96,6 +96,24 @@ fn discovery_index_is_cached_and_rebuilt_when_a_directory_changes() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A font directory that did not exist at the first scan is noticed once it
+/// is created (`~/.local/share/fonts` made later; the index once stayed
+/// "fresh" for ever).
+#[test]
+fn a_font_directory_created_later_is_noticed() {
+    let dir = temp_dir("later");
+    let cache = dir.join("fonts.idx");
+    let fonts = dir.join("not-yet");
+    std::fs::create_dir_all(&dir).unwrap();
+    assert!(FontIndex::load_or_scan(std::slice::from_ref(&fonts), Some(&cache)).entries.is_empty());
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    assert!(FontIndex::load_or_scan(std::slice::from_ref(&fonts), Some(&cache)).entries.is_empty());
+    std::fs::create_dir_all(&fonts).unwrap();
+    std::fs::write(fonts.join("Mono.ttf"), MONO).unwrap();
+    assert_eq!(FontIndex::load_or_scan(std::slice::from_ref(&fonts), Some(&cache)).entries.len(), 1);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 struct Rng(u64);
 impl Rng {
     fn next(&mut self) -> u64 {

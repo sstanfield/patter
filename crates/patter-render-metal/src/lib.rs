@@ -535,8 +535,9 @@ fn replace(texture: &Texture, x: u32, y: u32, w: u32, h: u32, bytes_per_pixel: u
     };
     // SAFETY: `data` holds `h` rows of `row` bytes (checked above); callers
     // check the region lies inside the texture, whose format has
-    // `bytes_per_pixel` bytes per pixel. No frame in flight reads the region
-    // (new atlas regions; cleared pages are written after `wait_idle`).
+    // `bytes_per_pixel` bytes per pixel. (What the GPU sees of a texel a
+    // frame in flight also reads: dirty regions rewrite such texels with the
+    // same bytes, and a refilled page is written after `wait_idle`.)
     unsafe {
         let ptr = NonNull::new(data.as_ptr().cast_mut()).expect("slice pointer").cast::<c_void>();
         texture.replaceRegion_mipmapLevel_withBytes_bytesPerRow(region, 0, ptr, row);
@@ -626,12 +627,19 @@ impl Renderer for MetalRenderer {
     }
 
     fn update_atlas(&mut self, u: &AtlasUpdate) {
-        if let Some(Some(p)) = self.pages.get(u.page as usize)
-            && u.x + u.w <= p.size
-            && u.y + u.h <= p.size
-        {
-            replace(&p.texture, u.x, u.y, u.w, u.h, p.format.bytes(), &u.data);
+        let Some(Some(p)) = self.pages.get(u.page as usize) else { return };
+        let size = u64::from(p.size);
+        if u64::from(u.x) + u64::from(u.w) > size || u64::from(u.y) + u64::from(u.h) > size {
+            return;
         }
+        // A whole page rewritten is an emptied atlas refilled (the frame
+        // builder keeps its pages): frames in flight still read the old
+        // glyphs there, so they finish first.
+        if u.x == 0 && u.y == 0 && u.w == p.size && u.h == p.size {
+            self.wait_idle();
+        }
+        let Some(Some(p)) = self.pages.get(u.page as usize) else { return };
+        replace(&p.texture, u.x, u.y, u.w, u.h, p.format.bytes(), &u.data);
     }
 
     fn draw_grid(&mut self, f: &Frame<'_>) {
@@ -651,18 +659,19 @@ impl Renderer for MetalRenderer {
             glyphs: Vec::new(),
             rects: f.decorations.len(),
         };
-        // Glyphs: grouped by page into one buffer, one draw per page.
+        // Glyphs in the frame's order (overlapping glyphs blend as in the soft
+        // renderer), one draw per run of the same page.
         self.scratch.clear();
-        for (pi, page) in self.pages.iter().enumerate() {
-            let Some(page) = page else { continue };
-            if page.format != AtlasFormat::R8 {
+        for g in f.glyphs.iter().filter(|g| g.kind == GlyphInstance::MASK) {
+            let pi = g.page as usize;
+            if !matches!(self.pages.get(pi), Some(Some(p)) if p.format == AtlasFormat::R8) {
                 continue; // color glyphs: M7
             }
-            let first = self.scratch.len();
-            self.scratch.extend(f.glyphs.iter().filter(|g| g.page as usize == pi && g.kind == GlyphInstance::MASK));
-            if self.scratch.len() > first {
-                last.glyphs.push((pi, first, self.scratch.len() - first));
+            match last.glyphs.last_mut() {
+                Some((page, _, n)) if *page == pi => *n += 1,
+                _ => last.glyphs.push((pi, self.scratch.len(), 1)),
             }
+            self.scratch.push(*g);
         }
         let slot = &mut self.slots[si];
         slot.wait();

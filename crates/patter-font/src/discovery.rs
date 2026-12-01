@@ -109,8 +109,10 @@ impl FontIndex {
         if !seen.insert(fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf())) {
             return;
         }
-        let Ok(rd) = fs::read_dir(dir) else { return };
+        // Recorded even if missing or unreadable (mtime 0): creating it later
+        // changes its mtime, so the index notices and rescans.
         self.dirs.push((dir.to_path_buf(), mtime(dir)));
+        let Ok(rd) = fs::read_dir(dir) else { return };
         let mut items: Vec<_> = rd.filter_map(Result::ok).map(|e| e.path()).collect();
         // Files, then real directories, then links to directories: a font
         // reachable both ways is recorded under its real path.
@@ -195,7 +197,9 @@ impl FontIndex {
                 text(&e.path).ok_or_else(unrepresentable)?
             ));
         }
-        let tmp = path.with_extension("tmp");
+        // One temporary file per process: two patters writing the index at
+        // once must not rename each other's half-written file into place.
+        let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
         fs::write(&tmp, s)?;
         fs::rename(tmp, path)
     }
