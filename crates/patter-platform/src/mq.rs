@@ -10,8 +10,14 @@ use crate::{
 };
 
 /// False once the window is closing: miniquad's request channel goes away
-/// with its loop, and `schedule_update` would then panic in the waking thread.
-static ALIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// with its loop, and `schedule_update` would then panic in the waking
+/// thread. A lock, not an atomic: checking and sending must not straddle
+/// the loop's end.
+static ALIVE: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
+
+fn set_alive(alive: bool) {
+    *ALIVE.lock().unwrap_or_else(|e| e.into_inner()) = alive;
+}
 
 /// True if the blocking event loop can be woken from other threads here.
 fn wake_works() -> bool {
@@ -44,7 +50,7 @@ pub fn run(cfg: WindowConfig, make: impl FnOnce(&mut dyn Platform, Gpu) -> Box<d
     };
     let text_first = x11_will_be_used(cfg.wayland);
     let mut make = Some(make);
-    ALIVE.store(true, std::sync::atomic::Ordering::Release);
+    set_alive(true);
     miniquad::start(conf, move || {
         // X11: PRIMARY through a connection of patter's own.
         #[cfg(all(unix, not(target_os = "macos")))]
@@ -67,7 +73,7 @@ pub fn run(cfg: WindowConfig, make: impl FnOnce(&mut dyn Platform, Gpu) -> Box<d
             activated: false,
         })
     });
-    ALIVE.store(false, std::sync::atomic::Ordering::Release);
+    set_alive(false);
 }
 
 struct MqPlatform {
@@ -206,13 +212,14 @@ impl Platform for MqPlatform {
     }
 
     fn quit(&mut self) {
-        ALIVE.store(false, std::sync::atomic::Ordering::Release);
+        set_alive(false);
         miniquad::window::order_quit();
     }
 
     fn waker(&self) -> Waker {
         Waker::new(|| {
-            if !ALIVE.load(std::sync::atomic::Ordering::Acquire) {
+            let alive = ALIVE.lock().unwrap_or_else(|e| e.into_inner());
+            if !*alive {
                 return;
             }
             miniquad::window::schedule_update();
@@ -237,13 +244,7 @@ impl Platform for MqPlatform {
     }
 
     fn open_url(&mut self, url: &str) {
-        let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-        let _ = std::process::Command::new(opener)
-            .arg(url)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn();
+        crate::open_url_with(if cfg!(target_os = "macos") { "open" } else { "xdg-open" }, url);
     }
 }
 
@@ -407,7 +408,10 @@ impl EventHandler for Stage {
     }
 
     fn mouse_wheel_event(&mut self, dx: f32, dy: f32) {
-        self.send(PlatformEvent::Wheel { dx, dy, mods: self.mods });
+        // In notches: X11 sends one per notch; Wayland about 10; miniquad on
+        // macOS lines × 10 (wheels) or points (trackpads).
+        let per_notch = if self.text_first { 1.0 } else { 10.0 };
+        self.send(PlatformEvent::Wheel { dx: dx / per_notch, dy: dy / per_notch, mods: self.mods });
     }
 
     fn mouse_button_down_event(&mut self, b: miniquad::MouseButton, x: f32, y: f32) {
@@ -419,9 +423,7 @@ impl EventHandler for Stage {
     }
 
     fn char_event(&mut self, ch: char, m: KeyMods, _repeat: bool) {
-        // Control characters arrive as key events too, and macOS sends arrows
-        // and function keys in the private use area.
-        if ch.is_control() || ('\u{F700}'..='\u{F8FF}').contains(&ch) {
+        if crate::is_function_key_char(ch) {
             return;
         }
         let ev = PlatformEvent::Text { ch, mods: mods(m) };
@@ -429,7 +431,9 @@ impl EventHandler for Stage {
             if let Some(t) = self.pending_text.replace(ev) {
                 self.app.event(t, &mut self.plat);
             }
-        } else if !self.drop_text {
+        } else if !std::mem::take(&mut self.drop_text) {
+            // One text event per key: the flag is used up here, so text from
+            // a key miniquad has no key code for is not dropped by a stale one.
             self.send(ev);
         }
     }
@@ -448,6 +452,7 @@ impl EventHandler for Stage {
 
     fn key_up_event(&mut self, k: MqKey, m: KeyMods) {
         self.mods = held(k, m, false);
+        self.drop_text = false;
         self.send(PlatformEvent::KeyUp { key: key(k), mods: mods(m) });
     }
 
@@ -456,12 +461,15 @@ impl EventHandler for Stage {
     // X11: focus. Elsewhere not reliable focus either (tf-updates.md M-3,
     // M-8): ignored.
     fn window_minimized_event(&mut self) {
+        // Keys released in another window are never seen: forget them.
+        self.mods = Mods::default();
         if self.text_first {
             self.send(PlatformEvent::Focus(false));
         }
     }
 
     fn window_restored_event(&mut self) {
+        self.mods = Mods::default();
         if self.text_first {
             self.send(PlatformEvent::Focus(true));
         }
@@ -595,6 +603,44 @@ mod tests {
         let l = log.borrow();
         assert!(matches!(&l[1], PlatformEvent::MouseDown { mods, .. } if mods.shift), "{l:?}");
         assert!(matches!(&l[3], PlatformEvent::MouseMove { mods, .. } if !mods.shift), "{l:?}");
+    }
+
+    /// The flag that drops a used key's text is used up by that text: text
+    /// from a key miniquad sends no key event for (ISO §) still types.
+    #[test]
+    fn a_used_key_drops_only_its_own_text() {
+        let none = KeyMods { shift: false, ctrl: false, alt: false, logo: false };
+        let (mut s, log) = stage(false);
+        s.key_down_event(MqKey::Kp5, none, false); // used by the recorder
+        s.char_event('5', none, false);
+        s.char_event('§', none, false); // no key event of its own
+        assert_eq!(names(&log.borrow()), ["key KpDigit(5)", "text §"]);
+    }
+
+    /// Modifiers released in another window are forgotten on focus changes
+    /// (Alt+Tab away once left Alt stuck: drags became block selections).
+    #[test]
+    fn focus_changes_reset_modifiers() {
+        let none = KeyMods { shift: false, ctrl: false, alt: false, logo: false };
+        let (mut s, log) = stage(true);
+        s.key_down_event(MqKey::LeftAlt, none, false);
+        s.window_minimized_event();
+        s.window_restored_event();
+        s.mouse_button_down_event(miniquad::MouseButton::Left, 1.0, 1.0);
+        let l = log.borrow();
+        assert!(matches!(l.last(), Some(PlatformEvent::MouseDown { mods, .. }) if !mods.alt), "{l:?}");
+    }
+
+    /// Wheel events are in notches whatever the backend's units.
+    #[test]
+    fn wheel_is_in_notches() {
+        let (mut x11, log) = stage(true);
+        x11.mouse_wheel_event(0.0, 1.0);
+        let (mut wl, log2) = stage(false);
+        wl.mouse_wheel_event(0.0, 10.0);
+        for l in [log, log2] {
+            assert!(matches!(l.borrow()[0], PlatformEvent::Wheel { dy, .. } if dy == 1.0));
+        }
     }
 
     #[test]

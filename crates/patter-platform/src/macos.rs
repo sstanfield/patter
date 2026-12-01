@@ -49,7 +49,7 @@ use objc2_quartz_core::{CADisplayLink, CALayer, CAMetalLayer};
 
 use crate::{
     App, Clipboard, ClipboardKind, CursorIcon, Gpu, KeyCode, MemoryClipboard, MetalSurface, Mods, MouseButton,
-    Platform, PlatformEvent, Waker, WindowConfig,
+    Platform, PlatformEvent, Waker, WindowConfig, is_function_key_char,
 };
 
 enum Msg {
@@ -224,6 +224,10 @@ struct ViewIvars {
     marked: RefCell<String>,
     /// The modifiers of the key being interpreted (text typed by it gets them).
     key_mods: Cell<Option<Mods>>,
+    /// A key handed to the text system without being offered to the
+    /// application first (it arrived while text was marked). If the text
+    /// system gives it back as a command, the application gets it then.
+    unoffered: Cell<Option<PlatformEvent>>,
     /// The cursor cell in framebuffer pixels (x, y, w, h), for input methods.
     ime_area: Cell<[f64; 4]>,
 }
@@ -316,19 +320,15 @@ define_class!(
             self.key(event);
         }
 
-        /// A modifier key alone: down or up, from whether its flag is now set.
+        /// A modifier key alone: down or up, from whether that key's own
+        /// (device-dependent) bit is now set, so releasing one of two held
+        /// Shift keys is a release.
         #[unsafe(method(flagsChanged:))]
         fn flags_changed(&self, event: &NSEvent) {
             let f = event.modifierFlags();
-            let flag = match event.keyCode() {
-                0x38 | 0x3C => NSEventModifierFlags::Shift,
-                0x3B | 0x3E => NSEventModifierFlags::Control,
-                0x3A | 0x3D => NSEventModifierFlags::Option,
-                0x37 | 0x36 => NSEventModifierFlags::Command,
-                _ => return,
-            };
+            let Some(bit) = modifier_key_bit(event.keyCode()) else { return };
             let (key, mods) = (KeyCode::Modifier, mods(f));
-            post(Msg::Event(if f.contains(flag) {
+            post(Msg::Event(if f.0 & bit != 0 {
                 PlatformEvent::Key { key, mods, repeat: false }
             } else {
                 PlatformEvent::KeyUp { key, mods }
@@ -406,12 +406,12 @@ define_class!(
 
         #[unsafe(method(scrollWheel:))]
         fn scroll_wheel(&self, event: &NSEvent) {
-            // As miniquad reported it: points for trackpads, lines × 10 for
-            // wheels with notches.
+            // In notches: wheels give lines (one per notch); trackpads give
+            // points, about 10 to a notch.
             let (mut dx, mut dy) = (event.scrollingDeltaX(), event.scrollingDeltaY());
-            if !event.hasPreciseScrollingDeltas() {
-                dx *= 10.0;
-                dy *= 10.0;
+            if event.hasPreciseScrollingDeltas() {
+                dx /= 10.0;
+                dy /= 10.0;
             }
             post_event(PlatformEvent::Wheel { dx: dx as f32, dy: dy as f32, mods: mods(event.modifierFlags()) });
         }
@@ -427,10 +427,17 @@ define_class!(
             self.commit(&text_of(string));
         }
 
-        /// Commands (moveUp:, insertNewline:, ...) for keys the application
-        /// was offered first and did not use: nothing to do.
+        /// Commands (moveUp:, insertNewline:, ...): for a key the application
+        /// was offered and did not use, nothing to do. A key that came while
+        /// text was marked and that the text system does not compose (Return
+        /// after a dead key: `insertText:` of the accent, then
+        /// `insertNewline:`) goes to the application now.
         #[unsafe(method(doCommandBySelector:))]
-        fn do_command_by_selector(&self, _selector: Sel) {}
+        fn do_command_by_selector(&self, _selector: Sel) {
+            if let Some(ev) = self.ivars().unoffered.take() {
+                post(Msg::Event(ev));
+            }
+        }
 
         #[unsafe(method(setMarkedText:selectedRange:replacementRange:))]
         fn set_marked_text(&self, string: &AnyObject, _selected: NSRange, _replacement: NSRange) {
@@ -515,6 +522,7 @@ impl PatterView {
             live_resize,
             marked: RefCell::new(String::new()),
             key_mods: Cell::new(None),
+            unoffered: Cell::new(None),
             ime_area: Cell::new([0.0; 4]),
         });
         // SAFETY: NSView's designated initializer.
@@ -534,12 +542,18 @@ impl PatterView {
     /// The view's size or scale changed: size the drawables to match and
     /// draw at once (during a live resize nothing else would draw).
     fn resized(&self) {
+        let (w, h) = self.size_layer();
+        post(Msg::Event(PlatformEvent::Resize { width: w, height: h }));
+        post(Msg::Draw);
+    }
+
+    /// Sizes the layer's drawables to the view; returns the size in pixels.
+    fn size_layer(&self) -> (u32, u32) {
         let (w, h) = self.pixels();
         let layer = &self.ivars().layer;
         layer.setContentsScale(self.scale());
         layer.setDrawableSize(CGSize { width: f64::from(w), height: f64::from(h) });
-        post(Msg::Event(PlatformEvent::Resize { width: w, height: h }));
-        post(Msg::Draw);
+        (w, h)
     }
 
     fn position(&self, event: &NSEvent) -> (f32, f32) {
@@ -551,18 +565,25 @@ impl PatterView {
     /// A key went down. The application sees it first; if it does not use
     /// it, AppKit's text system does (typing, dead keys, input methods).
     /// While an input method composes, the key goes to it alone.
+    ///
+    /// Assumes keys do not arrive while the application is running (AppKit
+    /// does not deliver key events from inside our callbacks): a queued key
+    /// would have no answer yet, and its text would be typed regardless.
     fn key(&self, event: &NSEvent) {
         let m = mods(event.modifierFlags());
+        let ev = PlatformEvent::Key { key: key(event.keyCode()), mods: m, repeat: event.isARepeat() };
         if self.ivars().marked.borrow().is_empty() {
-            let ev = PlatformEvent::Key { key: key(event.keyCode()), mods: m, repeat: event.isARepeat() };
             if post(Msg::Event(ev)) == Some(true) {
                 request_draw();
                 return;
             }
+        } else {
+            self.ivars().unoffered.set(Some(ev));
         }
         self.ivars().key_mods.set(Some(m));
         self.interpretKeyEvents(&NSArray::from_slice(&[event]));
         self.ivars().key_mods.set(None);
+        self.ivars().unoffered.set(None);
         request_draw();
     }
 
@@ -599,11 +620,20 @@ fn other_button(event: &NSEvent) -> MouseButton {
     if event.buttonNumber() == 2 { MouseButton::Middle } else { MouseButton::Other }
 }
 
-/// Characters a key event carries that are not text: control characters
-/// (the key event covers them) and the private-use characters AppKit gives
-/// arrows and function keys.
-fn is_function_key_char(ch: char) -> bool {
-    ch.is_control() || ('\u{F700}'..='\u{F8FF}').contains(&ch)
+/// The device-dependent modifier bit of a modifier key (IOKit's
+/// `NX_DEVICE*KEYMASK`), by virtual key code.
+fn modifier_key_bit(code: u16) -> Option<usize> {
+    Some(match code {
+        0x3B => 0x0001, // left Control
+        0x38 => 0x0002, // left Shift
+        0x3C => 0x0004, // right Shift
+        0x37 => 0x0008, // left Command
+        0x36 => 0x0010, // right Command
+        0x3A => LEFT_OPTION,
+        0x3D => RIGHT_OPTION,
+        0x3E => 0x2000, // right Control
+        _ => return None,
+    })
 }
 
 /// Device-dependent modifier bits (IOKit's `NX_DEVICELALTKEYMASK` and
@@ -756,11 +786,17 @@ define_class!(
             }
         }
 
-        /// Cmd+Q: the application decides (it may ask first) and calls `quit`.
+        /// Cmd+Q, logging out, restarting: the application decides (it may
+        /// ask first). If it quit, the answer is "now": cancelling would
+        /// abort the user's log out.
         #[unsafe(method(applicationShouldTerminate:))]
         fn should_terminate(&self, _: &NSApplication) -> NSApplicationTerminateReply {
             post_event(PlatformEvent::QuitRequested);
-            NSApplicationTerminateReply::TerminateCancel
+            if QUITTING.get() {
+                NSApplicationTerminateReply::TerminateNow
+            } else {
+                NSApplicationTerminateReply::TerminateCancel
+            }
         }
     }
 
@@ -893,7 +929,7 @@ pub fn run(cfg: WindowConfig, make: impl FnOnce(&mut dyn Platform, Gpu) -> Box<d
     window.makeFirstResponder(Some(&view));
     window.center();
     window.makeKeyAndOrderFront(None);
-    view.resized_layer_only();
+    view.size_layer();
 
     let wake = WakeSource::new();
     WAKE.with_borrow_mut(|w| *w = Some(wake.clone()));
@@ -935,18 +971,9 @@ pub fn run(cfg: WindowConfig, make: impl FnOnce(&mut dyn Platform, Gpu) -> Box<d
     let state = STATE.with_borrow_mut(|s| s.take());
     drop(state);
     window.orderOut(None);
+    window.setDelegate(None);
+    app.setDelegate(None);
     drop(delegate);
-}
-
-impl PatterView {
-    /// Sizes the drawables before the first frame (no events: the
-    /// application does not exist yet).
-    fn resized_layer_only(&self) {
-        let (w, h) = self.pixels();
-        let layer = &self.ivars().layer;
-        layer.setContentsScale(self.scale());
-        layer.setDrawableSize(CGSize { width: f64::from(w), height: f64::from(h) });
-    }
 }
 
 /// The system pasteboard (in-process: no `pbcopy`), with the last text set
@@ -972,15 +999,18 @@ impl Clipboard for Pasteboard {
         }
     }
 
+    /// The clipboard is the system pasteboard only: if it holds no text
+    /// (an image was copied since), there is nothing to paste, not patter's
+    /// older text.
     fn get(&mut self, kind: ClipboardKind) -> Option<String> {
-        if kind == ClipboardKind::Clipboard {
-            // SAFETY: reading an immutable AppKit constant.
-            let s = self.board.stringForType(unsafe { NSPasteboardTypeString });
-            if let Some(s) = s {
-                return Some(s.to_string());
+        match kind {
+            ClipboardKind::Clipboard => {
+                // SAFETY: reading an immutable AppKit constant.
+                let string_type = unsafe { NSPasteboardTypeString };
+                self.board.stringForType(string_type).map(|s| s.to_string())
             }
+            ClipboardKind::Primary => self.memory.get(kind),
         }
-        self.memory.get(kind)
     }
 
     fn has_primary(&self) -> bool {
@@ -1060,12 +1090,7 @@ impl Platform for MacPlatform {
     }
 
     fn open_url(&mut self, url: &str) {
-        let _ = std::process::Command::new("open")
-            .arg(url)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn();
+        crate::open_url_with("open", url);
     }
 
     fn set_content_size(&mut self, width: u32, height: u32) {

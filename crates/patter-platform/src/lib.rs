@@ -270,7 +270,9 @@ pub enum PlatformEvent {
         /// Modifiers held.
         mods: Mods,
     },
-    /// The wheel or trackpad scrolled (positive y: away from the user).
+    /// The wheel or trackpad scrolled (positive y: away from the user), in
+    /// notches of a wheel: a trackpad gives fractions. Each backend converts
+    /// its own units.
     Wheel {
         /// Horizontal.
         dx: f32,
@@ -375,6 +377,31 @@ pub trait App {
     /// Draw a frame (after events, a wake, or every vsync in the
     /// non-blocking loop). Must always draw: the back buffer is not kept.
     fn draw(&mut self, platform: &mut dyn Platform);
+}
+
+/// Characters a key's text carries that are not text: control characters
+/// (the key event covers them) and the private-use characters macOS gives
+/// arrows and function keys.
+pub(crate) fn is_function_key_char(ch: char) -> bool {
+    ch.is_control() || ('\u{F700}'..='\u{F8FF}').contains(&ch)
+}
+
+/// Opens `url` with the system's opener (`open`, `xdg-open`), without
+/// waiting for it and without leaving a zombie. A URL starting with `-`
+/// would be read as an option, so it is refused.
+pub(crate) fn open_url_with(opener: &'static str, url: &str) {
+    if url.starts_with('-') || url.is_empty() {
+        return;
+    }
+    let child = std::process::Command::new(opener)
+        .arg(url)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    if let Ok(mut child) = child {
+        let _ = std::thread::Builder::new().name("patter-open".into()).spawn(move || child.wait());
+    }
 }
 
 /// A clipboard that only lives in memory (where the system one is out of reach).

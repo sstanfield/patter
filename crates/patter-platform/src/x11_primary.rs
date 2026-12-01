@@ -27,8 +27,10 @@ const CURRENT_TIME: Time = 0;
 /// How long a read waits for the selection's owner.
 const READ_TIMEOUT: Duration = Duration::from_millis(300);
 /// Bigger selections are not offered to other programs (they would need the
-/// INCR protocol); they stay in memory, for pasting into patter.
-const MAX_OWNED: usize = 256 * 1024;
+/// INCR protocol, and must fit one request on servers without BIG-REQUESTS:
+/// 256 KiB less the header); patter gives up PRIMARY instead, and pastes them
+/// from memory itself.
+const MAX_OWNED: usize = 192 * 1024;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -99,6 +101,9 @@ type GetWindowProperty = unsafe extern "C" fn(
 type Free = unsafe extern "C" fn(*mut c_void) -> c_int;
 type Flush = unsafe extern "C" fn(*mut Display) -> c_int;
 type ConnectionNumber = unsafe extern "C" fn(*mut Display) -> c_int;
+type CloseDisplay = unsafe extern "C" fn(*mut Display) -> c_int;
+type ErrorHandler = unsafe extern "C" fn(*mut Display, *mut c_void) -> c_int;
+type SetErrorHandler = unsafe extern "C" fn(Option<ErrorHandler>) -> Option<ErrorHandler>;
 
 /// The Xlib functions used, from the loaded library.
 struct Xlib {
@@ -117,6 +122,8 @@ struct Xlib {
     free: Free,
     flush: Flush,
     connection_number: ConnectionNumber,
+    close_display: CloseDisplay,
+    set_error_handler: SetErrorHandler,
 }
 
 impl Xlib {
@@ -156,12 +163,24 @@ impl Xlib {
             free: sym!("XFree", Free),
             flush: sym!("XFlush", Flush),
             connection_number: sym!("XConnectionNumber", ConnectionNumber),
+            close_display: sym!("XCloseDisplay", CloseDisplay),
+            set_error_handler: sym!("XSetErrorHandler", SetErrorHandler),
         })
     }
 }
 
+/// Xlib's default error handler exits the process. A requestor whose window
+/// went away before we answered (BadWindow) must not take patter with it.
+/// The handler is process-wide; miniquad leaves the default in place after
+/// creating its window, so this covers its connection too.
+unsafe extern "C" fn ignore_x_error(_dpy: *mut Display, _event: *mut c_void) -> c_int {
+    0
+}
+
 enum Cmd {
     Own(String),
+    /// A selection too big to offer: stop owning PRIMARY.
+    Disown,
     Read(Sender<Option<String>>),
 }
 
@@ -177,34 +196,57 @@ impl X11Primary {
     pub fn connect() -> Option<X11Primary> {
         std::env::var_os("DISPLAY").filter(|d| !d.is_empty())?;
         let x = Xlib::load()?;
-        // SAFETY: XOpenDisplay with NULL opens $DISPLAY; the connection is
-        // used only by the thread it is moved to.
-        let dpy = unsafe { (x.open_display)(std::ptr::null()) };
-        if dpy.is_null() {
+        let mut fds = [0 as c_int; 2];
+        // SAFETY: pipe2() fills two descriptors into the array; close-on-exec
+        // so the children patter starts do not inherit them.
+        if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
             return None;
         }
-        let mut fds = [0 as c_int; 2];
-        // SAFETY: pipe() fills two descriptors into the array.
-        if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+        let close_pipe = || {
+            // SAFETY: our own two descriptors, closed once.
+            unsafe {
+                libc::close(fds[0]);
+                libc::close(fds[1]);
+            }
+        };
+        // SAFETY: XSetErrorHandler with a handler that only returns; then
+        // XOpenDisplay with NULL opens $DISPLAY. The connection is used only
+        // by the thread it is moved to.
+        let dpy = unsafe {
+            (x.set_error_handler)(Some(ignore_x_error));
+            (x.open_display)(std::ptr::null())
+        };
+        if dpy.is_null() {
+            close_pipe();
             return None;
         }
         let (tx, rx) = channel();
         let conn = Conn::new(x, dpy);
-        std::thread::Builder::new().name("patter-x11-primary".into()).spawn(move || conn.run(rx, fds[0])).ok()?;
+        let spawned = std::thread::Builder::new().name("patter-x11-primary".into()).spawn(move || conn.run(rx, fds[0]));
+        if spawned.is_err() {
+            // The connection went down with the closure; nothing more to do
+            // than give back the pipe.
+            close_pipe();
+            return None;
+        }
         Some(X11Primary { tx, wake: fds[1] })
     }
 
     fn send(&self, cmd: Cmd) {
+        // (Drop closes `wake`, which ends the thread.)
         if self.tx.send(cmd).is_ok() {
             // SAFETY: writes one byte from a live buffer to our own pipe.
             unsafe { libc::write(self.wake, [1u8].as_ptr().cast(), 1) };
         }
     }
 
-    /// Makes `text` the PRIMARY selection of the display.
+    /// Makes `text` the PRIMARY selection of the display (or, if it is too
+    /// big to offer, makes sure patter no longer offers an older one).
     pub fn set(&self, text: &str) {
         if text.len() <= MAX_OWNED {
             self.send(Cmd::Own(text.to_string()));
+        } else {
+            self.send(Cmd::Disown);
         }
     }
 
@@ -214,6 +256,13 @@ impl X11Primary {
         let (tx, rx) = channel();
         self.send(Cmd::Read(tx));
         rx.recv_timeout(READ_TIMEOUT).ok().flatten()
+    }
+}
+
+impl Drop for X11Primary {
+    fn drop(&mut self) {
+        // SAFETY: our write end, closed once: the thread sees POLLHUP and ends.
+        unsafe { libc::close(self.wake) };
     }
 }
 
@@ -284,7 +333,14 @@ impl Conn {
                 }
             }
             if fds[1].revents & libc::POLLHUP != 0 {
-                return; // the X11Primary is gone
+                // The X11Primary is gone: close what this thread owns.
+                // SAFETY: our read end and our display, each closed once and
+                // not used after.
+                unsafe {
+                    libc::close(wake);
+                    (self.x.close_display)(self.dpy);
+                }
+                return;
             }
         }
     }
@@ -300,6 +356,15 @@ impl Conn {
                         self.owned = None;
                     }
                     (self.x.flush)(self.dpy);
+                }
+            }
+            Cmd::Disown => {
+                if self.owned.take().is_some() {
+                    // SAFETY: a live display; None (0) gives up the selection.
+                    unsafe {
+                        (self.x.set_selection_owner)(self.dpy, self.primary, 0, CURRENT_TIME);
+                        (self.x.flush)(self.dpy);
+                    }
                 }
             }
             Cmd::Read(tx) => {
@@ -369,7 +434,14 @@ impl Conn {
                     );
                     ok = true;
                 } else if [self.utf8, self.string, self.text].contains(&req.target) {
-                    let kind = if req.target == self.string { self.string } else { self.utf8 };
+                    // STRING is Latin-1 (ICCCM); TEXT and UTF8_STRING get UTF-8.
+                    let latin1: Vec<u8>;
+                    let (kind, bytes) = if req.target == self.string {
+                        latin1 = text.chars().map(|c| u8::try_from(u32::from(c)).unwrap_or(b'?')).collect();
+                        (self.string, latin1.as_slice())
+                    } else {
+                        (self.utf8, text.as_bytes())
+                    };
                     (self.x.change_property)(
                         self.dpy,
                         req.requestor,
@@ -377,8 +449,8 @@ impl Conn {
                         kind,
                         8,
                         PROP_MODE_REPLACE,
-                        text.as_ptr(),
-                        text.len() as c_int,
+                        bytes.as_ptr(),
+                        bytes.len() as c_int,
                     );
                     ok = true;
                 }
@@ -459,5 +531,10 @@ mod tests {
         let big = "x".repeat(100_000);
         a.set(&big);
         assert_eq!(b.get().map(|s| s.len()), Some(big.len()));
+        // Too big to offer: a gives PRIMARY up rather than keep offering the
+        // older text.
+        a.set(&"y".repeat(MAX_OWNED + 1));
+        assert_eq!(b.get(), None);
+        drop(a);
     }
 }

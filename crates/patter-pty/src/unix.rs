@@ -570,8 +570,11 @@ unsafe fn child(
         // Signal dispositions and the mask are inherited across exec; the
         // parent may ignore SIGPIPE (Rust does), and `spawn` blocked all
         // signals around fork. Reset the dispositions first, then unblock.
+        // sigaction (async-signal-safe; signal() is not on POSIX's list).
+        let mut dfl: libc::sigaction = std::mem::zeroed();
+        dfl.sa_sigaction = libc::SIG_DFL;
         for sig in 1..=MAX_SIGNAL {
-            libc::signal(sig, libc::SIG_DFL);
+            libc::sigaction(sig, &dfl, std::ptr::null_mut());
         }
         let mut set: libc::sigset_t = std::mem::zeroed();
         libc::sigemptyset(&mut set);
