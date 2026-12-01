@@ -124,6 +124,13 @@ fn emoji_sequences() {
     check("emoji_sequences");
 }
 
+/// M7 acceptance: the Unicode test page, both width modes.
+#[test]
+fn unicode_test_page() {
+    check("unicode_page");
+    check("unicode_page_2027");
+}
+
 /// A fallback font with PostScript (CFF) outlines (`.otf`), cubic curves.
 #[test]
 fn cjk_from_a_cff_font() {

@@ -157,7 +157,10 @@ front on the first frame, and ignores both events. **Change.** Activate with
 from about 85 MB to 295 MB at the first emoji on screen (measured
 2026-12-01, macOS 15, Metal), although what is read is one strike's PNGs
 for the glyphs shown, a few megabytes. CJK fonts are 7 to 30 MB each and
-pay the same way, less dramatically. **Now.** Fallback fonts are read only
+pay the same way, less dramatically. Building the font index reads every
+font file whole too: a first scan on macOS peaks at about 440 MB resident
+(it was 870 MB while each face of a collection took its own copy; patter
+now reads the file again per face). **Now.** Fallback fonts are read only
 when first needed (D-65), so a session without emoji does not pay.
 **Change.** A way to build a `Font` over bytes it does not own, e.g.
 `Font::parse_shared(data: Arc<dyn AsRef<[u8]> + Send + Sync>, index)` (or

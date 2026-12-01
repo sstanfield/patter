@@ -270,8 +270,10 @@ span)` return a `GlyphSlot` (atlas page and position, size, offset from the
 cell's top-left), rasterizing on a miss. ASCII at span 1 has a fixed table;
 everything else a `BTreeMap` keyed by the text, style and span. A glyph wider
 than its cells is scaled down to fit (never up); fallback and wide glyphs are
-centred. Clusters draw every code point's glyph at the same origin (base plus
-combining marks; ZWJ and variation selectors are skipped until M7).
+centred. A cluster's parts (`parts`: ZWJ and variation selectors have none) are
+laid out with a pen: spacing glyphs one after another, a zero-advance mark
+at the pen, a mark with an advance (monospace fonts) at its base's origin;
+the run is centred and fitted into its cells (D-68).
 Procedural characters bypass the fonts (`boxdraw::draw`).
 
 **Color glyphs** (D-66): `rasterize` asks `wants_emoji` about the key's

@@ -253,3 +253,37 @@ fn a_dropped_wide_character_is_nothing_to_attach_to() {
     t.advance(s("\x1b[?7labcd中\x1b[1G\x1b[b").as_slice(), &mut Rec::default());
     assert_eq!(t.screen().row(0).to_text(), "dbcd");
 }
+
+/// M7 acceptance: the cursor after each line of the checked-in Unicode test
+/// page (`tests/unicode/test-page.txt`), in the default mode (where
+/// readline, zsh and fish put it: wcwidth per code point, VS16 widens) and in
+/// mode 2027 (each cluster the width of its first code point, two for emoji
+/// presentation). Expected columns worked out by hand from `PLAN.md` 3.4.
+#[test]
+fn unicode_test_page_cursor_positions() {
+    const PAGE: &str = include_str!("../../../tests/unicode/test-page.txt");
+    let columns = |mode_2027: bool| -> Vec<(String, usize)> {
+        PAGE.lines()
+            .map(|line| {
+                let mut t = term(60, 1);
+                let prefix = if mode_2027 { "\x1b[?2027h" } else { "" };
+                t.advance(format!("{prefix}{line}").as_bytes(), &mut patter_vt::NoHost);
+                (line.split(' ').next().unwrap().to_string(), t.cursor().col)
+            })
+            .collect()
+    };
+    let want = |cols: [usize; 10]| -> Vec<(String, usize)> {
+        ["Latin", "CJK", "Kana", "Hangul", "Devanagari", "Box", "Nerd", "Emoji", "Flags", "Sequences"]
+            .iter()
+            .map(|s| s.to_string())
+            .zip(cols)
+            .collect()
+    };
+    // Label (11 columns) + text + "|". Default: Devanagari's spacing matras
+    // count one each; box drawing and the private-use Nerd Font symbols are
+    // East Asian Ambiguous (narrow by default); 🏳️‍🌈, 👍🏽, 👨‍⚕️, ❤️‍🔥 and
+    // 👨‍❤️‍👨 split where their wcwidths add up past two.
+    assert_eq!(columns(false), want([39, 41, 29, 16, 28, 38, 26, 32, 25, 33]));
+    // Mode 2027: a Devanagari cluster is one cell, every emoji sequence two.
+    assert_eq!(columns(true), want([39, 41, 29, 16, 22, 38, 26, 32, 23, 23]));
+}

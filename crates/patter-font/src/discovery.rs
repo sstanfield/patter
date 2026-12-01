@@ -259,14 +259,15 @@ pub fn best_style<'a>(faces: impl Iterator<Item = &'a Entry>, bold: bool, italic
 /// it is not a font. Faces that do not parse are left out.
 pub fn read_file(path: &Path) -> Vec<Entry> {
     let Ok(data) = fs::read(path) else { return Vec::new() };
-    // A collection's faces share the file: each parse takes a copy, the
-    // last one the original. At most 256 faces (real collections have a few).
+    // Each face is parsed from its own read of the file (from the page
+    // cache), one at a time: copying the file for each face held several
+    // copies of a 188 MB emoji collection at once (tf-updates.md T-7 would
+    // let faces share one buffer). At most 256 faces.
     let n = FontData::collection_len(&data).min(256);
     let mut data = Some(data);
     let mut entries = Vec::new();
     for i in 0..n {
-        let bytes = if i + 1 == n { data.take() } else { data.clone() };
-        let Some(bytes) = bytes else { break };
+        let Some(bytes) = data.take().or_else(|| fs::read(path).ok()) else { break };
         let Ok(f) = FontData::parse_index(bytes, i as u32) else { continue };
         entries.push(Entry {
             path: path.to_path_buf(),

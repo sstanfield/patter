@@ -3,9 +3,10 @@
 A small, fast GPU terminal emulator for Unix-like systems (X11, macOS, Wayland
 best effort), in Rust. Work in progress: the plan is [PLAN.md](PLAN.md).
 
-What exists today (milestones M0 to M6): a working terminal window on macOS
-and X11 with selection, copy and paste, mouse support, and popups (context
-menu, scrollback search, confirmations) (`cargo run --release -p patter`). **How to use it, every option and
+What exists today (milestones M0 to M7): a working terminal window on macOS
+and X11 with selection, copy and paste, mouse support, popups (context
+menu, scrollback search, confirmations), and color emoji with flags, skin
+tones and ZWJ sequences (`cargo run --release -p patter`). **How to use it, every option and
 setting: [docs/manual.md](docs/manual.md).** It is built from:
 
 - **`patter-vt`**, the terminal emulation core: a `no_std` library with no
@@ -21,8 +22,9 @@ setting: [docs/manual.md](docs/manual.md).** It is built from:
 - **`shim`** (`cargo run -p patter-vt --example shim -- vim`): runs a program
   in a headless terminal and prints the screen, with scripted input.
 - **`patter-font`, `patter-render`, `patter-render-soft`**: fonts (TrueType
-  through Turbo Ferret's rasterizer, synthetic bold and italic, fallback,
-  procedural box drawing), the frame builder and a software renderer whose
+  and OpenType, `.ttc` collections and color emoji through Turbo Ferret's
+  font crate, emoji sequences through `GSUB` and `morx`, synthetic bold and
+  italic, lazily loaded fallbacks, procedural box drawing), the frame builder and a software renderer whose
   golden images are in `tests/golden/`. Popups (Turbo Ferret's UI) are
   drawn by the same renderers (`tests/golden-ui/`).
 - **`patter-platform`, `patter-render-metal`, `patter-render-miniquad`,
@@ -32,9 +34,9 @@ setting: [docs/manual.md](docs/manual.md).** It is built from:
 - **`tools/vtreplay`**: replays recorded terminal output into the core, prints
   the final screen or measures throughput.
 
-M4 to M6 (the window, selection and mouse, popups drawn with Turbo
-Ferret) are awaiting a day of use. Not yet: color emoji and CFF fonts (M7);
-reflow on resize (M8); the extras of M9. On X11 and Wayland the event loop does not yet
+M4 to M7 (the window, selection and mouse, popups drawn with Turbo
+Ferret, Unicode and emoji) are awaiting a day of use. Not yet: reflow on
+resize (M8); the extras of M9. On X11 and Wayland the event loop does not yet
 sleep when idle (it needs a small miniquad change, see
 [tf-updates.md](tf-updates.md)). For contributors and coding agents: start
 with [CLAUDE.md](CLAUDE.md).

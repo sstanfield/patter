@@ -51,12 +51,16 @@ fn default_regular() -> &'static [&'static str] {
 /// Built-in fallbacks (only those present are used), tried in order. Symbol
 /// fonts come before the CJK ones (a CJK font's arrows and dingbats are
 /// full-width designs, shrunk to fit one cell), CJK fonts before the
-/// catch-alls (Arial Unicode, Unifont), whose CJK is plainer. On macOS the
-/// system fonts are found by path, so no font scan is needed at start-up.
+/// catch-alls (Arial Unicode, Unifont), whose CJK is plainer. Paths are
+/// checked at start; families are looked up in the font index only when a
+/// character first reaches them (`lazy_family`), so a macOS start never
+/// reads the index.
 fn default_fallback() -> &'static [&'static str] {
     if cfg!(target_os = "macos") {
         &[
             "/System/Library/Fonts/Apple Symbols.ttf",
+            "Symbols Nerd Font Mono",
+            "Symbols Nerd Font",
             "/System/Library/Fonts/Hiragino Sans GB.ttc",
             "/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc",
             "/System/Library/Fonts/AppleSDGothicNeo.ttc",
@@ -176,6 +180,27 @@ fn lazy(path: PathBuf, index: u32, color: bool) -> Fallback {
     Fallback::Lazy(face.with_color(color))
 }
 
+/// A fallback face of `family` (a color face if `color`), looked up in the
+/// font index and read when first needed; nothing if it is not installed.
+fn lazy_family(family: &'static str, index: Arc<OnceLock<FontIndex>>, color: bool) -> Fallback {
+    let once = Arc::new(OnceLock::new());
+    let face = LazyFace::new(move || {
+        once.get_or_init(|| {
+            let idx = index.get_or_init(|| {
+                FontIndex::load_or_scan(&discovery::default_dirs(), discovery::default_cache_path().as_deref())
+            });
+            let (p, i) = if color {
+                idx.find_color(family).map(|e| (e.path.clone(), e.index))
+            } else {
+                exact(idx.find(family, false, false), false, false)
+            }?;
+            load(&p, i).map_err(|e| eprintln!("patter: fallback font: {e}")).ok()
+        })
+        .clone()
+    });
+    Fallback::Lazy(face.with_color(color))
+}
+
 /// The regular face must be able to draw text.
 fn usable(f: FontData, path: &Path) -> Result<FontData, String> {
     if f.has_outlines() {
@@ -262,28 +287,18 @@ pub fn load_set(cfg: &Config, font: Option<&str>) -> Result<FontSet, String> {
             Err(e) => eprintln!("patter: fallback font: {e}"),
         }
     }
-    for spec in default_fallback() {
-        let (p, i) = if is_path(spec) {
-            (expand(spec), 0)
-        } else {
-            match idx.find(spec, false, false) {
-                Some(found) => found,
-                None => continue,
-            }
-        };
-        if p.is_file() {
-            fallback.push(lazy(p, i, false));
-        }
+    // The index, shared by the lazy family lookups (the one read already, if
+    // a family name was used above).
+    let shared = Arc::new(OnceLock::new());
+    if let Some(i) = idx.idx.take() {
+        let _ = shared.set(i);
     }
-    for spec in default_emoji() {
-        let found = if is_path(spec) {
-            Some((expand(spec), 0)).filter(|(p, _)| p.is_file())
-        } else {
-            idx.get().find_color(spec).map(|e| (e.path.clone(), e.index))
-        };
-        if let Some((p, i)) = found {
-            fallback.push(lazy(p, i, true));
-            break;
+    let defaults = default_fallback().iter().map(|s| (s, false)).chain(default_emoji().iter().map(|s| (s, true)));
+    for (spec, color) in defaults {
+        if !is_path(spec) {
+            fallback.push(lazy_family(spec, shared.clone(), color));
+        } else if expand(spec).is_file() {
+            fallback.push(lazy(expand(spec), 0, color));
         }
     }
     Ok(FontSet { regular, bold, italic, bold_italic, fallback, regular_path })

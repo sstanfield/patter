@@ -83,6 +83,14 @@ compiles the shaders (cached after that). Nothing to report there.
       shell), 👍🏽 is a thumb and a swatch and 👨‍⚕️ a man and a staff, and
       the cursor still lines up after them (type after the output, and
       edit a command line containing them in zsh).
+- [ ] The Unicode test page (M7 acceptance, D-68): `cat tests/unicode/test-page.txt`,
+      then `printf '\e[?2027h'; cat tests/unicode/test-page.txt`. Compare
+      with `tests/golden/unicode_page.png` and `unicode_page_2027.png`
+      (drawn with the test fonts, so the shapes differ; the layout and the
+      `|` at each line's end shouldn't). **On X11 too**, with Noto Color
+      Emoji installed: this is the Linux half of M7's acceptance.
+- [ ] With a Nerd Font's symbols installed (Symbols Nerd Font, or a patched
+      font), the Nerd line shows a branch, a lock and round separators.
 - [ ] Memory: Activity Monitor shows patter around 85 MB with Latin text,
       more only after CJK has been on screen (fallback fonts load when
       first needed). After an emoji, about 295 MB: the whole emoji font is

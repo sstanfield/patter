@@ -582,10 +582,11 @@ mod tests {
         let Ok(data) = std::fs::read("/System/Library/Fonts/Apple Color Emoji.ttc") else { return };
         let font = Font::parse_index(data, 0).unwrap();
         let morx = table(font.data(), 0, b"morx").unwrap().to_vec();
-        let inputs: Vec<Vec<u16>> = ["\u{1F1FA}\u{1F1F8}", "\u{1F44D}\u{1F3FD}", "\u{1F468}\u{200D}\u{2695}\u{FE0F}", "1\u{FE0F}\u{20E3}"]
-            .iter()
-            .filter_map(|t| glyphs(&font, t, false))
-            .collect();
+        let inputs: Vec<Vec<u16>> =
+            ["\u{1F1FA}\u{1F1F8}", "\u{1F44D}\u{1F3FD}", "\u{1F468}\u{200D}\u{2695}\u{FE0F}", "1\u{FE0F}\u{20E3}"]
+                .iter()
+                .filter_map(|t| glyphs(&font, t, false))
+                .collect();
         let iterations = std::env::var("MORX_FUZZ_ITER").ok().and_then(|s| s.parse().ok()).unwrap_or(300);
         let mut x = 0x9e37_79b9_7f4a_7c15u64;
         let mut next = || {

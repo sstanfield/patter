@@ -364,8 +364,9 @@ every face of a `.ttc` collection):
   fallback fonts:
   1. `fallback_fonts`, in order;
   2. then patter's built-in list, whichever are installed: on macOS Apple
-     Symbols, Hiragino Sans GB, Hiragino Sans, Apple SD Gothic Neo (Korean)
-     and Arial Unicode; on Linux DejaVu Sans, Noto Sans Symbols, Noto Sans
+     Symbols, Symbols Nerd Font (Mono or not, if you installed one),
+     Hiragino Sans GB, Hiragino Sans, Apple SD Gothic Neo (Korean) and Arial
+     Unicode; on Linux DejaVu Sans, Noto Sans Symbols, Noto Sans
      Symbols 2, Symbols Nerd Font, Noto Sans CJK SC, Source Han Sans SC,
      Droid Sans Fallback, WenQuanYi Zen Hei and Unifont. These are read from
      disk only when a character first needs them.
@@ -400,6 +401,11 @@ Not yet:
 
 - Families of several people with Apple Color Emoji are drawn as their
   first person (the font builds them from parts patter doesn't place).
+- Scripts that need shaping (Devanagari, Bengali, Arabic and others):
+  letters and marks are placed one after another, so most text is readable,
+  but vowel signs that go before their consonant (such as ि) appear after
+  it, and conjuncts are shown as their parts. In mode 2027 such a cluster
+  is squeezed into one cell.
 - Ligatures, which aren't planned.
 
 ## 7. What programs can use
@@ -469,8 +475,6 @@ Environment variables patter reads:
 
 These are planned (see PLAN.md section 15):
 
-- **Text (M7):** the rest of M7 (a Unicode test page, checked by hand on
-  both platforms).
 - **Resizing (M8):** rewrapping lines when the window is resized. Until
   then, narrowing the window cuts long lines instead of rewrapping them.
 - **M9:** the kitty keyboard protocol, prompt marks (OSC 133), opening

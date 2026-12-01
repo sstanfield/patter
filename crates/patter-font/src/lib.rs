@@ -745,26 +745,12 @@ impl Fonts {
             GlyphKey::Char(c, _, _) => color::wants_emoji(c.encode_utf8(&mut [0; 4])),
             GlyphKey::Cluster(t, _, _) => color::wants_emoji(t),
         };
-        // The parts drawn at one origin: the base, then combining marks.
-        let mut parts: Vec<(FaceRef, u16)> = Vec::new();
-        let missing = |fonts: &Fonts| (fonts.styles[style as usize], 0u16);
-        match key {
-            GlyphKey::Char(c, _, _) => parts.push(self.resolve(*c, style, emoji).unwrap_or_else(|| missing(self))),
-            GlyphKey::Cluster(t, _, _) => {
-                for c in t.chars() {
-                    // Joiners and variation selectors have no visible glyph.
-                    if matches!(c, '\u{200D}' | '\u{FE00}'..='\u{FE0F}') {
-                        continue;
-                    }
-                    match self.resolve(c, style, emoji) {
-                        Some(p) => parts.push(p),
-                        None if parts.is_empty() => parts.push(missing(self)),
-                        None => {}
-                    }
-                }
-            }
-        }
-        let (base_ref, base_glyph) = *parts.first()?;
+        let text: String = match key {
+            GlyphKey::Char(c, _, _) => String::from(*c),
+            GlyphKey::Cluster(t, _, _) => t.clone(),
+        };
+        let mut parts = self.parts(&text, style, Some(emoji));
+        let (base_ref, base_glyph, _) = *parts.first()?;
         if base_ref.color {
             // An emoji is one image: the sequence's ligature if the font
             // has one (a flag, a skin tone, a ZWJ sequence, a keycap), else
@@ -780,42 +766,54 @@ impl Fonts {
                 return Some(slot);
             }
             // No color image for this glyph: the text from outline fonts.
-            parts.clear();
-            let text: String = match key {
-                GlyphKey::Char(c, _, _) => String::from(*c),
-                GlyphKey::Cluster(t, _, _) => t.clone(),
-            };
-            for c in text.chars().filter(|c| !matches!(c, '\u{200D}' | '\u{FE00}'..='\u{FE0F}')) {
-                match self.resolve_outline(c, style) {
-                    Some(p) => parts.push(p),
-                    None if parts.is_empty() => parts.push(missing(self)),
-                    None => {}
-                }
+            parts = self.parts(&text, style, None);
+        }
+        let (base_ref, _, _) = *parts.first()?;
+        let room = (m.width * span.max(1) as u32) as f32;
+        // Where each part's origin goes (pixels, before fitting), and the
+        // cluster's advance: spacing glyphs one after another; a mark with
+        // no advance (a proportional font's) at the pen after its base; a
+        // mark with one (a monospace font's, drawn over its cell) at its
+        // base's origin. No reordering or conjuncts: that needs shaping.
+        let mut origins = Vec::with_capacity(parts.len());
+        let (mut pen, mut base_x, mut spacing) = (0.0f32, 0.0f32, 0usize);
+        for (i, &(r, g, c)) in parts.iter().enumerate() {
+            let f = &self.faces[r.face as usize];
+            let adv = f.font.advance_width(g) as f32 * f.scale(self.size_px);
+            let mark = i > 0 && patter_unicode::grapheme_break(c) == patter_unicode::GraphemeBreak::Extend;
+            if mark && adv > 0.0 {
+                origins.push(base_x);
+            } else if mark || (i > 0 && adv == 0.0) {
+                origins.push(pen);
+            } else {
+                base_x = pen;
+                origins.push(pen);
+                pen += adv;
+                spacing += 1;
             }
         }
-        let (base_ref, base_glyph) = *parts.first()?;
-        let base = &self.faces[base_ref.face as usize];
-        let scale = base.scale(self.size_px);
-        let room = (m.width * span.max(1) as u32) as f32;
-        let advance = base.font.advance_width(base_glyph) as f32 * scale;
-        // Glyphs from a fallback face, and wide ones, are centred in their cells.
+        let advance = pen;
+        // Glyphs from a fallback face, wide ones and runs of several spacing
+        // glyphs are centred in their cells.
         let is_fallback = base_ref.face as usize >= self.style_faces;
-        // A fallback glyph too wide for its cells is scaled down (never up).
-        // The primary faces are not: the cell is their advance, rounded.
-        let fit = if is_fallback && advance > room * 1.05 && advance > 0.0 { room / advance } else { 1.0 };
-        let x_off = if is_fallback || span > 1 { (room - advance * fit) / 2.0 } else { 0.0 };
+        let centred = is_fallback || span > 1 || spacing > 1;
+        // A fallback glyph or a run too wide for its cells is scaled down
+        // (never up). A primary face's single glyph is not: the cell is its
+        // advance, rounded.
+        let fit = if (is_fallback || spacing > 1) && advance > room * 1.05 { room / advance } else { 1.0 };
+        let x_off = if centred { (room - advance * fit) / 2.0 } else { 0.0 };
         let shear = if base_ref.synth_oblique { OBLIQUE_SHEAR } else { 0.0 };
         let embolden = if base_ref.synth_bold { (self.size_px / 14.0).max(1.0) } else { 0.0 };
 
         // Pixel bounds of all parts (from the glyph headers, transformed).
         let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
-        for &(r, g) in &parts {
+        for (&(r, g, _), &ox) in parts.iter().zip(&origins) {
             let f = &self.faces[r.face as usize];
             let s = f.scale(self.size_px) * fit;
             let Some(b) = f.font.glyph_bounds(g) else { continue };
             for (x, y) in [(b.x_min, b.y_min), (b.x_min, b.y_max), (b.x_max, b.y_min), (b.x_max, b.y_max)] {
                 let (x, y) = (x as f32, y as f32);
-                let px = (x + shear * y) * s + x_off;
+                let px = (x + shear * y) * s + x_off + ox * fit;
                 let py = -y * s;
                 x0 = x0.min(px);
                 x1 = x1.max(px + embolden);
@@ -834,11 +832,11 @@ impl Fonts {
         self.raster.reset(w, h);
         let passes: &[f32] = if embolden > 0.0 { &[0.0, embolden] } else { &[0.0] };
         for &dx in passes {
-            for &(r, g) in &parts {
+            for (&(r, g, _), &ox) in parts.iter().zip(&origins) {
                 let f = &self.faces[r.face as usize];
                 let s = f.scale(self.size_px) * fit;
-                let mut sink =
-                    Sink { raster: &mut self.raster, scale: s, shear, dx: x_off + dx - bx0 as f32, dy: -(by0 as f32) };
+                let dx = x_off + ox * fit + dx - bx0 as f32;
+                let mut sink = Sink { raster: &mut self.raster, scale: s, shear, dx, dy: -(by0 as f32) };
                 f.font.outline(g, &mut sink);
             }
         }
@@ -848,6 +846,27 @@ impl Fonts {
         let slot = self.store(w as u32, h as u32, bx0, top, &coverage);
         self.coverage = coverage;
         slot
+    }
+
+    /// The visible parts of a cluster: each code point's face and glyph,
+    /// looked up as emoji or text (`Some`), or in outline fonts only
+    /// (`None`). Joiners and variation selectors have no glyph; a code point
+    /// no face has is left out, except the base, which becomes the styled
+    /// face's missing-glyph box.
+    fn parts(&mut self, text: &str, style: Style, emoji: Option<bool>) -> Vec<(FaceRef, u16, char)> {
+        let mut parts = Vec::new();
+        for c in text.chars().filter(|c| !matches!(c, '\u{200D}' | '\u{FE00}'..='\u{FE0F}')) {
+            let found = match emoji {
+                Some(e) => self.resolve(c, style, e),
+                None => self.resolve_outline(c, style),
+            };
+            match found {
+                Some((r, g)) => parts.push((r, g, c)),
+                None if parts.is_empty() => parts.push((self.styles[style as usize], 0, c)),
+                None => {}
+            }
+        }
+        parts
     }
 
     /// The color image of `glyph` scaled into `span` cells: its natural size
@@ -1185,6 +1204,31 @@ mod tests {
         let emoji = f.glyph_cluster("\u{2695}\u{FE0F}", Style::Regular, 2).unwrap();
         assert!(!emoji.color);
         assert_eq!((emoji.w, emoji.h, emoji.top), (text.w, text.h, text.top), "DejaVu's, not the .notdef box");
+    }
+
+    /// A cluster's spacing glyphs are laid out one after another, a
+    /// zero-advance mark at the pen after its base (Devanagari from a
+    /// proportional font), and the whole fitted into its cells; marks with an
+    /// advance (DejaVu's) still sit on their base.
+    #[test]
+    fn cluster_parts_are_laid_out_with_a_pen() {
+        let deva = FontData::parse(include_bytes!("../../../tests/fonts/PatterTestDevanagari.ttf").to_vec()).unwrap();
+        let mut cfg = FontConfig::new(dejavu(), 16.0);
+        cfg.fallback.push(deva.into());
+        let mut f = Fonts::new(cfg);
+        let m = f.metrics();
+        let sa = f.glyph_char('स', Style::Regular, 2).unwrap();
+        // स ् त े: two consonants side by side (once drawn on top of each other).
+        let conjunct = f.glyph_cluster("स\u{94D}त\u{947}", Style::Regular, 2).unwrap();
+        assert!(conjunct.w as u32 > sa.w as u32 * 3 / 2, "{conjunct:?} vs {sa:?}");
+        assert!(conjunct.left >= 0 && (conjunct.left as u32 + conjunct.w as u32) <= 2 * m.width + 1, "{conjunct:?}");
+        // In one cell it is scaled down to fit.
+        let narrow = f.glyph_cluster("स\u{94D}त\u{947}", Style::Regular, 1).unwrap();
+        assert!(narrow.w as u32 <= m.width + 1, "{narrow:?}");
+        // e + combining acute from DejaVu: the mark over the e, one cell.
+        let e = f.glyph_char('e', Style::Regular, 1).unwrap();
+        let e_acute = f.glyph_cluster("e\u{301}", Style::Regular, 1).unwrap();
+        assert!(e_acute.w as u32 <= m.width && e_acute.left >= e.left - 1, "{e_acute:?} vs {e:?}");
     }
 
     /// Lazy fallbacks marked as color fonts are loaded only by emoji

@@ -28,17 +28,30 @@ enum Faces {
     CffFallback,
     /// Normal, plus a color emoji font (a file in `tests/fonts`).
     Emoji(&'static str),
+    /// Every test font: the Unicode test page.
+    Page,
 }
 
 fn test_fonts(faces: Faces, px: f32) -> Fonts {
     let mut cfg = FontConfig::new(test_font("DejaVuSansMono.ttf"), px);
-    if let Faces::Normal | Faces::CffFallback | Faces::Emoji(_) = faces {
+    if let Faces::Normal | Faces::CffFallback | Faces::Emoji(_) | Faces::Page = faces {
         cfg.bold = Some(test_font("DejaVuSansMono-Bold.ttf"));
     }
     let cjk = if let Faces::CffFallback = faces { "TFTestCJK.otf" } else { "PatterTestCJK.ttf" };
     cfg.fallback.push(test_font(cjk).into());
     if let Faces::Emoji(name) = faces {
         cfg.fallback.push(test_font(name).into());
+    }
+    if let Faces::Page = faces {
+        for name in [
+            "TFTestCJK.otf",
+            "PatterTestDevanagari.ttf",
+            "PatterTestSymbols.ttf",
+            "PatterTestEmojiSeq.ttf",
+            "TFTestEmojiCBDT.ttf",
+        ] {
+            cfg.fallback.push(test_font(name).into());
+        }
     }
     Fonts::new(cfg)
 }
@@ -188,6 +201,15 @@ fn scenes() -> Vec<Scene> {
     s.faces = Faces::Emoji("PatterTestEmojiSeq.ttf");
     s.px = 24.0;
     v.push(s);
+
+    // M7 acceptance: the Unicode test page (`tests/unicode/test-page.txt`),
+    // in the default width mode and in mode 2027.
+    let page = include_str!("../unicode/test-page.txt").replace('\n', "\r\n");
+    for (name, prefix) in [("unicode_page", ""), ("unicode_page_2027", "\x1b[?2027h")] {
+        let mut s = Scene::new(name, format!("{prefix}{}", page.trim_end()), 44, 10);
+        s.faces = Faces::Page;
+        v.push(s);
+    }
 
     // The same kind of text from a CFF (.otf) fallback: cubic outlines,
     // kana and Hangul (the CFF test font has them), bold synthesized.

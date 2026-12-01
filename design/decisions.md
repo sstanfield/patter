@@ -16,7 +16,7 @@ things stand. Last updated 2026-11-30 (M0 to M3 implemented).*
 | M5 Selection, clipboard, mouse | Implemented 2026-11-30, awaiting Steve's checklist (`try-me.md`) | Copy formatting and gestures unit tested; X11 PRIMARY tested under Xvfb in CI only |
 | M6 Popups with Turbo Ferret | Implemented 2026-12-01, awaiting Steve's checklist (`try-me.md`) | UI drawn by patter's own renderers, identical on soft/Metal/GL; golden images of the menu, search bar and a message window |
 | Turbo Ferret font work (D-65) | Done 2026-12-01 | Pinned at `7c44927`: `.ttc` faces, CFF fonts, lazy fallbacks, UI fallback fonts. Color glyphs are in TF and wait for M7 |
-| M7 Unicode and emoji completeness | In progress (2026-12-01) | Color emoji (D-66) and sequences (D-67), identical on soft/Metal/GL; the Unicode test page next |
+| M7 Unicode and emoji completeness | Implemented 2026-12-01, awaiting Steve's checklist (`try-me.md`) | Color emoji (D-66), sequences (D-67), the Unicode test page (D-68), identical on soft/Metal/GL; Linux (Noto Color Emoji) to check on Steve's X11 machine. See "M7 acceptance" |
 | M8, M9 | Not started | |
 
 ### M0 acceptance
@@ -1051,6 +1051,67 @@ emoji). Not shaping (`PLAN.md` 8.6 stands): nothing else goes through it.
   sequences; Apple's real `morx` damaged 5,000 times; the sequence font in
   the damaged-font test (40,000 runs). Those needing Apple's font skip
   where it is not installed (Linux CI).
+
+**D-68 The Unicode test page, cluster layout, lazy family fallbacks**
+(2026-12-01).
+
+- **The page** (`tests/unicode/test-page.txt`, M7 acceptance): Latin with
+  combining marks, CJK, kana, Hangul, Devanagari, box drawing and blocks,
+  Nerd Font symbols, emoji with VS15/VS16, flags (with a tag flag), skin
+  tones and ZWJ sequences, each line labelled and ended with `|`. Golden
+  scenes `unicode_page` and `unicode_page_2027` draw it with the test fonts
+  (two new ones: Noto Sans Devanagari and Nerd Fonts' Powerline glyphs,
+  subsets made by `tests/fonts/make-script-subsets.py`); the cursor after
+  every line, in both modes, is checked against columns worked out by hand
+  (`unicode_test_page_cursor_positions`; all twenty matched on the first
+  run).
+- **Cluster layout:** a cluster's parts used to be drawn at one origin
+  (right for a monospace font's combining marks, which have an advance and
+  sit over their cell; wrong for a conjunct, whose consonants landed on
+  each other). Now spacing glyphs follow one another, a mark with no
+  advance (a proportional font's) goes at the pen after its base, a mark
+  with an advance at its base's origin, and the whole is centred and fitted
+  into the cells. Every earlier golden is unchanged. Not shaping: no
+  reordering (ि shows after its consonant), no conjunct forms; recorded in
+  the manual.
+- **Mode 2027 and Indic clusters:** a cluster takes its first code point's
+  width there (Contour's rule, as patter implements it since M1), so स्ते
+  is one cell and drawn small. As specified; noted in the manual.
+- **Lazy family fallbacks:** default fallbacks given by family name are
+  looked up in the font index when a character first reaches them (one
+  index shared by all of them), so a macOS start still never reads the
+  index; this let the macOS list take `Symbols Nerd Font Mono` and
+  `Symbols Nerd Font` (from `~/Library/Fonts`, where Nerd Fonts install).
+  Checked live with the Nerd font in a scratch `HOME`. Linux's family
+  fallbacks and emoji fonts go the same way.
+- **Index scan memory:** D-65's discovery copied a collection once per face
+  while indexing it: a first scan on macOS peaked at 870 MB. It now reads
+  the file again per face (from the page cache): 438 MB, against 467 MB
+  before D-65. Reading whole files is T-7's problem.
+
+### M7 acceptance
+
+- Unicode test page in goldens, both width modes, all checked by eye:
+  `unicode_page`, `unicode_page_2027`; plus `emoji_cbdt`, `emoji_sbix`,
+  `emoji_colr`, `emoji_sequences`, `cff_cjk`, `combining`. Metal and GL
+  identical to the soft renderer on every scene (largest difference 0).
+- Live on macOS (Metal, Apple Color Emoji, the system fallbacks): the page
+  through `cat` in patter (`PATTER_SCREENSHOT`), in both modes: everything
+  as in the goldens; families of several people draw as their first person
+  (D-67); Nerd symbols with a Nerd font installed. **Linux (Noto Color
+  Emoji): not run here**, for Steve's X11 machine (`try-me.md`).
+- Cursor positions: default mode follows wcwidth plus "VS16 widens"
+  (what readline and zsh count per code point; fish agrees on VS16), mode
+  2027 the cluster widths: the page's snapshot test, on top of M1's torture
+  suite (flags, ZWJ, skin tones, keycaps, Hangul, Devanagari, ambiguous
+  width). Mode 2027 answers DECRQM (`focus_bracketed_paste_sync_grapheme_modes`).
+- Ambiguous width: `ambiguous_width = 2` makes box drawing and the
+  private-use symbols wide (M1, `ambiguous_width_option`), DEC graphics
+  stay narrow.
+
+Not done: shaping for Indic and other complex scripts (by design, `PLAN.md`
+8.6); Apple's composed families (`GPOS`); COLR layers in the text color
+(drawn black); memory of large fonts (T-7).
 
 ## Full code review (2026-11-30, after M5)
 

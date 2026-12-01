@@ -1,0 +1,10 @@
+Latin      café naïve Ångström é ä ộ x̲|
+CJK        中文字符 漢字 日本語 你好世界|
+Kana       あいう アイウ、。|
+Hangul     한국|
+Devanagari नमस्ते दुनिया हिन्दी|
+Box        ┌─┬─┐ │╳│ ╰─╯ ▗▄▖ ░▒▓█ ⣿⠿⡇|
+Nerd        main   |
+Emoji      😀 👍 ❤ ❤️ ❤︎ ☺ ☺️ 1️⃣|
+Flags      🇺🇸 🇯🇵 🏳️‍🌈 🏴󠁧󠁢󠁥󠁮󠁧󠁿|
+Sequences  👍🏽 👨‍⚕️ ❤️‍🔥 👨‍❤️‍👨|

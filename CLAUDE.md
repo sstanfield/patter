@@ -5,8 +5,9 @@ is `PLAN.md` (the brief; section 15 is the milestone order). Done so far: **M0**
 (workspace, Unicode tables), **M1** (the terminal core, headless), **M2**
 (PTY and the headless shim) and **M3** (fonts, glyph cache, frame builder,
 software renderer). **M4** (the window: platform layer, GPU renderer, the
-application), **M5** (selection, clipboard, mouse) and **M6** (popups with
-Turbo Ferret) are implemented and awaiting Steve's checklist. Since then macOS
+application), **M5** (selection, clipboard, mouse), **M6** (popups with
+Turbo Ferret) and **M7** (color emoji, emoji sequences, the Unicode test
+page) are implemented and awaiting Steve's checklist. Since then macOS
 has its own native backend (AppKit window, Metal renderer; D-52); X11 and
 Wayland stay on miniquad and OpenGL. What Steve should test by hand is in
 `try-me.md`; keep it current when a change needs a person to check it. Status,
@@ -23,7 +24,7 @@ Last updated 2026-12-01 (after the Turbo Ferret font work). Steve pushes;
 commit locally, never push (give him the command if asked). Run
 `git log --oneline origin/main..` to see what he has not pushed yet.
 
-- **Waiting on Steve:** working through `try-me.md` (M4 to M6 by hand,
+- **Waiting on Steve:** working through `try-me.md` (M4 to M7 by hand,
   macOS first, then X11). His reports come back as bug fixes; record each in
   `design/decisions.md` next to the decision it touches.
 - **Open question from Steve:** with his Solarized palette (set by his shell
@@ -39,11 +40,13 @@ commit locally, never push (give him the command if asked). Run
   fallbacks (Hiragino, Apple SD Gothic Neo; Noto Sans CJK on Linux), lazy
   fallback loading, fallback fonts in the popups. Its color glyphs (T-5:
   `Font::color_glyph`) are there for M7.
-- **Next milestone:** M7 (Unicode and emoji completeness, `PLAN.md` 15):
-  color emoji through `Font::color_glyph` into RGBA atlas pages
-  (`AtlasFormat::Rgba8` exists; the renderers skip those pages: "color
-  glyphs: M7"), the emoji font as a lazy fallback (Apple Color Emoji is
-  188 MB), mode 2027, ambiguous width, the Unicode test page.
+- **M7 (Unicode and emoji) is implemented** (D-66 to D-68): color emoji in
+  every renderer, emoji sequences through `GSUB`/`morx` (`patter-font`'s
+  `seq.rs`), the Unicode test page (`tests/unicode/test-page.txt`) in
+  goldens and live on macOS. Awaiting Steve's checklist, including the
+  Linux half (Noto Color Emoji on X11). Open: memory of big fonts
+  (tf-updates.md T-7).
+- **Next milestone:** M8 (reflow and performance pass, `PLAN.md` 15).
 - **Known gaps (by design for now):** each milestone's "Not done" lists in
   `design/decisions.md` (M6: no match count in the search bar, unavailable
   menu items omitted, Reload Config waits for M9). X11/Wayland idle CPU waits
@@ -69,8 +72,9 @@ commit locally, never push (give him the command if asked). Run
 | `terminfo/patter.terminfo` | The terminfo entry (`patter --install-terminfo`) |
 | `tools/ucdgen` | Generates `patter-unicode/src/tables.rs` from the UCD (not published) |
 | `tools/vtreplay` | Replays recorded output into the core: final screen, or MB/s (not published) |
-| `tests/fonts` | Test fonts with their licences (DejaVu Sans Mono, CJK subsets in TrueType and CFF, a CBDT emoji subset) and `ttc.rs` (builds a `.ttc` in tests); see its README |
+| `tests/fonts` | Test fonts with their licences (DejaVu Sans Mono, CJK subsets in TrueType and CFF, emoji subsets in CBDT, sbix, COLR and one keeping `GSUB` sequences, Devanagari, Nerd symbols), their subset scripts, and `ttc.rs` (builds a `.ttc` in tests); see its README |
 | `tests/golden` | Golden images written by `patter-render-soft`'s tests; `scenes.rs` defines them, `check.rs` compares a GPU backend with the soft renderer (both shared by `include!`) |
+| `tests/unicode` | The Unicode test page (M7 acceptance): goldens `unicode_page*`, cursor snapshot in `patter-vt`'s `wide_and_graphemes.rs` |
 | `tests/golden-ui` | Golden images of the popups (context menu, search bar, message window), written by `crates/patter`'s tests |
 | `tests/corpus` | Recorded output of ls, git, vim, nvim, less, tmux (`*.bin`) and the screens they produce (`*.snap`) |
 | `design` | Decisions, codebase guide, escape-sequence table |
