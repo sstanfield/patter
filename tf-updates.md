@@ -197,8 +197,12 @@ names (D-67).
   (patter's old `sfnt.rs` made the same choice.)
 - **Copies.** `TtfBackend` copies the file it opens, and `Font::parse_index`
   takes the bytes by value: reading the faces of a collection copies it once
-  per face, and a UI fallback font is held twice (patter's and the UI's). An
-  `Arc<[u8]>` (or `Rc`) way in would share one copy.
+  per face, and a UI fallback font is held twice (patter's and the UI's).
+  The UI also gets a fresh copy of every added fallback for each new window
+  scale (the loader hands the bytes over again and `TtfBackend::open`
+  compares and copies them): one emoji typed in the search bar on macOS
+  copies Apple Color Emoji (188 MB) once per scale. An `Arc<[u8]>` (or
+  `Rc`) way in would share one copy (found in the post-M8 review).
 
 ## Turbo Ferret UI (found while building M6's popups)
 

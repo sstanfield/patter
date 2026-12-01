@@ -42,8 +42,11 @@ commit locally, never push (give him the command if asked). Run
   (D-69: `patter-vt`'s `reflow.rs`, the round-trip property test in
   `tests/reflow.rs`), and frames allocate nothing in steady state (D-70).
   Profiled and measured ("M8 measurements" in `design/decisions.md`): every
-  target met, nothing the benchmarks justify optimizing. Left: numbers
-  against st, alacritty and kitty (not installed here: ask Steve).
+  target met; against Alacritty, twice as fast on ASCII and colors, 10 to
+  25% slower on CJK and emoji. Left: kitty (installed; macOS wants Steve to
+  approve its first launch) and st (Linux, later).
+- **Post-M8 review done** (2026-12-01, "Review (2026-12-01, after M8)" in
+  `design/decisions.md`): 15 bugs fixed, each with its test.
 - **Known gaps (by design for now):** each milestone's "Not done" lists in
   `design/decisions.md` (M6: no match count in the search bar, unavailable
   menu items omitted, Reload Config waits for M9). X11/Wayland idle CPU waits
