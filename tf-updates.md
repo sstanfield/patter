@@ -27,7 +27,7 @@ Open, most important first:
 | Item | What | Blocks |
 |---|---|---|
 | M-1 | Wake miniquad's blocking loop from another thread | idle CPU 0% on X11/Wayland (M4 acceptance) |
-| T-7 | Fonts over shared or mapped bytes | memory: 295 MB resident once an Apple emoji is shown (85 MB without) |
+| T-7 | Fonts over shared or mapped bytes | memory: 295 MB resident once an Apple emoji is shown (85 MB without); index scans peak at 440 MB |
 | M-3 | Focus in/out events | focus reporting, hollow cursor on X11/Wayland (D-54 approximates) |
 | M-2 | Set the window title at runtime | OSC 0/2 on X11/Wayland |
 | M-8 | macOS activation and the "minimized" events | nothing (patter works around it; macOS fallback only) |
@@ -43,8 +43,8 @@ Done (kept here as one line each; the details are in Turbo Ferret's
 
 - **T-2** OS/2, post and name tables, **T-3** faces of a `.ttc`, **T-4** CFF
   outlines, **T-5** color glyphs (sbix, CBDT, COLR v0), **U-7** UI fallback
-  fonts: Turbo Ferret `7c44927` (2026-12-01). patter uses all but T-5, which
-  M7 is putting to use.
+  fonts: Turbo Ferret `7c44927` (2026-12-01). patter uses all of them (T-5
+  since M7: D-66 to D-68).
 
 ## Show stoppers
 
