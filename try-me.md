@@ -103,6 +103,16 @@ compiles the shaders (cached after that). Nothing to report there.
       first needed). After an emoji, about 295 MB: the whole emoji font is
       read (tf-updates.md T-7).
 
+### Kitty keyboard protocol (M9, D-71, new)
+
+- [ ] In neovim, map `<C-i>` and `<Tab>` to different things
+      (`:nnoremap <C-i> :echo "ctrl-i"<CR>` and `:nnoremap <Tab> :echo "tab"<CR>`):
+      each key does its own. Same in helix if you use it.
+- [ ] After quitting neovim (or killing it with `kill -9` from another
+      window), the shell still types normally and Ctrl+C still works.
+- [ ] fish 3.7+ (if you use it) and other kitty-aware programs keep working
+      with Alt and Ctrl chords.
+
 ## 3. Keyboard (macOS)
 
 - [ ] Plain typing, Shift, key repeat (hold a key).

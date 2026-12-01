@@ -2,7 +2,8 @@
 //! child expects, depending on the terminal's modes.
 //!
 //! Keys follow the legacy xterm encoding as st's `config.def.h` key table
-//! does it. The kitty keyboard protocol comes later (`PLAN.md` M9).
+//! does it ([`encode_key`]), or the kitty keyboard protocol when a program
+//! turned it on ([`encode_kitty_key`], `PLAN.md` 6.4, M9).
 
 use alloc::vec::Vec;
 
@@ -238,6 +239,172 @@ fn keypad(key: Key, mods: Mods, modes: &Modes, out: &mut Vec<u8>) {
 }
 
 /// The C0 byte for Ctrl + `c`, as xterm and st map it.
+/// What happened to a key (reported with kitty flag 2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum KeyAction {
+    /// Pressed.
+    Press,
+    /// Held: an auto-repeat.
+    Repeat,
+    /// Released.
+    Release,
+}
+
+/// A key event for the kitty keyboard protocol.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyEvent<'a> {
+    /// The key: for [`Key::Char`], the key's own character without Shift
+    /// (lower case), which is what the protocol reports.
+    pub key: Key,
+    /// Modifiers held.
+    pub mods: Mods,
+    /// Press, repeat or release.
+    pub action: KeyAction,
+    /// The character the key gives with Shift (reported with flag 4).
+    pub shifted: Option<char>,
+    /// The text the key types (with Shift or nothing else held), if any.
+    pub text: Option<&'a str>,
+}
+
+/// The kitty key number of `key` and how it is written: `u` keys are
+/// `CSI number u`, `~` keys `CSI number ~`, letter keys `CSI 1 letter`.
+fn kitty_code(key: Key) -> Option<(u32, u8)> {
+    Some(match key {
+        Key::Char(c) => (c as u32, b'u'),
+        Key::Enter => (13, b'u'),
+        Key::Tab => (9, b'u'),
+        Key::Backspace => (127, b'u'),
+        Key::Escape => (27, b'u'),
+        Key::Up => (1, b'A'),
+        Key::Down => (1, b'B'),
+        Key::Right => (1, b'C'),
+        Key::Left => (1, b'D'),
+        Key::End => (1, b'F'),
+        Key::Home => (1, b'H'),
+        Key::Insert => (2, b'~'),
+        Key::Delete => (3, b'~'),
+        Key::PageUp => (5, b'~'),
+        Key::PageDown => (6, b'~'),
+        Key::F(1) => (1, b'P'),
+        Key::F(2) => (1, b'Q'),
+        // F3 is CSI 13 ~: CSI R is a cursor position report.
+        Key::F(3) => (13, b'~'),
+        Key::F(4) => (1, b'S'),
+        Key::F(n @ 5..=12) => ([15, 17, 18, 19, 20, 21, 23, 24][n as usize - 5], b'~'),
+        Key::F(n @ 13..=35) => (57376 + n as u32 - 13, b'u'),
+        Key::F(_) => return None,
+        Key::KpDigit(d) => (57399 + d.min(9) as u32, b'u'),
+        Key::KpDecimal => (57409, b'u'),
+        Key::KpDivide => (57410, b'u'),
+        Key::KpMultiply => (57411, b'u'),
+        Key::KpSubtract => (57412, b'u'),
+        Key::KpAdd => (57413, b'u'),
+        Key::KpEnter => (57414, b'u'),
+        Key::KpEqual => (57415, b'u'),
+    })
+}
+
+/// Encodes a key event with the kitty keyboard protocol, for enhancement
+/// `flags` (`Modes::kitty_keyboard`, not 0; see the protocol's spec at
+/// sw.kovidgoyal.net/kitty/keyboard-protocol). Checked against kitty's own
+/// encoder (`tests/kitty_keys.rs`). Super combinations are the
+/// application's and send nothing, as in the legacy encoding.
+pub fn encode_kitty_key(ev: &KeyEvent<'_>, flags: u8, modes: &Modes, out: &mut Vec<u8>) {
+    let mods = ev.mods;
+    if mods.has(Mods::SUPER) {
+        return;
+    }
+    let (event_types, alternates, all_keys, with_text) =
+        (flags & 2 != 0, flags & 4 != 0, flags & 8 != 0, flags & 16 != 0);
+    // Flags 2 and 4 only enhance keys already sent as escape codes: without
+    // 1 or 8, the legacy encoding (kitty's own legacy encoding differs from
+    // patter's st-style one in details such as Shift+Enter; programs push
+    // 1 or 8).
+    if flags & 9 == 0 {
+        if ev.action != KeyAction::Release {
+            match (ev.key, ev.text) {
+                (Key::Char(_), Some(t)) if mods.0 & (Mods::ALT.0 | Mods::CTRL.0) == 0 => {
+                    out.extend_from_slice(t.as_bytes())
+                }
+                _ => encode_key(ev.key, mods, modes, out),
+            }
+        }
+        return;
+    }
+    if ev.action == KeyAction::Release && !event_types {
+        return;
+    }
+    let plain = mods.0 & (Mods::ALT.0 | Mods::CTRL.0) == 0;
+    if !all_keys {
+        // Text keys type their text; Enter, Tab and Backspace alone keep
+        // their legacy bytes (so `reset` can be typed after a crash).
+        let legacy = match ev.key {
+            Key::Char(_) => plain,
+            Key::Enter | Key::Tab | Key::Backspace => mods.0 == 0,
+            _ => false,
+        };
+        // A text key's release is still reported (flag 2: checked above);
+        // Enter, Tab and Backspace release only with flag 8.
+        let text_release = ev.action == KeyAction::Release && matches!(ev.key, Key::Char(_));
+        if legacy && !text_release {
+            if ev.action != KeyAction::Release {
+                match (ev.key, ev.text) {
+                    (Key::Char(_), Some(t)) => out.extend_from_slice(t.as_bytes()),
+                    _ => encode_key(ev.key, mods, modes, out),
+                }
+            }
+            return;
+        }
+    }
+    let Some((code, form)) = kitty_code(ev.key) else { return };
+    let m = 1 + (mods.0 & 15) as u32;
+    let event = match ev.action {
+        KeyAction::Press => None,
+        _ if !event_types => None,
+        KeyAction::Repeat => Some(2),
+        KeyAction::Release => Some(3),
+    };
+    let text: Option<&str> =
+        ev.text.filter(|t| with_text && all_keys && !t.is_empty() && !t.chars().any(char::is_control));
+    out.extend_from_slice(b"\x1b[");
+    if form == b'u' || form == b'~' {
+        push_num(out, code);
+        if form == b'u'
+            && alternates
+            && mods.has(Mods::SHIFT)
+            && let (Key::Char(_), Some(sh)) = (ev.key, ev.shifted)
+        {
+            out.push(b':');
+            push_num(out, sh as u32);
+        }
+    }
+    let has_mods = m != 1 || event.is_some() || text.is_some();
+    if has_mods {
+        if form != b'u' && form != b'~' {
+            out.push(b'1');
+        }
+        out.push(b';');
+        // With text but nothing else, the modifier field is left empty.
+        if m != 1 || event.is_some() {
+            push_num(out, m);
+        }
+        if let Some(e) = event {
+            out.push(b':');
+            push_num(out, e);
+        }
+        if let Some(t) = text {
+            out.push(b';');
+            for (i, c) in t.chars().enumerate() {
+                if i > 0 {
+                    out.push(b':');
+                }
+                push_num(out, c as u32);
+            }
+        }
+    }
+    out.push(form);
+}
+
 fn ctrl_byte(c: char) -> Option<u8> {
     Some(match c {
         'a'..='z' => c as u8 - b'a' + 1,

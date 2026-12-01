@@ -64,6 +64,10 @@ pub struct Modes {
     pub synchronized_output: bool,
     /// Grapheme cluster mode (2027): cluster widths from the whole cluster.
     pub grapheme_clusters: bool,
+    /// Kitty keyboard protocol: the active screen's current enhancement
+    /// flags (1 disambiguate, 2 event types, 4 alternate keys, 8 all keys as
+    /// escape codes, 16 associated text); 0 means the legacy encoding.
+    pub kitty_keyboard: u8,
 }
 
 impl Default for Modes {
@@ -85,6 +89,7 @@ impl Default for Modes {
             bracketed_paste: false,
             synchronized_output: false,
             grapheme_clusters: false,
+            kitty_keyboard: 0,
         }
     }
 }

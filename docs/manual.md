@@ -423,6 +423,9 @@ on. The complete list, each sequence with its test, is
   kept; scroll regions; insert and delete of characters and lines.
 - **Cursor:** the cursor shape (`DECSCUSR`) and blinking.
 - **Input modes:**
+  - the kitty keyboard protocol, which neovim, helix, fish and others turn
+    on: Ctrl+I and Tab, Ctrl+[ and Escape and the like are told apart, and
+    programs can ask for key releases;
   - bracketed paste (2004) and focus reporting (1004);
   - mouse reporting, as in section 5;
   - application cursor keys and keypad.

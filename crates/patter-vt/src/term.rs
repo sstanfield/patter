@@ -235,6 +235,11 @@ struct State {
     last: Option<(usize, usize)>,
     last_char: Option<char>,
     display_offset: usize,
+    /// Kitty keyboard enhancement flags per screen (primary, alternate):
+    /// a stack whose first entry is never popped (an emptied stack is flags
+    /// 0); the last entry is the current flags, mirrored in
+    /// `modes.kitty_keyboard` for the active screen.
+    kitty: [Vec<u8>; 2],
     damage_all: bool,
     seen_rows: Vec<(RowId, u32)>,
     seen_cursor: Option<CursorView>,
@@ -282,6 +287,7 @@ impl Terminal {
             last: None,
             last_char: None,
             display_offset: 0,
+            kitty: [alloc::vec![0], alloc::vec![0]],
             damage_all: true,
             seen_rows: Vec::new(),
             seen_cursor: None,
@@ -1045,6 +1051,7 @@ impl State {
             return;
         }
         self.modes.alt_screen = true;
+        self.sync_kitty();
         if clear {
             self.erase_rows(0, self.lines);
         }
@@ -1060,7 +1067,58 @@ impl State {
             self.erase_rows(0, self.lines);
         }
         self.modes.alt_screen = false;
+        self.sync_kitty();
         self.damage_all = true;
+    }
+
+    // ----- kitty keyboard protocol -----
+
+    /// Most entries of a kitty keyboard stack (the oldest is evicted).
+    const KITTY_STACK_MAX: usize = 16;
+
+    fn kitty_stack(&mut self) -> &mut Vec<u8> {
+        &mut self.kitty[self.modes.alt_screen as usize]
+    }
+
+    fn sync_kitty(&mut self) {
+        let flags = *self.kitty[self.modes.alt_screen as usize].last().unwrap_or(&0);
+        self.modes.kitty_keyboard = flags;
+    }
+
+    /// `CSI > flags u`.
+    fn kitty_push(&mut self, flags: u16) {
+        let s = self.kitty_stack();
+        if s.len() > Self::KITTY_STACK_MAX {
+            s.remove(1);
+        }
+        s.push((flags & 31) as u8);
+        self.sync_kitty();
+    }
+
+    /// `CSI < n u`: popping everything leaves flags 0.
+    fn kitty_pop(&mut self, n: u16) {
+        let s = self.kitty_stack();
+        let n = n.max(1) as usize;
+        if n >= s.len() {
+            s.truncate(1);
+            s[0] = 0;
+        } else {
+            s.truncate(s.len() - n);
+        }
+        self.sync_kitty();
+    }
+
+    /// `CSI = flags ; mode u`: 1 sets exactly, 2 adds, 3 removes.
+    fn kitty_set(&mut self, flags: u16, mode: u16) {
+        let f = (flags & 31) as u8;
+        let s = self.kitty_stack();
+        let cur = s.last_mut().expect("the base entry");
+        *cur = match mode {
+            2 => *cur | f,
+            3 => *cur & !f,
+            _ => f,
+        };
+        self.sync_kitty();
     }
 
     // ----- resets -----
@@ -1088,6 +1146,7 @@ impl State {
         }
         self.soft_reset();
         self.modes = Modes::default();
+        self.kitty = [alloc::vec![0], alloc::vec![0]];
         self.cur.row = 0;
         self.cur.col = 0;
         self.cur.pen = Pen::new();
@@ -1436,6 +1495,13 @@ impl Perform for Handler<'_> {
             }
             ([], b's') => self.st.save_cursor(),
             ([], b'u') => self.st.restore_cursor(),
+            ([b'>'], b'u') => self.st.kitty_push(params.value(0)),
+            ([b'<'], b'u') => self.st.kitty_pop(params.value_or(0, 1)),
+            ([b'='], b'u') => self.st.kitty_set(params.value(0), params.value_or(1, 1)),
+            ([b'?'], b'u') => {
+                let reply = format!("\x1b[?{}u", self.st.modes.kitty_keyboard);
+                self.host.write_to_pty(reply.as_bytes());
+            }
             ([], b't') => self.window_ops(params),
             ([b' '], b'q') => {
                 let (shape, blink) = match params.value(0) {

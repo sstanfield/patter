@@ -67,6 +67,8 @@ impl Options {
 pub struct Outcome {
     /// The screens recorded by `Dump` steps and the final dump, in order.
     pub dumps: Vec<String>,
+    /// The kitty keyboard flags at each dump.
+    pub kitty_flags: Vec<u8>,
     /// The exit code, or 128 + signal; `None` if the program had to be killed.
     pub exit: Option<i32>,
     /// A step or the end timed out (the message says which).
@@ -164,7 +166,7 @@ pub fn run(opts: &Options) -> io::Result<Outcome> {
     let writer = pty.writer()?;
     let term = Terminal::new(GridSize::new(opts.cols, opts.rows), TermOptions::default());
     let mut s = Session { term, pty, writer, rx, eof: false, ansi: opts.ansi };
-    let mut out = Outcome { dumps: Vec::new(), exit: None, timed_out: None };
+    let mut out = Outcome { dumps: Vec::new(), kitty_flags: Vec::new(), exit: None, timed_out: None };
 
     for step in &opts.steps {
         match step {
@@ -196,6 +198,7 @@ pub fn run(opts: &Options) -> io::Result<Outcome> {
             Step::Dump => {
                 s.pump(Duration::ZERO);
                 out.dumps.push(s.dump());
+                out.kitty_flags.push(s.term.modes().kitty_keyboard);
             }
         }
         if out.timed_out.is_some() {
@@ -226,6 +229,7 @@ pub fn run(opts: &Options) -> io::Result<Outcome> {
     }
     if opts.final_dump {
         out.dumps.push(s.dump());
+        out.kitty_flags.push(s.term.modes().kitty_keyboard);
     }
     Ok(out)
 }

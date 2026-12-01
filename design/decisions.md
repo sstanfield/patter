@@ -18,7 +18,7 @@ things stand. Last updated 2026-11-30 (M0 to M3 implemented).*
 | Turbo Ferret font work (D-65) | Done 2026-12-01 | Pinned at `7c44927`: `.ttc` faces, CFF fonts, lazy fallbacks, UI fallback fonts. Color glyphs are in TF and wait for M7 |
 | M7 Unicode and emoji completeness | Implemented 2026-12-01, awaiting Steve's checklist (`try-me.md`) | Color emoji (D-66), sequences (D-67), the Unicode test page (D-68), identical on soft/Metal/GL; Linux (Noto Color Emoji) to check on Steve's X11 machine. See "M7 acceptance" |
 | M8 Reflow and performance | Implemented 2026-12-01 | Reflow (D-69), no allocation in steady-state frames (D-70), targets met; compared with Alacritty and kitty ("M8 measurements"); st and X11 numbers later |
-| M9 | Not started | |
+| M9 Modern extras and polish | In progress (2026-12-01) | Kitty keyboard protocol done (D-71) |
 
 ### M0 acceptance
 
@@ -1238,6 +1238,44 @@ from source (`cargo install alacritty`: Homebrew disabled its cask, it
 fails Gatekeeper); kitty from Homebrew, run with `--config NONE` and
 `macos_quit_when_last_window_closed=yes`. Not measured yet: st (Linux),
 Steve's X11 machine.
+
+## M9 decisions
+
+**D-71 The kitty keyboard protocol** (2026-12-01; `PLAN.md` 6.4).
+
+- **Core** (`patter-vt`): `CSI > flags u` pushes, `CSI < n u` pops (more
+  than were pushed: flags 0), `CSI = flags ; mode u` sets the current flags
+  (1 exactly, 2 adds, 3 removes), `CSI ? u` answers `CSI ? flags u`. Each
+  screen has its own stack (the spec's "must"), 16 entries deep, the oldest
+  evicted; RIS empties both. The active screen's flags are
+  `Modes::kitty_keyboard`. Only the five defined bits are kept.
+- **Encoding** (`input::encode_kitty_key`): flags 1 (disambiguate), 2
+  (event types), 4 (alternate keys: the shifted key), 8 (all keys as escape
+  codes) and 16 (associated text). Checked against kitty's own encoder:
+  `tests/data/kitty-keys.txt` is what kitty 0.51.1 sends for 13,608
+  combinations of keys (letters, digits, punctuation, space, every
+  functional and keypad key), modifiers, flags and press/repeat/release
+  (made by `make-kitty-keys.py` through `kitty +runpy`), and
+  `tests/kitty_keys.rs` requires the same bytes for each of the 12,852 that
+  apply. Two parts are left out: modifier keys themselves (reported with
+  flag 8: the platform does not say which modifier key changed), and flags
+  2 or 4 without 1 or 8, which enhance only keys already sent as escape
+  codes. There patter keeps its st-style legacy encoding, which differs from
+  kitty's own legacy encoding in details such as Shift+Enter; programs push
+  1 or 8.
+- **The app** (`keys.rs`): with the protocol on, text keys alone or with
+  Shift still type through their text event (input methods keep working)
+  unless flag 8 asks for every key as an escape code; everything else is
+  encoded at the key and reported used, so its text is dropped. Releases
+  (flag 2) come from the platform's key-up events, not while a popup is
+  open. macOS: an Option key that composes characters is not Alt; one set
+  as Alt (`macos_option_as_alt`) is. Cmd stays the application's. Text for
+  flag 16 is the key's character (with Shift: US layout pairs, as
+  `config::shifted`); a composed character under flag 8 goes as plain text.
+- **Acceptance:** neovim 0.12 pushes flag 1 at start and pops it at exit,
+  and receives kitty's Ctrl+I as `<C-i>` and Tab as `<Tab>`
+  (`neovim_uses_the_kitty_keyboard_protocol`, through the headless shim).
+  Helix: not installed here; for Steve's checklist.
 
 ## Review (2026-12-01, after M8)
 

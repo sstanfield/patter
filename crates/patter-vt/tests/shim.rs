@@ -201,3 +201,44 @@ fn program_that_closes_its_terminal_but_keeps_running() {
     let t = out.timed_out.expect("timed out");
     assert!(t == "waiting for the program to exit" || t == "waiting for the program to finish", "{t}");
 }
+
+/// M9 acceptance: neovim detects the kitty keyboard protocol (it asks with
+/// `CSI ? u` at start) and uses it: kitty's encoding of Ctrl+I reaches it as
+/// `<C-i>`, a plain Tab as `<Tab>` (legacy terminals send both as 0x09).
+#[test]
+fn neovim_uses_the_kitty_keyboard_protocol() {
+    if !installed("nvim") {
+        eprintln!("nvim not installed: skipped");
+        return;
+    }
+    let args = [
+        "--clean",
+        "-c",
+        "nnoremap <C-i> :echo 'got ctrl-i'<CR>",
+        "-c",
+        "nnoremap <Tab> :echo 'got tab'<CR>",
+        "-c",
+        "echo 'ready'",
+    ];
+    let mut o = Options::new("nvim", &args);
+    o.cols = 40;
+    o.rows = 6;
+    o.steps = vec![
+        Step::WaitFor("ready".into()),
+        Step::Quiet(Duration::from_millis(300)),
+        Step::Dump,
+        // Ctrl+I as the kitty protocol sends it (flag 1).
+        Step::Send(b"\x1b[105;5u".to_vec()),
+        Step::WaitFor("got ctrl-i".into()),
+        Step::Send(b"\t".to_vec()),
+        Step::WaitFor("got tab".into()),
+        Step::Send(b":qa!\r".to_vec()),
+    ];
+    let out = run(&o).unwrap();
+    assert_eq!(out.timed_out, None, "{:?}", out.dumps.last());
+    assert_eq!(out.exit, Some(0));
+    // neovim turned the protocol on (it pushes disambiguate, flag 1) and
+    // popped it when it quit.
+    assert_eq!(out.kitty_flags.first().map(|f| f & 1), Some(1), "flags while running: {:?}", out.kitty_flags);
+    assert_eq!(out.kitty_flags.last(), Some(&0), "flags after quitting: {:?}", out.kitty_flags);
+}

@@ -73,7 +73,7 @@ Parameters in `<>`; a missing or 0 count means 1.
 | `SP q` | DECSCUSR 0 to 6 (0: the configured shape) | `decscusr_sets_cursor_shape`, `decscusr_zero_and_ris_restore_the_configured_shape` |
 | `> q` | XTVERSION `DCS > \| patter <version> ST` | `xtversion` |
 | `! p` | DECSTR (D-20) | `decstr_soft_reset` |
-| `> u` `< u` `= u` `? u` | kitty keyboard: ignored, no reply until M9 | `kitty_keyboard_queries_get_no_reply` |
+| `> u` `< u` `= u` `? u` | kitty keyboard protocol: push, pop, set (modes 1 to 3), query (`CSI ? flags u`); a stack per screen, 16 deep (D-71) | `kitty_keyboard_flags_stack`, `kitty_keyboard_stacks_per_screen`; keys: `kitty_keys` (against kitty's encoder), neovim: `neovim_uses_the_kitty_keyboard_protocol` |
 | `> m` | XTMODKEYS: ignored (not SGR) | `xterm_modify_other_keys_is_not_sgr` |
 | other | ignored, counted | `unknown_csi_is_ignored_and_counted` |
 

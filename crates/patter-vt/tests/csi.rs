@@ -276,9 +276,48 @@ fn decstr_soft_reset() {
     check(snapshot(&t), "|q···|\n|····|\n|····|\ncursor 1,0 visible block");
 }
 
+/// Kitty keyboard protocol (M9): `CSI > flags u` pushes, `CSI < n u` pops,
+/// `CSI = flags ; mode u` sets the current flags (1 exactly, 2 adds, 3
+/// removes), `CSI ? u` answers `CSI ? flags u`. Expected from the spec.
 #[test]
-fn kitty_keyboard_queries_get_no_reply() {
-    assert_eq!(replies(b"\x1b[?u\x1b[>1u\x1b[<u\x1b[=1;1u"), "");
+fn kitty_keyboard_flags_stack() {
+    assert_eq!(replies(b"\x1b[?u"), "^[[?0u");
+    assert_eq!(replies(b"\x1b[>1u\x1b[?u\x1b[>5u\x1b[?u\x1b[<u\x1b[?u\x1b[<u\x1b[?u"), "^[[?1u^[[?5u^[[?1u^[[?0u");
+    assert_eq!(replies(b"\x1b[=3u\x1b[?u\x1b[=8;2u\x1b[?u\x1b[=1;3u\x1b[?u"), "^[[?3u^[[?11u^[[?10u");
+    // Popping more than was pushed empties the stack: flags 0.
+    assert_eq!(replies(b"\x1b[>1u\x1b[>3u\x1b[<5u\x1b[?u"), "^[[?0u");
+    // Only the five defined bits are kept.
+    assert_eq!(replies(b"\x1b[>255u\x1b[?u"), "^[[?31u");
+    let mut t = term(4, 2);
+    t.advance(b"\x1b[>1u", &mut Rec::default());
+    assert_eq!(t.modes().kitty_keyboard, 1);
+}
+
+/// The main and alternate screens have their own stacks (the spec's
+/// "must"); RIS empties both. A full stack evicts its oldest entry.
+#[test]
+fn kitty_keyboard_stacks_per_screen() {
+    let mut t = term(4, 2);
+    t.advance(b"\x1b[>1u\x1b[?1049h", &mut Rec::default());
+    assert_eq!(t.modes().kitty_keyboard, 0, "the alternate screen's own stack");
+    t.advance(b"\x1b[>15u", &mut Rec::default());
+    assert_eq!(t.modes().kitty_keyboard, 15);
+    t.advance(b"\x1b[?1049l", &mut Rec::default());
+    assert_eq!(t.modes().kitty_keyboard, 1, "back to the main screen's");
+    t.advance(b"\x1bc", &mut Rec::default());
+    assert_eq!(t.modes().kitty_keyboard, 0);
+    // Twenty pushes keep the newest sixteen (5 to 20): popping sixteen
+    // empties the stack (without eviction, 4 would be left).
+    let mut s = String::new();
+    for i in 1..=20 {
+        s.push_str(&format!("\x1b[>{i}u"));
+    }
+    t.advance(s.as_bytes(), &mut Rec::default());
+    assert_eq!(t.modes().kitty_keyboard, 20);
+    t.advance(b"\x1b[<15u", &mut Rec::default());
+    assert_eq!(t.modes().kitty_keyboard, 5);
+    t.advance(b"\x1b[<u", &mut Rec::default());
+    assert_eq!(t.modes().kitty_keyboard, 0, "the oldest four were evicted");
 }
 
 #[test]

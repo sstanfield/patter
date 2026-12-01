@@ -948,7 +948,7 @@ impl App for Term {
                 self.relayout = true;
                 self.request_frame();
             }
-            PlatformEvent::Key { key, mods, .. } => {
+            PlatformEvent::Key { key, mods, repeat } => {
                 self.mods = mods;
                 self.update_icon(platform);
                 // An open popup takes keys first (they never reach the
@@ -960,7 +960,7 @@ impl App for Term {
                     let g = self.shared.lock_main();
                     let modes = *g.term.modes();
                     drop(g);
-                    self.keyboard.key(key, mods, &self.cfg, &modes)
+                    self.keyboard.key(key, mods, repeat, &self.cfg, &modes)
                 };
                 used = out.used();
                 match out {
@@ -997,9 +997,17 @@ impl App for Term {
                     self.mouse_up(button, x, y, mods, platform);
                 }
             }
-            PlatformEvent::KeyUp { mods, .. } => {
+            PlatformEvent::KeyUp { key, mods } => {
                 self.mods = mods;
                 self.update_icon(platform);
+                if !self.popups.as_ref().is_some_and(Popups::is_open) {
+                    let modes = *self.shared.lock_main().term.modes();
+                    let out = self.keyboard.key_up(key, mods, &modes);
+                    if !out.is_empty() {
+                        // Not `send_input`: a release must not move the view.
+                        self.writer.send(out);
+                    }
+                }
             }
             PlatformEvent::QuitRequested => self.quit_requested(platform),
             PlatformEvent::Focus(focused) => {
