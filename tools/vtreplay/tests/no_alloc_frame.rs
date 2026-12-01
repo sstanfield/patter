@@ -50,7 +50,11 @@ fn steady_state_frames_do_not_allocate() {
     let ov = Overlays::default();
     let lines: Vec<Vec<u8>> = (0..64)
         .map(|i| {
-            format!("\x1b[3{}m{i:>5} text \x1b[1mbold\x1b[m 中文 \x1b[4munder\x1b[m and more words here\r\n", i % 8)
+            // Clusters too: combining marks, a flag, a keycap.
+            format!(
+                "\x1b[3{}m{i:>5} text \x1b[1mbold\x1b[m 中文 e\u{301} \u{1F1FA}\u{1F1F8} 1\u{FE0F}\u{20E3} \x1b[4munder\x1b[m words\r\n",
+                i % 8
+            )
                 .into_bytes()
         })
         .collect();

@@ -182,6 +182,12 @@ impl FontData {
         self.glyph(c).is_some()
     }
 
+    /// True if the font can draw `c` as text or, being a color font, as an
+    /// image (an emoji font of bitmaps only has no outlines).
+    pub fn can_draw(&self, c: char) -> bool {
+        self.has_glyph(c) || (self.has_color_glyphs() && self.font.glyph_index(c).is_some())
+    }
+
     fn glyph(&self, c: char) -> Option<u16> {
         if self.font.has_outlines() { self.font.glyph_index(c) } else { None }
     }
@@ -432,6 +438,9 @@ pub struct Fonts {
     /// Color glyphs (premultiplied RGBA), pages from [`COLOR_PAGE_BASE`].
     color_atlas: Atlas,
     cache: BTreeMap<GlyphKey, Option<GlyphSlot>>,
+    /// Clusters, keyed by their text so a lookup borrows it (no allocation
+    /// per cell): a slot per style and span (`cluster_index`).
+    clusters: BTreeMap<String, [Option<Option<GlyphSlot>>; 8]>,
     /// ASCII fast path: [style][byte] for span 1.
     ascii: [[Option<Option<GlyphSlot>>; 128]; 4],
     /// Which face (and glyph) draws a code point in a style, as text or as
@@ -500,6 +509,7 @@ impl Fonts {
             atlas: Atlas::new(AtlasFormat::R8, side, max_pages),
             color_atlas: Atlas::new(AtlasFormat::Rgba8, side, max_pages),
             cache: BTreeMap::new(),
+            clusters: BTreeMap::new(),
             ascii: [[None; 128]; 4],
             resolved: BTreeMap::new(),
             raster: Raster::new(1, 1),
@@ -612,11 +622,22 @@ impl Fonts {
             (None, _) => None,
             (Some(c), None) => self.glyph_char(c, style, span),
             _ => {
-                let key = GlyphKey::Cluster(String::from(cluster), style as u8, span);
-                if let Some(s) = self.cache.get(&key) {
-                    return *s;
+                let i = cluster_index(style, span);
+                if let Some(Some(s)) = self.clusters.get(cluster).map(|e| e[i]) {
+                    return s;
                 }
-                self.glyph_uncached(key)
+                // A clear while rasterizing empties the map: the slot, taken
+                // after it, goes into the new one.
+                let slot = self.rasterize(&GlyphKey::Cluster(String::from(cluster), style as u8, span));
+                match self.clusters.get_mut(cluster) {
+                    Some(e) => e[i] = Some(slot),
+                    None => {
+                        let mut e = [None; 8];
+                        e[i] = Some(slot);
+                        self.clusters.insert(String::from(cluster), e);
+                    }
+                }
+                slot
             }
         }
     }
@@ -924,6 +945,7 @@ impl Fonts {
                 self.atlas.clear();
                 self.color_atlas.clear();
                 self.cache.clear();
+                self.clusters.clear();
                 self.ascii = [[None; 128]; 4];
                 self.generation = self.generation.wrapping_add(1);
                 self.evictions += 1;
@@ -942,6 +964,12 @@ impl Fonts {
             top: top.clamp(i16::MIN as i32, i16::MAX as i32) as i16,
         })
     }
+}
+
+/// The slot of a cluster's glyph for a style and a span (1 or 2) in
+/// `Fonts::clusters`.
+fn cluster_index(style: Style, span: u8) -> usize {
+    style as usize * 2 + (span.clamp(1, 2) as usize - 1)
 }
 
 /// Side of an atlas page: the configured one, at least large enough for a
