@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use patter_font::Fonts;
 use patter_platform::{App, ClipboardKind, CursorIcon, Gpu, Platform, PlatformEvent};
 use patter_pty::{Pty, WinSize};
-use patter_render::{FrameBuilder, FrameOptions, Insets, Overlays, Size, render};
+use patter_render::{FrameBuilder, FrameOptions, Insets, Overlays, Size, WindowRenderer, render};
 use patter_render_miniquad::MiniquadRenderer;
 use patter_vt::input::{
     Key, MouseButton as VtButton, MouseEvent, MouseEventKind, encode_key, encode_mouse, encode_paste,
@@ -78,7 +78,7 @@ pub struct Term {
     base_points: f32,
     scale: f32,
     builder: FrameBuilder,
-    renderer: MiniquadRenderer,
+    renderer: Box<dyn WindowRenderer>,
     viewport: Size,
     grid: (u16, u16),
     keyboard: Keyboard,
@@ -101,10 +101,27 @@ pub struct Term {
     stats: Option<Stats>,
 }
 
+/// The renderer that goes with the window's backend.
+fn renderer_for(gpu: Gpu) -> Box<dyn WindowRenderer> {
+    match gpu {
+        Gpu::Gl(ctx) => Box::new(MiniquadRenderer::new(ctx)),
+        #[cfg(target_os = "macos")]
+        Gpu::Metal(surface) => match patter_render_metal::MetalRenderer::new(surface) {
+            Ok(r) => Box::new(r),
+            Err(e) => {
+                eprintln!("patter: cannot draw with Metal: {e} (PATTER_BACKEND=miniquad uses OpenGL)");
+                std::process::exit(1);
+            }
+        },
+    }
+}
+
 impl Term {
     /// Opens the terminal in the new window.
     pub fn new(platform: &mut dyn Platform, gpu: Gpu, s: Setup) -> Term {
-        let renderer = MiniquadRenderer::new(gpu);
+        let started = Instant::now();
+        let renderer = renderer_for(gpu);
+        let renderer_ready = started.elapsed();
         let scale = platform.dpi_scale();
         let fonts = Fonts::new(s.fontset.config(pixel_size(s.points, scale), &s.cfg));
         let (w, h) = platform.framebuffer_size();
@@ -119,8 +136,9 @@ impl Term {
         if s.stats {
             let m = fonts.metrics();
             eprintln!(
-                "patter: {}, scale {scale}, font {} at {} px (cell {}x{}), {} fallback fonts",
+                "patter: {} (ready in {:.1} ms), scale {scale}, font {} at {} px (cell {}x{}), {} fallback fonts",
                 renderer.info(),
+                renderer_ready.as_secs_f64() * 1000.0,
                 s.fontset.regular_path.display(),
                 pixel_size(s.points, scale),
                 m.width,
@@ -394,7 +412,7 @@ impl Term {
             let g = self.shared.lock_main();
             let frame = self.builder.build(&g.term, &mut self.fonts, self.viewport, &Overlays::default());
             drop(g);
-            render(&frame, &mut self.renderer);
+            render(&frame, &mut *self.renderer);
         }
         let pixels = self.renderer.read_offscreen().unwrap_or_default();
         self.renderer.set_offscreen(None);
@@ -607,7 +625,7 @@ impl App for Term {
             self.drawn_viewport = self.viewport;
             let frame = self.builder.build(&g.term, &mut self.fonts, self.viewport, &Overlays::default());
             drop(g);
-            render(&frame, &mut self.renderer);
+            render(&frame, &mut *self.renderer);
             built = true;
         } else {
             drop(g);

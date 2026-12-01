@@ -1,10 +1,14 @@
 //! The platform layer (`PLAN.md` section 9): one trait the application talks
-//! to, one implementation per windowing backend. v1 has one, on miniquad
-//! (X11, Wayland, macOS). The application never names miniquad except to hand
-//! the [`Gpu`] context to `patter-render-miniquad`.
+//! to, one implementation per windowing backend:
 //!
-//! Gaps in miniquad that patter works around here, and the changes that would
-//! remove the workarounds, are listed in `tf-updates.md` (M-1 to M-4).
+//! - macOS: native AppKit (`macos.rs`, decision D-52), drawing with Metal
+//!   ([`Gpu::Metal`], for `patter-render-metal`).
+//! - X11 and Wayland: miniquad (`mq.rs`), drawing with OpenGL ([`Gpu::Gl`],
+//!   for `patter-render-miniquad`). Also on macOS with
+//!   [`WindowConfig::miniquad`] (`PATTER_BACKEND=miniquad`), as a fallback.
+//!
+//! Gaps in miniquad that patter works around, and the changes that would
+//! remove the workarounds, are listed in `tf-updates.md` (M-1 to M-8).
 
 #![warn(missing_docs)]
 // The rule for this crate: every `unsafe` block says why it is sound.
@@ -12,11 +16,76 @@
 
 #[cfg(target_os = "macos")]
 mod apple;
-mod backend;
+#[cfg(target_os = "macos")]
+mod macos;
+mod mq;
 
 use std::sync::Arc;
 
-pub use backend::{Gpu, WindowConfig, run};
+#[cfg(target_os = "macos")]
+pub use objc2_quartz_core;
+
+/// The drawing context the window comes with, for the renderer that goes
+/// with its backend.
+pub enum Gpu {
+    /// miniquad's OpenGL context, for `patter-render-miniquad`.
+    Gl(Box<dyn miniquad::RenderingBackend>),
+    /// The window's Metal layer, for `patter-render-metal`.
+    #[cfg(target_os = "macos")]
+    Metal(MetalSurface),
+}
+
+/// How to open the window.
+#[derive(Clone, Debug)]
+pub struct WindowConfig {
+    /// Initial title.
+    pub title: String,
+    /// Initial size in logical pixels.
+    pub width: u32,
+    /// See `width`.
+    pub height: u32,
+    /// Linux: prefer Wayland (else X11, falling back to Wayland).
+    pub wayland: bool,
+    /// miniquad only: wait for events instead of drawing every vsync.
+    /// `None`: where waking from another thread works (macOS; see
+    /// tf-updates.md M-1).
+    pub blocking: Option<bool>,
+    /// macOS: use the miniquad backend (OpenGL) instead of the native one.
+    pub miniquad: bool,
+}
+
+impl Default for WindowConfig {
+    fn default() -> Self {
+        WindowConfig {
+            title: String::from("patter"),
+            width: 800,
+            height: 600,
+            wayland: false,
+            blocking: None,
+            miniquad: false,
+        }
+    }
+}
+
+/// Opens the window and runs until it closes. `make` builds the application
+/// once the window and its drawing context exist.
+pub fn run(cfg: WindowConfig, make: impl FnOnce(&mut dyn Platform, Gpu) -> Box<dyn App> + 'static) {
+    #[cfg(target_os = "macos")]
+    if !cfg.miniquad {
+        return macos::run(cfg, make);
+    }
+    mq::run(cfg, make)
+}
+
+/// A window's Metal layer, for `patter-render-metal` (macOS).
+#[cfg(target_os = "macos")]
+pub struct MetalSurface {
+    /// The layer (the renderer sets its device and pixel format).
+    pub layer: objc2::rc::Retained<objc2_quartz_core::CAMetalLayer>,
+    /// False while the window cannot be seen (minimized, covered): asking
+    /// for a drawable then may block for a second, so frames are not drawn.
+    pub visible: Arc<std::sync::atomic::AtomicBool>,
+}
 /// The miniquad version patter's backends are built against.
 pub use miniquad;
 
@@ -257,7 +326,7 @@ pub trait Platform {
 /// on macOS; 1 elsewhere, where it is only known once the window exists).
 pub fn initial_scale() -> f32 {
     #[cfg(target_os = "macos")]
-    return apple::main_screen_scale();
+    return macos::main_screen_scale();
     #[cfg(not(target_os = "macos"))]
     1.0
 }

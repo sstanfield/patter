@@ -288,7 +288,9 @@ look at `box_drawing_spaced.png`.
 to create and regions to upload), `BgInstance` (cell runs, flags to extend
 into the padding at the right edge and bottom), `GlyphInstance` (20 bytes),
 `RectInstance` (decorations and non-block cursors, with a pattern style), the
-`Renderer` trait, and `render()` which drives a backend for one frame.
+`Renderer` trait, `render()` which drives a backend for one frame, and
+`WindowRenderer` (what the app needs beyond `Renderer` from the GPU
+backends: `redraw_last`, the visual bell, offscreen drawing, `info`).
 
 The builder (`builder.rs`):
 
@@ -328,16 +330,68 @@ test fails if a scene has no test or an image no scene).
 
 ## patter-platform
 
-The only crate that names miniquad (besides handing its rendering context
-to `patter-render-miniquad`). `lib.rs`: `Platform` (what the app asks of the
-window), `App` (what the window calls: `event`, `draw`), `PlatformEvent`,
-`KeyCode` and `Mods`, `Clipboard`, `Waker`. `backend.rs`: `run()` opens the
-window and drives an `App` from miniquad's `EventHandler`; key codes become
-`KeyCode` (printable keys as their unshifted character: miniquad's key codes
-are X11 keysyms); text events drop control characters and macOS's private-use
-function-key characters; quit requests are cancelled and passed to the app.
-`apple.rs` (macOS only, the crate's `unsafe`): posting the wake event and
-setting the window title through miniquad's Objective-C helpers.
+`lib.rs`: `Platform` (what the app asks of the window), `App` (what the
+window calls: `event`, `draw`), `PlatformEvent`, `KeyCode` and `Mods`,
+`Clipboard`, `Waker`, `Gpu` (the drawing context the window comes with:
+`Gl` or `Metal`), `WindowConfig`, and `run()`, which picks the backend:
+
+- **`macos.rs`** (macOS, D-52): an AppKit window and a `PatterView`
+  (an `NSView` subclass defined with objc2's `define_class!`) backed by a
+  `CAMetalLayer`, handed to the app as `Gpu::Metal(MetalSurface)`; the
+  layer's drawable size follows the view in `resized()`. `NSApplication`
+  runs the loop. Events go through `post()`: one at a time to the app, and
+  anything AppKit sends while the app is running (it calls back into the
+  view when the app sets the window size) waits in a queue until the app
+  returns; nothing is delivered before the app exists. After an event a draw
+  is requested (`request_draw`, coalesced): wakes from any thread and draw
+  requests signal a `CFRunLoopSource` scheduled in the common modes, so they
+  are handled during live resize and menu tracking too. A resize draws at
+  once. A delegate object is both the application's and the window's
+  delegate: Cmd+Q and the close button become `QuitRequested` (the app calls
+  `quit`, which stops the loop), and occlusion sets `MetalSurface::visible`
+  (the renderer skips drawing a hidden window). The menu has Hide, Hide
+  Others, Quit, Minimize and Close; Control chords bypass AppKit's key
+  equivalents and reach the terminal. Key codes are `kVK_*` (US positions,
+  as miniquad mapped them); text is the event's `characters`, minus control
+  and private-use characters. The pasteboard is `NSPasteboard`, in process.
+- **`mq.rs`** (X11, Wayland; macOS with `PATTER_BACKEND=miniquad`): `run()`
+  drives an `App` from miniquad's `EventHandler`; key codes become `KeyCode`
+  (printable keys as their unshifted character: miniquad's key codes are X11
+  keysyms); text events drop control characters and macOS's private-use
+  function-key characters; X11's text is held back until its key event
+  (D-47); quit requests are cancelled and passed to the app. `apple.rs`
+  (macOS fallback only): the wake event, the title, activation and content
+  size through miniquad's Objective-C helpers.
+
+## patter-render-metal
+
+`MetalRenderer` (macOS; the crate is empty elsewhere) implements `Renderer`
+and `WindowRenderer` with Metal through `objc2-metal`. `new(MetalSurface)`
+draws into the window's layer; `headless()` only offscreen (the check). The
+shaders are MSL in `SHADERS`, compiled from source at start (about 2.5 ms;
+the system caches the result). Each pipeline draws a four-vertex strip per
+instance and reads the instance arrays as structs laid out like
+`patter-render`'s `#[repr(C)]` types (const asserts check the sizes), so
+there are no vertex descriptors. The fragment shaders work in integers from
+`[[position]]` (pixel centers): glyph texels are `read()` at
+`uv + (pixel − origin)`, coverage goes through the gamma table passed as 256
+bytes, and `rect_fs` is `rect_covers` transcribed. Blending is
+`(One, OneMinusSourceAlpha)` for glyphs and `(SourceAlpha,
+OneMinusSourceAlpha)` for the visual bell, as in GL.
+
+Frames: `draw_grid` uploads instances into the next of three buffer sets
+(`Slot`), after waiting for the last command buffer that read that set;
+`end_frame` (and `redraw_last`) encode the last frame's draws into the next
+drawable and present it. A hidden window gets no drawable (asking can block
+for a second) but the data is still uploaded, so `redraw_last` is right
+when it reappears. Atlas regions are written with `replaceRegion` (new
+regions are never read by a frame in flight; replacing a page waits for the
+GPU first). Offscreen targets are BGRA like the drawables; `read_offscreen`
+swaps to RGBA.
+
+`tests/check.rs` renders every golden scene (`tests/golden/check.rs`,
+shared with the GL check) and requires identical pixels. It needs a Metal
+device, not a window, so it runs in `cargo test` on any Mac.
 
 ## patter-render-miniquad
 
@@ -355,8 +409,8 @@ background shader, blended, over the whole window); `set_offscreen()` and
 `read_offscreen()` render into a texture for the check and screenshots.
 
 `examples/check.rs` renders every golden scene with both renderers and
-compares (needs a display; CI has none). Run it after any shader change, on
-macOS and X11.
+compares (`tests/golden/check.rs`; needs a display, CI has none). Run it
+after any shader change, on X11 (and on macOS with the fallback).
 
 ## The application (`crates/patter`)
 
@@ -369,7 +423,9 @@ macOS and X11.
   `Writer` (a thread that owns the PTY's write side; everything for the child
   goes through it, in order); `FrameWaker` (coalesces wakes and paces them,
   D-43); `Timers` (a thread that wakes the main thread at deadlines).
-- `app.rs`: `Term` handles events and draws. `draw` takes host effects
+- `app.rs`: `Term` handles events and draws. It holds the renderer as a
+  `Box<dyn WindowRenderer>`, made by `renderer_for` from the window's `Gpu`
+  (Metal on macOS, OpenGL with miniquad). `draw` takes host effects
   (title, bell, clipboard, end of output), applies a pending relayout (grid
   and PTY size, at most once per frame), decides whether synchronized output
   holds the screen (150 ms at most), works out the cursor blink phase, and
@@ -433,12 +489,22 @@ macOS and X11.
   returns; the emulated state is unaffected, and new output keeps the view
   anchored (the offset grows with each row pushed into scrollback).
 - **The back buffer is not kept:** every `App::draw` must draw the whole
-  window (miniquad swaps after it). Nothing to change? `redraw_last()`.
-- **A wake that does not draw:** in blocking mode miniquad only draws after
-  `schedule_update`; events alone do not draw. Anything that changes what is
-  on screen must wake (`Term::request_frame`). On X11 and Wayland a wake from
-  another thread is not seen until the next OS event (tf-updates.md M-1),
-  which is why those run non-blocking for now.
+  window (miniquad swaps after it; Metal draws into a fresh drawable).
+  Nothing to change? `redraw_last()`.
+- **A wake that does not draw:** draws follow events and wakes. Anything
+  that changes what is on screen without an event must wake
+  (`Term::request_frame`). On X11 and Wayland a wake from another thread is
+  not seen until the next OS event (tf-updates.md M-1), which is why those
+  run non-blocking for now. On macOS (native) a plain mouse move does not
+  draw.
+- **AppKit re-enters:** `NSWindow::setContentSize` (and other calls the app
+  makes through `Platform`) can call the view's methods before returning.
+  In `macos.rs` every event goes through `post()`, which queues while the
+  app is running. Calling the `App` directly from a view method would
+  borrow it twice.
+- **Metal buffers in flight:** never write an instance buffer or texture
+  region a submitted frame may still read. `Slot::wait` before reusing a
+  buffer set; `wait_idle` before replacing an atlas page.
 - **Key events and text events come in a different order** on X11 (text
   first) than on macOS and Wayland. `patter-platform`'s `Stage` holds X11's
   text back so the app always sees the key first (D-47); keep it that way.

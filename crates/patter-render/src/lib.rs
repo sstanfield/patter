@@ -191,6 +191,26 @@ pub trait Renderer {
     }
 }
 
+/// What the application needs from a GPU backend beyond [`Renderer`]: the
+/// window's back buffer is not kept between frames, the visual bell, and
+/// offscreen drawing (screenshots, the GPU-versus-software checks).
+pub trait WindowRenderer: Renderer {
+    /// The graphics API and device, for `--stats` and the checks.
+    fn info(&self) -> alloc::string::String;
+    /// Draws the last frame again without new data (nothing changed, or
+    /// synchronized output holds the screen).
+    fn redraw_last(&mut self);
+    /// The visual bell: `Some(color)` (with alpha) is drawn over every
+    /// frame until `None`.
+    fn set_flash(&mut self, color: Option<Rgba>);
+    /// Draws into an offscreen image of `size` instead of the window;
+    /// `None` draws to the window again.
+    fn set_offscreen(&mut self, size: Option<Size>);
+    /// The offscreen image (RGBA, top row first), after a frame was drawn
+    /// with [`set_offscreen`](Self::set_offscreen).
+    fn read_offscreen(&mut self) -> Option<alloc::vec::Vec<u8>>;
+}
+
 /// Draws a frame with a backend: begin, create pages, upload, draw, end.
 pub fn render(frame: &Frame<'_>, r: &mut dyn Renderer) {
     r.begin_frame(frame.viewport, frame.clear);

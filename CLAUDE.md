@@ -5,7 +5,9 @@ is `PLAN.md` (the brief; section 15 is the milestone order). Done so far: **M0**
 (workspace, Unicode tables), **M1** (the terminal core, headless), **M2**
 (PTY and the headless shim) and **M3** (fonts, glyph cache, frame builder,
 software renderer). **M4** (the window: platform layer, GPU renderer, the
-application) is implemented and awaiting Steve's day of use. Status,
+application) is implemented and awaiting Steve's day of use. Since then macOS
+has its own native backend (AppKit window, Metal renderer; D-52); X11 and
+Wayland stay on miniquad and OpenGL. Status,
 decisions and deviations from the plan are in `design/decisions.md`; what
 patter needs from Turbo Ferret and miniquad is in `tf-updates.md`.
 
@@ -21,19 +23,20 @@ test, are in `design/escape-sequences.md`.
 | `crates/patter-vt` | The terminal core: parser, grid, scrollback, modes, damage, input encoding. `no_std` + `alloc`, depends only on `patter-unicode` |
 | `crates/patter-vt/fuzz` | cargo-fuzz target (not a workspace member) |
 | `crates/patter-vt/examples/shim` | `shim`: runs a program headless and prints the screen (runner in `run.rs`, shared with `tests/shim.rs`) |
-| `crates/patter-pty` | Pseudo-terminal and child process (Unix; other targets return `Unsupported`). The only crate with `unsafe` so far. Example `cat-pty` |
+| `crates/patter-pty` | Pseudo-terminal and child process (Unix; other targets return `Unsupported`). `unsafe` allowed (syscalls). Example `cat-pty` |
 | `crates/patter-font` | Faces, fallback, cell metrics, glyph rasterization (via `turbo-ferret-ttf`), R8 atlas, procedural box drawing, font discovery (`std` feature). `no_std` + `alloc` without `std` |
 | `crates/patter-font/fuzz` | cargo-fuzz target for damaged fonts (not a workspace member) |
 | `crates/patter-render` | Frame builder (row cache, overlays), instance types, the `Renderer` trait. `no_std`. Example `bench_frame` |
 | `crates/patter-render-soft` | CPU `Renderer`: the reference for what a frame looks like; golden-image tests |
-| `crates/patter-platform` | Window, events, clipboard, wakeups over miniquad 0.4.11 (`Platform`/`App` traits). `unsafe` allowed (macOS Objective-C calls in `apple.rs`) |
-| `crates/patter-render-miniquad` | GPU `Renderer` (instanced GL, GLSL 100). Example `check`: GPU vs soft renderer on the golden scenes |
+| `crates/patter-platform` | Window, events, clipboard, wakeups (`Platform`/`App` traits): native AppKit on macOS (`macos.rs`, objc2), miniquad 0.4.11 on X11/Wayland and as the macOS fallback (`mq.rs`). `unsafe` allowed (Objective-C) |
+| `crates/patter-render-metal` | GPU `Renderer` on Metal (macOS; empty elsewhere). `unsafe` allowed (Metal calls). Test `check`: Metal vs soft renderer on the golden scenes, no window needed |
+| `crates/patter-render-miniquad` | GPU `Renderer` on OpenGL (instanced, GLSL 100), for X11/Wayland. Example `check`: GL vs soft renderer on the golden scenes |
 | `crates/patter` | The application: CLI, config file, font choice, threads, frame pacing, keys (`src/`) |
 | `terminfo/patter.terminfo` | The terminfo entry (`patter --install-terminfo`) |
 | `tools/ucdgen` | Generates `patter-unicode/src/tables.rs` from the UCD (not published) |
 | `tools/vtreplay` | Replays recorded output into the core: final screen, or MB/s (not published) |
 | `tests/fonts` | Test fonts with their licences (DejaVu Sans Mono, a CJK subset); see its README |
-| `tests/golden` | Golden images written by `patter-render-soft`'s tests; `scenes.rs` defines them (shared with the GPU check) |
+| `tests/golden` | Golden images written by `patter-render-soft`'s tests; `scenes.rs` defines them, `check.rs` compares a GPU backend with the soft renderer (both shared by `include!`) |
 | `tests/corpus` | Recorded output of ls, git, vim, nvim, less, tmux (`*.bin`) and the screens they produce (`*.snap`) |
 | `design` | Decisions, codebase guide, escape-sequence table |
 
@@ -60,7 +63,9 @@ cargo run -p patter-vt --example shim -- --wait-for '~' --dump --send ':q\r' -- 
 BLESS=1 cargo test -p patter-vt --test shim                  # rewrite tests/shim/*.snap (then LOOK at them)
 BLESS=1 cargo test -p patter-render-soft --test golden       # rewrite tests/golden/*.png (then LOOK at every one)
 cargo run --release -p patter-render --example bench_frame   # frame builder timings (300x80)
-cargo run -p patter-render-miniquad --example check          # GPU vs soft renderer, every golden scene (opens a window)
+cargo test -p patter-render-metal --test check -- --nocapture   # Metal vs soft renderer, every golden scene (macOS, no window)
+cargo run -p patter-render-miniquad --example check          # OpenGL vs soft renderer, every golden scene (opens a window)
+PATTER_BACKEND=miniquad cargo run -p patter                  # macOS: the miniquad/OpenGL fallback instead of AppKit/Metal
 cargo run --release -p patter -- --stats                     # the terminal, with frame timings on stderr
 PATTER_SCREENSHOT=/tmp/s.ppm cargo run -p patter -- -e sh -c 'ls --color'   # final screen as an image, no need to look at the window
 FONT_FUZZ_ITER=20000 cargo test --release -p patter-font --test fonts   # damaged fonts, longer
@@ -82,8 +87,8 @@ cargo +nightly fuzz run advance -- -max_len=4096             # in crates/patter-
   `design/decisions.md` and Steve's agreement. Dev-dependencies (test oracles:
   `vte`, `unicode-width`, `unicode-segmentation`) are pinned with `=`.
 - **`unsafe`:** forbidden in `patter-vt`, `patter-unicode`, `patter-font`,
-  `patter-render`, `patter-render-miniquad`, `patter` (`#![forbid(unsafe_code)]`). Allowed only in `patter-pty` and
-  `patter-platform`, each block with a `// SAFETY:` comment (enforced with
+  `patter-render`, `patter-render-miniquad`, `patter` (`#![forbid(unsafe_code)]`). Allowed only in `patter-pty`,
+  `patter-platform` and `patter-render-metal`, each block with a `// SAFETY:` comment (enforced with
   `#![deny(clippy::undocumented_unsafe_blocks)]`). (Tools may use it
   for test harnesses, e.g. the counting allocator in `tools/vtreplay/tests`.)
 - **`no_std`:** `patter-vt` and `patter-unicode` are `#![no_std]` + `alloc`.
@@ -136,17 +141,20 @@ cargo +nightly fuzz run advance -- -max_len=4096             # in crates/patter-
    mid-build; anything else that keeps slots must check the generation.
 8. **The software renderer is the specification** of how instances look
    (decoration patterns phased on the absolute x, gamma, blending). A GPU
-   backend must reproduce `patter-render-soft` exactly: run the `check`
-   example after any shader change.
+   backend must reproduce `patter-render-soft` exactly: run the checks
+   (Metal: a test; OpenGL: the `check` example) after any shader change.
 10. **The window's back buffer is not kept**: every `App::draw` draws the
-   whole window (`redraw_last()` when nothing changed). In blocking mode only
-   a wake (`schedule_update`) makes miniquad draw, and on X11/Wayland a wake
-   from another thread is not noticed until the next OS event (tf-updates.md
-   M-1), so those run non-blocking for now.
+   whole window (`redraw_last()` when nothing changed). Draws happen after
+   events and on wakes; on X11/Wayland a wake from another thread is not
+   noticed until the next OS event (tf-updates.md M-1), so miniquad runs
+   non-blocking there for now. macOS wakes through a run-loop source.
+   AppKit calls back into the view while the application runs (setting the
+   window size resizes the view at once): `macos.rs` queues those events
+   (`post`); never call the `App` from a view method directly.
 11. **Key and text events arrive in a different order** on X11 (text first)
    than on macOS and Wayland (key first). `patter-platform` reorders X11's
    so the key always comes first; `crates/patter/src/keys.rs` relies on that.
-12. **Never delete a miniquad texture** (`delete_texture` leaves a stale
+12. **Never delete a miniquad texture** (OpenGL renderer; `delete_texture` leaves a stale
    binding-cache entry and the next texture with the reused GL name is never
    bound: tf-updates.md M-7). Reuse or retire it (`MiniquadRenderer::retired`).
 9. **The ASCII fast path** (`State::print_ascii`) skips segmentation and width

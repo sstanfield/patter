@@ -1,0 +1,22 @@
+[package]
+name = "patter-render-metal"
+description = "patter's GPU backend on macOS: a Renderer on Metal."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[target.'cfg(target_os = "macos")'.dependencies]
+patter-render.workspace = true
+patter-platform = { path = "../patter-platform" }
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSError"] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "objc2-metal", "objc2-core-foundation", "CALayer", "CAMetalLayer"] }
+objc2-metal = { version = "0.3", default-features = false, features = ["std", "MTLDevice", "MTLCommandQueue", "MTLCommandBuffer", "MTLCommandEncoder", "MTLRenderCommandEncoder", "MTLBlitCommandEncoder", "MTLRenderPipeline", "MTLRenderPass", "MTLLibrary", "MTLTexture", "MTLBuffer", "MTLResource", "MTLDrawable", "MTLPixelFormat", "MTLTypes", "MTLAllocation"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+patter-vt.workspace = true
+patter-font = { workspace = true, features = ["std"] }
+patter-render-soft = { path = "../patter-render-soft" }
+png = "0.17"

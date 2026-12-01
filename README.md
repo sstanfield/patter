@@ -24,9 +24,10 @@ and X11 (`cargo run --release -p patter`; `patter --help` for options,
   through Turbo Ferret's rasterizer, synthetic bold and italic, fallback,
   procedural box drawing), the frame builder and a software renderer whose
   golden images are in `tests/golden/`.
-- **`patter-platform`, `patter-render-miniquad`, `patter`**: the window (on
-  miniquad), the GPU renderer (checked pixel for pixel against the software
-  renderer), and the application.
+- **`patter-platform`, `patter-render-metal`, `patter-render-miniquad`,
+  `patter`**: the window (native AppKit on macOS, miniquad on X11 and
+  Wayland), the GPU renderers (Metal on macOS, OpenGL elsewhere; both checked
+  pixel for pixel against the software renderer), and the application.
 - **`tools/vtreplay`**: replays recorded terminal output into the core, prints
   the final screen or measures throughput.
 

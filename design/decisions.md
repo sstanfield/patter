@@ -12,6 +12,7 @@ things stand. Last updated 2026-11-30 (M0 to M3 implemented).*
 | M2 PTY and headless shim | Done 2026-11-30 | Linux not yet run (no CI run yet); macOS passes |
 | M3 Fonts, glyph cache, soft renderer | Done 2026-11-30 | Frame times recorded on Steve's M1 Max only; the X11 machine at M4 |
 | M4 First window | Implemented 2026-11-30, awaiting Steve's day of use | macOS verified here; X11 runs non-blocking until miniquad can be woken (tf-updates.md M-1). See "M4 status" |
+| Detour: native macOS window, Metal renderer (D-52) | Implemented 2026-11-30, awaiting Steve's use | Metal identical to the soft renderer on all golden scenes (a test now); miniquad stays for X11/Wayland and as `PATTER_BACKEND=miniquad` on macOS |
 | M5 to M9 | Not started | |
 
 ### M0 acceptance
@@ -628,6 +629,93 @@ default; a test checks that file, uncommented, parses back to the defaults.
 `COLORTERM=truecolor` covers what it would say. patter looks for a compiled
 entry where ncurses looks (`$TERMINFO`, `~/.terminfo`, `$TERMINFO_DIRS`, the
 system directories, both the `p/` and macOS's `70/` layouts).
+
+## Native macOS backend (detour before M5)
+
+**D-52 macOS: AppKit window and Metal renderer, without miniquad**
+(2026-11-30, Steve's request; departs from `PLAN.md` 9.1 and section 12).
+On macOS patter opens its own AppKit window (`patter-platform/src/macos.rs`)
+whose view is backed by a `CAMetalLayer`, runs `NSApplication`'s loop, and
+draws with Metal (`patter-render-metal`). miniquad is no longer in the loop
+there. It stays for X11 and Wayland (OpenGL), and on macOS behind
+`PATTER_BACKEND=miniquad` (`WindowConfig::miniquad`) as a fallback for a
+release.
+
+Why: OpenGL on macOS is deprecated (and runs on Metal underneath: the GL
+renderer reports "OpenGL 4.1 Metal"), and owning the window removes the
+miniquad gaps on macOS: waking from other threads (M-1; a
+`CFRunLoopSource` in the common modes, which also fires during live resize
+and menu tracking, where miniquad's posted events waited), the title (M-2),
+scale changes (M-4), the clipboard (M-5; `NSPasteboard` in process instead
+of running `pbcopy`/`pbpaste`), activation and the misreported "minimized"
+events (M-8). Focus events (M-3) and input methods (M-6) are now patter's to
+do on macOS; neither is done yet (below).
+
+Dependencies, macOS only (additions to section 12; Steve agreed to the
+objc2 family): `objc2` 0.6, `objc2-foundation`, `objc2-app-kit`,
+`objc2-quartz-core`, `objc2-core-foundation`, `objc2-core-graphics`,
+`objc2-metal` 0.3, all from one project, with only the features used
+enabled; they bring `objc2-encode` and `bitflags` (patter's own code still
+does not use `bitflags`). Rejected: the `metal` crate (deprecated in favour
+of `objc2-metal`), raw `objc_msgSend` as `apple.rs` does through miniquad's
+helpers (no types: every call unsafe and unchecked), winit + wgpu (large).
+
+`unsafe`: `patter-render-metal` joins `patter-pty` and `patter-platform` as
+a crate allowed `unsafe` (Metal calls taking pointers, byte counts and
+indices are `unsafe` in the bindings), every block with `// SAFETY:` and
+`clippy::undocumented_unsafe_blocks` denied.
+
+How it draws (see the codebase guide): the same three instanced draws as
+GL; shaders in MSL compiled from source at start (2.5 ms on the M1 Max),
+reading the instance arrays as structs and working in integers, so
+`rect_covers` is transcribed directly (no exact-division care as in GLSL);
+the gamma table is a 256-byte constant. Three instance buffer sets, each
+reused only after the GPU finished with it. A hidden window (occlusion) gets
+no drawable, since `nextDrawable` can block for a second then; frames are
+still uploaded so `redraw_last` is right when it shows again. The layer is
+tagged sRGB: colours are given in sRGB, and the system converts them for the
+display (on a P3 display an untagged layer shows them more saturated).
+Whether the miniquad/GL window was tagged could not be measured here
+(`screencapture` lacks screen-recording permission); Steve: if colours look
+different from the GL build, say which looks right.
+
+Behaviour that changed with the backend:
+
+- Menu: Hide (Cmd+H), Hide Others (Cmd+Opt+H), Quit (Cmd+Q), Minimize
+  (Cmd+M), Close (Cmd+W). Quit and Close become `QuitRequested`. Under
+  miniquad Cmd+H/M/W reached the terminal as keys (unbound by default).
+- Control chords bypass AppKit's key equivalents (Ctrl+Tab reaches the
+  terminal).
+- After each event a draw is requested (coalesced), except plain mouse
+  moves; a resize draws at once, so live resizing redraws continuously.
+- Key codes and text as miniquad produced them (US-position `kVK_*` codes;
+  text from the event's `characters`), so `keys.rs` sees the same events.
+  Modifier keys alone arrive as `Key`/`KeyUp` with `KeyCode::Modifier`.
+
+Not done (follow-ups): input methods and dead-key composition through
+`NSTextInputClient` (the platform must first learn whether the app used a
+key: with `macos_option_as_alt` the app consumes Option chords an input
+method would otherwise compose); focus in/out events; `presentsWithTransaction`
+if live resize shows jitter; pacing frames with a display link instead of
+`FrameWaker`'s 8.3 ms (vsync already applies: `nextDrawable` waits when
+frames queue up).
+
+Checks and measurements (M1 Max, macOS 15):
+
+- `cargo test -p patter-render-metal --test check`: all 22 scenes (19
+  golden, three extra gammas) identical to the soft renderer. Moving the
+  curly underline by one pixel in the shader fails it (245 pixels). The
+  test needs no window, so it runs on CI's macOS runner if its VM has a
+  Metal device (it says "skipped" otherwise). The GL check example still
+  passes (shared code in `tests/golden/check.rs`).
+- `cat` of 200 MB of text with colour escapes and CJK, three runs each:
+  native 103.6 MB/s, miniquad 101.4 MB/s.
+- Idle CPU 0.0% on both; resident memory 82 MB native, 87 MB miniquad.
+- Found while testing: AppKit resizes the view while the window is being
+  built, before it is on a screen (scale 1). That resize reached the
+  application after it started and briefly halved the grid (`ls` laid out
+  for 40 columns). Events before the application exists are now dropped;
+  `events_are_delivered_one_at_a_time_and_only_to_an_application`.
 
 ## Review of M4 (2026-11-30)
 

@@ -1,5 +1,6 @@
-//! macOS workarounds for miniquad gaps (tf-updates.md M-1, M-2), through
-//! the Objective-C helpers miniquad already contains (no new dependency).
+//! macOS workarounds for miniquad gaps (tf-updates.md M-1, M-2, M-8), for
+//! the miniquad fallback backend (`PATTER_BACKEND=miniquad`), through the
+//! Objective-C helpers miniquad contains. The native backend is `macos.rs`.
 
 use miniquad::native::apple::apple_util::str_to_nsstring;
 use miniquad::native::apple::frameworks::{
@@ -48,20 +49,6 @@ pub fn set_title(title: &str) {
             let s = str_to_nsstring(title);
             let () = msg_send![window, setTitle: s];
         }
-    }
-}
-
-/// The main screen's backing scale (2 on Retina), before any window exists.
-pub fn main_screen_scale() -> f32 {
-    // SAFETY: class messages with documented signatures: `mainScreen`
-    // returns an NSScreen or nil (checked), `backingScaleFactor` a CGFloat
-    // (f64 on 64-bit macOS). The pool releases the autoreleased screen.
-    unsafe {
-        let pool: ObjcId = msg_send![class!(NSAutoreleasePool), new];
-        let screen: ObjcId = msg_send![class!(NSScreen), mainScreen];
-        let scale: f64 = if screen != nil { msg_send![screen, backingScaleFactor] } else { 1.0 };
-        let () = msg_send![pool, drain];
-        if scale.is_finite() && scale > 0.0 { scale as f32 } else { 1.0 }
     }
 }
 

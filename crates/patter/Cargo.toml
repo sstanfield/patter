@@ -14,3 +14,6 @@ patter-render.workspace = true
 patter-pty = { path = "../patter-pty" }
 patter-platform = { path = "../patter-platform" }
 patter-render-miniquad = { path = "../patter-render-miniquad" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+patter-render-metal = { path = "../patter-render-metal" }

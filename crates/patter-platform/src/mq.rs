@@ -1,40 +1,13 @@
-//! The miniquad implementation of the platform.
+//! The miniquad backend: X11 and Wayland (OpenGL), and macOS as a fallback
+//! (`PATTER_BACKEND=miniquad`).
 
 use miniquad::conf::{Conf, LinuxBackend, Platform as MqConf};
-use miniquad::{EventHandler, KeyCode as MqKey, KeyMods, RenderingBackend};
+use miniquad::{EventHandler, KeyCode as MqKey, KeyMods};
 
 use crate::{
-    App, Clipboard, ClipboardKind, CursorIcon, KeyCode, MemoryClipboard, Mods, MouseButton, Platform, PlatformEvent,
-    Waker,
+    App, Clipboard, ClipboardKind, CursorIcon, Gpu, KeyCode, MemoryClipboard, Mods, MouseButton, Platform,
+    PlatformEvent, Waker, WindowConfig,
 };
-
-/// The rendering context, for `patter-render-miniquad`.
-pub struct Gpu {
-    /// miniquad's backend (OpenGL here; Metal later).
-    pub backend: Box<dyn RenderingBackend>,
-}
-
-/// How to open the window.
-#[derive(Clone, Debug)]
-pub struct WindowConfig {
-    /// Initial title.
-    pub title: String,
-    /// Initial size in logical pixels.
-    pub width: u32,
-    /// See `width`.
-    pub height: u32,
-    /// Linux: prefer Wayland (else X11, falling back to Wayland).
-    pub wayland: bool,
-    /// Wait for events instead of drawing every vsync. `None`: where waking
-    /// from another thread works (macOS now; see tf-updates.md M-1).
-    pub blocking: Option<bool>,
-}
-
-impl Default for WindowConfig {
-    fn default() -> Self {
-        WindowConfig { title: String::from("patter"), width: 800, height: 600, wayland: false, blocking: None }
-    }
-}
 
 /// False once the window is closing: miniquad's request channel goes away
 /// with its loop, and `schedule_update` would then panic in the waking thread.
@@ -74,7 +47,7 @@ pub fn run(cfg: WindowConfig, make: impl FnOnce(&mut dyn Platform, Gpu) -> Box<d
     ALIVE.store(true, std::sync::atomic::Ordering::Release);
     miniquad::start(conf, move || {
         let mut plat = MqPlatform { clipboard: SystemClipboard::default(), title: cfg.title };
-        let gpu = Gpu { backend: miniquad::window::new_rendering_backend() };
+        let gpu = Gpu::Gl(miniquad::window::new_rendering_backend());
         let app = (make.take().unwrap())(&mut plat, gpu);
         Box::new(Stage { app, plat, text_first, pending_text: None, activated: false })
     });
@@ -152,7 +125,7 @@ impl Clipboard for SystemClipboard {
 }
 
 /// Runs `program` with `text` on its standard input.
-fn pipe_to(program: &str, text: &str) {
+pub(crate) fn pipe_to(program: &str, text: &str) {
     use std::io::Write;
     let child = std::process::Command::new(program)
         .stdin(std::process::Stdio::piped())

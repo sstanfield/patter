@@ -1,6 +1,6 @@
 // The golden scenes (`PLAN.md` 13.3), shared by `patter-render-soft`'s golden
 // test (which compares the software renderer with `tests/golden/*.png`) and
-// `patter-render-miniquad`'s `check` example (which compares the GPU with the
+// the GPU checks (`check.rs` next to this file: each GPU backend against the
 // software renderer). Included with `include!`; needs `patter-vt`,
 // `patter-font` (std) and `patter-render`.
 

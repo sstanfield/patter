@@ -90,12 +90,15 @@ fn main() {
         Ok("0") => Some(false),
         _ => None,
     };
-    let wayland = match std::env::var("PATTER_BACKEND").as_deref() {
-        Ok("wayland") => true,
-        Ok("x11") => false,
+    let backend = std::env::var("PATTER_BACKEND").unwrap_or_default();
+    let wayland = match backend.as_str() {
+        "wayland" => true,
+        "x11" => false,
         _ => cfg.backend == config::Backend::Wayland,
     };
-    let window = WindowConfig { title: title.clone(), width: win_w, height: win_h, wayland, blocking };
+    // macOS: the native backend (Metal) unless asked for miniquad (OpenGL).
+    let miniquad = backend == "miniquad";
+    let window = WindowConfig { title: title.clone(), width: win_w, height: win_h, wayland, blocking, miniquad };
     let setup =
         app::Setup { cfg, fontset, points, shared, pty, hold: cli.hold, stats: cli.stats, title, grid: (cols, rows) };
     patter_platform::run(window, move |platform, gpu| Box::new(app::Term::new(platform, gpu, setup)));

@@ -11,6 +11,12 @@ both projects; the practical route is probably a fork
 `turbo-ferret-miniquad` both depending on it, and the patches offered
 upstream.
 
+**Since D-52 (2026-11-30) patter on macOS has its own AppKit window and
+Metal renderer.** The miniquad items below now matter to patter on X11 and
+Wayland, and on macOS only for the `PATTER_BACKEND=miniquad` fallback (and
+to Turbo Ferret everywhere). macOS-only items (M-8, the macOS halves of M-1,
+M-2 and M-5) no longer affect patter's default build.
+
 ## Show stoppers
 
 ### M-1 Wake the blocking event loop from another thread (miniquad: X11, Wayland, macOS)

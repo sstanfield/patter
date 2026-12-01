@@ -1,5 +1,7 @@
-//! The first GPU backend (`PLAN.md` 14.3): a [`Renderer`] on miniquad's
-//! OpenGL context (GL 2.1+/GLES 2 with instancing; Metal later).
+//! The OpenGL backend (`PLAN.md` 14.3): a [`Renderer`] on miniquad's
+//! OpenGL context (GL 3.3 / GLES 3, for instancing). Used on X11 and
+//! Wayland, and on macOS with `PATTER_BACKEND=miniquad` (macOS draws with
+//! `patter-render-metal` otherwise).
 //!
 //! Three instanced draws per frame over one unit quad: cell backgrounds,
 //! glyphs (one draw per atlas page), decorations. The shaders reproduce
@@ -10,7 +12,6 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
-use patter_platform::Gpu;
 use patter_platform::miniquad::{
     Bindings, BlendFactor, BlendState, BlendValue, BufferId, BufferLayout, BufferSource, BufferType, BufferUsage,
     Equation, FilterMode, MipmapFilterMode, PassAction, Pipeline, PipelineParams, RenderPass, RenderingBackend,
@@ -18,7 +19,9 @@ use patter_platform::miniquad::{
     TextureWrap, UniformBlockLayout, UniformDesc, UniformType, UniformsSource, VertexAttribute, VertexFormat,
     VertexStep,
 };
-use patter_render::{AtlasFormat, AtlasUpdate, BgInstance, Frame, GlyphInstance, RectInstance, Renderer, Rgba, Size};
+use patter_render::{
+    AtlasFormat, AtlasUpdate, BgInstance, Frame, GlyphInstance, RectInstance, Renderer, Rgba, Size, WindowRenderer,
+};
 
 const HEADER_VS: &str = "#version 100\n";
 const HEADER_FS: &str = "#version 100\n#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n";
@@ -220,7 +223,7 @@ pub struct MiniquadRenderer {
     viewport: Size,
     clear: Rgba,
     scratch: Vec<GlyphInstance>,
-    /// What the last `draw_grid` uploaded, for [`MiniquadRenderer::redraw_last`].
+    /// What the last `draw_grid` uploaded, for `redraw_last`.
     last: Last,
     /// The visual bell: a translucent color over everything.
     flash: Option<Rgba>,
@@ -260,8 +263,7 @@ fn shader(ctx: &mut dyn RenderingBackend, vs: &str, fs: &str, images: &[&str]) -
 impl MiniquadRenderer {
     /// Builds the pipelines on the window's context. Panics without
     /// instancing (GL 2.1 / GLES 2), which patter needs.
-    pub fn new(gpu: Gpu) -> MiniquadRenderer {
-        let mut ctx = gpu.backend;
+    pub fn new(mut ctx: Box<dyn RenderingBackend>) -> MiniquadRenderer {
         assert!(
             ctx.info().features.instancing,
             "patter needs OpenGL 3.3 / GLES 3 (instancing); this context is {}",
@@ -391,22 +393,6 @@ impl MiniquadRenderer {
         }
     }
 
-    /// Draws the last frame again without new data (nothing changed, or
-    /// synchronized output holds the screen). The window's back buffer is
-    /// not kept between frames, so something must be drawn.
-    pub fn redraw_last(&mut self) {
-        self.begin_frame(self.viewport, self.clear);
-        self.ctx.apply_viewport(0, 0, self.viewport.w as i32, self.viewport.h as i32);
-        self.issue_draws();
-        self.end_frame();
-    }
-
-    /// The visual bell: `Some(color)` (with alpha) is drawn over every
-    /// frame until `None`.
-    pub fn set_flash(&mut self, color: Option<Rgba>) {
-        self.flash = color;
-    }
-
     fn issue_draws(&mut self) {
         let last = std::mem::take(&mut self.last);
         let mut u = last.uniforms;
@@ -441,15 +427,41 @@ impl MiniquadRenderer {
         self.ctx.draw(0, 6, n as i32);
     }
 
+    fn bindings(&self, instances: BufferId, image: Option<TextureId>) -> Bindings {
+        Bindings {
+            vertex_buffers: vec![self.quad, instances],
+            index_buffer: self.index,
+            images: image.into_iter().collect(),
+        }
+    }
+}
+
+impl WindowRenderer for MiniquadRenderer {
+    /// Draws the last frame again without new data (nothing changed, or
+    /// synchronized output holds the screen). The window's back buffer is
+    /// not kept between frames, so something must be drawn.
+    fn redraw_last(&mut self) {
+        self.begin_frame(self.viewport, self.clear);
+        self.ctx.apply_viewport(0, 0, self.viewport.w as i32, self.viewport.h as i32);
+        self.issue_draws();
+        self.end_frame();
+    }
+
+    /// The visual bell: `Some(color)` (with alpha) is drawn over every
+    /// frame until `None`.
+    fn set_flash(&mut self, color: Option<Rgba>) {
+        self.flash = color;
+    }
+
     /// The graphics API and version, for `--version` and `check`.
-    pub fn info(&self) -> String {
+    fn info(&self) -> String {
         let i = self.ctx.info();
         format!("{:?} {}", i.backend, i.gl_version_string)
     }
 
     /// Draws into an offscreen texture of `size` instead of the window (for
     /// `--check`); `None` draws to the window again.
-    pub fn set_offscreen(&mut self, size: Option<Size>) {
+    fn set_offscreen(&mut self, size: Option<Size>) {
         if let Some((pass, tex, old)) = self.target.take() {
             if Some(old) == size {
                 self.target = Some((pass, tex, old));
@@ -478,7 +490,7 @@ impl MiniquadRenderer {
 
     /// The offscreen image (RGBA, top row first). Only after
     /// [`set_offscreen`](Self::set_offscreen).
-    pub fn read_offscreen(&mut self) -> Option<Vec<u8>> {
+    fn read_offscreen(&mut self) -> Option<Vec<u8>> {
         let (_, tex, size) = self.target?;
         let mut data = vec![0u8; (size.w * size.h * 4) as usize];
         self.ctx.texture_read_pixels(tex, &mut data);
@@ -489,14 +501,6 @@ impl MiniquadRenderer {
             flipped.extend_from_slice(&data[r * row..(r + 1) * row]);
         }
         Some(flipped)
-    }
-
-    fn bindings(&self, instances: BufferId, image: Option<TextureId>) -> Bindings {
-        Bindings {
-            vertex_buffers: vec![self.quad, instances],
-            index_buffer: self.index,
-            images: image.into_iter().collect(),
-        }
     }
 }
 
