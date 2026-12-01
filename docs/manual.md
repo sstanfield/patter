@@ -200,10 +200,31 @@ Actions:
 | `scroll_line_up` / `scroll_line_down` | Cmd+Up / Down | Ctrl+Shift+Up / Down |
 | `scroll_top` / `scroll_bottom` | Shift+Home / End | the same |
 | `new_window` | Cmd+N | Ctrl+Shift+N |
+| `previous_prompt` / `next_prompt` | Cmd+Shift+Up / Down | Ctrl+Shift+Z / X |
 | `none` | | Removes a default binding |
 
 A new window is a new patter process, started in the current program's
 working directory.
+
+**Jumping between prompts.** `previous_prompt` scrolls back to the shell
+prompt before the top of the view, `next_prompt` forward (past the last
+one, back to the live screen). The shell has to mark its prompts with
+OSC 133. fish 4 does it on its own. For zsh, put this in `~/.zshrc`:
+
+```zsh
+autoload -Uz add-zsh-hook
+_patter_prompt() { print -n '\e]133;A\a' }
+_patter_output() { print -n '\e]133;C\a' }
+add-zsh-hook precmd _patter_prompt
+add-zsh-hook preexec _patter_output
+```
+
+For bash, in `~/.bashrc`:
+
+```bash
+PS1='\[\e]133;A\a\]'"$PS1"
+PS0='\e]133;C\a'
+```
 
 ## 4. The keyboard
 

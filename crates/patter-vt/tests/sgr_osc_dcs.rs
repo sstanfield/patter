@@ -3,7 +3,7 @@
 mod common;
 use common::*;
 use patter_vt::debug::snapshot;
-use patter_vt::{ClipboardKind, Osc52, Rgb, TermOptions};
+use patter_vt::{ClipboardKind, GridSize, Osc52, Rgb, RowMarks, TermOptions};
 
 #[test]
 fn sgr_attributes() {
@@ -240,6 +240,53 @@ fn unknown_osc_is_ignored() {
     t.advance(b"\x1b]9;notify\x07\x1b]777;x\x07a", &mut Rec::default());
     check(snapshot(&t), "|a···|\ncursor 1,0 visible block");
     assert!(t.stats().ignored_kinds.contains_key("OSC 9"));
+}
+
+/// OSC 133 (M9): shell integration marks on the cursor's row; they move
+/// with their rows into scrollback and through a reflow, and leave with a
+/// recycled row. Prompts are found from a line, and the view scrolls to one.
+#[test]
+fn osc_133_marks_rows_and_prompts_are_found() {
+    let marks =
+        |t: &patter_vt::Terminal| -> Vec<u8> { (0..t.line_count()).map(|l| t.line(l).unwrap().marks().0).collect() };
+    let opts = TermOptions { scrollback_lines: 100, ..TermOptions::default() };
+    let mut t = patter_vt::Terminal::new(GridSize::new(10, 3), opts);
+    // Two prompts with a command each: A and B on the prompt's row, C on
+    // the output's, D before the next prompt.
+    let cmd = "\x1b]133;A\x07$ \x1b]133;B\x07ls\r\n\x1b]133;C\x07out1\r\nout2\r\n\x1b]133;D;0\x07";
+    t.advance(format!("{cmd}{cmd}\x1b]133;A\x07$ ").as_bytes(), &mut Rec::default());
+    let (p, i, o, d) = (RowMarks::PROMPT, RowMarks::INPUT, RowMarks::OUTPUT, RowMarks::END);
+    assert_eq!(marks(&t), [p | i, o, 0, d | p | i, o, 0, d | p]);
+    assert_eq!(t.line_count(), 7, "four rows in scrollback");
+    // From the last prompt (line 6): the one before is line 3, then 0.
+    assert_eq!(t.prompt_line(6, true), Some(3));
+    assert_eq!(t.prompt_line(3, true), Some(0));
+    assert_eq!(t.prompt_line(0, true), None);
+    assert_eq!(t.prompt_line(0, false), Some(3));
+    t.scroll_to_line(3);
+    assert_eq!(t.view_top(), 3);
+    t.scroll_to_line(0);
+    assert_eq!((t.view_top(), t.display_offset()), (0, 4));
+    t.scroll_to_line(6);
+    assert_eq!(t.display_offset(), 0, "a line on the live screen: the live view");
+    // A reflow keeps the marks on the rows where their text starts.
+    t.resize(GridSize::new(3, 3));
+    let after = marks(&t);
+    assert_eq!(after.iter().filter(|&&m| m & p != 0).count(), 3, "{after:?}");
+    assert_eq!(t.prompt_line(t.line_count(), true).map(|l| t.line(l).unwrap().to_text()), Some(String::from("$")));
+    // Unknown kinds are ignored.
+    let mut t = term(4, 1);
+    t.advance(b"\x1b]133;Z\x07", &mut Rec::default());
+    assert_eq!(t.screen().row(0).marks(), RowMarks(0));
+}
+
+/// A recycled row (scrollback full) carries no marks over.
+#[test]
+fn recycled_rows_lose_their_marks() {
+    let opts = TermOptions { scrollback_lines: 1, ..TermOptions::default() };
+    let mut t = patter_vt::Terminal::new(GridSize::new(4, 1), opts);
+    t.advance(b"\x1b]133;A\x07a\r\nb\r\nc", &mut Rec::default());
+    assert!((0..t.line_count()).all(|l| t.line(l).unwrap().marks() == RowMarks(0)));
 }
 
 #[test]

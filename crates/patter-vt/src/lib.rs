@@ -40,7 +40,7 @@ mod term;
 pub use cell::{Attrs, Cell, CellChar, Color, ColorKind, UnderlineStyle};
 pub use modes::{BitSet, CursorShape, CursorView, Damage, Modes, MouseEncoding, MouseTracking};
 pub use palette::{Palette, Rgb, parse_color_spec};
-pub use row::{CellExtra, CellText, Hyperlink, Row, RowId};
+pub use row::{CellExtra, CellText, Hyperlink, Row, RowId, RowMarks};
 pub use screen::{Grid, Screen, Scrollback};
 pub use selection::{Anchor, DEFAULT_WORD_SEPARATORS, Resolved, Selection, SelectionKind};
 pub use term::{

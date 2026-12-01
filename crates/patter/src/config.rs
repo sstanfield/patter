@@ -320,12 +320,16 @@ pub enum Action {
     ScrollBottom,
     /// A new window in the current directory.
     NewWindow,
+    /// Scroll to the prompt before the top of the view (OSC 133 marks).
+    PreviousPrompt,
+    /// Scroll to the prompt after the top of the view.
+    NextPrompt,
     /// Nothing: removes a default binding (the key goes to the terminal).
     None,
 }
 
 impl Action {
-    const NAMES: [(&str, Action); 16] = [
+    const NAMES: [(&str, Action); 18] = [
         ("find", Action::Find),
         ("copy", Action::Copy),
         ("paste", Action::Paste),
@@ -341,6 +345,8 @@ impl Action {
         ("scroll_top", Action::ScrollTop),
         ("scroll_bottom", Action::ScrollBottom),
         ("new_window", Action::NewWindow),
+        ("previous_prompt", Action::PreviousPrompt),
+        ("next_prompt", Action::NextPrompt),
         ("none", Action::None),
     ];
 
@@ -517,6 +523,8 @@ fn default_keybindings() -> Vec<(Chord, Action)> {
             ("shift+end", Action::ScrollBottom),
             ("cmd+up", Action::ScrollLineUp),
             ("cmd+down", Action::ScrollLineDown),
+            ("cmd+shift+up", Action::PreviousPrompt),
+            ("cmd+shift+down", Action::NextPrompt),
         ]
     } else {
         &[
@@ -535,6 +543,8 @@ fn default_keybindings() -> Vec<(Chord, Action)> {
             ("shift+end", Action::ScrollBottom),
             ("ctrl+shift+up", Action::ScrollLineUp),
             ("ctrl+shift+down", Action::ScrollLineDown),
+            ("ctrl+shift+z", Action::PreviousPrompt),
+            ("ctrl+shift+x", Action::NextPrompt),
         ]
     };
     list.iter().map(|(c, a)| (Chord::parse(c).expect("default chord"), *a)).collect()
@@ -960,14 +970,16 @@ pub const DEFAULT_CONFIG: &str = r##"# patter configuration. Location: $XDG_CONF
 # Actions: copy, paste, paste_primary, select_all, find, font_bigger,
 # font_smaller, font_reset, scroll_page_up, scroll_page_down,
 # scroll_line_up, scroll_line_down, scroll_top, scroll_bottom, new_window,
-# none (removes a default binding).
+# previous_prompt, next_prompt (shell integration: OSC 133), none (removes
+# a default binding).
 # Defaults (macOS): cmd+c copy, cmd+v paste, cmd+a select all, cmd+f find,
 # cmd+= / cmd+shift+= bigger, cmd+- smaller, cmd+0 reset, cmd+n new window,
-# cmd+up/down one line.
+# cmd+up/down one line, cmd+shift+up/down previous/next prompt.
 # Defaults (elsewhere): ctrl+shift+c copy, ctrl+shift+v / shift+insert paste,
 # ctrl+shift+a select all, ctrl+shift+f find, ctrl+shift+= bigger,
 # ctrl+shift+- smaller,
-# ctrl+shift+0 reset, ctrl+shift+n new window, ctrl+shift+up/down one line.
+# ctrl+shift+0 reset, ctrl+shift+n new window, ctrl+shift+up/down one line,
+# ctrl+shift+z/x previous/next prompt.
 # Mouse: drag selects, double click a word, triple click a line, Shift+click
 # extends, Alt/Option+drag a rectangle, middle click pastes the selection.
 # When a program takes the mouse (vim, htop, tmux), hold Shift to select.

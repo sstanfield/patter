@@ -15,6 +15,28 @@ use crate::cell::{Cell, CellChar, Color};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct RowId(pub u64);
 
+/// Shell integration marks on a row (OSC 133, `PLAN.md` 6.6): where a
+/// prompt, the command typed, its output and its end were. Bits, since one
+/// row can carry several (a prompt and its command line).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub struct RowMarks(pub u8);
+
+impl RowMarks {
+    /// `OSC 133 ; A`: a prompt starts on this row.
+    pub const PROMPT: u8 = 1;
+    /// `OSC 133 ; B`: the command line (input) starts on this row.
+    pub const INPUT: u8 = 2;
+    /// `OSC 133 ; C`: the command's output starts on this row.
+    pub const OUTPUT: u8 = 4;
+    /// `OSC 133 ; D`: a command finished (with this row as the cursor's).
+    pub const END: u8 = 8;
+
+    /// True if all bits of `m` are set.
+    pub const fn has(self, m: u8) -> bool {
+        self.0 & m == m
+    }
+}
+
 /// An OSC 8 hyperlink.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Hyperlink {
@@ -86,13 +108,14 @@ pub struct Row {
     wrapped: bool,
     seq: u32,
     id: RowId,
+    marks: RowMarks,
     side: Option<Box<Side>>,
 }
 
 impl Row {
     pub(crate) fn new(cols: usize, blank: Cell, id: RowId) -> Row {
         let used = if blank == Cell::DEFAULT { 0 } else { cols };
-        Row { cells: alloc::vec![blank; cols], used, wrapped: false, seq: 0, id, side: None }
+        Row { cells: alloc::vec![blank; cols], used, wrapped: false, seq: 0, id, marks: RowMarks(0), side: None }
     }
 
     /// Clears the row for reuse as a new row.
@@ -110,6 +133,7 @@ impl Row {
             self.used = cols;
         }
         self.wrapped = false;
+        self.marks = RowMarks(0);
         self.seq = self.seq.wrapping_add(1);
         self.id = id;
         if self.side.is_some() {
@@ -183,6 +207,19 @@ impl Row {
     #[inline]
     pub fn wrapped(&self) -> bool {
         self.wrapped
+    }
+
+    /// The shell integration marks on this row (OSC 133).
+    #[inline]
+    pub fn marks(&self) -> RowMarks {
+        self.marks
+    }
+
+    pub(crate) fn add_marks(&mut self, m: u8) {
+        if self.marks.0 | m != self.marks.0 {
+            self.marks.0 |= m;
+            self.touch();
+        }
     }
 
     /// Bumped on every change.

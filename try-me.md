@@ -103,6 +103,14 @@ compiles the shaders (cached after that). Nothing to report there.
       first needed). After an emoji, about 295 MB: the whole emoji font is
       read (tf-updates.md T-7).
 
+### Prompt marks (M9, D-72, new)
+
+- [ ] With the zsh or bash lines from the manual (section 3, "Jumping
+      between prompts"), or fish 4: run a few commands with long output,
+      then Cmd+Shift+Up (Ctrl+Shift+Z) steps back prompt by prompt, and
+      Cmd+Shift+Down (Ctrl+Shift+X) forward and finally to the live screen.
+- [ ] Still right after making the window narrower (reflow).
+
 ### Kitty keyboard protocol (M9, D-71, new)
 
 - [ ] In neovim, map `<C-i>` and `<Tab>` to different things

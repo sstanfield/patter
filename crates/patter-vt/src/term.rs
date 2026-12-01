@@ -13,7 +13,7 @@ use crate::modes::{BitSet, CursorShape, CursorView, Damage, Modes, MouseEncoding
 use crate::palette::{Palette, Rgb, parse_color_spec};
 use crate::parser::{Limits, Params, Parser, Perform};
 use crate::reflow::{self, Point};
-use crate::row::{CellExtra, CellText, Hyperlink, Row, RowId};
+use crate::row::{CellExtra, CellText, Hyperlink, Row, RowId, RowMarks};
 use crate::screen::{Screen, next_id};
 
 /// The crate version, reported by XTVERSION and DA2.
@@ -405,6 +405,24 @@ impl Terminal {
         let s = self.screen();
         let n = s.scrollback().len();
         if abs < n { s.scrollback().row(abs) } else { (abs - n < s.lines()).then(|| s.row(abs - n)) }
+    }
+
+    /// The nearest line above `from` (or below it, if `!up`) where a prompt
+    /// starts (OSC 133 ; A), in the numbering of [`line_count`](Self::line_count).
+    pub fn prompt_line(&self, from: usize, up: bool) -> Option<usize> {
+        let is_prompt = |l: usize| self.line(l).is_some_and(|r| r.marks().has(RowMarks::PROMPT));
+        if up {
+            (0..from.min(self.line_count())).rev().find(|&l| is_prompt(l))
+        } else {
+            (from + 1..self.line_count()).find(|&l| is_prompt(l))
+        }
+    }
+
+    /// Scrolls the view so that absolute line `abs` is at its top (or as
+    /// near as the scrollback allows; lines on the live screen show it).
+    pub fn scroll_to_line(&mut self, abs: usize) {
+        let n = self.screen().scrollback().len();
+        self.st.display_offset = n.saturating_sub(abs);
     }
 
     /// The absolute line shown at the top of the view.
@@ -1586,6 +1604,17 @@ impl Perform for Handler<'_> {
                 if let Ok(s) = core::str::from_utf8(rest) {
                     self.host.set_cwd(s);
                 }
+            }
+            133 => {
+                let m = match rest.first() {
+                    Some(b'A') => RowMarks::PROMPT,
+                    Some(b'B') => RowMarks::INPUT,
+                    Some(b'C') => RowMarks::OUTPUT,
+                    Some(b'D') => RowMarks::END,
+                    _ => return self.st.ignored(|| String::from("OSC 133 ?")),
+                };
+                let r = self.st.cur.row;
+                self.st.row_mut(r).add_marks(m);
             }
             8 => self.osc_hyperlink(rest),
             52 => self.osc_clipboard(rest, term),

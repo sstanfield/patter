@@ -139,6 +139,10 @@ fn wrap_line(
         .map(|(i, p)| (i, starts[p.row - first] + p.col + p.pending as usize))
         .collect();
 
+    // Marks (OSC 133) go to the new row where their old row's text starts.
+    let marks: Vec<(usize, u8)> =
+        line.iter().enumerate().filter(|(_, r)| r.marks().0 != 0).map(|(k, r)| (starts[k], r.marks().0)).collect();
+
     let mut row = Row::new(cols, Cell::DEFAULT, next_id(ids));
     let mut col = 0;
     let mut i = 0;
@@ -167,6 +171,11 @@ fn wrap_line(
             col = 0;
         }
         let here = out.len();
+        for &(at, m) in &marks {
+            if at == i {
+                row.add_marks(m);
+            }
+        }
         for &(p, off) in &offsets {
             // A point on the spacer goes to the second cell, or to the blank
             // that replaced a pair in a one-column grid.
@@ -198,6 +207,11 @@ fn wrap_line(
             };
         } else if off > len {
             moved[p] = Point { row: here, col: (col + off - len).min(cols - 1), pending: false };
+        }
+    }
+    for &(at, m) in &marks {
+        if at >= len {
+            row.add_marks(m);
         }
     }
     if fill != Cell::DEFAULT {

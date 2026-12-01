@@ -18,7 +18,7 @@ things stand. Last updated 2026-11-30 (M0 to M3 implemented).*
 | Turbo Ferret font work (D-65) | Done 2026-12-01 | Pinned at `7c44927`: `.ttc` faces, CFF fonts, lazy fallbacks, UI fallback fonts. Color glyphs are in TF and wait for M7 |
 | M7 Unicode and emoji completeness | Implemented 2026-12-01, awaiting Steve's checklist (`try-me.md`) | Color emoji (D-66), sequences (D-67), the Unicode test page (D-68), identical on soft/Metal/GL; Linux (Noto Color Emoji) to check on Steve's X11 machine. See "M7 acceptance" |
 | M8 Reflow and performance | Implemented 2026-12-01 | Reflow (D-69), no allocation in steady-state frames (D-70), targets met; compared with Alacritty and kitty ("M8 measurements"); st and X11 numbers later |
-| M9 Modern extras and polish | In progress (2026-12-01) | Kitty keyboard protocol done (D-71) |
+| M9 Modern extras and polish | In progress (2026-12-01) | Kitty keyboard protocol (D-71), prompt marks (D-72) |
 
 ### M0 acceptance
 
@@ -1276,6 +1276,18 @@ Steve's X11 machine.
   and receives kitty's Ctrl+I as `<C-i>` and Tab as `<Tab>`
   (`neovim_uses_the_kitty_keyboard_protocol`, through the headless shim).
   Helix: not installed here; for Steve's checklist.
+
+**D-72 Prompt marks (OSC 133)** (2026-12-01; `PLAN.md` 6.6). The marks
+are bits on the row the cursor is on (`Row::marks`: A prompt, B input,
+C output, D end; the exit status of D is not kept), so they scroll into
+scrollback with their rows, leave with a recycled row, and move through a
+reflow to the row where their row's text starts. `Terminal::prompt_line`
+finds the nearest prompt above or below a line; `scroll_to_line` puts a
+line at the top of the view. The app's `previous_prompt` / `next_prompt`
+(Cmd+Shift+Up/Down on macOS, as iTerm2; Ctrl+Shift+Z/X elsewhere, as
+kitty) jump from the top of the view; past the last prompt, back to the
+live screen. "Select the command's output" (PLAN mentions it) is left for
+later: the marks it needs are there.
 
 ## Review (2026-12-01, after M8)
 

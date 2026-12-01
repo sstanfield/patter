@@ -384,7 +384,23 @@ impl Term {
             Action::ScrollTop => self.scroll(ScrollDelta::Top),
             Action::ScrollBottom => self.scroll(ScrollDelta::Bottom),
             Action::NewWindow => self.new_window(),
+            Action::PreviousPrompt => self.jump_to_prompt(true),
+            Action::NextPrompt => self.jump_to_prompt(false),
         }
+    }
+
+    /// Scrolls to the prompt (OSC 133) before or after the top of the view;
+    /// past the last one, back to the live screen.
+    fn jump_to_prompt(&mut self, up: bool) {
+        let mut g = self.shared.lock_main();
+        let top = g.term.view_top();
+        match g.term.prompt_line(top, up) {
+            Some(line) => g.term.scroll_to_line(line),
+            None if !up => g.term.scroll_display(ScrollDelta::Bottom),
+            None => return,
+        }
+        drop(g);
+        self.request_frame();
     }
 
     /// Pastes a clipboard (`PLAN.md` 10.5: newlines as CR, bracketed paste
