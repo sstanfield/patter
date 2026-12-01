@@ -110,6 +110,9 @@ pub struct Term {
     /// The grid the window should have, until the first layout checks it.
     want_grid: Option<(u16, u16)>,
     pointer: (f32, f32),
+    /// The link under the pointer while the link modifier is held (Cmd on
+    /// macOS, Ctrl elsewhere): underlined, opened by a click.
+    hover: Option<patter_vt::links::Link>,
     /// What an input method is composing (drawn at the cursor).
     preedit: String,
     /// The cursor cell last given to the platform for input methods.
@@ -237,6 +240,7 @@ impl Term {
             exit_shown: false,
             want_grid: Some(s.grid),
             pointer: (0.0, 0.0),
+            hover: None,
             preedit: String::new(),
             ime_area: None,
             wheel: 0.0,
@@ -480,6 +484,15 @@ impl Term {
     fn mouse_down(&mut self, button: MouseButton, x: f32, y: f32, mods: Mods, platform: &mut dyn Platform) {
         self.pointer = (x, y);
         self.mods = mods;
+        // A click with the link modifier on a link opens it (before the
+        // program's mouse reporting: the modifier says what is meant).
+        if button == MouseButton::Left
+            && Self::link_modifier(mods)
+            && let Some(link) = self.link_at((x, y))
+        {
+            platform.open_url(&link.uri);
+            return;
+        }
         let p = self.grid_pos(x, y);
         let (reporting, line) = {
             let g = self.shared.lock_main();
@@ -601,12 +614,49 @@ impl Term {
     /// The I-beam where a drag selects; the arrow where the program has
     /// the mouse (Shift takes it back: the I-beam again).
     fn update_icon(&mut self, platform: &mut dyn Platform) {
+        self.update_hover();
         let reporting = self.shared.lock_main().term.modes().mouse != MouseTracking::None;
-        let want = if reporting && !self.mods.shift { CursorIcon::Default } else { CursorIcon::Text };
+        let want = if self.hover.is_some() {
+            CursorIcon::Pointer
+        } else if reporting && !self.mods.shift {
+            CursorIcon::Default
+        } else {
+            CursorIcon::Text
+        };
         if want != self.icon {
             self.icon = want;
             platform.set_cursor_icon(want);
         }
+    }
+
+    /// The link modifier: Cmd on macOS, Ctrl elsewhere (`PLAN.md` 11.4).
+    fn link_modifier(mods: Mods) -> bool {
+        if cfg!(target_os = "macos") { mods.logo } else { mods.ctrl && !mods.alt }
+    }
+
+    /// Looks for a link under the pointer while the link modifier is held.
+    fn update_hover(&mut self) {
+        let popup = self.popups.as_ref().is_some_and(Popups::is_open);
+        let hover =
+            if Self::link_modifier(self.mods) && !popup && !self.selecting { self.link_at(self.pointer) } else { None };
+        if hover != self.hover {
+            self.hover = hover;
+            self.dirty = true;
+            self.request_frame();
+        }
+    }
+
+    /// The hovered link's cells in view rows, for the frame.
+    fn hover_spans(&self, term: &Terminal) -> Vec<Span> {
+        let Some(l) = &self.hover else { return Vec::new() };
+        let (cols, rows) = (term.size().cols as usize, term.size().rows as usize);
+        let top = term.view_top();
+        (0..rows)
+            .filter_map(|v| {
+                let (c0, c1) = l.range.columns(top + v, cols)?;
+                Some(Span { row: v as u16, col0: c0 as u16, col1: c1 as u16 })
+            })
+            .collect()
     }
 
     fn set_points(&mut self, p: f32) {
@@ -1124,11 +1174,13 @@ impl App for Term {
                 self.selecting = false;
             }
             let (search, search_current) = self.search_spans(&g.term);
+            let link = self.hover_spans(&g.term);
             let overlays = Overlays {
                 selection: &spans,
                 search: &search,
                 search_current,
                 preedit: Some(self.preedit.as_str()).filter(|p| !p.is_empty()),
+                link: &link,
             };
             if ui_active && let Some(p) = &mut self.popups {
                 p.paint();

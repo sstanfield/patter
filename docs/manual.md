@@ -337,13 +337,22 @@ remote machine could read what you copied. With `osc52 = "copy-paste"`,
 the first time a program asks, patter asks you whether to allow it for this
 window. `osc52 = "off"` blocks both.
 
+**Links.** Hold Cmd (macOS) or Ctrl (Linux) and point at a link: it is
+underlined and the pointer becomes a hand; click to open it in your
+browser (or what your system opens such links with). A link is a hyperlink
+a program printed (OSC 8: `ls --hyperlink`, `gcc`, `delta`), or a URL in
+the text starting with `http://`, `https://` or `file://`, also when it
+wraps onto the next row. Punctuation after a URL (a full stop, a closing
+bracket with no opening one) is not part of it. Only `http`, `https`,
+`mailto` and `file` links open.
+
 **The context menu.** Right click (Ctrl+click on macOS; Shift+right click
 when a program has the mouse) opens a menu:
 
 - **Clipboard and selection:** Copy (when something is selected), Paste,
   Paste Selection (Linux), Select All.
 - **Find…:** opens the search bar.
-- **Open Link:** on a hyperlink a program printed (OSC 8).
+- **Open Link:** on a link (see below).
 - **Terminal:** Clear Scrollback, Reset Terminal.
 - **Font size:** Bigger Font, Smaller Font, Reset Font Size.
 - **New Window.**
@@ -460,8 +469,8 @@ on. The complete list, each sequence with its test, is
   - `ambiguous_width` for CJK setups.
 - **Title and directory:** window title (OSC 0/2) and the working directory
   (OSC 7), which a new window starts in.
-- **Hyperlinks:** OSC 8 hyperlinks are kept with the text; opening them
-  comes later.
+- **Hyperlinks:** OSC 8 hyperlinks are kept with the text and open with
+  Cmd/Ctrl+click (section 5).
 - **Clipboard:** OSC 52, as in section 5.
 - **Queries:** DA, DSR, DECRQM, XTVERSION and colour queries (OSC 10/11
   and others), so programs can detect features and the background colour.

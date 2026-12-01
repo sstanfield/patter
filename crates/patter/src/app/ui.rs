@@ -110,7 +110,7 @@ impl Term {
 
     fn open_context_menu(&mut self, at: (f32, f32)) {
         let has_selection = !self.selection_text().is_empty();
-        let link = self.link_at(at);
+        let link = self.link_at(at).map(|l| l.uri);
         let mut items = Vec::new();
         if has_selection {
             items.push(MenuItem::Copy);
@@ -141,14 +141,13 @@ impl Term {
         }
     }
 
-    /// The OSC 8 hyperlink under `at`, if its scheme is one patter opens.
-    fn link_at(&self, at: (f32, f32)) -> Option<String> {
+    /// The link under `at` (an OSC 8 hyperlink, else a URL in the text), if
+    /// its scheme is one patter opens.
+    pub(super) fn link_at(&self, at: (f32, f32)) -> Option<patter_vt::links::Link> {
         let pos = self.grid_pos(at.0, at.1);
         let g = self.shared.lock_main();
-        let row = g.term.line(g.term.view_top() + pos.row)?;
-        let cell = row.cell(pos.col);
-        let uri = row.extra(&cell)?.link.as_ref()?.uri.clone();
-        LINK_SCHEMES.iter().any(|s| uri.starts_with(s)).then_some(uri)
+        let link = patter_vt::links::link_at(&g.term, g.term.view_top() + pos.row, pos.col)?;
+        LINK_SCHEMES.iter().any(|s| link.uri.starts_with(s)).then_some(link)
     }
 
     /// Acts on what the user did in the popups.

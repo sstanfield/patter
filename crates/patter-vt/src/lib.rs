@@ -27,6 +27,7 @@ extern crate alloc;
 mod cell;
 pub mod debug;
 pub mod input;
+pub mod links;
 mod modes;
 mod palette;
 pub mod parser;

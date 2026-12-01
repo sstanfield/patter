@@ -75,6 +75,8 @@ struct Scene {
     search: Vec<Span>,
     search_current: Option<Span>,
     preedit: Option<&'static str>,
+    /// A hovered link's cells (underlined).
+    link: Vec<Span>,
     /// UI quads drawn over the frame (Turbo Ferret's popups).
     ui: Option<fn() -> UiFrame>,
 }
@@ -94,6 +96,7 @@ impl Scene {
             search: Vec::new(),
             search_current: None,
             preedit: None,
+            link: Vec::new(),
             ui: None,
         }
     }
@@ -119,6 +122,7 @@ impl Scene {
             search: &self.search,
             search_current: self.search_current,
             preedit: self.preedit,
+            link: &self.link,
         };
         let ui = self.ui.map(|make| make());
         let mut builder = FrameBuilder::new(self.opts);
@@ -221,6 +225,12 @@ fn scenes() -> Vec<Scene> {
     let mut s = Scene::new("glyph_order_pages", text, 62, 2);
     s.faces = Faces::SmallPages;
     s.px = 24.0;
+    v.push(s);
+
+    // A link under the pointer with the link modifier held (M9): underlined
+    // in the foreground color, across a soft wrap, over colored text.
+    let mut s = Scene::new("link_hover", "see \x1b[33mhttps://example.com/a\x1b[m/b now", 20, 2);
+    s.link = vec![Span { row: 0, col0: 4, col1: 20 }, Span { row: 1, col0: 0, col1: 7 }];
     v.push(s);
 
     // M7 acceptance: the Unicode test page (`tests/unicode/test-page.txt`),

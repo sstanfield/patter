@@ -18,7 +18,7 @@ things stand. Last updated 2026-11-30 (M0 to M3 implemented).*
 | Turbo Ferret font work (D-65) | Done 2026-12-01 | Pinned at `7c44927`: `.ttc` faces, CFF fonts, lazy fallbacks, UI fallback fonts. Color glyphs are in TF and wait for M7 |
 | M7 Unicode and emoji completeness | Implemented 2026-12-01, awaiting Steve's checklist (`try-me.md`) | Color emoji (D-66), sequences (D-67), the Unicode test page (D-68), identical on soft/Metal/GL; Linux (Noto Color Emoji) to check on Steve's X11 machine. See "M7 acceptance" |
 | M8 Reflow and performance | Implemented 2026-12-01 | Reflow (D-69), no allocation in steady-state frames (D-70), targets met; compared with Alacritty and kitty ("M8 measurements"); st and X11 numbers later |
-| M9 Modern extras and polish | In progress (2026-12-01) | Kitty keyboard protocol (D-71), prompt marks (D-72) |
+| M9 Modern extras and polish | In progress (2026-12-01) | Kitty keyboard protocol (D-71), prompt marks (D-72), links (D-73) |
 
 ### M0 acceptance
 
@@ -1288,6 +1288,19 @@ line at the top of the view. The app's `previous_prompt` / `next_prompt`
 kitty) jump from the top of the view; past the last prompt, back to the
 live screen. "Select the command's output" (PLAN mentions it) is left for
 later: the marks it needs are there.
+
+**D-73 Links** (2026-12-01; `PLAN.md` 11.4). `patter_vt::links::link_at`
+finds the link under a cell over its logical line (so across soft
+wraps): the cell's OSC 8 hyperlink with every neighbouring cell carrying
+the same one, else a URL in the text (`http://`, `https://`, `file://`;
+no regular expressions: the run of URL characters around the cell from a
+scheme at or before it, trailing `.,:;!?'` and a closing bracket without
+its opening one left out). The app looks while the link modifier is held
+(Cmd on macOS, Ctrl elsewhere): the link is underlined (`Overlays::link`,
+foreground color) and the pointer is a hand; a click opens it, before the
+program's mouse reporting (the modifier says what is meant). Only `http`,
+`https`, `mailto` and `file` open (as before for OSC 8). The context
+menu's Open Link takes plain URLs too. Golden scene `link_hover`.
 
 ## Review (2026-12-01, after M8)
 

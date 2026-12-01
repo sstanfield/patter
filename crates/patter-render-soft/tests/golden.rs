@@ -124,6 +124,12 @@ fn emoji_sequences() {
     check("emoji_sequences");
 }
 
+/// A hovered link, underlined (M9).
+#[test]
+fn link_hover() {
+    check("link_hover");
+}
+
 /// Glyphs spread over several atlas pages, drawn in frame order.
 #[test]
 fn glyph_order_over_pages() {

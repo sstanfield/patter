@@ -32,6 +32,9 @@ pub struct Overlays<'a> {
     /// Text an input method is composing: drawn at the cursor, underlined,
     /// in place of the cursor (shifted left if it would not fit).
     pub preedit: Option<&'a str>,
+    /// A link under the pointer with the link modifier held: underlined in
+    /// the foreground color.
+    pub link: &'a [Span],
 }
 
 /// How frames look; changing any of it rebuilds every row.
@@ -450,6 +453,16 @@ impl FrameBuilder {
         }
         if let Some(s) = &ov.search_current {
             span_bg(s, self.opts.search_current_bg, &mut self.bg);
+        }
+        let pad = self.opts.padding;
+        for s in ov.link {
+            let (c0, c1) = (s.col0 as usize, (s.col1 as usize).min(cols));
+            if (s.row as usize) < lines && c0 < c1 {
+                let x = pad.left as i32 + c0 as i32 * m.width as i32;
+                let y = pad.top as i32 + s.row as i32 * m.height as i32 + m.underline_y as i32;
+                let w = ((c1 - c0) as u32 * m.width) as u16;
+                push_deco(&mut self.deco, x, y, w, m.underline_thickness as u16, ctx.default_fg, RectInstance::SOLID);
+            }
         }
         if let Some(text) = ov.preedit.filter(|t| !t.is_empty())
             && self.preedit(term, fonts, text, ctx, m, cols, lines)

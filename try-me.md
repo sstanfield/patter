@@ -103,6 +103,16 @@ compiles the shaders (cached after that). Nothing to report there.
       first needed). After an emoji, about 295 MB: the whole emoji font is
       read (tf-updates.md T-7).
 
+### Links (M9, D-73, new)
+
+- [ ] `echo 'see https://example.com/a(b). and file:///etc/hosts'`: hold
+      Cmd (Ctrl on Linux) and point at each: underlined (without the full
+      stop), hand pointer; click opens. Release the key: the underline goes.
+- [ ] `ls --hyperlink=auto` (GNU ls) or `printf '\e]8;;https://example.com\e\\link\e]8;;\e\\\n'`:
+      the same for hyperlinks; right click on one: Open Link.
+- [ ] In vim with `set mouse=a`, Cmd/Ctrl+click on a URL opens it instead
+      of moving vim's cursor; a click without the key still goes to vim.
+
 ### Prompt marks (M9, D-72, new)
 
 - [ ] With the zsh or bash lines from the manual (section 3, "Jumping
