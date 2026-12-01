@@ -41,6 +41,50 @@ sleep when idle (it needs a small miniquad change, see
 [tf-updates.md](tf-updates.md)). For contributors and coding agents: start
 with [CLAUDE.md](CLAUDE.md).
 
+## Configuration
+
+`~/.config/patter/patter.conf` (on macOS also `~/Library/Application
+Support/patter/patter.conf`), a subset of TOML; `patter
+--print-default-config` prints a commented file with every setting. The
+manual ([docs/manual.md](docs/manual.md), section 3) has the defaults and
+details. Every key:
+
+| Key | What |
+|---|---|
+| `font`, `bold_font`, `italic_font`, `bold_italic_font` | Family names or files (styles found in the family, else synthesized) |
+| `fallback_fonts` | Fonts tried for characters the font lacks, before the built-in list |
+| `font_size`, `font_gamma`, `line_height`, `cell_width_adjust`, `padding` | Size in points, text weight, spacing |
+| `bold_is_bright` | Bold text in colours 0–7 uses 8–15 |
+| `cursor_shape`, `cursor_blink` | Block, underline or bar; blinking when asked for |
+| `scrollback_lines` | Lines kept above the screen |
+| `shell`, `term` | The program to run; `TERM` |
+| `ambiguous_width` | East Asian Ambiguous characters 1 or 2 cells wide |
+| `macos_option_as_alt` | Which Option keys act as Alt (macOS) |
+| `backend` | `x11` or `wayland` (Linux) |
+| `bell` | `visual` or `none` |
+| `osc52` | Clipboard access for programs: `off`, `copy`, `copy-paste` |
+| `paste_sanitize`, `copy_on_select`, `confirm_close`, `confirm_multiline_paste` | Paste and selection behaviour, questions before closing or pasting |
+| `word_separators` | Characters that end a word for double-click selection |
+| `[colors]` | `foreground`, `background`, `cursor`, `selection`, and the 16 colours (`red` … `bright_white`, or `color0` … `color15`) |
+| `[keybindings]` | `"ctrl+shift+c" = "copy"` and the like: copy, paste, paste_primary, select_all, find, font sizes, scrolling, new_window, previous_prompt, next_prompt, reload_config, none |
+
+Reload with the context menu, or `pkill -USR1 patter`.
+
+## Escape sequences
+
+st's set and what current software relies on. The full table, each
+sequence with the test that checks it, is
+[design/escape-sequences.md](design/escape-sequences.md). In short:
+
+| Kind | Supported |
+|---|---|
+| C0, ESC | BEL BS HT LF VT FF CR SO SI; IND NEL HTS RI DECSC DECRC RIS, DECKPAM/DECKPNM, charsets (DEC Special Graphics), DECALN |
+| CSI | Cursor motion and positioning, erase (ED, EL, ECH), insert/delete (ICH, DCH, IL, DL), scrolling (SU, SD, DECSTBM), tabs, REP, SGR, DA1/DA2, DSR, DECRQM, DECSTR, DECSCUSR, XTWINOPS reports, XTVERSION, the kitty keyboard protocol (`CSI > u` and friends) |
+| DEC private modes | Cursor keys, origin, autowrap, cursor visibility and blink, alternate screen (47, 1047, 1049), mouse (1000, 1002, 1003, 1006, 1016), focus (1004), bracketed paste (2004), synchronized output (2026), grapheme clusters (2027) |
+| SGR | Bold, dim, italic, underline styles (`4:0`–`4:5`) with colours (58), blink, inverse, hidden, strike, overline; 16, 256 and 24-bit colours (`;` and `:` forms) |
+| OSC | 0/2 title, 4/104 palette, 7 directory, 8 hyperlinks, 10/11/12 and 110–112 dynamic colours, 52 clipboard, 133 prompt marks |
+| DCS | DECRQSS, XTGETTCAP |
+
 ## Licence
 
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or

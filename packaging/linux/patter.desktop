@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+Name=patter
+GenericName=Terminal
+Comment=A small, fast GPU terminal emulator
+Exec=patter
+TryExec=patter
+Icon=utilities-terminal
+Terminal=false
+Categories=System;TerminalEmulator;
+Keywords=terminal;shell;prompt;command;commandline;
+StartupNotify=true
+StartupWMClass=patter
+Actions=NewWindow;
+
+[Desktop Action NewWindow]
+Name=New Window
+Exec=patter

@@ -28,9 +28,20 @@ cargo build --release -p patter
 ./target/release/patter
 ```
 
-Copy `target/release/patter` anywhere on your `PATH`. There's no macOS
-`.app` bundle yet, so start it from another terminal, a launcher or a
-shortcut.
+Copy `target/release/patter` anywhere on your `PATH`.
+
+**macOS app.** `packaging/macos/make-app.sh` builds
+`target/release/Patter.app` (the binary, its icon and Info.plist, signed
+for this machine); copy it to `/Applications` and start it from the Dock,
+Spotlight or the Finder. Started that way, the shell starts in your home
+directory.
+
+**Linux desktop entry.** Copy `packaging/linux/patter.desktop` to
+`~/.local/share/applications/` (with `patter` on your `PATH`) to start
+patter from the desktop's launcher.
+
+**Man page.** `docs/patter.1`: `man ./docs/patter.1`, or copy it to a
+`man1` directory (`/usr/local/share/man/man1`).
 
 Linux needs the X11 (or Wayland) and OpenGL libraries every desktop has.
 patter loads them at run time, so the binary itself has no link-time
@@ -515,11 +526,14 @@ Environment variables patter reads:
 
 ## 9. Not yet
 
-These are planned (see PLAN.md section 15):
+Not there yet (see PLAN.md section 15, "Later"):
 
-- **M9:** the kitty keyboard protocol, prompt marks (OSC 133), opening
-  URLs and hyperlinks, a macOS app bundle, a `.desktop` file, configuration
-  reload, and a man page.
+- Input methods on Linux (composition and candidate windows); committed
+  text works.
+- Images in the terminal (sixel, the kitty graphics protocol).
+- Ligatures, and shaping for scripts that need it (Devanagari and others).
+- Windows.
+- Wayland has had less testing than X11.
 
 ## 10. Troubleshooting
 

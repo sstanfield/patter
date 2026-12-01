@@ -18,7 +18,7 @@ things stand. Last updated 2026-11-30 (M0 to M3 implemented).*
 | Turbo Ferret font work (D-65) | Done 2026-12-01 | Pinned at `7c44927`: `.ttc` faces, CFF fonts, lazy fallbacks, UI fallback fonts. Color glyphs are in TF and wait for M7 |
 | M7 Unicode and emoji completeness | Implemented 2026-12-01, awaiting Steve's checklist (`try-me.md`) | Color emoji (D-66), sequences (D-67), the Unicode test page (D-68), identical on soft/Metal/GL; Linux (Noto Color Emoji) to check on Steve's X11 machine. See "M7 acceptance" |
 | M8 Reflow and performance | Implemented 2026-12-01 | Reflow (D-69), no allocation in steady-state frames (D-70), targets met; compared with Alacritty and kitty ("M8 measurements"); st and X11 numbers later |
-| M9 Modern extras and polish | In progress (2026-12-01) | Kitty keyboard protocol (D-71), prompt marks (D-72), links (D-73), configuration reload (D-74) |
+| M9 Modern extras and polish | In progress (2026-12-01) | Kitty keyboard protocol (D-71), prompt marks (D-72), links (D-73), configuration reload (D-74), packaging (D-75) |
 
 ### M0 acceptance
 
@@ -1320,6 +1320,19 @@ and limits apply to new windows. Problems show as at start; an unreadable
 file changes nothing. Not reloaded: the popups' skin colors (built once).
 Checked live: a background color changed and SIGUSR1 sent from the child,
 the screenshot shows the new color.
+
+**D-75 Packaging, man page, size** (2026-12-01). `packaging/macos/`:
+`Info.plist` (identifier `io.github.sstanfield.patter`, minimum macOS 11)
+and `make-app.sh`, which builds `target/release/Patter.app` with the
+stripped binary and an icon drawn by `make-icon.py` (a dark rounded
+square with a prompt; no image checked in), signed ad hoc. An app started
+from the Dock or the Finder gets `/` as its directory: the shell then
+starts in `$HOME` (`main::start_dir`). `packaging/linux/patter.desktop`
+(category TerminalEmulator, class `patter`). `docs/patter.1` in mdoc,
+clean under `mandoc -T lint`. The README lists every configuration key
+(a test checks it against `--print-default-config`) and summarizes the
+escape sequences, pointing to the full table. Binary size, release,
+stripped (macOS arm64): 2,712,240 bytes (2.6 MB, under PLAN's ~3 MB).
 
 ## Review (2026-12-01, after M8)
 

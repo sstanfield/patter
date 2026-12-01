@@ -1,0 +1,155 @@
+.Dd December 1, 2026
+.Dt PATTER 1
+.Os
+.Sh NAME
+.Nm patter
+.Nd a small, fast GPU terminal emulator
+.Sh SYNOPSIS
+.Nm
+.Op Fl t Ar title
+.Op Fl c Ar class
+.Op Fl d Ar dir
+.Op Fl f Ar font
+.Op Fl s Ar size
+.Op Fl g Ar COLSxROWS
+.Op Fl -config Ar path
+.Op Fl -hold
+.Op Fl -stats
+.Op Fl e Ar command Op Ar args ...
+.Nm
+.Fl -install-terminfo | Fl -print-default-config | Fl -list-fonts | Fl v | Fl h
+.Sh DESCRIPTION
+.Nm
+runs a shell, or
+.Ar command ,
+in a window and draws what it writes on the GPU: Metal on macOS, OpenGL on
+X11 and Wayland.
+It implements the escape sequences of
+.Xr st 1
+and what current programs rely on: 24-bit colour, styled and coloured
+underlines, the kitty keyboard protocol, synchronized output, bracketed
+paste, mouse reporting, OSC 8 hyperlinks, OSC 52 clipboard, OSC 133 prompt
+marks, grapheme clusters (mode 2027) and colour emoji.
+Lines rewrap when the window is resized.
+.Pp
+The user manual,
+.Pa docs/manual.md
+in the source, describes everything in detail.
+.Sh OPTIONS
+.Bl -tag -width Ds
+.It Fl e Ar command Op Ar args ...
+Run
+.Ar command
+instead of the shell.
+Must be the last option.
+.It Fl t Ar title
+The window title (programs may change it).
+.It Fl c Ar class
+The window class (X11).
+.It Fl d Ar dir
+The working directory of the shell.
+Without it the shell starts in the current directory, or in the home
+directory when that is
+.Pa / ,
+as for an application started from the desktop.
+.It Fl f Ar font
+A font family name or a font file, overriding
+.Ic font .
+.It Fl s Ar size
+The font size in points, overriding
+.Ic font_size .
+.It Fl g Ar COLSxROWS
+The initial size in cells (default 80x24).
+.It Fl -config Ar path
+The configuration file to read instead of the default places.
+.It Fl -hold
+Keep the window open after the command exits.
+.It Fl -stats
+Print frame timings and throughput to standard error every second.
+.It Fl -install-terminfo
+Install the
+.Cm patter
+terminfo entry into
+.Pa ~/.terminfo
+and exit.
+.It Fl -print-default-config
+Print a commented configuration file with every setting and exit.
+.It Fl -list-fonts
+Print the fonts
+.Nm
+found and exit.
+.It Fl v , Fl -version
+Print the version and exit.
+.It Fl h , Fl -help
+Print a summary of the options and exit.
+.El
+.Sh KEYS AND MOUSE
+On macOS the application shortcuts use Cmd; elsewhere Ctrl+Shift.
+Cmd/Ctrl+C and V copy and paste, A selects everything, F finds in the
+scrollback, = and \- change the font size, 0 resets it, N opens a new
+window; Shift+PageUp/PageDown scroll; Cmd+Shift+Up/Down (Ctrl+Shift+Z/X)
+jump between prompts.
+All are configurable in the
+.Ic [keybindings]
+section.
+.Pp
+Dragging selects, a double click selects a word, a triple click a line,
+Alt/Option+drag a rectangle; the middle button pastes the selection.
+Holding Cmd (macOS) or Ctrl (elsewhere) over a link underlines it and a
+click opens it.
+The right button opens a context menu.
+.Sh ENVIRONMENT
+.Bl -tag -width Ds
+.It Ev SHELL
+The program run when there is no
+.Fl e
+and no
+.Ic shell
+setting.
+.It Ev XDG_CONFIG_HOME , Ev HOME
+Where the configuration file is looked for.
+.It Ev PATTER_BACKEND
+.Cm x11
+or
+.Cm wayland
+on Linux;
+.Cm miniquad
+on macOS for the OpenGL window instead of the native one.
+.El
+.Pp
+.Nm
+sets
+.Ev TERM
+to
+.Cm patter
+when that terminfo entry is installed, else to
+.Cm xterm-256color ,
+and sets
+.Ev COLORTERM
+to
+.Cm truecolor .
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa $XDG_CONFIG_HOME/patter/patter.conf
+The configuration (default
+.Pa ~/.config/patter/patter.conf ;
+on macOS also
+.Pa ~/Library/Application Support/patter/patter.conf ) .
+.It Pa $XDG_CACHE_HOME/patter/fonts.idx
+The index of installed fonts, rebuilt when a font directory changes.
+.El
+.Sh SIGNALS
+.Bl -tag -width Ds
+.It Dv SIGUSR1
+Read the configuration file again.
+Fonts, colours, padding and key bindings apply at once.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh SEE ALSO
+.Xr st 1 ,
+.Xr tic 1 ,
+.Xr terminfo 5
+.Sh AUTHORS
+.An Steve Stanfield
+and contributors.

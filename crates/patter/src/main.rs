@@ -75,7 +75,11 @@ fn main() {
     };
     let term_name = cfg.term.clone().unwrap_or_else(|| terminfo::detect().to_string());
     pc.env.push((String::from("TERM"), term_name));
-    pc.cwd = cli.dir.clone();
+    pc.cwd = start_dir(
+        cli.dir.clone(),
+        std::env::current_dir().ok(),
+        std::env::var_os("HOME").map(std::path::PathBuf::from),
+    );
     let pty = Pty::spawn(&pc).unwrap_or_else(|e| fail(format!("cannot start {}: {e}", pc.program)));
 
     let shared = Arc::new(io::SharedLock::new(io::Shared { term, host: Default::default(), eof: false }));
@@ -111,4 +115,32 @@ fn main() {
     };
     patter_platform::run(window, move |platform, gpu| Box::new(app::Term::new(platform, gpu, setup)));
     std::process::exit(0);
+}
+
+/// Where the shell starts: `-d`, else the current directory, except `/`
+/// (what an app started from the Finder, the Dock or a desktop launcher
+/// gets), where the home directory is meant.
+fn start_dir(
+    dir: Option<std::path::PathBuf>,
+    current: Option<std::path::PathBuf>,
+    home: Option<std::path::PathBuf>,
+) -> Option<std::path::PathBuf> {
+    match (dir, current) {
+        (Some(d), _) => Some(d),
+        (None, Some(c)) if c == std::path::Path::new("/") => home,
+        (None, _) => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    #[test]
+    fn the_shell_starts_at_home_when_launched_from_the_desktop() {
+        let p = |s: &str| Some(PathBuf::from(s));
+        assert_eq!(super::start_dir(p("/tmp"), p("/"), p("/home/s")), p("/tmp"), "-d wins");
+        assert_eq!(super::start_dir(None, p("/"), p("/home/s")), p("/home/s"), "from the Dock or Finder");
+        assert_eq!(super::start_dir(None, p("/src"), p("/home/s")), None, "inherits the directory");
+    }
 }

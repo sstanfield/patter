@@ -1,0 +1,26 @@
+#!/bin/sh
+# Builds target/release/Patter.app: the release binary (stripped), its
+# Info.plist and icon, signed ad hoc (enough to run on this machine).
+#   packaging/macos/make-app.sh
+set -eu
+root=$(cd "$(dirname "$0")/../.." && pwd)
+cd "$root"
+cargo build --release -p patter
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+app=target/release/Patter.app
+rm -rf "$app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+cp target/release/patter "$app/Contents/MacOS/patter"
+strip -x "$app/Contents/MacOS/patter"
+sed "s/@VERSION@/$version/g" packaging/macos/Info.plist > "$app/Contents/Info.plist"
+# The icon: drawn by make-icon.py at every size an .icns wants.
+set_dir=$(mktemp -d)/patter.iconset
+mkdir -p "$set_dir"
+for n in 16 32 128 256 512; do
+    python3 packaging/macos/make-icon.py "$n" "$set_dir/icon_${n}x${n}.png"
+    python3 packaging/macos/make-icon.py "$((n * 2))" "$set_dir/icon_${n}x${n}@2x.png"
+done
+iconutil -c icns "$set_dir" -o "$app/Contents/Resources/patter.icns"
+rm -rf "$(dirname "$set_dir")"
+codesign --force --sign - "$app" >/dev/null 2>&1
+echo "$app ($(du -sh "$app" | cut -f1)); install with: cp -R $app /Applications/"

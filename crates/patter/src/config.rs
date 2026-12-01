@@ -1147,4 +1147,27 @@ mod tests {
         c.keybindings.pop();
         assert_eq!(c, Config::default());
     }
+
+    /// Every key of the default file (`--print-default-config`) is in the
+    /// README's and the manual's tables (M9 acceptance: the README documents
+    /// every key).
+    #[test]
+    fn every_key_is_documented() {
+        let readme = include_str!("../../../README.md");
+        let manual = include_str!("../../../docs/manual.md");
+        // The settings before the first section ([colors] lists colour
+        // names, documented as a group).
+        let keys: Vec<&str> = DEFAULT_CONFIG
+            .lines()
+            .take_while(|l| !l.starts_with('['))
+            .filter_map(|l| l.strip_prefix("# ")?.split_once(" = ").map(|(k, _)| k))
+            .filter(|k| k.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'))
+            .collect();
+        assert!(keys.len() > 25, "{keys:?}");
+        for k in keys {
+            let q = format!("`{k}`");
+            assert!(readme.contains(&q), "{k} is missing from README.md");
+            assert!(manual.contains(&q), "{k} is missing from docs/manual.md");
+        }
+    }
 }
