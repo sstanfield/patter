@@ -567,7 +567,9 @@ after any shader change, on X11 (and on macOS with the fallback).
   results come back as `UiEvent`s (`take_events`). The menu's entries are
   `MenuEntry`s (the item, its shortcut's label, dimmed or not) shown by
   patter's own item source and row widget (`MenuSource`, `MenuRow`: Turbo
-  Ferret's string items are one text and cannot be disabled, D-83). About
+  Ferret's string items are one text and cannot be disabled, D-83), and
+  `open_menu` places the menu itself after Turbo Ferret showed it
+  (`menu_origin`: all of it inside the window whenever it fits). About
   and Help are message windows too (`show_text`; `Dialog::is_text`): the
   scrolling keys and the wheel scroll their text (`scroll_text`) instead
   of answering them, and About's second button is `UiEvent::CopyAbout`. `app/ui.rs` is the

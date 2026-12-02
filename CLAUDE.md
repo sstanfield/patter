@@ -77,7 +77,8 @@ commit locally, never push (give him the command if asked). Run
   reading only (no Linux machine): `try-me.md` section 11 says what Steve
   should run.
 - **Version stamp, About and Help** (2026-12-01, D-82 and D-83): patter
-  has its own version (`crates/patter/Cargo.toml`, 0.2.0 then), bumped
+  has its own version (`crates/patter/Cargo.toml`, 0.2.0 then; 0.2.1:
+  the menu is placed to fit the window), bumped
   with every commit that changes the program (see "Rules"); `build.rs`
   stamps the commit and the build into it (`patter --version`, the About
   window). The context menu always has Copy (dimmed without a selection),

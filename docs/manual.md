@@ -412,7 +412,10 @@ Each entry shows, at its right, the key that does the same: the one you
 bound if you changed it, none if the action has no key. On macOS that is
 the Cmd key (Cmd+C); the Ctrl+Shift one works there too.
 
-Arrow keys and Enter choose; Escape or a click elsewhere closes it.
+Arrow keys and Enter choose; Escape or a click elsewhere closes it. The
+menu opens below the pointer, or above it or moved up where the window
+ends too soon: all of it shows unless the window is smaller than the menu
+(then it scrolls).
 
 **Help and About.** *Help* in the menu lists, in a window, the keys as
 they are bound now, the search bar's keys and what the mouse does: this

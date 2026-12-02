@@ -375,8 +375,11 @@ The menu's keys, Help and About (D-82, D-83, new; both platforms):
       Scrollback, Reload Configuration, Help) have none.
 - [ ] Bind something (`"f5" = "reload_config"` under `[keybindings]`),
       Reload Configuration, open the menu again: F5 shows next to it.
-- [ ] The whole menu fits a window of 80×24 without scrolling. Does it
-      feel too long now (17 entries)?
+- [ ] The whole menu fits a window of 80×24 without scrolling, wherever
+      you open it: right click on the top row, the middle and the bottom
+      row, at the left and right edges. Its top must never be cut off
+      (it was, fixed in 0.2.1). In a window smaller than the menu
+      (80×10) it starts at the top and scrolls.
 - [ ] Help: a window with the keys, the search bar and the mouse, in two
       columns that line up. In an 80×24 window the title ends "(scroll
       for more)" and the wheel, arrows, Page Up/Down, Space, Home and End

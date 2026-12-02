@@ -1852,6 +1852,18 @@ it. Now:
 - The message window's width limit went from four fifths to nine tenths
   of the window (a help line is 61 columns).
 
+**The menu is whole wherever it is opened** (Steve, 2026-12-02; 0.2.1).
+Opened too low to fit below the pointer, the menu was put above it, also
+where that cut its top off: with 17 entries, in most of an 80×24 window
+(Turbo Ferret's `aligned_rect`: tf-updates.md U-9). `menu_origin` places
+it now: below and right of the pointer if it fits; else above, ending at
+the pointer, if it fits there; else moved up just as far as it must, so
+it ends at the window's bottom. Only a window smaller than the menu cuts
+it: it starts at the top and its list scrolls. Tests:
+`the_menu_fits_wherever_it_is_opened` (the whole menu down an 80×24
+window, a tall one and one too small; golden `ui_context_menu_low`),
+`where_a_menu_goes`.
+
 Not done: the window stays as it was laid out when the terminal's window
 is resized under it; the popups still do not follow a configuration reload
 (the "Later" list above), so a reloaded key binding shows in the menu and

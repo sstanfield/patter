@@ -37,7 +37,7 @@ Open, most important first:
 | M-5, M-6 | PRIMARY / clipboard, IME preedit | nothing in patter now; Turbo Ferret's own use |
 | T-6 | Small font items (UI face in a `.ttc`, name language, copies) | nothing |
 | T-8 | Emoji ligatures (`GSUB`, `morx`) could move into `turbo-ferret-ttf` | nothing (patter has its own, D-67) |
-| U-1 to U-5, U-8 | Turbo Ferret UI papercuts (U-1 now also: shortcuts in menu items; U-8: a message window to read) | nothing (workarounds in `popups.rs`) |
+| U-1 to U-5, U-8, U-9 | Turbo Ferret UI papercuts (U-1 now also: shortcuts in menu items; U-8: a message window to read; U-9: a menu opened low loses its top) | nothing (workarounds in `popups.rs`) |
 
 Done (kept here as one line each; the details are in Turbo Ferret's
 `design/decisions-and-status.md` and patter's D-65):
@@ -260,6 +260,14 @@ None blocks patter; each has a workaround in `crates/patter/src/popups.rs`.
   text of a message window, would do it there. Also: a third button (or
   per-window button ids) for About's Copy, which patter makes out of
   "cancel" (U-4).
+- **U-9 A menu at a position can lose its top.** `PopupAlignment::at(p,
+  Align::Bottom)` puts a menu that does not fit below `p` at `p.y - h`,
+  also when that is above the root (a context menu opened in the lower
+  two thirds of an 80×24 terminal: its first entries were cut off).
+  patter sets the menu's rectangle itself after `show_menu`
+  (`menu_origin`: below, else above, else moved up just enough). In
+  `aligned_rect`, clamping `y` to `0..=root.h - h` after choosing the side
+  would do it (the horizontal direction is clamped already).
 - **U-6 Without `std`/`png`.** Settled: `png` is on since D-65 (through
   `turbo-ferret-ttf`'s default feature), so skins could use images; patter
   keeps its flat skin generated from the terminal's colors by choice.

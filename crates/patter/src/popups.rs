@@ -449,6 +449,25 @@ fn message_text(ui: &Ui, id: WidgetId) -> Option<WidgetId> {
     None
 }
 
+/// Where a menu of `size` opened at `at` goes in a `window` (all in
+/// pixels; the result is its top left corner): below and right of the
+/// pointer if it fits there; else above it, ending at the pointer, if it
+/// fits there; else moved up just as far as it must (it ends at the
+/// window's bottom). Moved left to fit likewise. Only a menu bigger than
+/// the window is cut: it starts at the top (and at the left).
+fn menu_origin(at: (i32, i32), size: (i32, i32), window: (i32, i32)) -> (i32, i32) {
+    let x = at.0.clamp(0, (window.0 - size.0).max(0));
+    let y = at.1.clamp(0, window.1.max(0));
+    let y = if y + size.1 <= window.1 {
+        y
+    } else if y - size.1 >= 0 {
+        y - size.1
+    } else {
+        (window.1 - size.1).max(0)
+    };
+    (x, y)
+}
+
 fn hex(c: Rgb, a: u8) -> String {
     format!("#{:02x}{:02x}{:02x}{a:02x}", c.r, c.g, c.b)
 }
@@ -647,6 +666,14 @@ impl Popups {
         let root = self.ui.root();
         let p = Point::new(at.0 as i32, at.1 as i32);
         self.menu = self.open(|ui| ui.show_menu(root, tbid!("ctx"), src, &PopupAlignment::at(p, Align::Bottom), -1));
+        // Turbo Ferret puts a menu that does not fit below the pointer
+        // above it, also where that cuts its top off (tf-updates.md U-9):
+        // place it so that all of it shows whenever the window has room.
+        if let Some(menu) = self.menu {
+            let (r, window) = (self.ui.rect(menu), self.ui.viewport());
+            let (x, y) = menu_origin((p.x, p.y), (r.w, r.h), (window.w, window.h));
+            self.ui.set_rect(menu, Rect::new(x, y, r.w, r.h));
+        }
     }
 
     fn close_menu(&mut self) {
@@ -1245,6 +1272,81 @@ mod tests {
         let viewport = p.ui.viewport();
         assert!(first.y >= 0 && last.y + last.h <= viewport.h, "{first:?} to {last:?} in {viewport:?}");
         golden_at("ui_context_menu_whole", &mut p, (80, 24));
+    }
+
+    /// The menu is whole wherever it is opened, as long as the window is
+    /// big enough for it: opened too low to fit below the pointer it goes
+    /// above it, and where neither fits (most of an 80×24 window) it moves
+    /// up just as far as it must. Its top was cut off (Steve, 2026-12-02).
+    /// Only a window smaller than the menu cuts it: then it starts at the
+    /// top and its list scrolls.
+    #[test]
+    fn the_menu_fits_wherever_it_is_opened() {
+        use crate::app::ui::{menu_entries, menu_items};
+        // (The keys without macOS's own, so the image is the same everywhere.)
+        let mut cfg = crate::config::Config::default();
+        cfg.keybindings.retain(|(c, _)| !c.mods.logo);
+        let entries = menu_entries(&menu_items(true, false), &cfg, false, false);
+        let last = entries.len() as i32 - 1;
+        let open = |p: &mut Popups, at: (f32, f32)| {
+            p.open_menu(at, &entries);
+            p.paint_at(0);
+            p.ui.rect(p.menu.unwrap())
+        };
+        let mut p = popups_for((80, 24));
+        let vp = p.ui.viewport();
+        let size = open(&mut p, (0.0, 0.0)).size();
+        assert!(size.h < vp.h && size.h > vp.h / 2, "the menu fits this window, but not twice: {size:?} in {vp:?}");
+        // Down the window, and each side of where the rule changes.
+        let edges = [vp.h - size.h, vp.h - size.h + 1, size.h - 1, size.h];
+        for y in (0..=vp.h).step_by(31).chain(edges) {
+            for x in [0, vp.w / 2, vp.w - 1] {
+                let r = open(&mut p, (x as f32, y as f32));
+                assert_eq!(r.size(), size, "at {x},{y}");
+                assert!(r.x >= 0 && r.x + r.w <= vp.w && r.y >= 0 && r.y + r.h <= vp.h, "at {x},{y}: {r:?} in {vp:?}");
+                let (top, bottom) = (menu_row(&p, 0), menu_row(&p, last));
+                assert!(top.y >= 0 && bottom.y + bottom.h <= vp.h, "at {x},{y}: rows {top:?} to {bottom:?}");
+                // At the pointer where it fits below, or above; else as
+                // near below it as it can be.
+                let want = match y {
+                    y if y + size.h <= vp.h => y,
+                    y if y - size.h >= 0 => y - size.h,
+                    _ => vp.h - size.h,
+                };
+                assert_eq!(r.y, want, "at {x},{y}");
+            }
+        }
+        // A tall window: too low for below, the menu goes above the pointer.
+        let mut p = popups_for((80, 60));
+        let vp = p.ui.viewport();
+        let r = open(&mut p, (40.0, (vp.h - 20) as f32));
+        assert_eq!(r.y + r.h, vp.h - 20, "its bottom at the pointer");
+        // A window too small for the menu: from the top, as much as fits.
+        let mut p = popups_for((80, 8));
+        let vp = p.ui.viewport();
+        let r = open(&mut p, (40.0, 100.0));
+        assert_eq!((r.y, r.h), (0, vp.h));
+
+        let mut p = popups_for((80, 24));
+        let vp = p.ui.viewport();
+        open(&mut p, (300.0, (vp.h - 40) as f32));
+        golden_at("ui_context_menu_low", &mut p, (80, 24));
+    }
+
+    #[test]
+    fn where_a_menu_goes() {
+        let window = (800, 460);
+        assert_eq!(menu_origin((300, 30), (270, 330), window), (300, 30), "below and right of the pointer");
+        assert_eq!(menu_origin((300, 130), (270, 330), window), (300, 130), "it just fits");
+        assert_eq!(menu_origin((300, 131), (270, 330), window), (300, 130), "one pixel too low: moved up by one");
+        assert_eq!(menu_origin((300, 329), (270, 330), window), (300, 130), "no room above either: as low as fits");
+        assert_eq!(menu_origin((300, 330), (270, 330), window), (300, 0), "room above: it ends at the pointer");
+        assert_eq!(menu_origin((300, 420), (270, 100), window), (300, 320));
+        assert_eq!(menu_origin((700, 30), (270, 330), window), (530, 30), "moved left to fit");
+        assert_eq!(menu_origin((300, 200), (270, 460), window), (300, 0), "as tall as the window");
+        assert_eq!(menu_origin((300, 200), (900, 600), window), (0, 0), "bigger than the window");
+        assert_eq!(menu_origin((-5, -5), (270, 330), window), (0, 0));
+        assert_eq!(menu_origin((900, 900), (270, 330), window), (530, 130));
     }
 
     /// An entry that is not available now (Copy with nothing selected) is
