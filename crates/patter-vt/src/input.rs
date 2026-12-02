@@ -1,5 +1,6 @@
 //! Input encoding: keys, mouse, paste and focus events to the bytes the
-//! child expects, depending on the terminal's modes.
+//! child expects, depending on the terminal's modes; and [`decode`], the
+//! way back (for a program that is itself a terminal, like pitter).
 //!
 //! Keys follow the legacy xterm encoding as st's `config.def.h` key table
 //! does it ([`encode_key`]), or the kitty keyboard protocol when a program
@@ -8,6 +9,8 @@
 use alloc::vec::Vec;
 
 use crate::modes::{Modes, MouseEncoding, MouseTracking};
+
+pub mod decode;
 
 /// A key, independent of any windowing library.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

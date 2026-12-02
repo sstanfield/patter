@@ -59,7 +59,8 @@ regenerate, and list any new difference from `unicode-width` in
 | `term.rs` | `Terminal` (public API), `State` (all emulation state and operations), `Handler` (the `Perform` impl: dispatch of every sequence), `Host`, `TermOptions` |
 | `modes.rs` | `Modes`, `CursorView`, `Damage`, `BitSet` |
 | `palette.rs` | `Palette`, `Rgb`, X11 color-spec parsing |
-| `input.rs` | `encode_key`, `encode_mouse`, `encode_paste`, `encode_focus` |
+| `input.rs` | `encode_key`, `encode_kitty_key`, `encode_mouse`, `encode_paste`, `encode_focus` |
+| `input/decode.rs` | The way back, for a program that is itself a terminal (pitter): `Decoder::feed` turns bytes into `Input` (keys, mouse, paste pieces of at most 1 MiB, focus, and replies to queries whole); incremental; a lone ESC waits for `flush` (the caller's short timeout). Typed characters are `Key::Char` as typed (`'A'`), kitty reports the key's own (`'a'` with Shift). `CSI 1;m R` is a cursor report, never F3 |
 | `selection.rs` | `Selection` (D-57): anchors by `RowId`, resolved to absolute lines (`Terminal::line`/`find_row`); words, lines, blocks; the copy text; `still_valid` |
 | `debug.rs` | `snapshot` (the test format), `scrollback_text` |
 
@@ -172,6 +173,10 @@ overwriting `[a, b)` (or splitting at `a == b`), then mutate through
   a stream fed whole, in chunks and byte by byte gives the same result;
   every resize keeps the text and the cursor's place. Run them after
   touching the parser, printing, scrolling or reflow.
+- `tests/input_decode.rs`: decoding against the encoders: every key,
+  modifier, mouse event and mode they have, decoded and encoded again, is
+  the same bytes; split feeds decode alike; `fuzz_decoder` is `#[ignore]`d
+  (`FUZZ_SECS`).
 - `rep_equals_printing_in_every_mode` (`tests/csi.rs`): REP against
   literal printing on random setups (`REP_CASES` for a long run).
 - `tests/parser_diff.rs`: normalised action streams against `vte`; each
