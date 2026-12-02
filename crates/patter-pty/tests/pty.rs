@@ -345,3 +345,28 @@ fn relative_programs_are_found_in_the_working_directory() {
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(out, "hello from script\r\n");
 }
+
+/// The terminal knows its input is UTF-8 (IUTF8): Backspace in a line the
+/// terminal driver reads (cat, `read`, a password prompt) erases the whole
+/// character. It erased one byte of `é`, leaving 0xC3 in the line.
+#[test]
+fn backspace_erases_a_whole_utf8_character() {
+    let script = r#"IFS= read -r line; echo "[$(printf '%s' "$line" | od -An -tx1 | tr -d ' \n')]"; echo done"#;
+    let pty = Pty::spawn(&sh(script)).unwrap();
+    let mut r = pty.reader().unwrap();
+    pty.writer().unwrap().write_all("é\x7fok\n".as_bytes()).unwrap();
+    let out = read_until(&mut r, "done");
+    assert!(out.contains("[6f6b]"), "the line read after é, Backspace, ok: {out:?}");
+}
+
+/// The shell exiting ends the output, even when a job it started keeps the
+/// terminal open: the window must close (`PLAN.md` 5.1). On Linux the
+/// terminal is not hung up then, and readers used to wait for the job.
+#[test]
+fn the_child_exiting_ends_the_output_even_if_a_job_holds_the_terminal() {
+    let pty = Pty::spawn(&sh("echo last; sleep 5 & exit 0")).unwrap();
+    let start = Instant::now();
+    assert!(read_all(&pty).contains("last"), "what the shell wrote before it exited is read");
+    assert!(start.elapsed() < Duration::from_secs(3), "the output ended {:?} after the start", start.elapsed());
+    assert_eq!(pty.wait().unwrap().code(), Some(0));
+}

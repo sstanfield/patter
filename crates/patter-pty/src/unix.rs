@@ -46,13 +46,21 @@ pub(crate) struct Pty {
     /// something it started) keeps the terminal open.
     wake_r: Arc<OwnedFd>,
     _wake_w: OwnedFd,
+    /// Readers also poll this pipe: its write end is closed by the thread
+    /// watching the child when the child exits (`watch_exit`).
+    exit_r: Arc<OwnedFd>,
 }
 
 #[derive(Debug)]
 pub(crate) struct Reader {
     file: File,
     wake: Arc<OwnedFd>,
+    exit: Arc<OwnedFd>,
 }
+
+/// After the child exited, how long output still on its way is waited for
+/// before the reader reports the end.
+const EXIT_GRACE_MS: libc::c_int = 30;
 
 #[derive(Debug)]
 pub(crate) struct Writer(File);
@@ -63,9 +71,10 @@ impl Read for Reader {
             let mut fds = [
                 libc::pollfd { fd: self.file.as_raw_fd(), events: libc::POLLIN, revents: 0 },
                 libc::pollfd { fd: self.wake.as_raw_fd(), events: libc::POLLIN, revents: 0 },
+                libc::pollfd { fd: self.exit.as_raw_fd(), events: libc::POLLIN, revents: 0 },
             ];
-            // SAFETY: poll reads and writes `fds`, two valid pollfd entries.
-            let r = unsafe { libc::poll(fds.as_mut_ptr(), 2, -1) };
+            // SAFETY: poll reads and writes `fds`, three valid pollfd entries.
+            let r = unsafe { libc::poll(fds.as_mut_ptr(), 3, -1) };
             if r == -1 {
                 let e = io::Error::last_os_error();
                 if e.kind() == io::ErrorKind::Interrupted {
@@ -77,6 +86,13 @@ impl Read for Reader {
                 return Ok(0); // the Pty was dropped
             }
             if fds[0].revents == 0 {
+                // The child exited and nothing is left to read: the end,
+                // even if something it started keeps the terminal open (on
+                // Linux a background job does; the window would never
+                // close). Output still on its way gets a moment.
+                if fds[2].revents != 0 && !self.readable(EXIT_GRACE_MS) {
+                    return Ok(0);
+                }
                 continue;
             }
             let n = match self.file.read(buf) {
@@ -93,6 +109,14 @@ impl Read for Reader {
 }
 
 impl Reader {
+    /// True if the terminal has output to read within `timeout_ms`.
+    fn readable(&self, timeout_ms: libc::c_int) -> bool {
+        let mut fd = libc::pollfd { fd: self.file.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        // SAFETY: poll reads and writes `fd`, one valid pollfd entry.
+        let r = unsafe { libc::poll(&mut fd, 1, timeout_ms) };
+        r == 1 && fd.revents & libc::POLLIN != 0
+    }
+
     /// After a read, what else is ready, without waiting. A macOS terminal
     /// holds about 1 KiB and hands over at most that per read; during a
     /// flood the child refills it while we read, and taking those bytes now
@@ -102,10 +126,7 @@ impl Reader {
     fn drain(&mut self, buf: &mut [u8]) -> usize {
         let mut got = 0;
         while got < buf.len() {
-            let mut fd = libc::pollfd { fd: self.file.as_raw_fd(), events: libc::POLLIN, revents: 0 };
-            // SAFETY: poll reads and writes `fd`, one valid pollfd entry.
-            let r = unsafe { libc::poll(&mut fd, 1, 0) };
-            if r != 1 || fd.revents & libc::POLLIN == 0 {
+            if !self.readable(0) {
                 break;
             }
             match self.file.read(&mut buf[got..]) {
@@ -184,12 +205,41 @@ fn resolve_program(program: &str, path: Option<&OsStr>, base: &Path) -> io::Resu
     Err(io::Error::new(io::ErrorKind::NotFound, format!("{program}: not found in PATH")))
 }
 
-/// The child's environment: inherited, minus `LINES`/`COLUMNS`, plus the
-/// terminal defaults, plus `cfg.env`.
-fn environment(cfg: &PtyConfig) -> BTreeMap<OsString, OsString> {
-    let mut env: BTreeMap<OsString, OsString> = std::env::vars_os().collect();
-    env.remove(OsStr::new("LINES"));
-    env.remove(OsStr::new("COLUMNS"));
+/// Variables that describe the terminal (or multiplexer pane) this process
+/// was started from: wrong for the child, which is in a new terminal.
+/// `TMUX` makes tmux refuse to start "nested", `WINDOWID` names another
+/// window, the rest identify another terminal to programs that look.
+const STALE_VARS: [&str; 17] = [
+    "LINES",
+    "COLUMNS",
+    "WINDOWID",
+    "TERMCAP",
+    "COLORFGBG",
+    "TERM_SESSION_ID",
+    "TERM_FEATURES",
+    "LC_TERMINAL",
+    "LC_TERMINAL_VERSION",
+    "VTE_VERSION",
+    "XTERM_VERSION",
+    "XTERM_LOCALE",
+    "XTERM_SHELL",
+    "WT_SESSION",
+    "TMUX",
+    "TMUX_PANE",
+    "STY",
+];
+
+/// Prefixes of such variables.
+const STALE_PREFIXES: [&str; 7] =
+    ["ITERM_", "KITTY_", "KONSOLE_", "WEZTERM_", "ALACRITTY_", "GHOSTTY_", "GNOME_TERMINAL_"];
+
+/// The child's environment: `inherited` minus what describes another
+/// terminal, plus the terminal defaults, plus `cfg.env`.
+fn environment(cfg: &PtyConfig, inherited: impl Iterator<Item = (OsString, OsString)>) -> BTreeMap<OsString, OsString> {
+    let stale = |k: &OsStr| {
+        k.to_str().is_some_and(|k| STALE_VARS.contains(&k) || STALE_PREFIXES.iter().any(|p| k.starts_with(p)))
+    };
+    let mut env: BTreeMap<OsString, OsString> = inherited.filter(|(k, _)| !stale(k)).collect();
     env.insert("TERM".into(), DEFAULT_TERM.into());
     env.insert("COLORTERM".into(), "truecolor".into());
     env.insert("TERM_PROGRAM".into(), "patter".into());
@@ -198,6 +248,22 @@ fn environment(cfg: &PtyConfig) -> BTreeMap<OsString, OsString> {
         env.insert(k.into(), v.into());
     }
     env
+}
+
+/// Where relative program paths are resolved, and the directory the child
+/// changes to (`None`: it stays in this process's). `cwd` if it is a
+/// directory (D-27), else where this process is; and when that no longer
+/// exists (deleted under a running patter, whose New Window must still get
+/// a shell), `home` if it is a directory, else `/`.
+fn start_dirs(cwd: Option<&Path>, current: Option<PathBuf>, home: Option<PathBuf>) -> (PathBuf, Option<PathBuf>) {
+    match (cwd, current) {
+        (Some(d), _) if d.is_dir() => (d.to_path_buf(), Some(d.to_path_buf())),
+        (_, Some(c)) => (c, None),
+        (_, None) => {
+            let f = home.filter(|h| h.is_dir()).unwrap_or_else(|| PathBuf::from("/"));
+            (f.clone(), Some(f))
+        }
+    }
 }
 
 /// Moves a descriptor out of 0..=2 (if the parent runs with stdin, stdout or
@@ -269,6 +335,17 @@ fn open_pair(size: WinSize) -> io::Result<(OwnedFd, OwnedFd)> {
     let slave = cvt(unsafe { libc::open(name.as_ptr(), libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC) })?;
     // SAFETY: `slave` is a valid descriptor that nothing else owns.
     let slave = above_stdio(unsafe { OwnedFd::from_raw_fd(slave) })?;
+    // The terminal's input is UTF-8: Backspace in a line read by the
+    // terminal driver (cat, a password prompt) must erase a whole
+    // character, not one byte of it.
+    // SAFETY: an all-zero termios is a valid value to be overwritten;
+    // tcgetattr and tcsetattr read and write it for a descriptor we own.
+    unsafe {
+        let mut t: libc::termios = std::mem::zeroed();
+        cvt(libc::tcgetattr(slave.as_raw_fd(), &mut t))?;
+        t.c_iflag |= libc::IUTF8;
+        cvt(libc::tcsetattr(slave.as_raw_fd(), libc::TCSANOW, &t))?;
+    }
     let ws = winsize(size);
     // SAFETY: TIOCSWINSZ reads a `winsize` that lives for the call.
     cvt(unsafe { libc::ioctl(master.as_raw_fd(), libc::TIOCSWINSZ, &ws) })?;
@@ -328,13 +405,11 @@ fn close_fds_from_3(keep: RawFd) {
 impl Pty {
     pub(crate) fn spawn(cfg: &PtyConfig) -> io::Result<Pty> {
         // Everything the child uses is prepared here, before fork.
-        let env = environment(cfg);
+        let env = environment(cfg, std::env::vars_os());
         // The child runs in cfg.cwd if it is a directory (D-27), so relative
         // program paths are resolved there.
-        let base = match &cfg.cwd {
-            Some(d) if d.is_dir() => d.clone(),
-            _ => std::env::current_dir()?,
-        };
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let (base, child_cwd) = start_dirs(cfg.cwd.as_deref(), std::env::current_dir().ok(), home);
         let path = resolve_program(&cfg.program, env.get(OsStr::new("PATH")).map(OsString::as_os_str), &base)?;
         let path_c = cstring(path.as_os_str().as_bytes())?;
         let mut argv = Vec::with_capacity(cfg.args.len() + 1);
@@ -354,13 +429,14 @@ impl Pty {
                 })
                 .collect::<io::Result<_>>()?,
         );
-        let cwd = match &cfg.cwd {
+        let cwd = match &child_cwd {
             Some(d) => Some(cstring(d.as_os_str().as_bytes())?),
             None => None,
         };
 
         let (master, slave) = open_pair(cfg.size)?;
         let (wake_r, wake_w) = cloexec_pipe()?;
+        let (exit_r, exit_w) = cloexec_pipe()?;
 
         // A close-on-exec pipe: the child writes errno to it if exec fails;
         // a successful exec closes it, and the parent reads 0 bytes.
@@ -398,7 +474,9 @@ impl Pty {
             exited: Condvar::new(),
             wake_r: Arc::new(wake_r),
             _wake_w: wake_w,
+            exit_r: Arc::new(exit_r),
         };
+        watch_exit(pid, exit_w);
         let mut err = [0u8; 4];
         let mut got = 0;
         let mut reader = File::from(err_r);
@@ -426,7 +504,11 @@ impl Pty {
     }
 
     pub(crate) fn reader(&self) -> io::Result<Reader> {
-        Ok(Reader { file: File::from(self.master.try_clone()?), wake: Arc::clone(&self.wake_r) })
+        Ok(Reader {
+            file: File::from(self.master.try_clone()?),
+            wake: Arc::clone(&self.wake_r),
+            exit: Arc::clone(&self.exit_r),
+        })
     }
 
     pub(crate) fn writer(&self) -> io::Result<Writer> {
@@ -555,6 +637,27 @@ impl Drop for Pty {
     }
 }
 
+/// Closes `exit_w` when child `pid` exits, which tells the readers (they
+/// poll the pipe's other end). The child is only watched (`WNOWAIT`), not
+/// reaped: `wait`, `child_exited` and `Drop` do that, as before. If the
+/// thread cannot start, the pipe closes at once and readers end when the
+/// terminal has no output for a moment, so nothing waits forever.
+fn watch_exit(pid: libc::pid_t, exit_w: OwnedFd) {
+    let _ = std::thread::Builder::new().name("patter-pty-exit".into()).spawn(move || {
+        loop {
+            // SAFETY: an all-zero siginfo_t is a valid value to be overwritten.
+            let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+            // SAFETY: waitid writes `info`; WNOWAIT leaves the child to be reaped.
+            let r = unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOWAIT) };
+            // 0: it exited. ECHILD: already reaped. Anything but EINTR ends the watch.
+            if r == 0 || io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+                break;
+            }
+        }
+        drop(exit_w);
+    });
+}
+
 /// The child side of `fork`.
 ///
 /// # Safety
@@ -607,7 +710,8 @@ unsafe fn child(
         libc::sigemptyset(&mut set);
         libc::sigprocmask(libc::SIG_SETMASK, &set, std::ptr::null_mut());
         if let Some(dir) = cwd {
-            // A missing directory is not fatal: the shell starts where we are.
+            // A directory gone since it was checked is not fatal: the shell
+            // starts where we are.
             libc::chdir(dir.as_ptr());
         }
         libc::execve(path.as_ptr(), argv.ptrs.as_ptr(), envp.ptrs.as_ptr());
@@ -745,6 +849,72 @@ pub(crate) fn on_sigusr1(f: Box<dyn Fn() + Send>) -> io::Result<()> {
 mod tests {
     use super::*;
 
+    /// The child is in a new terminal: what described the one patter was
+    /// started from (another terminal's identity, a tmux pane, an X11
+    /// window id) does not reach it; everything else does.
+    #[test]
+    fn the_environment_does_not_describe_another_terminal() {
+        let stale = [
+            "LINES",
+            "COLUMNS",
+            "WINDOWID",
+            "TERMCAP",
+            "TMUX",
+            "TMUX_PANE",
+            "STY",
+            "ITERM_SESSION_ID",
+            "ITERM_PROFILE",
+            "LC_TERMINAL",
+            "LC_TERMINAL_VERSION",
+            "TERM_SESSION_ID",
+            "TERM_FEATURES",
+            "KITTY_WINDOW_ID",
+            "VTE_VERSION",
+            "KONSOLE_DBUS_SESSION",
+            "WEZTERM_PANE",
+            "ALACRITTY_SOCKET",
+        ];
+        let kept = [("HOME", "/home/s"), ("LANG", "de_DE.UTF-8"), ("TERMINFO", "/t"), ("ITERMX", "1"), ("LC_ALL", "C")];
+        let inherited = stale
+            .iter()
+            .map(|k| (OsString::from(k), OsString::from("x")))
+            .chain(kept.iter().map(|(k, v)| (OsString::from(k), OsString::from(v))))
+            .chain([(OsString::from("TERM"), OsString::from("screen")), (OsString::from("PATTER_X"), "old".into())]);
+        let cfg = PtyConfig {
+            env: vec![("PATTER_X".into(), "new".into())],
+            ..PtyConfig::command("sh", Vec::<String>::new(), WinSize::new(80, 24))
+        };
+        let env = environment(&cfg, inherited);
+        let get = |k: &str| env.get(OsStr::new(k)).map(|v| v.to_string_lossy().into_owned());
+        for k in stale {
+            assert_eq!(get(k), None, "{k}");
+        }
+        for (k, v) in kept {
+            assert_eq!(get(k).as_deref(), Some(v), "{k}");
+        }
+        assert_eq!(get("TERM").as_deref(), Some(DEFAULT_TERM));
+        assert_eq!(get("TERM_PROGRAM").as_deref(), Some("patter"));
+        assert_eq!(get("PATTER_X").as_deref(), Some("new"), "the configuration's wins");
+    }
+
+    /// Where the child starts: the configured directory, else ours; when
+    /// ours was deleted (spawn used to fail with "No such file or
+    /// directory"), the home directory or `/`.
+    #[test]
+    fn a_deleted_working_directory_falls_back_to_home() {
+        let p = |s: &str| Some(PathBuf::from(s));
+        let tmp = std::env::temp_dir();
+        let missing = Path::new("/no/such/dir");
+        assert_eq!(start_dirs(Some(&tmp), p("/"), p("/")), (tmp.clone(), Some(tmp.clone())));
+        assert_eq!(start_dirs(Some(&tmp), None, None), (tmp.clone(), Some(tmp.clone())));
+        assert_eq!(start_dirs(None, p("/usr"), p("/")), (PathBuf::from("/usr"), None));
+        assert_eq!(start_dirs(Some(missing), p("/usr"), p("/")), (PathBuf::from("/usr"), None));
+        assert_eq!(start_dirs(None, None, Some(tmp.clone())), (tmp.clone(), Some(tmp.clone())));
+        assert_eq!(start_dirs(Some(missing), None, Some(tmp.clone())), (tmp.clone(), Some(tmp)));
+        assert_eq!(start_dirs(None, None, p("/no/such/home")), (PathBuf::from("/"), p("/")));
+        assert_eq!(start_dirs(None, None, None), (PathBuf::from("/"), p("/")));
+    }
+
     #[test]
     fn resolves_programs_in_path() {
         let base = Path::new("/tmp");
@@ -762,7 +932,7 @@ mod tests {
             env: vec![("TERM".into(), "patter".into()), ("X_PATTER_TEST".into(), "1".into())],
             ..PtyConfig::command("sh", Vec::<String>::new(), WinSize::new(80, 24))
         };
-        let env = environment(&cfg);
+        let env = environment(&cfg, std::env::vars_os());
         assert_eq!(env.get(OsStr::new("TERM")).unwrap(), "patter");
         assert_eq!(env.get(OsStr::new("COLORTERM")).unwrap(), "truecolor");
         assert_eq!(env.get(OsStr::new("TERM_PROGRAM")).unwrap(), "patter");
