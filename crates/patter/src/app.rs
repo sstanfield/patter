@@ -90,6 +90,13 @@ pub struct Setup {
     pub cli_font: Option<String>,
     /// See `cli_font`.
     pub cli_size: Option<f32>,
+    /// `-c` and `-g`, for new windows (they start like this one).
+    pub cli_class: Option<String>,
+    /// See `cli_class`.
+    pub cli_geometry: Option<(u16, u16)>,
+    /// The child is a program given with `-e`, not a shell: while it runs,
+    /// closing the window interrupts it (`confirm_close`).
+    pub child_is_program: bool,
 }
 
 #[derive(Default)]
@@ -186,6 +193,9 @@ pub struct Term {
     config_path: Option<std::path::PathBuf>,
     cli_font: Option<String>,
     cli_size: Option<f32>,
+    cli_class: Option<String>,
+    cli_geometry: Option<(u16, u16)>,
+    child_is_program: bool,
 }
 
 /// The renderer that goes with the window's backend.
@@ -296,6 +306,9 @@ impl Term {
             config_path: s.config_path,
             cli_font: s.cli_font,
             cli_size: s.cli_size,
+            cli_class: s.cli_class,
+            cli_geometry: s.cli_geometry,
+            child_is_program: s.child_is_program,
         };
         if let Some((file, problems)) = s.config_problems {
             term.show_config_problems(&file, &problems);
@@ -750,7 +763,14 @@ impl Term {
         let Ok(exe) = std::env::current_exe() else { return };
         let mut cmd = std::process::Command::new(exe);
         let dir = self.pty.foreground_cwd().or_else(|| self.osc7_dir());
-        cmd.args(new_window_args(self.config_path.as_deref(), self.cli_font.as_deref(), self.cli_size, dir.as_deref()));
+        cmd.args(new_window_args(
+            self.config_path.as_deref(),
+            self.cli_font.as_deref(),
+            self.cli_size,
+            self.cli_class.as_deref(),
+            self.cli_geometry,
+            dir.as_deref(),
+        ));
         let child = cmd
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
@@ -1054,12 +1074,14 @@ fn reloaded_size(old: f32, new: f32, cli_size: Option<f32>, points: f32, base: f
     if cli_size.is_none() && new != old { (new, new) } else { (points, base) }
 }
 
-/// The command line of a new window: the same configuration file and `-f`
-/// and `-s`, starting in `dir`.
+/// The command line of a new window: the same configuration file, `-f`,
+/// `-s`, `-c` (so the windows group together) and `-g`, starting in `dir`.
 fn new_window_args(
     config: Option<&std::path::Path>,
     font: Option<&str>,
     size: Option<f32>,
+    class: Option<&str>,
+    geometry: Option<(u16, u16)>,
     dir: Option<&std::path::Path>,
 ) -> Vec<std::ffi::OsString> {
     let mut a: Vec<std::ffi::OsString> = Vec::new();
@@ -1072,10 +1094,27 @@ fn new_window_args(
     if let Some(s) = size {
         a.extend(["-s".into(), s.to_string().into()]);
     }
+    if let Some(c) = class {
+        a.extend(["-c".into(), c.into()]);
+    }
+    if let Some((cols, rows)) = geometry {
+        a.extend(["-g".into(), format!("{cols}x{rows}").into()]);
+    }
     if let Some(d) = dir {
         a.extend(["-d".into(), d.into()]);
     }
     a
+}
+
+/// True if `program` (as given with `-e`) is a shell: by its name, or
+/// because it is the user's own (`$SHELL`). A shell at its prompt is
+/// closed without asking; any other program is running.
+pub fn is_shell(program: &str, user_shell: &str) -> bool {
+    const SHELLS: [&str; 14] =
+        ["sh", "bash", "zsh", "fish", "dash", "ksh", "mksh", "tcsh", "csh", "nu", "elvish", "xonsh", "pwsh", "ash"];
+    let name = |p: &str| p.rsplit('/').next().unwrap_or(p).trim_start_matches('-').to_string();
+    let n = name(program);
+    !n.is_empty() && (SHELLS.contains(&n.as_str()) || n == name(user_shell))
 }
 
 fn next_points(a: Action, current: f32, base: f32) -> f32 {
@@ -1169,20 +1208,23 @@ impl App for Term {
                 }
             }
             PlatformEvent::MouseUp { button, x, y, mods } => {
-                if !self.popup_mouse(button, false, (x, y), mods, platform) {
-                    self.mouse_up(button, x, y, mods, platform);
-                }
+                // Also when a popup takes it: `mouse_up` only ends what a
+                // press began before the popup opened (a drag selecting, a
+                // button reported to the program), which would stay stuck.
+                self.popup_mouse(button, false, (x, y), mods, platform);
+                self.mouse_up(button, x, y, mods, platform);
             }
             PlatformEvent::KeyUp { key, mods } => {
                 self.mods = mods;
                 self.update_icon(platform);
-                if !self.popups.as_ref().is_some_and(Popups::is_open) {
-                    let modes = *self.shared.lock_main().term.modes();
-                    let out = self.keyboard.key_up(key, mods, &modes);
-                    if !out.is_empty() {
-                        // Not `send_input`: a release must not move the view.
-                        self.writer.send(out);
-                    }
+                // Also while a popup is open: only a key whose press the
+                // program got has a release to send (`Keyboard::key_up`),
+                // and that one must not stay down for the program.
+                let modes = *self.shared.lock_main().term.modes();
+                let out = self.keyboard.key_up(key, mods, &modes);
+                if !out.is_empty() {
+                    // Not `send_input`: a release must not move the view.
+                    self.writer.send(out);
                 }
             }
             PlatformEvent::QuitRequested => self.quit_requested(platform),
@@ -1202,6 +1244,12 @@ impl App for Term {
                         // The button's release may go to another window.
                         self.selecting = false;
                         self.finish_selection(platform);
+                    }
+                    if !focused {
+                        // So may the modifiers' (Cmd+Tab away): no link
+                        // stays underlined under a pointer that left.
+                        self.mods = Mods::default();
+                        self.update_icon(platform);
                     }
                     self.request_frame();
                 }
@@ -1352,14 +1400,40 @@ mod tests {
     }
 
     /// A new window gets the same configuration file, `-f` and `-s`
-    /// (review, after M9).
+    /// (review, after M9), and `-c` and `-g` (they were dropped: the new
+    /// window did not group with this one and came up 80x24).
     #[test]
     fn a_new_window_keeps_the_command_line() {
         use std::path::Path;
-        let a = new_window_args(Some(Path::new("/c/p.conf")), Some("Menlo"), Some(14.5), Some(Path::new("/src")));
+        let a = new_window_args(
+            Some(Path::new("/c/p.conf")),
+            Some("Menlo"),
+            Some(14.5),
+            Some("work"),
+            Some((120, 40)),
+            Some(Path::new("/src")),
+        );
         let a: Vec<&str> = a.iter().map(|s| s.to_str().unwrap()).collect();
-        assert_eq!(a, ["--config", "/c/p.conf", "-f", "Menlo", "-s", "14.5", "-d", "/src"]);
-        assert!(new_window_args(None, None, None, None).is_empty());
+        let want = ["--config", "/c/p.conf", "-f", "Menlo", "-s", "14.5", "-c", "work", "-g", "120x40", "-d", "/src"];
+        assert_eq!(a, want);
+        assert!(new_window_args(None, None, None, None, None, None).is_empty());
+        // What it writes is what the command line reads.
+        let cli = crate::cli::parse(a.iter().map(std::ffi::OsString::from)).unwrap();
+        assert_eq!((cli.class.as_deref(), cli.geometry), (Some("work"), Some((120, 40))));
+    }
+
+    /// `-e program`: a shell is closed without asking, as the default
+    /// shell is; anything else is a running program (`patter -e vim`
+    /// closed with unsaved work and no question).
+    #[test]
+    fn programs_and_shells_given_with_e() {
+        for sh in ["zsh", "/bin/bash", "-zsh", "/usr/local/bin/fish", "sh"] {
+            assert!(is_shell(sh, "/bin/zsh"), "{sh}");
+        }
+        assert!(is_shell("/home/s/bin/slosh", "/usr/local/bin/slosh"), "the user's own shell");
+        for program in ["vim", "/usr/bin/ssh", "htop", "bashtop", ""] {
+            assert!(!is_shell(program, "/bin/zsh"), "{program}");
+        }
     }
 
     /// Steps never jump to a clamp outside the accepted range, and reset

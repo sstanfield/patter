@@ -281,3 +281,44 @@ fn recycled_rows_carry_nothing_over() {
 fn plain_text_over_colored_cells_replaces_their_attributes() {
     check(snap(b"\x1b[41;1mXXXX\x1b[m\rab", 4, 1), "|abXX|\ncursor 2,0 visible block\nattrs  r0 c2-3 bold bg=1");
 }
+
+/// The menu's Clear Scrollback and Reset Terminal act on the terminal
+/// directly, not as bytes through the parser: the program's output is
+/// often in the middle of a sequence or a character at that moment (reads
+/// end anywhere), and `ESC [ 3 J` fed in between cut it in two, printing
+/// the rest ("196mred") as text.
+#[test]
+fn the_users_commands_do_not_cut_the_programs_sequences() {
+    let row0 = |t: &patter_vt::Terminal| t.screen().row(0).to_text().trim_end().to_string();
+    // In the middle of an SGR sequence.
+    let mut t = term(20, 2);
+    t.advance(b"a\r\nb\r\nc\r\n\x1b[H\x1b[2K\x1b[38;5;", &mut Rec::default());
+    assert!(t.line_count() > 2, "something scrolled out");
+    t.clear_scrollback();
+    assert_eq!(t.line_count(), 2, "the scrollback is gone");
+    t.advance(b"196mred", &mut Rec::default());
+    assert_eq!(row0(&t), "red");
+    // In the middle of a character (3 bytes), and from the alternate screen.
+    let mut t = term(20, 2);
+    t.advance("x\r\ny\r\nz\x1b[?1049h\x1b[H中".as_bytes().split_last().unwrap().1, &mut Rec::default());
+    t.clear_scrollback();
+    t.advance(&"中".as_bytes()[2..], &mut Rec::default());
+    assert_eq!(row0(&t), "中");
+    t.advance(b"\x1b[?1049l", &mut Rec::default());
+    assert_eq!(t.line_count(), 2, "the primary screen's scrollback, also from the alternate one");
+    // Reset in the middle of a sequence: the sequence still ends normally.
+    let mut t = term(20, 2);
+    let mut h = Rec::default();
+    t.advance(b"\x1b]2;title\x07\x1b[?25l\x1b[5;", &mut h);
+    t.reset(&mut h);
+    assert!(t.cursor().visible && t.title().is_empty(), "reset as RIS does");
+    t.advance(b"31mred", &mut h);
+    assert_eq!(row0(&t), "red");
+    // Reset inside a string that never ended (a binary file's OSC): the
+    // string is abandoned, or everything after it would stay swallowed.
+    let mut t = term(20, 2);
+    t.advance(b"\x1b]0;never ended ", &mut h);
+    t.reset(&mut h);
+    t.advance(b"ok", &mut h);
+    assert_eq!(row0(&t), "ok");
+}

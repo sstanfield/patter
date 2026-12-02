@@ -311,6 +311,15 @@ impl Parser {
         self.state == State::Ground && self.utf8_need == 0
     }
 
+    /// True inside a string (OSC, DCS, a title, or one being ignored): what
+    /// comes next is swallowed until the string's terminator.
+    pub fn in_string(&self) -> bool {
+        matches!(
+            self.state,
+            State::DcsPassthrough | State::DcsIgnore | State::OscString | State::IgnoreString | State::TitleString
+        )
+    }
+
     /// Back to the ground state, dropping anything partial.
     pub fn reset(&mut self) {
         self.state = State::Ground;

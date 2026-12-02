@@ -878,6 +878,13 @@ pub fn main_screen_scale() -> f32 {
     if scale.is_finite() && scale > 0.0 { scale as f32 } else { 1.0 }
 }
 
+/// The user's locale as the system has it (`en_US`, `de_CH`), from the
+/// language and region settings.
+pub fn system_locale() -> Option<String> {
+    let id = objc2_foundation::NSLocale::currentLocale().localeIdentifier().to_string();
+    (!id.is_empty()).then_some(id)
+}
+
 pub fn run(cfg: WindowConfig, make: impl FnOnce(&mut dyn Platform, Gpu) -> Box<dyn App> + 'static) {
     let mtm = MainThreadMarker::new().expect("patter must run on the main thread");
     let app = NSApplication::sharedApplication(mtm);

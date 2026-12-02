@@ -304,6 +304,29 @@ impl Terminal {
         self.parser.advance(bytes, &mut h);
     }
 
+    /// Forgets the scrollback, as `CSI 3 J` does, for the user (the menu's
+    /// Clear Scrollback). Not through the parser: the program's output may
+    /// be in the middle of a sequence or a character, which bytes fed in
+    /// between would cut in two.
+    pub fn clear_scrollback(&mut self) {
+        self.st.primary.scrollback.clear();
+        self.st.display_offset = 0;
+        self.st.damage_all = true;
+    }
+
+    /// Resets the terminal as RIS (`ESC c`) does, for the user (the menu's
+    /// Reset Terminal). Not through the parser (see `clear_scrollback`): a
+    /// sequence the program is in the middle of still ends normally. But a
+    /// string never ended (an OSC from a binary file: everything after it
+    /// is swallowed, the terminal looks dead) is abandoned, which is what
+    /// the user resets for.
+    pub fn reset(&mut self, host: &mut dyn Host) {
+        if self.parser.in_string() {
+            self.parser.reset();
+        }
+        Handler { st: &mut self.st, host }.full_reset();
+    }
+
     /// Resizes (st-style: columns truncated or padded; when the height shrinks,
     /// rows above the cursor move into scrollback so the cursor row stays).
     pub fn resize(&mut self, size: GridSize) {
@@ -1425,14 +1448,7 @@ impl Perform for Handler<'_> {
                 let c = st.cur.col;
                 st.tabs[c] = true;
             }
-            ([], b'c') => {
-                st.full_reset();
-                // Everything the host keeps a copy of was reset too.
-                self.host.set_title("");
-                self.host.palette_changed();
-                self.host.cursor_style_changed();
-                self.host.mouse_mode_changed();
-            }
+            ([], b'c') => self.full_reset(),
             ([], b'=') => st.modes.app_keypad = true,
             ([], b'>') => st.modes.app_keypad = false,
             ([], b'\\') => {}
@@ -1736,6 +1752,15 @@ fn rgb_spec(c: Rgb) -> String {
 }
 
 impl Handler<'_> {
+    /// RIS: the state, and everything the host keeps a copy of.
+    fn full_reset(&mut self) {
+        self.st.full_reset();
+        self.host.set_title("");
+        self.host.palette_changed();
+        self.host.cursor_style_changed();
+        self.host.mouse_mode_changed();
+    }
+
     fn palette_changed(&mut self) {
         self.st.damage_all = true;
         self.host.palette_changed();

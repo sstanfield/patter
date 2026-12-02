@@ -182,53 +182,61 @@ impl FrameWaker {
 /// Sends bytes to the child from a thread of its own, in order.
 #[derive(Clone)]
 pub struct Writer {
-    tx: mpsc::Sender<Vec<u8>>,
-    /// Bytes queued and not yet written.
-    queued: Arc<AtomicU64>,
+    /// What to write, and whether it is a reply.
+    tx: mpsc::Sender<(Vec<u8>, bool)>,
+    /// Bytes of replies queued and not yet written.
+    replies: Arc<AtomicU64>,
 }
 
-/// Replies are dropped while this much is waiting for a child that does not
-/// read its input (a flood of queries would otherwise fill memory).
+/// Replies are dropped while this much of them is waiting for a child that
+/// does not read its input (a flood of queries would otherwise fill
+/// memory). Only replies count: a large paste on its way does not make the
+/// program's queries go unanswered.
 pub const REPLY_LIMIT: u64 = 1 << 20;
 
 impl Writer {
     /// Starts the writer thread.
     pub fn spawn(mut out: impl Write + Send + 'static) -> Writer {
-        let (tx, rx) = mpsc::channel::<Vec<u8>>();
-        let queued = Arc::new(AtomicU64::new(0));
-        let q = queued.clone();
+        let (tx, rx) = mpsc::channel::<(Vec<u8>, bool)>();
+        let replies = Arc::new(AtomicU64::new(0));
+        let q = replies.clone();
         std::thread::Builder::new()
             .name("patter-writer".into())
             .spawn(move || {
-                for data in rx {
+                for (data, reply) in rx {
                     let ok = out.write_all(&data).is_ok();
-                    q.fetch_sub(data.len() as u64, Ordering::AcqRel);
+                    if reply {
+                        q.fetch_sub(data.len() as u64, Ordering::AcqRel);
+                    }
                     if !ok {
                         break; // the child is gone; the reader reports it
                     }
                 }
             })
             .expect("spawning the writer thread");
-        Writer { tx, queued }
+        Writer { tx, replies }
     }
 
     /// Queues input for the child (keys, pastes: never dropped).
     pub fn send(&self, data: Vec<u8>) {
         if !data.is_empty() {
-            self.queued.fetch_add(data.len() as u64, Ordering::AcqRel);
-            // If the writer thread ended (the child is gone) the data is
-            // dropped; nothing will drain the count, which is harmless then.
-            let _ = self.tx.send(data);
+            // If the writer thread ended (the child is gone) the data is dropped.
+            let _ = self.tx.send((data, false));
         }
     }
 
-    /// Queues a reply to the child's queries; dropped (returns false) while
-    /// more than [`REPLY_LIMIT`] bytes wait to be written.
+    /// Queues a reply to the child's queries (device reports, colors, the
+    /// clipboard for OSC 52); dropped (returns false) while more than
+    /// [`REPLY_LIMIT`] bytes of replies wait to be written.
     pub fn send_reply(&self, data: Vec<u8>) -> bool {
-        if self.queued.load(Ordering::Acquire) > REPLY_LIMIT {
+        if self.replies.load(Ordering::Acquire) > REPLY_LIMIT {
             return false;
         }
-        self.send(data);
+        if !data.is_empty() {
+            self.replies.fetch_add(data.len() as u64, Ordering::AcqRel);
+            // As in `send`; nothing drains the count then, which is harmless.
+            let _ = self.tx.send((data, true));
+        }
         true
     }
 }
@@ -511,6 +519,27 @@ mod tests {
         t.at(later);
         let third = rx.recv_timeout(Duration::from_secs(2)).unwrap();
         assert!(third >= later, "woke too early");
+    }
+
+    /// A large paste waiting to be written does not make the program's
+    /// queries go unanswered (replies were dropped while more than the
+    /// limit was queued in all, the user's input included).
+    #[test]
+    fn a_paste_on_its_way_does_not_drop_replies() {
+        struct Stuck(mpsc::Receiver<()>);
+        impl Write for Stuck {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                let _ = self.0.recv(); // until the test ends
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let (_hold, rx) = mpsc::channel();
+        let w = Writer::spawn(Stuck(rx));
+        w.send(vec![b'p'; 2 * REPLY_LIMIT as usize]);
+        assert!(w.send_reply(b"\x1b[?62;22c".to_vec()), "a reply behind a 2 MiB paste");
     }
 
     /// A child that does not read: replies stop queueing at the limit,

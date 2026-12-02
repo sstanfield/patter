@@ -200,7 +200,10 @@ impl Cursor<'_> {
 
 /// Parses a file's text into entries; problems are returned alongside.
 pub fn parse(text: &str) -> (Vec<Entry>, Vec<Problem>) {
+    // A byte-order mark (editors on Windows write one) is not text.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut entries: Vec<Entry> = Vec::new();
+    let mut seen: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
     let mut problems = Vec::new();
     let mut section = String::new();
     for (n, line) in text.lines().enumerate() {
@@ -242,7 +245,7 @@ pub fn parse(text: &str) -> (Vec<Entry>, Vec<Problem>) {
             if !c.at_end() {
                 return c.err("unexpected text after the value");
             }
-            if entries.iter().any(|e| e.section == section && e.key == key) {
+            if !seen.insert((section.clone(), key.clone())) {
                 return Err(Problem { line: n + 1, col: 1, msg: format!("`{key}` is set twice") });
             }
             entries.push(Entry { section: section.clone(), key, value, line: n + 1, col });
@@ -1096,6 +1099,18 @@ mod tests {
         assert_eq!(c.action(K::Char('c'), cmd), want);
         // Ctrl+C alone still goes to the program.
         assert_eq!(c.action(K::Char('c'), Mods { ctrl: true, ..Mods::default() }), None);
+    }
+
+    /// A byte-order mark at the start (a file saved as "UTF-8 with BOM")
+    /// is skipped: it made the first line a problem and lost its setting.
+    #[test]
+    fn a_byte_order_mark_is_skipped() {
+        let (cfg, problems) = Config::from_text("\u{feff}font_size = 20\npadding = 7\n");
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(cfg.font_size, 20.0);
+        // Duplicates are still found (now with a set: 20,000 entries took seconds).
+        let (_, problems) = Config::from_text("padding = 1\n[colors]\npadding = 2\nred = \"#f00\"\nred = \"#f00\"\n");
+        assert_eq!(problems.iter().filter(|p| p.msg.contains("set twice")).count(), 1, "{problems:?}");
     }
 
     /// Keys arrive unshifted: `ctrl++` is Ctrl + Shift + `=`.

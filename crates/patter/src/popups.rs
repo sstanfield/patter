@@ -461,6 +461,11 @@ impl Popups {
     /// Opens the context menu at `at` (framebuffer pixels) with `items`.
     pub fn open_menu(&mut self, at: (f32, f32), items: &[MenuItem]) {
         self.close_menu();
+        // A question is modal: no menu over it (its entries acted with
+        // the question still open: Paste under "Paste 3 lines?").
+        if self.dialog.is_some() {
+            return;
+        }
         let src = StringItemSource::shared();
         for &item in items {
             let entry = if item == MenuItem::Separator {
@@ -648,6 +653,13 @@ impl Popups {
             return None;
         }
         self.ui.set_time(self.now_ms());
+        // A program makes this question appear when it likes: while the
+        // user types, their next Enter or Space would press "Allow" and
+        // hand over the clipboard. Keys do not answer it (Escape denies);
+        // the mouse does.
+        if self.dialog() == Some(Dialog::ClipboardRead) && key != KeyCode::Escape {
+            return Some(true);
+        }
         let tm = mods(m);
         // The menu's list never has the focus: the keys that drive it are
         // forwarded (Turbo Ferret's own adapter does the same).
@@ -710,6 +722,9 @@ impl Popups {
     pub fn text(&mut self, ch: char, m: Mods) -> bool {
         if !self.is_open() {
             return false;
+        }
+        if self.dialog() == Some(Dialog::ClipboardRead) {
+            return true; // see `key`: typing does not answer this one
         }
         if self.ui.focused().is_some() && self.menu.is_none() {
             self.ui.set_time(self.now_ms());
@@ -1049,5 +1064,57 @@ mod tests {
         p.paint_at(10);
         p.key(KeyCode::Enter, none, None);
         assert_eq!(p.take_events(), [UiEvent::Answer(Dialog::CloseRunning, true)]);
+    }
+
+    /// The question a program can make appear (OSC 52 clipboard reading)
+    /// is not answered by what the user happens to be typing: Enter and
+    /// Space pressed "Allow" (the focused button) and the clipboard was
+    /// sent at once. Escape still denies.
+    #[test]
+    fn typing_does_not_allow_clipboard_reading() {
+        let none = Mods::default();
+        let ask = |p: &mut Popups| {
+            p.ask(Dialog::ClipboardRead, "Allow clipboard reading?", "A program asks.", "Allow", Some("Deny"));
+            p.paint_at(0);
+        };
+        for key in [KeyCode::Enter, KeyCode::KpEnter, KeyCode::Char(' '), KeyCode::Char('y'), KeyCode::Tab] {
+            let mut p = popups();
+            ask(&mut p);
+            assert_eq!(p.key(key, none, None), Some(true), "{key:?} is swallowed, not the terminal's");
+            if let KeyCode::Char(c) = key {
+                assert!(p.text(c, none));
+            }
+            p.paint_at(5);
+            assert_eq!(p.take_events(), [], "{key:?}");
+            assert_eq!(p.dialog(), Some(Dialog::ClipboardRead), "still asking after {key:?}");
+        }
+        let mut p = popups();
+        ask(&mut p);
+        p.key(KeyCode::Escape, none, None);
+        p.paint_at(5);
+        assert_eq!(p.take_events(), [UiEvent::Answer(Dialog::ClipboardRead, false)]);
+        // Other questions (the user's own doing) keep their keys.
+        let mut p = popups();
+        p.ask(Dialog::CloseRunning, "Close?", "A program is running.", "Close", Some("Cancel"));
+        p.paint_at(0);
+        p.key(KeyCode::Enter, none, None);
+        p.paint_at(5);
+        assert_eq!(p.take_events(), [UiEvent::Answer(Dialog::CloseRunning, true)]);
+    }
+
+    /// A question is modal: the context menu does not open over it (its
+    /// entries acted with the question still open).
+    #[test]
+    fn no_context_menu_over_a_question() {
+        let mut p = popups();
+        p.ask(Dialog::CloseRunning, "Close?", "A program is running.", "Close", Some("Cancel"));
+        p.paint_at(0);
+        p.open_menu((20.0, 20.0), &[MenuItem::Paste]);
+        p.paint_at(10);
+        p.key(KeyCode::Down, Mods::default(), None);
+        p.key(KeyCode::Enter, Mods::default(), None);
+        p.paint_at(20);
+        let ev = p.take_events();
+        assert!(!ev.contains(&UiEvent::Menu(MenuItem::Paste)), "{ev:?}");
     }
 }

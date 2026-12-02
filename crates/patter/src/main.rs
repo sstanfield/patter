@@ -76,6 +76,10 @@ fn main() {
     };
     let term_name = cfg.term.clone().unwrap_or_else(|| terminfo::detect().to_string());
     pc.env.push((String::from("TERM"), term_name));
+    let installed = |name: &str| std::path::Path::new("/usr/share/locale").join(name).is_dir();
+    if let Some(lang) = child_locale(|k| std::env::var(k).ok(), patter_platform::system_locale(), installed) {
+        pc.env.push((String::from("LANG"), lang));
+    }
     pc.cwd = start_dir(
         cli.dir.clone(),
         std::env::current_dir().ok(),
@@ -114,6 +118,9 @@ fn main() {
         config_path: cli.config.clone(),
         cli_font: cli.font.clone(),
         cli_size: cli.font_size,
+        cli_class: cli.class.clone(),
+        cli_geometry: cli.geometry,
+        child_is_program: cli.command.as_ref().is_some_and(|c| !app::is_shell(&c[0], &patter_pty::default_shell())),
     };
     patter_platform::run(window, move |platform, gpu| Box::new(app::Term::new(platform, gpu, setup)));
     std::process::exit(0);
@@ -134,9 +141,50 @@ fn start_dir(
     }
 }
 
+/// `LANG` for the child when patter inherited no locale (started from the
+/// Finder, the Dock or a launcher: `ls` then shows `caf??` for `café`): the
+/// system's locale in UTF-8 if it is `installed`, else `en_US.UTF-8`, else
+/// `C.UTF-8`. `None` when `LC_ALL`, `LC_CTYPE` or `LANG` is set: the
+/// user's choice stands, whatever it is.
+fn child_locale(
+    inherited: impl Fn(&str) -> Option<String>,
+    system: Option<String>,
+    installed: impl Fn(&str) -> bool,
+) -> Option<String> {
+    if ["LC_ALL", "LC_CTYPE", "LANG"].iter().any(|k| inherited(k).is_some_and(|v| !v.is_empty())) {
+        return None;
+    }
+    // `en_US@rg=dezzzz` and `en-US` are the same locale to the C library
+    // as `en_US`; anything else in the name is not a locale's.
+    let system = system.map(|s| s.split('@').next().unwrap_or_default().replace('-', "_"));
+    let system = system.filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
+    let candidates = [system.map(|s| format!("{s}.UTF-8")), Some(String::from("en_US.UTF-8"))];
+    Some(candidates.into_iter().flatten().find(|c| installed(c)).unwrap_or_else(|| String::from("C.UTF-8")))
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+
+    #[test]
+    fn the_child_gets_a_utf8_locale_when_none_is_inherited() {
+        let none = |_: &str| None;
+        let mac = |n: &str| ["en_US.UTF-8", "de_CH.UTF-8", "C.UTF-8"].contains(&n);
+        let lang = |sys: &str| super::child_locale(none, Some(sys.to_string()), mac);
+        assert_eq!(lang("de_CH").as_deref(), Some("de_CH.UTF-8"));
+        assert_eq!(lang("de-CH@currency=EUR").as_deref(), Some("de_CH.UTF-8"));
+        assert_eq!(lang("tlh_QO").as_deref(), Some("en_US.UTF-8"), "not installed");
+        assert_eq!(lang("../../etc").as_deref(), Some("en_US.UTF-8"), "not a locale name");
+        // No system locale and nothing known to be installed (Linux).
+        assert_eq!(super::child_locale(none, None, |_| false).as_deref(), Some("C.UTF-8"));
+        // A locale the user set stays, even a non-UTF-8 one; an empty value is not one.
+        for key in ["LC_ALL", "LC_CTYPE", "LANG"] {
+            let set = |k: &str| (k == key).then(|| String::from("C"));
+            assert_eq!(super::child_locale(set, Some("de_CH".into()), mac), None, "{key}");
+        }
+        let empty = |k: &str| (k == "LANG").then(String::new);
+        assert_eq!(super::child_locale(empty, Some("de_CH".into()), mac).as_deref(), Some("de_CH.UTF-8"));
+    }
 
     #[test]
     fn the_shell_starts_at_home_when_launched_from_the_desktop() {

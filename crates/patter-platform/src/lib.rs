@@ -376,6 +376,16 @@ pub fn initial_scale() -> f32 {
     1.0
 }
 
+/// The user's locale from the system's settings, where the system has one
+/// apart from the environment (macOS: `en_US`, `de_CH`): what a program
+/// started from the Finder or the Dock, with no `LANG`, should run in.
+pub fn system_locale() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    return macos::system_locale();
+    #[cfg(not(target_os = "macos"))]
+    None
+}
+
 /// The application, driven by the platform.
 pub trait App {
     /// An event. For [`PlatformEvent::Key`], true if the application used
