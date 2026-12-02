@@ -1869,10 +1869,10 @@ is resized under it; the popups still do not follow a configuration reload
 (the "Later" list above), so a reloaded key binding shows in the menu and
 in Help (both are built when opened) but new colors do not.
 
-## The multiplexer, pitter (2026-12-02, planned; no code yet)
+## The multiplexer, pitter (2026-12-02; P0 to P2 done)
 
 The plan is `design/multiplexer-plan.md`; these are the decisions Steve
-has made on it.
+has made on it, then the ones made while building it.
 
 **D-84 pitter is a generic server; patter is not a special client.** One
 server per user holds the sessions; the only client is a pump on a
@@ -1953,6 +1953,30 @@ and accept your S-1 to 10 recomendations." They are the plan's section 14:
   `TERM_PROGRAM=pitter`, XTVERSION `pitter(version)`.
 - S-10: patter's interface in a pane (P5) before the mode and nesting
   (P6).
+
+**D-87 The VT renderer diffs composed frames, cell by cell, not pane
+segments.** The plan (section 7) kept, per screen row and pane segment,
+the last `(RowId, seq, view offset, overlay)` and rewrote the segments
+whose key changed. Built instead: the server composes what a client sees
+into a `Frame` of cells (panes with `Frame::put_pane`, dividers, the
+status row, overlays written over the cells), and the renderer compares it
+with the last frame it sent, cell by cell, and writes the changed spans
+(joined across gaps of up to 8 cells, a blank tail erased with EL).
+
+- One rule for everything on screen: dividers, the status row, a
+  selection or a search prompt are cells like a pane's, with no key of
+  their own to invent and get wrong (a stale key is a screen that never
+  heals).
+- Smaller output: a changed row rewrites only the cells that changed, not
+  the segment.
+- The cost is a compare of every cell per frame (24,000 at 300×80, a few
+  microseconds) and a copy of the pane's visible rows, clusters allocated
+  as boxed strings. If that ever shows in a profile, `(RowId, seq)` can
+  still skip copying unchanged rows into the frame; the diff stays.
+- Also from P2: an underline color is sent only with an underline (it does
+  not show otherwise); a cell holding a control character is drawn as
+  U+FFFD and link targets lose control characters, so a pane's program
+  cannot reach the outer terminal with sequences of its own.
 
 ## Review (2026-12-01, after M8)
 

@@ -340,6 +340,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "patter-render-vt"
+version = "0.1.0"
+dependencies = [
+ "patter-unicode",
+ "patter-vt",
+]
+
+[[package]]
 name = "patter-session"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,12 @@
+[package]
+name = "patter-render-vt"
+description = "Draws terminal panes into another terminal with escape sequences, as a diff, by what that terminal can show (pitter's renderer)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+patter-vt = { workspace = true }
+patter-unicode = { workspace = true }

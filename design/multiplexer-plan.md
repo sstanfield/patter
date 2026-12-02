@@ -289,11 +289,12 @@ show (each screen row is a sequence of pane segments, dividers and the
 status row) and writes escape sequences to reach that from what the client
 shows now.
 
-- **Diff by segment**: for each screen row and pane segment the client's
-  last `(RowId, seq, view offset, overlay)` is kept; only segments that
-  changed are rewritten, with the SGR state tracked so only differences
-  are sent. Overlays are what pitter draws over a pane's cells: the
-  selection, search matches, the prompt of a search.
+- **Diff by cell** (D-87; the first draft diffed pane segments by
+  `(RowId, seq, view offset, overlay)`): the server composes what a
+  client sees into a `Frame` of cells, and the renderer rewrites the cells
+  that differ from the last frame it sent, with the SGR state tracked so
+  only differences are sent. Overlays are what pitter draws over a pane's
+  cells: the selection, search matches, the prompt of a search.
 - **Pacing**: a small change (the echo of a key) is written at once; under
   a flood, at most one frame per refresh interval. Whole frames are wrapped
   in mode 2026 where the terminal has it.

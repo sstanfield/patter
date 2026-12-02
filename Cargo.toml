@@ -9,6 +9,7 @@ members = [
     "crates/patter-render-miniquad",
     "crates/patter-render-metal",
     "crates/patter-render-soft",
+    "crates/patter-render-vt",
     "crates/patter-keys",
     "crates/patter-session",
     "crates/patter-platform",

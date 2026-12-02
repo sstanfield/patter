@@ -56,7 +56,7 @@ commit locally, never push (give him the command if asked). Run
   marks, links, configuration reload, `Patter.app`, the desktop entry, the
   man page; vttest recorded in `design/vttest/`. Helix untested (not
   installed). Next: Steve's daily use on both platforms.
-- **The multiplexer is planned, no code yet** (2026-12-02,
+- **The multiplexer is under way** (2026-12-02,
   `design/multiplexer-plan.md`; D-84 to D-86): a server (`pitter`) with one
   kind of client, a pump on any terminal; the server draws with escape
   sequences and does selection, copy, search and scrollback per pane with
@@ -67,8 +67,10 @@ commit locally, never push (give him the command if asked). Run
   The check of the code: the libraries fit; key types, key and mouse
   policy, the configuration parser and the I/O threads must leave the
   binary crate (P0, moves only), and the core needs `input::decode`.
-  Every decision of the plan's section 14 is made (D-86). Next: P0, when
-  Steve says to start.
+  Every decision of the plan's section 14 is made (D-86). Steve said
+  go for P0 to P3 (2026-12-02). Done: P0 (`patter-keys`,
+  `patter-session`), P1 (`patter_vt::input::decode`), P2
+  (`patter-render-vt`, D-87). Next: P3, the `pitter` binary.
 - **Post-M8 review done** (2026-12-01, "Review (2026-12-01, after M8)" in
   `design/decisions.md`): 14 bugs fixed, each with its test.
 - **Post-M9 review done** (2026-12-01, "Review (2026-12-01, after M9)"): 16
@@ -116,6 +118,7 @@ commit locally, never push (give him the command if asked). Run
 | `crates/patter-font/fuzz` | cargo-fuzz target for damaged fonts (not a workspace member) |
 | `crates/patter-render` | Frame builder (row cache, overlays), instance types, the `Renderer` trait. `no_std`. Example `bench_frame` |
 | `crates/patter-render-soft` | CPU `Renderer`: the reference for what a frame looks like; golden-image tests |
+| `crates/patter-render-vt` | pitter's renderer: a `Frame` of cells (panes, dividers, status) drawn into another terminal as the difference from what it shows, by its capabilities (`Caps`: colors degraded, links, sync). Oracle tests with `patter-vt` as the outer terminal |
 | `crates/patter-keys` | Keys, modifiers, mouse buttons, chords and binding tables (generic over the action), leader sequences. No dependencies, no window system (pitter uses it) |
 | `crates/patter-session` | What a terminal session needs besides a window, shared with pitter: the I/O threads (`io.rs`), the keyboard and mouse-press policy, the configuration file format (`conf.rs`), the terminfo entry |
 | `crates/patter-platform` | Window, events, clipboard, wakeups (`Platform`/`App` traits): native AppKit on macOS (`macos.rs`, objc2), miniquad 0.4.11 on X11/Wayland and as the macOS fallback (`mq.rs`), X11 PRIMARY (`x11_primary.rs`). `unsafe` allowed (Objective-C, Xlib) |

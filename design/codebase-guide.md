@@ -515,6 +515,42 @@ blended as glyphs are, so the frame stays opaque); `set_offscreen()` and
 compares (`tests/golden/check.rs`; needs a display, CI has none). Run it
 after any shader change, on X11 (and on macOS with the fallback).
 
+## patter-render-vt
+
+pitter's renderer: panes drawn into another terminal with escape
+sequences (D-87). Depends on `patter-vt` and `patter-unicode` only.
+
+- `Frame`: what one client sees, a grid of `VCell`s (text, wide/spacer,
+  colors, SGR bits, underline color, link). `put_pane` copies a
+  `Terminal`'s visible rows (its scrollback view, reverse video applied; a
+  wide character cut by the rectangle's edge becomes a blank); `put_str`
+  and `fill` draw the status row and dividers. Keep wide pairs whole when
+  writing cells by hand.
+- `VtRenderer::render(frame, cursor, out)`: the bytes that turn what the
+  client shows into `frame`. It keeps the last frame, the SGR state
+  (`Pen`), the open link, where the outer cursor is and how it looks.
+  Changed spans per row, joined across `GAP` (8) unchanged cells; a span
+  reaching the row's blank tail ends with EL. Smallest SGR: only what
+  turns on, from a reset when anything turns off. Mode 2026 around the
+  frame if `Caps::sync`, else the cursor is hidden while drawing.
+  `invalidate` after a resize or anything else that wrote to the client:
+  the next frame clears and draws everything.
+- `Caps`: depth (`color::degrade`: nearest 256-color index, nearest of the
+  16), underline styles and color, overline, links, sync, `same_widths`.
+  `Caps::from_env(TERM, COLORTERM)` is the first guess.
+- Trap: the cursor position is forgotten after the last column (pending
+  wrap) and, unless `same_widths`, after any cell that is not ASCII: the
+  next cell is placed with CUP. That is what keeps a width disagreement to
+  one cell (`a_width_disagreement_stays_local`).
+- Trap: a pane's text never reaches the client as a control (U+FFFD), nor
+  does a link's target.
+- Tests (`tests/oracle.rs`): `patter-vt` is the outer terminal. For three
+  capability sets, every frame shows exactly (degraded as the caps say),
+  and a run of differences ends where one full draw does: the corpus
+  replayed through a pane in chunks, random frames (wide, clusters,
+  controls, links, every attribute), composed panes, exact bytes of small
+  cases.
+
 ## patter-keys
 
 No dependencies, no window system: what patter's window and pitter (on a
