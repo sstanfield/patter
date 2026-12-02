@@ -232,23 +232,17 @@ fn a_session_outlives_its_terminal() {
     t.wait_end();
 }
 
-/// vim in pitter, detached and attached again at another size, shows what
-/// vim alone shows at that size.
-#[test]
-fn vim_after_attaching_at_another_size_is_vim() {
-    if !installed("vim") {
-        eprintln!("vim is not installed: skipped");
+/// An editor in pitter, detached and attached again at another size,
+/// shows what it shows alone at that size.
+fn editor_after_attaching_at_another_size(name: &str, editor: &[&str]) {
+    if !installed(editor[0]) {
+        eprintln!("{} is not installed: skipped", editor[0]);
         return;
     }
-    // A short wait after ESC (without a vimrc vim waits a second to see
-    // whether it starts a key's sequence), and no pending keys shown.
-    // No swap file (vim runs in this directory, and the copy run alone
-    // is hung up at the end).
-    let vim = ["vim", "-u", "NONE", "-N", "-n", "-i", "NONE", "-c", "set ttimeout ttimeoutlen=10 noshowcmd"];
     let keys: &[&[u8]] = &[b"ihello pitter", b"\x1b", b"o", b"second line \xe4\xb8\xad\xe6\x96\x87", b"\x1b"];
-    let srv = Server::new("vim");
+    let srv = Server::new(name);
     let mut args = vec!["new", "--"];
-    args.extend(vim);
+    args.extend(editor);
     let mut t = srv.tty(&args, (80, 24));
     t.wait_for("~");
     for k in keys {
@@ -262,16 +256,16 @@ fn vim_after_attaching_at_another_size_is_vim() {
     t.wait_for("second line");
     t.settle(Duration::from_millis(500));
 
-    // vim alone at that size, with the TERM pitter gives its panes.
+    // The editor alone at that size, with the TERM pitter gives its panes.
     let term = patter_session::terminfo::detect();
-    let mut alone = Tty::run(vim[0], &vim[1..], (100, 30), &[("TERM", term)]);
+    let mut alone = Tty::run(editor[0], &editor[1..], (100, 30), &[("TERM", term)]);
     alone.wait_for("~");
     for k in keys {
         alone.send(k);
     }
     alone.settle(Duration::from_millis(500));
-    // The text and the cursor (a blank vim cleared and one pitter never
-    // wrote look alike).
+    // The text and the cursor (a blank the editor cleared and one pitter
+    // never wrote look alike).
     assert_eq!(t.text(), alone.text());
     let (a, b) = (t.term.cursor(), alone.term.cursor());
     assert_eq!((a.col, a.row, a.visible), (b.col, b.row, b.visible));
@@ -279,6 +273,23 @@ fn vim_after_attaching_at_another_size_is_vim() {
     t.send(b":q!\r");
     t.wait_for("[exited]");
     t.wait_end();
+}
+
+// Both editors: a short wait after ESC (without a configuration they wait
+// up to a second to see whether it starts a key's sequence), no pending
+// keys shown, no swap file (they run in this directory, and the copy run
+// alone is hung up at the end), no history file.
+
+#[test]
+fn vim_after_attaching_at_another_size_is_vim() {
+    let vim = ["vim", "-u", "NONE", "-N", "-n", "-i", "NONE", "-c", "set ttimeout ttimeoutlen=10 noshowcmd"];
+    editor_after_attaching_at_another_size("vim", &vim);
+}
+
+#[test]
+fn nvim_after_attaching_at_another_size_is_nvim() {
+    let nvim = ["nvim", "--clean", "-n", "-i", "NONE", "-c", "set ttimeoutlen=10 noshowcmd"];
+    editor_after_attaching_at_another_size("nvim", &nvim);
 }
 
 /// A session that ends while its client is behind still shows the
