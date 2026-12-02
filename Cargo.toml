@@ -9,6 +9,8 @@ members = [
     "crates/patter-render-miniquad",
     "crates/patter-render-metal",
     "crates/patter-render-soft",
+    "crates/patter-keys",
+    "crates/patter-session",
     "crates/patter-platform",
     "crates/patter",
     "tools/ucdgen",

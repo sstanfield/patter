@@ -10,8 +10,11 @@ use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use patter_platform::Waker;
 use patter_vt::{ClipboardKind, Host, Terminal};
+
+/// Wakes the thread that shows the terminal (patter's main thread, the
+/// pitter server's loop), from any thread.
+pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
 /// What `advance` reported, for the main thread.
 #[derive(Default)]
@@ -125,7 +128,7 @@ pub struct FrameWaker {
 }
 
 struct WakerInner {
-    raw: Waker,
+    raw: Wake,
     pending: AtomicBool,
     base: Instant,
     /// When the last frame started, in nanoseconds since `base`.
@@ -136,7 +139,7 @@ struct WakerInner {
 
 impl FrameWaker {
     /// Wraps the platform's waker; frames at most every `interval`.
-    pub fn new(raw: Waker, interval: Duration) -> FrameWaker {
+    pub fn new(raw: Wake, interval: Duration) -> FrameWaker {
         let inner = WakerInner {
             raw,
             pending: AtomicBool::new(false),
@@ -149,7 +152,7 @@ impl FrameWaker {
     }
 
     /// The platform's waker, unpaced (for the timer thread).
-    pub fn raw(&self) -> Waker {
+    pub fn raw(&self) -> Wake {
         self.inner.raw.clone()
     }
 
@@ -167,7 +170,7 @@ impl FrameWaker {
         let next = i.base + Duration::from_nanos(i.last_frame.load(Ordering::Acquire)) + i.interval;
         match i.timers.get() {
             Some(t) if Instant::now() < next => t.at(next),
-            _ => i.raw.wake(),
+            _ => (i.raw)(),
         }
     }
 
@@ -251,7 +254,14 @@ const READ_AHEAD: usize = 1 << 20;
 /// Two threads because a macOS terminal buffers about 1 KiB: a thread that
 /// parsed between reads left the child waiting on a full buffer for every
 /// kilobyte parsed (CJK text, at 130 MB/s in the core, came through at 75).
-pub fn spawn_reader(pty: impl Read + Send + 'static, shared: Arc<SharedLock>, writer: Writer, waker: FrameWaker) {
+/// `wake` is called after each parse and at the end (a [`FrameWaker`]'s
+/// `wake` in a window).
+pub fn spawn_reader(
+    pty: impl Read + Send + 'static,
+    shared: Arc<SharedLock>,
+    writer: Writer,
+    wake: impl Fn() + Send + 'static,
+) {
     let queue = Arc::new(ReadQueue::default());
     let q = queue.clone();
     std::thread::Builder::new()
@@ -275,7 +285,7 @@ pub fn spawn_reader(pty: impl Read + Send + 'static, shared: Arc<SharedLock>, wr
                     };
                     shared.parsed.fetch_add(buf.len() as u64, Ordering::Relaxed);
                     writer.send_reply(replies);
-                    waker.wake();
+                    wake();
                 }
             });
             if std::panic::catch_unwind(run).is_err() {
@@ -283,7 +293,7 @@ pub fn spawn_reader(pty: impl Read + Send + 'static, shared: Arc<SharedLock>, wr
             }
             queue.close();
             shared.lock_reader().eof = true;
-            waker.wake();
+            wake();
         })
         .expect("spawning the parser thread");
 }
@@ -362,7 +372,7 @@ pub struct Timers {
 
 impl Timers {
     /// Starts the timer thread; it calls `waker` at each deadline.
-    pub fn spawn(waker: Waker) -> Timers {
+    pub fn spawn(waker: Wake) -> Timers {
         let t = Timers { inner: Arc::new((Mutex::new(Vec::new()), Condvar::new())) };
         let inner = t.inner.clone();
         std::thread::Builder::new()
@@ -375,7 +385,7 @@ impl Timers {
                     let before = due.len();
                     due.retain(|t| *t > now);
                     if due.len() != before {
-                        waker.wake();
+                        waker();
                     }
                     due = match due.iter().min().copied() {
                         Some(next) => cv.wait_timeout(due, next - now).unwrap_or_else(|e| e.into_inner()).0,
@@ -408,7 +418,7 @@ mod tests {
         let n = Arc::new(AtomicUsize::new(0));
         let n2 = n.clone();
         let w = FrameWaker::new(
-            Waker::new(move || {
+            Arc::new(move || {
                 n2.fetch_add(1, Ordering::SeqCst);
             }),
             Duration::ZERO,
@@ -439,8 +449,8 @@ mod tests {
         }
         let term = Terminal::new(patter_vt::GridSize::new(40, 5), patter_vt::TermOptions::default());
         let shared = Arc::new(SharedLock::new(Shared { term, host: HostState::default(), eof: false }));
-        let waker = FrameWaker::new(Waker::new(|| {}), Duration::ZERO);
-        spawn_reader(Chunks(chunks.into_iter()), shared.clone(), Writer::spawn(std::io::sink()), waker);
+        let waker = FrameWaker::new(Arc::new(|| {}), Duration::ZERO);
+        spawn_reader(Chunks(chunks.into_iter()), shared.clone(), Writer::spawn(std::io::sink()), move || waker.wake());
         let start = Instant::now();
         while !shared.lock_main().eof {
             assert!(start.elapsed() < Duration::from_secs(10), "no end of output");
@@ -478,7 +488,7 @@ mod tests {
     fn frame_waker_paces() {
         let (tx, rx) = mpsc::channel();
         let w = FrameWaker::new(
-            Waker::new(move || {
+            Arc::new(move || {
                 let _ = tx.send(Instant::now());
             }),
             Duration::from_millis(50),
@@ -500,7 +510,7 @@ mod tests {
     #[test]
     fn timers_wake_at_deadlines() {
         let (tx, rx) = mpsc::channel();
-        let t = Timers::spawn(Waker::new(move || {
+        let t = Timers::spawn(Arc::new(move || {
             let _ = tx.send(Instant::now());
         }));
         let start = Instant::now();

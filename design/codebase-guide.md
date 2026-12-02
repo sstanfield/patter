@@ -404,7 +404,8 @@ test fails if a scene has no test or an image no scene).
 ## patter-platform
 
 `lib.rs`: `Platform` (what the app asks of the window), `App` (what the
-window calls: `event`, `draw`), `PlatformEvent`, `KeyCode` and `Mods`,
+window calls: `event`, `draw`), `PlatformEvent`, `KeyCode` and `Mods`
+(re-exported from `patter-keys`),
 `Clipboard`, `Waker`, `Gpu` (the drawing context the window comes with:
 `Gl` or `Metal`), `WindowConfig`, and `run()`, which picks the backend:
 
@@ -509,43 +510,20 @@ blended as glyphs are, so the frame stays opaque); `set_offscreen()` and
 compares (`tests/golden/check.rs`; needs a display, CI has none). Run it
 after any shader change, on X11 (and on macOS with the fallback).
 
-## The application (`crates/patter`)
+## patter-keys
 
-- `main.rs`: command line, configuration, fonts, the terminal and the child
-  are all set up before the window opens (the child starts early); then
-  `patter_platform::run` with an `app::Term`.
-- `build.rs` and `about.rs` (D-82): the build script stamps the commit
-  (`+` if the sources differ from it), the profile, target, time and
-  compiler, and the Turbo Ferret and miniquad versions into the program
-  as `PATTER_*` environment variables; `about.rs` has them as constants,
-  `line()` for `--version`, and the text of the About window
-  (`about_text(&State)`: `Term::about_state` fills the window's part) and
-  of the Help window (`help_text(&Config, mac)`: the keys as bound now).
-  Both texts are columns made with spaces (the UI's font has one width)
-  and pure: their tests read them line by line. The version is this
-  crate's own (`Cargo.toml`), and the one programs are told too
-  (`TermOptions::version` for XTVERSION and DA2, `TERM_PROGRAM_VERSION`).
-- `links.rs`: what a click on a link does (D-78): `target(uri, hostname)`
-  gives `Url` (http, https, mailto: to the opener), `File { path, reveal }`
-  (a file of this machine, resolved; `reveal` when opening could run it)
-  or `Elsewhere` (another machine: a message). Pure but for the file
-  checks; `Term::open_link` (`app/ui.rs`) applies it through
-  `Platform::open_url` / `open_path`. Add a scheme here, nowhere else.
-  `describe(uri, hostname)` is the same in words, for the status line
-  (D-81): `Term` keeps it with the hovered link (`hover_status`, set in
-  `update_hover`) and with the link the context menu was opened on
-  (`menu_status`), each with the row it goes over (`status_on_top`).
-- `io.rs`: `SharedLock` (the terminal and `HostState`, which collects what
-  `advance` reports: replies, title, bell, OSC 52, OSC 7); the reader thread
-  (only reads, into a `ReadQueue` of at most 1 MiB) and the parser thread
-  (takes up to 64 KiB, lock, parse, unlock, hand replies to the writer,
-  wake). Two threads because a macOS PTY holds about 1 KiB: parsing between
-  reads stalled the child (see "Closing the CJK gap" in decisions.md);
-  `Writer` (a thread that owns the PTY's write side; everything for the child
-  goes through it, in order; `send_reply` for answers to the program's
-  queries, dropped while more than 1 MiB of replies waits: use it for
-  anything a program can ask for in a loop); `FrameWaker` (coalesces wakes and paces them,
-  D-43); `Timers` (a thread that wakes the main thread at deadlines).
+No dependencies, no window system: what patter's window and pitter (on a
+host with no display) both speak. `KeyCode`, `Mods`, `MouseButton` (the
+platform layer re-exports them); `Chord` (`parse` of `ctrl+shift+c`,
+`label` for menus); `shifted` (US layout); `lookup` and `shortcuts`, a
+table of bindings generic over the program's action type; `Sequence` and
+`SequenceMatcher`, chords one after the other (a leader key: `ctrl+a d`).
+
+## patter-session
+
+What a terminal session needs besides a window, used by patter and by
+pitter. No pixels, fonts or window system.
+
 - `app.rs`: `Term` handles events and draws. It holds the renderer as a
   `Box<dyn WindowRenderer>`, made by `renderer_for` from the window's `Gpu`
   (Metal on macOS, OpenGL with miniquad). `draw` takes host effects
@@ -557,9 +535,6 @@ after any shader change, on X11 (and on macOS with the fallback).
   `Fonts`. `Focus` sets the frame option and sends focus reports (1004);
   `Preedit` is kept and drawn as an overlay; after each frame built, the
   cursor cell goes to `Platform::set_ime_area` when it moved.
-- `keys.rs`: key and text events to actions or bytes (D-47); pure and unit
-  tested. `Outcome::used` is what `Term::event` returns for a key: the
-  platform drops a used key's text (D-53).
 - `popups.rs`: Turbo Ferret's `Ui` (main thread only), its skin from the
   terminal's colors and the terminal's font (D-62; fallback fonts added by
   `cover` when UI text needs them, D-65), the context menu, the
@@ -586,21 +561,22 @@ after any shader change, on X11 (and on macOS with the fallback).
   is not answered by keys (`Popups::key`). `draw` paints the UI each frame while it is `active` and
   rebuilds the frame then.
 - `mouse.rs`: pointer to grid (`grid_pos`: cell, nearest boundary, rows
-  outside for autoscroll), click counting, what a press does (`press`);
-  pure and unit tested (D-58). `app.rs` applies it: `mouse_down`/`up`/
+  outside for autoscroll); pure and unit tested (D-58). `app.rs` applies
+  it with `patter_session`'s `keys`, `mouse` and `io`: `mouse_down`/`up`/
   `move`, `report` (to the program, when it asked), the selection
   (`selection_spans` each frame drops a stale one), `autoscroll`,
   `update_icon`, `paste`, `finish_selection` (primary, and clipboard with
   `copy_on_select`). OSC 52 queries queued by the reader thread are
   answered in `host_effects`.
-- `config.rs`: the file format (a TOML subset), `Config` with defaults,
-  keybindings, `DEFAULT_CONFIG` for `--print-default-config`.
+- `config.rs`: `Config` with defaults (the file format is
+  `patter_session::conf`'s), keybindings (`action`, `bound`: without the
+  removed ones, `shortcuts`), `DEFAULT_CONFIG` for
+  `--print-default-config`.
 - `fonts.rs`: faces from paths or family names (discovery's index is built
   only if a family name is used), styled faces from the regular face's own
   `.ttc` (`sibling`), the built-in defaults and fallbacks per platform (the
   fallbacks lazy, shared by every font size through a `OnceLock`: D-65),
   `pixel_size` (D-41).
-- `terminfo.rs`: `TERM` detection and `--install-terminfo`.
 
 ### Recipes
 

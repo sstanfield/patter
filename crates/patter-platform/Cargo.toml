@@ -8,6 +8,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+patter-keys = { path = "../patter-keys" }
 # Pinned like Turbo Ferret's; see tf-updates.md for what patter needs from it.
 miniquad = "=0.4.11"
 

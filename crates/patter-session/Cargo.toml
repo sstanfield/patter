@@ -1,0 +1,13 @@
+[package]
+name = "patter-session"
+description = "What a terminal session needs besides a window, shared by patter and pitter: I/O threads, key and mouse policy, the configuration file format, the terminfo entry."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+patter-vt.workspace = true
+patter-pty = { path = "../patter-pty" }
+patter-keys = { path = "../patter-keys" }

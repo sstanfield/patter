@@ -10,17 +10,15 @@ mod app;
 mod cli;
 mod config;
 mod fonts;
-mod io;
-mod keys;
 mod links;
 mod mouse;
 mod popups;
-mod terminfo;
 
 use std::sync::Arc;
 
 use patter_platform::WindowConfig;
 use patter_pty::{Pty, PtyConfig, WinSize};
+use patter_session::{io, terminfo};
 use patter_vt::{GridSize, Terminal};
 
 fn fail(msg: impl std::fmt::Display) -> ! {

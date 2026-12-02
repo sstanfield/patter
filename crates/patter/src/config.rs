@@ -1,276 +1,20 @@
-//! The configuration file (`PLAN.md` 11.2, decision D-8): `key = value`
-//! lines, `[sections]`, `#` comments; strings, numbers, booleans and
-//! one-line lists. Every file this accepts is also valid TOML with the same
-//! meaning, so a switch to TOML later breaks nobody.
-//!
-//! Mistakes do not stop the terminal: each is reported as
+//! patter's settings (`PLAN.md` 11.2): what each key of `patter.conf`
+//! means, the defaults, the key bindings and their actions. The file
+//! format is `patter_session::conf`'s (pitter's configuration has it too):
+//! mistakes do not stop the terminal; each is reported as
 //! `file:line:column: message` and that key keeps its default.
 
-use std::fmt;
 use std::path::{Path, PathBuf};
 
+use patter_session::conf::{
+    Entry, Problem, Report, Value, one_of, want_bool, want_color, want_int, want_num, want_optional_str, want_str,
+};
 use patter_vt::{CursorShape, Osc52, Rgb};
 
-/// A parsed value.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Value {
-    /// `"text"` or `'text'`.
-    Str(String),
-    /// `42`, `-3`.
-    Int(i64),
-    /// `1.5`.
-    Float(f64),
-    /// `true`, `false`.
-    Bool(bool),
-    /// `[a, b]`.
-    List(Vec<Value>),
-}
-
-impl Value {
-    fn kind(&self) -> &'static str {
-        match self {
-            Value::Str(_) => "a string",
-            Value::Int(_) => "an integer",
-            Value::Float(_) => "a number",
-            Value::Bool(_) => "a boolean",
-            Value::List(_) => "a list",
-        }
-    }
-}
-
-/// One `key = value` with where it was.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Entry {
-    /// The section (`""` before the first header).
-    pub section: String,
-    /// The key.
-    pub key: String,
-    /// The value.
-    pub value: Value,
-    /// 1-based line.
-    pub line: usize,
-    /// 1-based column of the value.
-    pub col: usize,
-}
-
-/// A problem with a location.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Problem {
-    /// 1-based line.
-    pub line: usize,
-    /// 1-based column.
-    pub col: usize,
-    /// What is wrong.
-    pub msg: String,
-}
-
-struct Cursor<'a> {
-    s: &'a [u8],
-    i: usize,
-    line: usize,
-}
-
-impl Cursor<'_> {
-    fn peek(&self) -> Option<u8> {
-        self.s.get(self.i).copied()
-    }
-
-    fn skip_ws(&mut self) {
-        while matches!(self.peek(), Some(b' ' | b'\t')) {
-            self.i += 1;
-        }
-    }
-
-    fn err<T>(&self, msg: impl Into<String>) -> Result<T, Problem> {
-        Err(Problem { line: self.line, col: self.i + 1, msg: msg.into() })
-    }
-
-    /// At the end of meaningful text (only spaces and a comment left).
-    fn at_end(&mut self) -> bool {
-        self.skip_ws();
-        matches!(self.peek(), None | Some(b'#'))
-    }
-
-    fn bare(&mut self) -> &str {
-        let start = self.i;
-        while matches!(self.peek(), Some(c) if c.is_ascii_alphanumeric() || c == b'_' || c == b'-') {
-            self.i += 1;
-        }
-        std::str::from_utf8(&self.s[start..self.i]).unwrap_or("")
-    }
-
-    fn string(&mut self) -> Result<String, Problem> {
-        let quote = self.s[self.i];
-        self.i += 1;
-        let mut out = Vec::new();
-        loop {
-            let Some(c) = self.peek() else { return self.err("unterminated string") };
-            self.i += 1;
-            match c {
-                c if c == quote => break,
-                b'\\' if quote == b'"' => {
-                    let Some(e) = self.peek() else { return self.err("unterminated string") };
-                    self.i += 1;
-                    match e {
-                        b'"' => out.push(b'"'),
-                        b'\\' => out.push(b'\\'),
-                        b'n' => out.push(b'\n'),
-                        b't' => out.push(b'\t'),
-                        b'u' => {
-                            let hex = self
-                                .s
-                                .get(self.i..self.i + 4)
-                                .filter(|h| h.iter().all(u8::is_ascii_hexdigit))
-                                .and_then(|h| std::str::from_utf8(h).ok());
-                            let ch = hex.and_then(|h| u32::from_str_radix(h, 16).ok()).and_then(char::from_u32);
-                            let Some(ch) = ch else { return self.err("\\u needs four hex digits") };
-                            self.i += 4;
-                            out.extend_from_slice(ch.encode_utf8(&mut [0; 4]).as_bytes());
-                        }
-                        _ => {
-                            self.i -= 1;
-                            return self.err(format!("unknown escape \\{}", e as char));
-                        }
-                    }
-                }
-                c => out.push(c),
-            }
-        }
-        String::from_utf8(out).or_else(|_| self.err("invalid UTF-8 in string"))
-    }
-
-    fn value(&mut self) -> Result<Value, Problem> {
-        self.skip_ws();
-        match self.peek() {
-            None | Some(b'#') => self.err("missing value"),
-            Some(b'"' | b'\'') => Ok(Value::Str(self.string()?)),
-            Some(b'[') => {
-                self.i += 1;
-                let mut items = Vec::new();
-                loop {
-                    self.skip_ws();
-                    match self.peek() {
-                        Some(b']') => {
-                            self.i += 1;
-                            return Ok(Value::List(items));
-                        }
-                        // One level only: no setting takes a list of lists,
-                        // and no recursion means no stack to exhaust.
-                        Some(b'[') => return self.err("lists cannot contain lists"),
-                        _ => {}
-                    }
-                    items.push(self.value()?);
-                    self.skip_ws();
-                    match self.peek() {
-                        Some(b',') => self.i += 1,
-                        Some(b']') => {}
-                        _ => return self.err("expected `,` or `]` (lists must fit on one line)"),
-                    }
-                }
-            }
-            Some(_) => {
-                let start = self.i;
-                while matches!(self.peek(), Some(c) if c.is_ascii_alphanumeric() || b"+-._".contains(&c)) {
-                    self.i += 1;
-                }
-                let word = std::str::from_utf8(&self.s[start..self.i]).unwrap_or("");
-                let v = match word {
-                    "true" => Value::Bool(true),
-                    "false" => Value::Bool(false),
-                    w => {
-                        let w = w.replace('_', "");
-                        if let Ok(n) = w.parse::<i64>() {
-                            Value::Int(n)
-                        } else if let Ok(f) = w.parse::<f64>()
-                            && f.is_finite()
-                            && w.bytes().any(|c| c.is_ascii_digit())
-                        {
-                            Value::Float(f)
-                        } else {
-                            self.i = start;
-                            return self.err("expected a string (in quotes), number, boolean or list");
-                        }
-                    }
-                };
-                Ok(v)
-            }
-        }
-    }
-}
-
-/// Parses a file's text into entries; problems are returned alongside.
-pub fn parse(text: &str) -> (Vec<Entry>, Vec<Problem>) {
-    // A byte-order mark (editors on Windows write one) is not text.
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let mut entries: Vec<Entry> = Vec::new();
-    let mut seen: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
-    let mut problems = Vec::new();
-    let mut section = String::new();
-    for (n, line) in text.lines().enumerate() {
-        let mut c = Cursor { s: line.as_bytes(), i: 0, line: n + 1 };
-        let r: Result<(), Problem> = (|| {
-            if c.at_end() {
-                return Ok(());
-            }
-            if c.peek() == Some(b'[') {
-                c.i += 1;
-                c.skip_ws();
-                let name = c.bare().to_string();
-                c.skip_ws();
-                if name.is_empty() || c.peek() != Some(b']') {
-                    return c.err("expected `[section]`");
-                }
-                c.i += 1;
-                if !c.at_end() {
-                    return c.err("unexpected text after the section header");
-                }
-                section = name;
-                return Ok(());
-            }
-            let key = match c.peek() {
-                Some(b'"' | b'\'') => c.string()?,
-                _ => c.bare().to_string(),
-            };
-            if key.is_empty() {
-                return c.err("expected `key = value`");
-            }
-            c.skip_ws();
-            if c.peek() != Some(b'=') {
-                return c.err("expected `=` after the key");
-            }
-            c.i += 1;
-            c.skip_ws();
-            let col = c.i + 1;
-            let value = c.value()?;
-            if !c.at_end() {
-                return c.err("unexpected text after the value");
-            }
-            if !seen.insert((section.clone(), key.clone())) {
-                return Err(Problem { line: n + 1, col: 1, msg: format!("`{key}` is set twice") });
-            }
-            entries.push(Entry { section: section.clone(), key, value, line: n + 1, col });
-            Ok(())
-        })();
-        if let Err(p) = r {
-            problems.push(p);
-        }
-    }
-    (entries, problems)
-}
-
-/// Option as Alt on macOS.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OptionAsAlt {
-    /// Option composes characters (é, å): what Mac users expect.
-    None,
-    /// Left Option is Alt; right Option composes. Where the platform cannot
-    /// tell the two apart (the miniquad fallback), both are Alt.
-    Left,
-    /// Right Option is Alt; left Option composes (as `Left`).
-    Right,
-    /// Both are Alt.
-    Both,
-}
+/// A key with modifiers, as written in `[keybindings]` (`patter-keys`').
+pub use patter_keys::Chord;
+/// Option as Alt on macOS (`patter_session::keys`').
+pub use patter_session::keys::OptionAsAlt;
 
 /// What BEL does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -364,101 +108,6 @@ impl Action {
 
     fn parse(s: &str) -> Option<Action> {
         Action::NAMES.iter().find(|(n, _)| *n == s).map(|(_, a)| *a)
-    }
-}
-
-/// A key with modifiers, as written in `[keybindings]`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Chord {
-    /// The key.
-    pub key: patter_platform::KeyCode,
-    /// The modifiers, exactly.
-    pub mods: patter_platform::Mods,
-}
-
-impl Chord {
-    /// Parses `ctrl+shift+c`, `cmd+=`, `shift+pageup`, `ctrl+plus`.
-    pub fn parse(s: &str) -> Option<Chord> {
-        use patter_platform::KeyCode as K;
-        let mut mods = patter_platform::Mods::default();
-        let lower = s.to_ascii_lowercase();
-        // `+` is the separator; a trailing `+` (as in `ctrl++`) is the key.
-        let (prefix, last) = match lower.strip_suffix('+') {
-            Some(p) if p.is_empty() || p.ends_with('+') => (p.strip_suffix('+').unwrap_or(p), "+"),
-            _ => match lower.rsplit_once('+') {
-                Some((p, l)) => (p, l),
-                None => ("", lower.as_str()),
-            },
-        };
-        for m in prefix.split('+').filter(|m| !m.is_empty()) {
-            match m {
-                "ctrl" | "control" => mods.ctrl = true,
-                "shift" => mods.shift = true,
-                "alt" | "option" | "opt" => mods.alt = true,
-                "super" | "cmd" | "command" | "logo" => mods.logo = true,
-                _ => return None,
-            }
-        }
-        let key = match last {
-            "enter" | "return" => K::Enter,
-            "tab" => K::Tab,
-            "backspace" => K::Backspace,
-            "escape" | "esc" => K::Escape,
-            "up" => K::Up,
-            "down" => K::Down,
-            "left" => K::Left,
-            "right" => K::Right,
-            "home" => K::Home,
-            "end" => K::End,
-            "pageup" => K::PageUp,
-            "pagedown" => K::PageDown,
-            "insert" => K::Insert,
-            "delete" => K::Delete,
-            "space" => K::Char(' '),
-            "plus" => K::Char('+'),
-            "minus" => K::Char('-'),
-            "equal" | "equals" => K::Char('='),
-            f if f.len() > 1 && f.starts_with('f') => {
-                let n: u8 = f[1..].parse().ok()?;
-                if !(1..=25).contains(&n) {
-                    return None;
-                }
-                K::F(n)
-            }
-            k => {
-                let mut chars = k.chars();
-                let c = chars.next()?;
-                if chars.next().is_some() {
-                    return None;
-                }
-                K::Char(c)
-            }
-        };
-        Some(Chord { key, mods })
-    }
-
-    /// The chord as menus and the help show it: `Ctrl+Shift+C`, `Cmd+=`,
-    /// `Shift+PageUp`. The modifiers have the platform's names (`mac`:
-    /// Cmd and Option; else Super and Alt).
-    pub fn label(&self, mac: bool) -> String {
-        use patter_platform::KeyCode as K;
-        let m = self.mods;
-        let names = [
-            (m.ctrl, "Ctrl"),
-            (m.logo, if mac { "Cmd" } else { "Super" }),
-            (m.alt, if mac { "Option" } else { "Alt" }),
-            (m.shift, "Shift"),
-        ];
-        let mut out: String = names.iter().filter(|(on, _)| *on).map(|(_, n)| format!("{n}+")).collect();
-        match self.key {
-            K::Char(' ') => out.push_str("Space"),
-            K::Char(c) => out.extend(c.to_uppercase()),
-            K::F(n) => out.push_str(&format!("F{n}")),
-            K::KpEnter => out.push_str("Enter"),
-            // The others are named as they are written (`PageUp`, `Insert`).
-            k => out.push_str(&format!("{k:?}")),
-        }
-        out
     }
 }
 
@@ -645,67 +294,15 @@ const COLOR_NAMES: [&str; 16] = [
     "bright_white",
 ];
 
-fn want_str(v: &Value) -> Result<&str, String> {
-    match v {
-        Value::Str(s) => Ok(s),
-        v => Err(format!("expected a string, found {}", v.kind())),
-    }
-}
-
-fn want_bool(v: &Value) -> Result<bool, String> {
-    match v {
-        Value::Bool(b) => Ok(*b),
-        v => Err(format!("expected true or false, found {}", v.kind())),
-    }
-}
-
-fn want_num(v: &Value, lo: f64, hi: f64) -> Result<f64, String> {
-    let n = match v {
-        Value::Int(i) => *i as f64,
-        Value::Float(f) => *f,
-        v => return Err(format!("expected a number, found {}", v.kind())),
-    };
-    if (lo..=hi).contains(&n) { Ok(n) } else { Err(format!("{n} is out of range ({lo} to {hi})")) }
-}
-
-fn want_int(v: &Value, lo: i64, hi: i64) -> Result<i64, String> {
-    match v {
-        Value::Int(i) if (lo..=hi).contains(i) => Ok(*i),
-        Value::Int(i) => Err(format!("{i} is out of range ({lo} to {hi})")),
-        v => Err(format!("expected an integer, found {}", v.kind())),
-    }
-}
-
-fn want_color(v: &Value) -> Result<Rgb, String> {
-    let s = want_str(v)?;
-    let hex = s.strip_prefix('#').filter(|h| h.len() == 6 && h.bytes().all(|c| c.is_ascii_hexdigit()));
-    let Some(hex) = hex else { return Err(format!("expected a color \"#rrggbb\", found \"{s}\"")) };
-    let n = u32::from_str_radix(hex, 16).unwrap();
-    Ok(Rgb { r: (n >> 16) as u8, g: (n >> 8) as u8, b: n as u8 })
-}
-
-fn want_font(v: &Value) -> Result<Option<String>, String> {
-    let s = want_str(v)?;
-    Ok((!s.is_empty()).then(|| s.to_string()))
-}
-
-fn one_of<T: Copy>(v: &Value, options: &[(&str, T)]) -> Result<T, String> {
-    let s = want_str(v)?;
-    options.iter().find(|(n, _)| *n == s).map(|(_, t)| *t).ok_or_else(|| {
-        let names: Vec<_> = options.iter().map(|(n, _)| format!("\"{n}\"")).collect();
-        format!("expected one of {}, found \"{s}\"", names.join(", "))
-    })
-}
-
 impl Config {
     fn apply(&mut self, e: &Entry) -> Result<(), String> {
         let v = &e.value;
         match (e.section.as_str(), e.key.as_str()) {
-            ("", "font") => self.font = want_font(v)?,
+            ("", "font") => self.font = want_optional_str(v)?,
             ("", "font_size") => self.font_size = want_num(v, 1.0, 500.0)? as f32,
-            ("", "bold_font") => self.bold_font = want_font(v)?,
-            ("", "italic_font") => self.italic_font = want_font(v)?,
-            ("", "bold_italic_font") => self.bold_italic_font = want_font(v)?,
+            ("", "bold_font") => self.bold_font = want_optional_str(v)?,
+            ("", "italic_font") => self.italic_font = want_optional_str(v)?,
+            ("", "bold_italic_font") => self.bold_italic_font = want_optional_str(v)?,
             ("", "fallback_fonts") => {
                 let Value::List(items) = v else { return Err(format!("expected a list, found {}", v.kind())) };
                 self.fallback_fonts =
@@ -724,8 +321,8 @@ impl Config {
             }
             ("", "cursor_blink") => self.cursor_blink = want_bool(v)?,
             ("", "scrollback_lines") => self.scrollback_lines = want_int(v, 0, 1_000_000)? as usize,
-            ("", "shell") => self.shell = want_font(v)?,
-            ("", "term") => self.term = want_font(v)?,
+            ("", "shell") => self.shell = want_optional_str(v)?,
+            ("", "term") => self.term = want_optional_str(v)?,
             ("", "ambiguous_width") => self.ambiguous_width = want_int(v, 1, 2)? as u8,
             ("", "macos_option_as_alt") => {
                 self.macos_option_as_alt = one_of(
@@ -784,7 +381,7 @@ impl Config {
     /// The configuration from a file's text; problems are reported with
     /// their location and leave the defaults in place.
     pub fn from_text(text: &str) -> (Config, Vec<Problem>) {
-        let (entries, mut problems) = parse(text);
+        let (entries, mut problems) = patter_session::conf::parse(text);
         let mut cfg = Config::default();
         for e in &entries {
             if let Err(msg) = cfg.apply(e) {
@@ -795,37 +392,30 @@ impl Config {
         (cfg, problems)
     }
 
-    /// The action bound to a key, if any (the last binding wins). Keys
-    /// arrive as their unshifted character, so Shift + `=` also matches a
-    /// binding written with `+` (`ctrl++`, `cmd+plus`; US layout).
+    /// The action bound to a key, if any (the last binding wins; see
+    /// `patter_keys::lookup`). `Some(Action::None)` for a key whose
+    /// default binding was removed.
     pub fn action(&self, key: patter_platform::KeyCode, mods: patter_platform::Mods) -> Option<Action> {
-        // Bindings do not say which Alt key.
-        let mods = mods.sideless();
-        let find = |key, mods| self.keybindings.iter().rev().find(|(c, _)| c.key == key && c.mods == mods);
-        let mut hit = find(key, mods);
-        if hit.is_none()
-            && mods.shift
-            && let patter_platform::KeyCode::Char(c) = key
-            && !c.is_alphabetic()
-            && shifted(c) != c
-        {
-            let unshifted = patter_platform::Mods { shift: false, ..mods };
-            hit = find(patter_platform::KeyCode::Char(shifted(c)), unshifted);
-        }
-        hit.map(|(_, a)| *a)
+        patter_keys::lookup(&self.keybindings, key, mods)
     }
 
-    /// The chords that trigger `action` now (a binding replaced by a later
-    /// one of the same chord does not count), the one to show first: the
-    /// user's own bindings, newest first; then the defaults, on macOS the
-    /// Cmd ones before the others.
+    /// The action a key triggers, if any: [`Config::action`] without the
+    /// removed bindings (the key goes to the terminal).
+    pub fn bound(&self, key: patter_platform::KeyCode, mods: patter_platform::Mods) -> Option<Action> {
+        self.action(key, mods).filter(|a| *a != Action::None)
+    }
+
+    /// The chords that trigger `action` now, the one to show first first:
+    /// the user's own bindings, newest first; then the defaults, on macOS
+    /// the Cmd ones before the others.
     pub fn shortcuts(&self, action: Action) -> Vec<Chord> {
-        let all = &self.keybindings;
-        let live = |i: &usize| all[*i].1 == action && !all[*i + 1..].iter().any(|(c, _)| *c == all[*i].0);
-        let defaults = default_keybindings().len().min(all.len());
-        let own = (defaults..all.len()).rev().filter(live);
-        let (cmd, other): (Vec<usize>, Vec<usize>) = (0..defaults).filter(live).partition(|i| all[*i].0.mods.logo);
-        own.chain(cmd).chain(other).map(|i| all[i].0).collect()
+        patter_keys::shortcuts(&self.keybindings, default_keybindings().len(), &action)
+    }
+
+    /// How the keyboard treats Option: the setting on macOS, `None`
+    /// elsewhere (Alt is always Alt).
+    pub fn option_as_alt(&self) -> Option<OptionAsAlt> {
+        cfg!(target_os = "macos").then_some(self.macos_option_as_alt)
     }
 
     /// The chord to show for `action` in a menu, if it has one.
@@ -864,63 +454,9 @@ impl Config {
     }
 }
 
-/// The character Shift gives on a US layout (letters: upper case).
-pub fn shifted(c: char) -> char {
-    const PAIRS: [(char, char); 21] = [
-        ('1', '!'),
-        ('2', '@'),
-        ('3', '#'),
-        ('4', '$'),
-        ('5', '%'),
-        ('6', '^'),
-        ('7', '&'),
-        ('8', '*'),
-        ('9', '('),
-        ('0', ')'),
-        ('-', '_'),
-        ('=', '+'),
-        ('[', '{'),
-        (']', '}'),
-        ('\\', '|'),
-        (';', ':'),
-        ('\'', '"'),
-        (',', '<'),
-        ('.', '>'),
-        ('/', '?'),
-        ('`', '~'),
-    ];
-    PAIRS.iter().find(|(a, _)| *a == c).map(|(_, b)| *b).unwrap_or(c.to_ascii_uppercase())
-}
-
 /// Where the configuration file is looked for, in order.
 pub fn default_paths() -> Vec<PathBuf> {
-    let mut v = Vec::new();
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    match std::env::var_os("XDG_CONFIG_HOME").filter(|x| !x.is_empty()) {
-        Some(x) => v.push(PathBuf::from(x).join("patter/patter.conf")),
-        None => v.extend(home.as_ref().map(|h| h.join(".config/patter/patter.conf"))),
-    }
-    if cfg!(target_os = "macos") {
-        v.extend(home.map(|h| h.join("Library/Application Support/patter/patter.conf")));
-    }
-    v
-}
-
-/// Problems in a file, for printing.
-pub struct Report<'a> {
-    /// The file.
-    pub path: &'a Path,
-    /// What was wrong.
-    pub problems: &'a [Problem],
-}
-
-impl fmt::Display for Report<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for p in self.problems {
-            writeln!(f, "{}:{}:{}: {}", self.path.display(), p.line, p.col, p.msg)?;
-        }
-        Ok(())
-    }
+    patter_session::conf::default_paths("patter")
 }
 
 /// Problems in a file, for the window: its name, then one "line N: message"
@@ -937,16 +473,7 @@ pub fn load(explicit: Option<&Path>) -> Result<(Config, Option<PathBuf>, Option<
         None => default_paths().into_iter().find(|p| p.is_file()),
     };
     let Some(path) = path else { return Ok((Config::default(), None, None)) };
-    let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    // Not UTF-8 is a problem like any other (D-50): reported, and the file
-    // is read with the bad bytes replaced.
-    let text = match String::from_utf8(bytes) {
-        Ok(t) => t,
-        Err(e) => {
-            eprintln!("{}: not valid UTF-8 (invalid bytes replaced)", path.display());
-            String::from_utf8_lossy(e.as_bytes()).into_owned()
-        }
-    };
+    let text = patter_session::conf::read(&path)?;
     let (cfg, problems) = Config::from_text(&text);
     if !problems.is_empty() {
         eprint!("{}", Report { path: &path, problems: &problems });
@@ -1057,34 +584,67 @@ pub const DEFAULT_CONFIG: &str = r##"# patter configuration. Location: $XDG_CONF
 mod tests {
     use super::*;
 
+    use patter_session::keys::{Keyboard, Outcome};
+    use patter_vt::Modes;
+
+    /// Modifiers by letter: s, c, a (Alt, side unknown), l (logo), L / R.
+    fn m(s: &str) -> patter_platform::Mods {
+        let (left, right) = (s.contains('L'), s.contains('R'));
+        patter_platform::Mods {
+            shift: s.contains('s'),
+            ctrl: s.contains('c'),
+            alt: s.contains('a') || left || right,
+            logo: s.contains('l'),
+            left_alt: left,
+            right_alt: right,
+        }
+    }
+
+    /// A key through patter's bindings, then the keyboard.
+    fn press(
+        k: &mut Keyboard,
+        cfg: &Config,
+        key: patter_platform::KeyCode,
+        mods: patter_platform::Mods,
+    ) -> Outcome<Action> {
+        k.key(key, mods, false, cfg.bound(key, mods), &Modes::default())
+    }
+
+    /// A binding written `alt+...` matches either Option key.
     #[test]
-    fn values() {
-        let (e, p) = parse(
-            "a = \"x\\ty\\u00e9\" # comment\nb = -3\nc = 1.5\nd = true\ne = [\"p\", 'q\\n', 2,]\n[colors]\n\"ctrl+c\" = 'raw'\nf = []",
-        );
-        assert!(p.is_empty(), "{p:?}");
-        let v: Vec<_> = e.iter().map(|e| (e.section.as_str(), e.key.as_str(), e.value.clone())).collect();
-        assert_eq!(
-            v,
-            [
-                ("", "a", Value::Str("x\tyé".into())),
-                ("", "b", Value::Int(-3)),
-                ("", "c", Value::Float(1.5)),
-                ("", "d", Value::Bool(true)),
-                ("", "e", Value::List(vec![Value::Str("p".into()), Value::Str("q\\n".into()), Value::Int(2)])),
-                ("colors", "ctrl+c", Value::Str("raw".into())),
-                ("colors", "f", Value::List(vec![])),
-            ]
-        );
+    fn bindings_ignore_the_alt_side() {
+        use patter_platform::KeyCode;
+        let mut cfg = Config { keybindings: Vec::new(), ..Config::default() };
+        cfg.keybindings.push((Chord::parse("alt+enter").unwrap(), Action::Paste));
+        for side in ["a", "L", "R"] {
+            assert_eq!(cfg.action(KeyCode::Enter, m(side)), Some(Action::Paste), "{side}");
+        }
     }
 
     #[test]
-    fn problems_have_locations() {
-        let (_, p) = parse("a = \nb = \"open\nc = 1 2\n[bad\nd = [1, 2\ne\n= 3\nf = nan\nf = 1\ng = 1\ng = 2");
-        let got: Vec<_> = p.iter().map(|p| (p.line, p.col)).collect();
-        assert_eq!(got, [(1, 5), (2, 10), (3, 7), (4, 5), (5, 10), (6, 2), (7, 1), (8, 5), (11, 1)]);
-        assert!(p[1].msg.contains("unterminated"));
-        assert!(p[8].msg.contains("twice"));
+    fn bindings_win_and_none_unbinds() {
+        use patter_platform::KeyCode;
+        let mut cfg = Config::default();
+        let paste = if cfg!(target_os = "macos") { ('v', m("l")) } else { ('v', m("cs")) };
+        let mut k = Keyboard::new(cfg.option_as_alt());
+        assert_eq!(press(&mut k, &cfg, KeyCode::Char(paste.0), paste.1), Outcome::Action(Action::Paste));
+        assert_eq!(press(&mut k, &cfg, KeyCode::PageUp, m("s")), Outcome::Action(Action::ScrollPageUp));
+        // Unbound: Shift+PageUp goes to the child.
+        cfg.keybindings.push((Chord::parse("shift+pageup").unwrap(), Action::None));
+        assert_eq!(press(&mut k, &cfg, KeyCode::PageUp, m("s")), Outcome::Send(b"\x1b[5;2~".to_vec()));
+    }
+
+    /// A key bound by default gets no release with the kitty protocol: the
+    /// program never saw it go down (review, after M9).
+    #[test]
+    fn a_bound_key_gets_no_release() {
+        use patter_platform::KeyCode;
+        let cfg = Config::default();
+        let three = Modes { kitty_keyboard: 3, ..Modes::default() };
+        let mut k = Keyboard::new(cfg.option_as_alt());
+        let out = k.key(KeyCode::PageUp, m("s"), false, cfg.bound(KeyCode::PageUp, m("s")), &three);
+        assert!(matches!(out, Outcome::Action(_)));
+        assert_eq!(k.key_up(KeyCode::PageUp, m("s"), &three), b"");
     }
 
     #[test]
@@ -1109,21 +669,6 @@ mod tests {
         assert_eq!(c.action(KeyCode::Char('c'), ctrl_shift), Some(Action::None));
         assert_eq!(c.action(KeyCode::Enter, Mods { alt: true, ..Mods::default() }), Some(Action::Paste));
         assert_eq!(c.action(KeyCode::Char('c'), Mods::default()), None);
-    }
-
-    #[test]
-    fn chords() {
-        use patter_platform::{KeyCode as K, Mods};
-        let c = Chord::parse("Ctrl+Shift+PageUp").unwrap();
-        assert_eq!((c.key, c.mods), (K::PageUp, Mods { ctrl: true, shift: true, ..Mods::default() }));
-        assert_eq!(Chord::parse("ctrl++").unwrap().key, K::Char('+'));
-        assert_eq!(Chord::parse("cmd+plus").unwrap().key, K::Char('+'));
-        assert_eq!(Chord::parse("f12").unwrap().key, K::F(12));
-        assert_eq!(Chord::parse("+").unwrap().key, K::Char('+'));
-        assert_eq!(Chord::parse("ctrl++").unwrap().mods, Mods { ctrl: true, ..Mods::default() });
-        assert!(Chord::parse("ctrl+").is_none());
-        assert!(Chord::parse("ctrl+ab").is_none());
-        assert!(Chord::parse("f99").is_none());
     }
 
     /// The Ctrl+Shift shortcuts work on every platform, so the same keys
@@ -1183,18 +728,6 @@ mod tests {
         assert_eq!(c.action(K::Char('='), Mods { ctrl: true, ..Mods::default() }), None);
     }
 
-    /// Lists of lists are refused, not parsed by recursion (200,000 `[`
-    /// overflowed the stack).
-    #[test]
-    fn nested_lists_are_an_error_not_a_crash() {
-        let text = format!("fallback_fonts = {}", "[".repeat(200_000));
-        let (e, p) = parse(&text);
-        assert!(e.is_empty());
-        assert_eq!((p[0].line, p[0].col), (1, 19));
-        assert!(p[0].msg.contains("lists cannot contain lists"), "{}", p[0].msg);
-        assert_eq!(parse("a = [[1]]").1[0].col, 6);
-    }
-
     /// Only digits after `color`, only hex digits after `\u` (Rust's number
     /// parsing once let `color+5` and `\u+041` through).
     #[test]
@@ -1236,23 +769,10 @@ mod tests {
         assert_eq!(c, Config::default());
     }
 
-    /// A chord as menus and the help show it, and which of an action's
-    /// chords comes first: the user's own (the newest), then the defaults
+    /// Which of an action's chords comes first: the user's own (the newest), then the defaults
     /// (Cmd first); a chord bound to something else since does not count.
     #[test]
-    fn chords_have_labels_and_actions_their_shortcuts() {
-        let label = |s: &str, mac: bool| Chord::parse(s).unwrap().label(mac);
-        assert_eq!(label("ctrl+shift+c", false), "Ctrl+Shift+C");
-        assert_eq!(label("cmd+shift+=", true), "Cmd+Shift+=");
-        assert_eq!(label("super+alt+f5", false), "Super+Alt+F5");
-        assert_eq!(label("ctrl+cmd+option+shift+space", true), "Ctrl+Cmd+Option+Shift+Space");
-        assert_eq!(label("shift+pageup", false), "Shift+PageUp");
-        assert_eq!(label("shift+insert", false), "Shift+Insert");
-        assert_eq!(label("ctrl++", false), "Ctrl++");
-        assert_eq!(label("alt+enter", false), "Alt+Enter");
-        assert_eq!(label("escape", false), "Escape");
-        assert_eq!(label("ctrl+é", false), "Ctrl+É");
-
+    fn actions_have_their_shortcuts() {
         let labels = |c: &Config, a| c.shortcuts(a).iter().map(|c| c.label(false)).collect::<Vec<_>>();
         let mut c = Config::default();
         c.keybindings.retain(|(c, _)| !c.mods.logo);

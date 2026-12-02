@@ -239,15 +239,17 @@ dependencies = [
 
 [[package]]
 name = "patter"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "patter-font",
+ "patter-keys",
  "patter-platform",
  "patter-pty",
  "patter-render",
  "patter-render-metal",
  "patter-render-miniquad",
  "patter-render-soft",
+ "patter-session",
  "patter-vt",
  "png",
  "turbo-ferret",
@@ -264,6 +266,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "patter-keys"
+version = "0.1.0"
+
+[[package]]
 name = "patter-platform"
 version = "0.1.0"
 dependencies = [
@@ -275,6 +281,7 @@ dependencies = [
  "objc2-core-graphics",
  "objc2-foundation",
  "objc2-quartz-core",
+ "patter-keys",
 ]
 
 [[package]]
@@ -330,6 +337,15 @@ dependencies = [
  "patter-render",
  "patter-vt",
  "png",
+]
+
+[[package]]
+name = "patter-session"
+version = "0.1.0"
+dependencies = [
+ "patter-keys",
+ "patter-pty",
+ "patter-vt",
 ]
 
 [[package]]

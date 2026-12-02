@@ -15,13 +15,14 @@ use patter_vt::{Anchor, GridSize, MouseTracking, ScrollDelta, Selection, Selecti
 
 use crate::config::{Action, Bell, Config};
 use crate::fonts::{FontSet, pixel_size};
-use crate::io::Shared;
-use crate::io::{FrameWaker, SharedLock, Timers, Writer, spawn_reader};
-use crate::keys::{Keyboard, Outcome};
 use crate::popups::{Popups, Theme};
+use patter_session::io::Shared;
+use patter_session::io::{FrameWaker, SharedLock, Timers, Writer, spawn_reader};
+use patter_session::keys::{Keyboard, Outcome};
+use patter_session::mouse::{Clicks, Press};
 
 pub(crate) mod ui;
-use crate::mouse::{Clicks, GridPos, Press, grid_pos};
+use crate::mouse::{GridPos, grid_pos};
 
 /// How long synchronized output (mode 2026) may hold the screen.
 const SYNC_TIMEOUT: Duration = Duration::from_millis(150);
@@ -237,11 +238,13 @@ impl Term {
         let fonts = Fonts::new(s.fontset.config(pixel_size(s.points, scale), &s.cfg));
         let (w, h) = platform.framebuffer_size();
         let builder = FrameBuilder::new(frame_options(&s.cfg, scale));
-        let waker = FrameWaker::new(platform.waker(), FRAME_INTERVAL);
+        let raw = platform.waker();
+        let waker = FrameWaker::new(std::sync::Arc::new(move || raw.wake()), FRAME_INTERVAL);
         let timers = Timers::spawn(waker.raw());
         waker.set_timers(timers.clone());
         let writer = Writer::spawn(s.pty.writer().expect("PTY writer"));
-        spawn_reader(s.pty.reader().expect("PTY reader"), s.shared.clone(), writer.clone(), waker.clone());
+        let wake = waker.clone();
+        spawn_reader(s.pty.reader().expect("PTY reader"), s.shared.clone(), writer.clone(), move || wake.wake());
         platform.set_title(&s.title);
         platform.set_cursor_icon(CursorIcon::Text);
         if s.stats {
@@ -267,7 +270,7 @@ impl Term {
         // the file's first face).
         let popups = Some(Popups::new(s.fontset.regular.clone(), s.fontset.fallback.clone(), theme, scale, (w, h)));
         let mut term = Term {
-            keyboard: Keyboard::new(&s.cfg),
+            keyboard: Keyboard::new(s.cfg.option_as_alt()),
             cfg: s.cfg,
             hold: s.hold,
             shared: s.shared,
@@ -528,7 +531,7 @@ impl Term {
         (self.points, self.base_points) =
             reloaded_size(self.cfg.font_size, cfg.font_size, self.cli_size, self.points, self.base_points);
         self.shared.lock_main().term.set_options(cfg.term_options());
-        self.keyboard.reconfigure(&cfg);
+        self.keyboard.set_option_as_alt(cfg.option_as_alt());
         self.cfg = cfg;
         self.reload_fonts();
         self.request_frame();
@@ -621,7 +624,7 @@ impl Term {
             row: p.row as u16,
             px: p.px,
             py: p.py,
-            mods: crate::mouse::vt_mods(mods),
+            mods: patter_session::mouse::vt_mods(mods),
         };
         let mut out = Vec::new();
         let modes = *self.shared.lock_main().term.modes();
@@ -648,7 +651,7 @@ impl Term {
             (g.term.modes().mouse != MouseTracking::None, g.term.view_top() + p.row)
         };
         let clicks = if button == MouseButton::Left { self.clicks.press(Instant::now(), (line, p.col)) } else { 1 };
-        match crate::mouse::press(button, clicks, mods, reporting, self.selection.is_some()) {
+        match patter_session::mouse::press(button, clicks, mods, reporting, self.selection.is_some()) {
             Press::Report => {
                 let b = vt_button(button);
                 if !self.reported.contains(&b) {
@@ -889,7 +892,7 @@ impl Term {
                     row: p.row as u16,
                     px: p.px,
                     py: p.py,
-                    mods: crate::mouse::vt_mods(mods),
+                    mods: patter_session::mouse::vt_mods(mods),
                 };
                 encode_mouse(ev, &modes, &mut out);
             }
@@ -1258,7 +1261,7 @@ impl App for Term {
                     let g = self.shared.lock_main();
                     let modes = *g.term.modes();
                     drop(g);
-                    self.keyboard.key(key, mods, repeat, &self.cfg, &modes)
+                    self.keyboard.key(key, mods, repeat, self.cfg.bound(key, mods), &modes)
                 };
                 used = out.used();
                 match out {
