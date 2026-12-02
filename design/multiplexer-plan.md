@@ -6,8 +6,7 @@ pitter itself, and one private mode by which a terminal hands its shortcuts
 to the program inside it (D-84, D-85 in `design/decisions.md`). The first
 draft's native client, where patter mirrored the server's terminals, is
 dropped; section 1 says why. Nothing here is implemented. Section 3 is the
-check of the current code; section 14 lists the decisions still open, each
-with a recommendation. "pitter" is the working name; milestones are P0 to
+check of the current code; section 14 lists the decisions, all made (D-86). "pitter" is the working name; milestones are P0 to
 P7 so they are not confused with patter's M0 to M9.*
 
 ---
@@ -47,7 +46,7 @@ P7 so they are not confused with patter's M0 to M9.*
 - Sharing a session between users. One user, checked by the socket.
 - Windows (as patter).
 - A scripting language, plugins, floating panes, layout presets.
-- Keyboard-driven copy mode (S-7 asks; patter has none either).
+- Keyboard-driven copy mode (S-7: later; patter has none either).
 
 ---
 
@@ -413,7 +412,7 @@ would give patter's own selection, across panes and dividers. pitter asks
 for Shift itself with xterm's XTSHIFTESCAPE (`CSI > 1 s`), which patter
 gains: Shift+drag then reaches pitter, which applies the same rule one
 level down (Shift takes the mouse back from the pane's program). Reset
-ends it. S-6 asks.
+ends it (S-6).
 
 ### 9.3 Nested pitters
 
@@ -623,20 +622,21 @@ a generic server with one kind of client and patter's interface built in;
 no native client. D-85, the pass-through is a DEC private mode in-band,
 not a side channel.
 
-**Open:**
+**Also made (2026-12-02, D-86):** Steve accepted every recommendation
+below. Nothing is open.
 
-| | Question | Recommendation |
+| | Question | Decided |
 |---|---|---|
-| S-1 | Names: `pitter` for the binary; crates `patter-keys`, `patter-session`, `patter-render-vt`, `patter-mux` | As listed; in this repository, one workspace, one version line per binary |
-| S-2 | The leader key | `ctrl+a` (screen's; tmux's `ctrl+b` is the other candidate). Rebindable either way |
-| S-3 | The default direct chords of section 10 | As listed (iTerm's on macOS, their `ctrl+shift` forms everywhere) |
+| S-1 | Names | `pitter` for the binary; crates `patter-keys`, `patter-session`, `patter-render-vt`, `patter-mux`; in this repository, one workspace, one version line per binary |
+| S-2 | The leader key | `ctrl+a`, rebindable |
+| S-3 | The default direct chords | Those of section 10 |
 | S-4 | Several clients on one window: whose size? | The last active client's |
-| S-5 | Nested pitters: who gets the mux chords while the focus is in the inner one? | The inner one, with `toggle_inner` to give them to the outer (9.3). The other way round (outer by default) is one setting |
-| S-6 | Shift+drag under pitter: pitter's selection in the pane (XTSHIFTESCAPE), or patter's own across the whole window as today? | pitter's: Shift then means what it means in patter alone |
+| S-5 | Nested pitters: who gets the mux chords while the focus is in the inner one? | The inner one, with `toggle_inner` to give them to the outer (9.3); a setting for the other way round |
+| S-6 | Shift+drag under pitter | pitter's selection in the pane, through XTSHIFTESCAPE, which patter gains: Shift means what it means in patter alone |
 | S-7 | Keyboard copy mode (select without the mouse) | Later, and then for patter too, from the same code |
-| S-8 | Bindings of the shared actions: each program's own file, or pitter also reads patter's `[keybindings]`? | Each its own: a remote host has only pitter's file anyway |
-| S-9 | What programs in a pane are told: `TERM=patter`, `TERM_PROGRAM=pitter`, XTVERSION `pitter(version)` | As listed: the capabilities are `patter-vt`'s, the program name is honest about the layer |
-| S-10 | Order: P6 (seamless in patter) before P5 (gestures)? | As written; P6 is small and can swap if the chords matter more to you than selection per pane |
+| S-8 | Bindings of the shared actions | Each program's own file, with the same defaults |
+| S-9 | What programs in a pane are told | `TERM=patter`, `TERM_PROGRAM=pitter`, XTVERSION `pitter(version)` |
+| S-10 | Order of P5 and P6 | As written: gestures (P5), then the mode and nesting (P6) |
 
 ---
 

@@ -1872,7 +1872,7 @@ in Help (both are built when opened) but new colors do not.
 ## The multiplexer, pitter (2026-12-02, planned; no code yet)
 
 The plan is `design/multiplexer-plan.md`; these are the decisions Steve
-has made on it. Its open ones are in its section 14.
+has made on it.
 
 **D-84 pitter is a generic server; patter is not a special client.** One
 server per user holds the sessions; the only client is a pump on a
@@ -1923,9 +1923,36 @@ mode over a side channel (a socket between the two).
   the mode for its own panes: a pitter inside a pitter (local, then one
   through ssh) gets the session chords at the innermost pane with no
   second prefix. Which of two nested pitters gets the mux chords (split,
-  next pane) is the plan's open S-5.
+  next pane) is D-86's S-5.
 - The mode's number is chosen when it is implemented (the plan's P6),
   against the numbers other terminals use; there is no registry.
+
+**D-86 The plan's remaining choices, as recommended.** Steve: "I reviewed
+and accept your S-1 to 10 recomendations." They are the plan's section 14:
+
+- S-1: the binary is `pitter`; the new crates are `patter-keys`,
+  `patter-session`, `patter-render-vt`, `patter-mux`, in this workspace.
+- S-2: the leader key is `ctrl+a`, rebindable; it stays on in patter too.
+- S-3: the direct chords of the plan's section 10 (`ctrl+shift+d`/`e`
+  split right and down, `w` close pane, `t` new window, `]`/`[` next and
+  previous pane, `enter` zoom, `o` toggle inner; on macOS also the Cmd
+  forms). patter must never bind them itself.
+- S-4: a window shared by several clients has the size of the client last
+  active in it.
+- S-5: while the focus is in a nested pitter, the outer one passes its mux
+  chords inward too; `toggle_inner`, which the outer always keeps, gives
+  them back to it for that pane. A setting reverses the default.
+- S-6: Shift+drag under pitter is pitter's selection inside the pane.
+  patter gains xterm's XTSHIFTESCAPE (`CSI > 1 s`) for it, so its own
+  selection across the window is not reachable while pitter asks for
+  Shift (Reset ends it).
+- S-7: no keyboard copy mode in v1; later, for patter too.
+- S-8: `pitter.conf` and `patter.conf` each have their own `[keybindings]`
+  with the same defaults for the actions both know.
+- S-9: programs in a pane see `TERM=patter` (else `xterm-256color`),
+  `TERM_PROGRAM=pitter`, XTVERSION `pitter(version)`.
+- S-10: patter's interface in a pane (P5) before the mode and nesting
+  (P6).
 
 ## Review (2026-12-01, after M8)
 

@@ -170,9 +170,9 @@ builds on and which are only patter's own, should it ever want panes.*
   the code and are what local splits or "save scrollback" would start
   from.
 
-## Not to do now
+## What comes first
 
-No code until Steve has answered the plan's open decisions
-(`design/multiplexer-plan.md`, section 14). The plan's P0 only moves code
+The plan's decisions are all made (D-84 to D-86); code starts with its P0
+when Steve says so. P0 only moves code
 between crates; its P5 is the first that touches what `try-me.md` checks
 by hand (the mouse).
