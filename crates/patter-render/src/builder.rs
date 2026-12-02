@@ -35,6 +35,21 @@ pub struct Overlays<'a> {
     /// A link under the pointer with the link modifier held: underlined in
     /// the foreground color.
     pub link: &'a [Span],
+    /// A line of text over the top or bottom row (where a link leads,
+    /// while the pointer is on it).
+    pub status: Option<StatusLine<'a>>,
+}
+
+/// A line of text shown over a row of the grid in inverse colors (the
+/// default foreground as background), from the left, with a blank cell on
+/// each side; text longer than the row is cut and ends with `…`. It
+/// replaces what the row shows there, the cursor included.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StatusLine<'a> {
+    /// The text (one line).
+    pub text: &'a str,
+    /// Over the top row; else the bottom row.
+    pub top: bool,
 }
 
 /// How frames look; changing any of it rebuilds every row.
@@ -459,8 +474,16 @@ impl FrameBuilder {
             span_bg(s, self.opts.search_current_bg, &mut self.bg);
         }
         let pad = self.opts.padding;
+        // The status line first: what it covers gets no underline and no cursor.
+        let covered = ov.status.and_then(|s| self.status(term, fonts, s, ctx, m, cols, lines));
+        let under_status = |row: usize, col: usize| covered.is_some_and(|(r, end)| r == row && col < end);
         for s in ov.link {
-            let (c0, c1) = (s.col0 as usize, (s.col1 as usize).min(cols));
+            let (mut c0, c1) = (s.col0 as usize, (s.col1 as usize).min(cols));
+            if let Some((r, end)) = covered
+                && r == s.row as usize
+            {
+                c0 = c0.max(end);
+            }
             if (s.row as usize) < lines && c0 < c1 {
                 let x = pad.left as i32 + c0 as i32 * m.width as i32;
                 let y = pad.top as i32 + s.row as i32 * m.height as i32 + m.underline_y as i32;
@@ -483,8 +506,8 @@ impl FrameBuilder {
         if drow >= lines {
             return;
         }
-        if c.col >= cols {
-            return; // outside the viewport
+        if c.col >= cols || under_status(drow, c.col) {
+            return; // outside the viewport, or under the status line
         }
         let row = term.screen().row(c.row);
         let mut col = c.col;
@@ -606,30 +629,7 @@ impl FrameBuilder {
             return false;
         }
         // Grapheme clusters and their widths, as many as fit in a row.
-        let ambiguous = term.ambiguous_wide();
-        let mut clusters: Vec<(&str, usize)> = Vec::new();
-        let mut seg = patter_unicode::GraphemeSegmenter::new();
-        let mut start = 0;
-        for (i, ch) in text.char_indices() {
-            if seg.feed(ch) && i > 0 {
-                clusters.push((&text[start..i], 0));
-                start = i;
-            }
-        }
-        clusters.push((&text[start..], 0));
-        let mut total = 0;
-        let mut fit = 0;
-        for cl in &mut clusters {
-            let wide =
-                cl.0.contains('\u{FE0F}') || cl.0.chars().any(|ch| patter_unicode::width(ch).cells(ambiguous) == 2);
-            cl.1 = if wide { 2 } else { 1 };
-            if total + cl.1 > cols {
-                break;
-            }
-            total += cl.1;
-            fit += 1;
-        }
-        clusters.truncate(fit);
+        let (clusters, total, _) = clusters_that_fit(text, cols, term.ambiguous_wide());
         if total == 0 {
             return false; // not even one character fits: the cursor stays
         }
@@ -654,8 +654,35 @@ impl FrameBuilder {
             flags,
             color: rgba(ctx.default_bg),
         });
+        self.push_text(fonts, &clusters, col0, drow, ctx.default_fg, m);
+        let t = m.underline_thickness.max(1);
+        self.deco.push(RectInstance {
+            pos: [(pad.left + col0 as u32 * m.width) as i16, y.saturating_add(m.underline_y.min(m.height - t) as i16)],
+            size: [(total as u32 * m.width).min(u16::MAX as u32) as u16, t as u16],
+            color: rgba(ctx.default_fg),
+            style: RectInstance::SOLID,
+            _pad: [0; 3],
+        });
+        true
+    }
+}
+
+impl FrameBuilder {
+    /// The glyphs of `clusters` (each with its width in cells) from column
+    /// `col0` of display row `drow`, in `color`, regular style.
+    fn push_text(
+        &mut self,
+        fonts: &mut Fonts,
+        clusters: &[(&str, usize)],
+        col0: usize,
+        drow: usize,
+        color: Rgb,
+        m: CellMetrics,
+    ) {
+        let pad = self.opts.padding;
+        let y = (pad.top + drow as u32 * m.height) as i16;
         let mut col = col0;
-        for &(cl, w) in &clusters {
+        for &(cl, w) in clusters {
             let mut chars = cl.chars();
             let slot = match (chars.next(), chars.next()) {
                 (Some(ch), None) => fonts.glyph_char(ch, Style::Regular, w as u8),
@@ -667,7 +694,7 @@ impl FrameBuilder {
                     pos: [x.saturating_add(slot.left), y.saturating_add(slot.top)],
                     size: [slot.w, slot.h],
                     uv: [slot.x, slot.y],
-                    color: rgba(ctx.default_fg),
+                    color: rgba(color),
                     page: slot.page,
                     kind: kind(&slot),
                     _pad: [0; 2],
@@ -675,16 +702,91 @@ impl FrameBuilder {
             }
             col += w;
         }
-        let t = m.underline_thickness.max(1);
-        self.deco.push(RectInstance {
-            pos: [(pad.left + col0 as u32 * m.width) as i16, y.saturating_add(m.underline_y.min(m.height - t) as i16)],
-            size: [(total as u32 * m.width).min(u16::MAX as u32) as u16, t as u16],
-            color: rgba(ctx.default_fg),
-            style: RectInstance::SOLID,
-            _pad: [0; 3],
-        });
-        true
     }
+
+    /// Draws the status line (see [`StatusLine`]). Returns its row and the
+    /// column where it ends, or `None` if nothing was drawn.
+    #[allow(clippy::too_many_arguments)]
+    fn status(
+        &mut self,
+        term: &Terminal,
+        fonts: &mut Fonts,
+        status: StatusLine<'_>,
+        ctx: &Ctx<'_>,
+        m: CellMetrics,
+        cols: usize,
+        lines: usize,
+    ) -> Option<(usize, usize)> {
+        // A blank cell on each side, where the row has room for them.
+        let margin = if cols >= 4 { 1 } else { 0 };
+        let room = cols.checked_sub(2 * margin).filter(|r| *r > 0 && lines > 0)?;
+        let ambiguous = term.ambiguous_wide();
+        let (mut clusters, mut total, cut) = clusters_that_fit(status.text, room, ambiguous);
+        if cut {
+            // Room for the mark that says there is more.
+            while total + 1 > room {
+                let Some((_, w)) = clusters.pop() else { break };
+                total -= w;
+            }
+            clusters.push(("…", 1));
+            total += 1;
+        }
+        if total == 0 {
+            return None;
+        }
+        let drow = if status.top { 0 } else { lines - 1 };
+        let mut end = total + 2 * margin;
+        // Not through the middle of a wide character: its second half goes too.
+        if end < cols && term.display_row(drow).cell(end).is_spacer() {
+            end += 1;
+        }
+        let pad = self.opts.padding;
+        let x0 = pad.left as i32;
+        self.clear_cells(drow, x0, x0 + (end as u32 * m.width) as i32, true);
+        let mut flags = 0;
+        if end == cols {
+            flags |= BgInstance::EXTEND_RIGHT;
+        }
+        if drow + 1 == lines {
+            flags |= BgInstance::EXTEND_DOWN;
+        }
+        self.bg.push(BgInstance { col: 0, row: drow as u16, span: end as u16, flags, color: rgba(ctx.default_fg) });
+        self.push_text(fonts, &clusters, margin, drow, ctx.default_bg, m);
+        Some((drow, end))
+    }
+}
+
+/// The grapheme clusters of `text` with their widths in cells (1 or 2), as
+/// many as fit in `max` cells; their total width; and whether text was
+/// left over.
+fn clusters_that_fit(text: &str, max: usize, ambiguous_wide: bool) -> (Vec<(&str, usize)>, usize, bool) {
+    let mut clusters: Vec<(&str, usize)> = Vec::new();
+    let mut seg = patter_unicode::GraphemeSegmenter::new();
+    let mut start = 0;
+    for (i, ch) in text.char_indices() {
+        if seg.feed(ch) && i > 0 {
+            clusters.push((&text[start..i], 0));
+            start = i;
+        }
+    }
+    if start < text.len() {
+        clusters.push((&text[start..], 0));
+    }
+    let mut total = 0;
+    let mut fit = 0;
+    for cl in &mut clusters {
+        let wide =
+            cl.0.contains('\u{FE0F}') || cl.0.chars().any(|ch| patter_unicode::width(ch).cells(ambiguous_wide) == 2);
+        cl.1 = if wide { 2 } else { 1 };
+        if total + cl.1 > max {
+            break;
+        }
+        total += cl.1;
+        fit += 1;
+    }
+    let cut = fit < clusters.len();
+    clusters.truncate(fit);
+    (clusters, total, cut)
 }
 
 /// A color glyph is drawn as it is; a coverage glyph tinted.

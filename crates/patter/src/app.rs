@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use patter_font::Fonts;
 use patter_platform::{App, ClipboardKind, CursorIcon, Gpu, Mods, MouseButton, Platform, PlatformEvent};
 use patter_pty::{Pty, WinSize};
-use patter_render::{FrameBuilder, FrameOptions, Insets, Overlays, Size, Span, WindowRenderer, render};
+use patter_render::{FrameBuilder, FrameOptions, Insets, Overlays, Size, Span, StatusLine, WindowRenderer, render};
 use patter_render_miniquad::MiniquadRenderer;
 use patter_vt::input::{
     Key, MouseButton as VtButton, MouseEvent, MouseEventKind, encode_focus, encode_key, encode_mouse, encode_paste,
@@ -189,6 +189,13 @@ pub struct Term {
     pending_paste: Option<String>,
     /// The hyperlink the context menu was opened on.
     menu_link: Option<String>,
+    /// Where the hovered link leads, for the status line (D-81), and
+    /// whether the line goes over the top row (the pointer is in the lower
+    /// half of the grid: it covers neither the link nor, mostly, a menu).
+    hover_status: Option<(String, bool)>,
+    /// The same for the link the context menu was opened on (placed by
+    /// where it was opened).
+    menu_status: Option<(String, bool)>,
     /// For a configuration reload: `--config`, `-f`, `-s`.
     config_path: Option<std::path::PathBuf>,
     cli_font: Option<String>,
@@ -303,6 +310,8 @@ impl Term {
             pending_queries: Vec::new(),
             pending_paste: None,
             menu_link: None,
+            hover_status: None,
+            menu_status: None,
             config_path: s.config_path,
             cli_font: s.cli_font,
             cli_size: s.cli_size,
@@ -730,11 +739,30 @@ impl Term {
         let popup = self.popups.as_ref().is_some_and(Popups::is_open);
         let hover =
             if Self::link_modifier(self.mods) && !popup && !self.selecting { self.link_at(self.pointer) } else { None };
+        let top = self.status_top(self.pointer);
         if hover != self.hover {
+            self.hover_status = hover.as_ref().map(|l| (Self::link_status(&l.uri), top));
             self.hover = hover;
             self.dirty = true;
             self.request_frame();
+        } else if let Some((_, old)) = &mut self.hover_status
+            && *old != top
+        {
+            // The pointer crossed the middle on the same link.
+            *old = top;
+            self.dirty = true;
+            self.request_frame();
         }
+    }
+
+    /// What the status line says about a link (`links::describe`).
+    pub(super) fn link_status(uri: &str) -> String {
+        crate::links::describe(uri, patter_pty::hostname().as_deref())
+    }
+
+    /// Whether the status line for a link at `at` goes over the top row.
+    pub(super) fn status_top(&self, at: (f32, f32)) -> bool {
+        status_on_top(self.grid_pos(at.0, at.1).row, self.grid.1 as usize)
     }
 
     /// The hovered link's cells in view rows, for the frame.
@@ -1074,6 +1102,12 @@ fn reloaded_size(old: f32, new: f32, cli_size: Option<f32>, points: f32, base: f
     if cli_size.is_none() && new != old { (new, new) } else { (points, base) }
 }
 
+/// The status line goes over the top row when the pointer is in the lower
+/// half of the grid's `rows`, else over the bottom row.
+fn status_on_top(pointer_row: usize, rows: usize) -> bool {
+    pointer_row * 2 >= rows
+}
+
 /// The command line of a new window: the same configuration file, `-f`,
 /// `-s`, `-c` (so the windows group together) and `-g`, starting in `dir`.
 fn new_window_args(
@@ -1336,12 +1370,17 @@ impl App for Term {
             }
             let (search, search_current) = self.search_spans(&g.term);
             let link = self.hover_spans(&g.term);
+            // Where the link under the pointer leads, or the one the open
+            // context menu is for.
+            let menu = self.popups.as_ref().is_some_and(Popups::menu_open);
+            let status = if menu { self.menu_status.as_ref() } else { self.hover_status.as_ref() };
             let overlays = Overlays {
                 selection: &spans,
                 search: &search,
                 search_current,
                 preedit: Some(self.preedit.as_str()).filter(|p| !p.is_empty()),
                 link: &link,
+                status: status.map(|(text, top)| StatusLine { text, top: *top }),
             };
             if ui_active && let Some(p) = &mut self.popups {
                 p.paint();
@@ -1397,6 +1436,14 @@ mod tests {
         keep_fonts(&mut new, &old);
         assert!(same_fonts(&new, &old));
         assert!(!same_fonts(&file, &new), "the next reload sees a change");
+    }
+
+    /// The status line is over the row farthest from the pointer.
+    #[test]
+    fn the_status_line_keeps_away_from_the_pointer() {
+        assert!(!status_on_top(0, 24) && !status_on_top(11, 24), "upper half: over the bottom row");
+        assert!(status_on_top(12, 24) && status_on_top(23, 24), "lower half: over the top row");
+        assert!(!status_on_top(0, 1) && !status_on_top(0, 2) && status_on_top(1, 2));
     }
 
     /// A new window gets the same configuration file, `-f` and `-s`

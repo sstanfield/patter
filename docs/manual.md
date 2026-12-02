@@ -373,8 +373,16 @@ wraps onto the next row. Punctuation after a URL (a full stop, a closing
 bracket with no opening one) is not part of it. Only `http`, `https`,
 `mailto` and `file` links open.
 
-A hyperlink's text can say anything, whatever it points to, so file links
-are opened with care:
+A hyperlink's text can say anything, whatever it points to (`bank.example`
+over another address). So while you point at a link with Cmd or Ctrl held,
+and while the context menu is open on one, a line in inverse colours over
+the top or bottom row (the one away from the pointer) shows where it
+really leads: the full address, or for a file its real path and whether it
+will be opened or only shown. Characters that would be invisible there
+(zero-width ones, direction overrides) show as `�`. Read it before you
+click.
+
+File links are opened with care:
 
 - A file opens with its application only if opening it cannot run it.
   Programs and scripts you could run, applications and other bundles

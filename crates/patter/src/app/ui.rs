@@ -134,6 +134,8 @@ impl Term {
             MenuItem::NewWindow,
             MenuItem::ReloadConfig,
         ]);
+        let top = self.status_top(at);
+        self.menu_status = link.as_deref().map(|uri| (Self::link_status(uri), top));
         self.menu_link = link;
         if let Some(p) = &mut self.popups {
             p.open_menu(at, &items);

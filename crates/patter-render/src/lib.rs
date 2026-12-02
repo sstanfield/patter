@@ -19,7 +19,7 @@ extern crate alloc;
 mod builder;
 mod ui;
 
-pub use builder::{FrameBuilder, FrameOptions, FrameStats, Overlays, Span};
+pub use builder::{FrameBuilder, FrameOptions, FrameStats, Overlays, Span, StatusLine};
 pub use patter_font::{AtlasFormat, AtlasUpdate, CellMetrics};
 pub use ui::{UiBatch, UiBitmapOp, UiFrame, UiLayer, UiQuad, blend_over, mul255, ui_texel};
 

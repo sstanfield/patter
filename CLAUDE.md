@@ -70,8 +70,9 @@ commit locally, never push (give him the command if asked). Run
   and a cross-check against other terminals)"): what a link opens (D-78,
   `crates/patter/src/links.rs`), no control characters in a bracketed
   paste (D-79), the session ends when the child exits (D-80), and some
-  thirty more fixes. Its "Later" list: a link's target is not shown before
-  the click; draws per atlas page. Several Linux-side fixes were made by
+  thirty more fixes; then the status line that shows where a link leads
+  before the click (D-81). Its "Later" list: draws per atlas page, popups
+  after a reload. Several Linux-side fixes were made by
   reading only (no Linux machine): `try-me.md` section 11 says what Steve
   should run.
 - **Known gaps (by design for now):** each milestone's "Not done" lists in

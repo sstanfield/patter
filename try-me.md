@@ -131,6 +131,15 @@ compiles the shaders (cached after that). Nothing to report there.
       Cmd/Ctrl+click on `note`: your editor opens it. On `looks harmless`:
       the Finder shows `run.command` selected (Linux: the folder opens);
       nothing runs.
+- [ ] (new, D-81) Where a link leads shows before you click:
+      `printf '\e]8;;https://evil.example/login\e\\https://bank.example\e]8;;\e\\\n'`,
+      hold Cmd (Ctrl on Linux) and point at it: a light line over the
+      bottom row (the top row if the link is in the lower half of the
+      window) reads `https://evil.example/login`; it goes when you
+      release the key. Right click on the link: the line shows while the
+      menu is open. On the `looks harmless` link above it reads the
+      file's path and "(a program: shown, not opened)". Is it easy to
+      notice, and out of the way?
 - [ ] (new) A link to a file on another machine is only named:
       `printf '\e]8;;file://elsewhere/etc/hosts\e\\remote\e]8;;\e\\\n'`,
       Cmd/Ctrl+click: a message "A file on another computer".

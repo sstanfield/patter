@@ -334,3 +334,71 @@ fn preedit_on_the_last_row_leaves_a_link_underline_on_another_row_alone() {
     assert_eq!(without, [(0, 10 * m.width as u16)]);
     assert_eq!(underlines(Some("ab"), &mut f), without, "composing on row 2 changed the underline on row 0");
 }
+
+/// The status line (where a hovered link leads): over the bottom or the
+/// top row from the left, with a blank cell each side, in inverse colors;
+/// what it covers is not drawn (text, the link's underline, the cursor);
+/// too long, it is cut and ends with `…`.
+#[test]
+fn the_status_line_covers_its_row_and_is_cut_to_it() {
+    use patter_render::StatusLine;
+    let mut f = fonts();
+    let m = f.metrics();
+    // The cursor ends on the bottom row, column 3.
+    let t = term(20, 3, "top row with a link\r\n\r\nabc");
+    let view = Size::new(20 * m.width, 3 * m.height);
+    let link = [Span { row: 0, col0: 0, col1: 19 }];
+    let build = |status: Option<StatusLine<'_>>, f: &mut Fonts| {
+        let mut b = FrameBuilder::new(FrameOptions::default());
+        let ov = Overlays { link: &link, status, ..Overlays::default() };
+        let frame = b.build(&t, f, view, &ov);
+        let row_of = |y: i16| (y.max(0) as u32 / m.height) as usize;
+        // Per row: glyphs drawn (not emptied), the widest background's
+        // span, and the decorations as (x, width).
+        let glyphs: Vec<usize> =
+            (0..3).map(|r| frame.glyphs.iter().filter(|g| g.size != [0, 0] && row_of(g.pos[1]) == r).count()).collect();
+        let bg: Vec<u16> = (0..3)
+            .map(|r| frame.bg.iter().filter(|b| b.row as usize == r).map(|b| b.span).max().unwrap_or(0))
+            .collect();
+        let deco: Vec<(usize, i16, u16)> =
+            frame.decorations.iter().map(|d| (row_of(d.pos[1]), d.pos[0], d.size[0])).collect();
+        let fg = frame.bg.last().map(|b| b.color);
+        (glyphs, bg, deco, fg)
+    };
+    let w = m.width as u16;
+    let (glyphs, _, deco, _) = build(None, &mut f);
+    assert_eq!(glyphs, [15, 0, 3]);
+    assert!(deco.contains(&(0, 0, 19 * w)), "the link's underline: {deco:?}");
+    assert!(deco.iter().any(|d| d.0 == 2) || glyphs[2] == 3, "the cursor is on the bottom row");
+
+    // Over the bottom row: "abc" and the cursor are gone, the status's
+    // seven characters are there on nine cells of inverse background.
+    let (glyphs, bg, deco, fg) = build(Some(StatusLine { text: "x.y/abc", top: false }), &mut f);
+    assert_eq!((glyphs[0], glyphs[2], bg[2]), (15, 7, 9));
+    assert_eq!(fg, Some([229, 229, 229, 255]), "the default foreground as background");
+    assert!(!deco.iter().any(|d| d.0 == 2), "no cursor under the status line: {deco:?}");
+    assert!(deco.contains(&(0, 0, 19 * w)), "the underline on the top row stays");
+
+    // Over the top row, too long: 17 characters and `…` on all 20 cells;
+    // the link's underline under it is not drawn.
+    let long = "https://example.com/a/very/long/path";
+    let (glyphs, bg, deco, _) = build(Some(StatusLine { text: long, top: true }), &mut f);
+    assert_eq!((glyphs[0], bg[0], glyphs[2]), (18, 20, 3));
+    assert!(!deco.iter().any(|d| d.0 == 0), "{deco:?}");
+
+    // Shorter than the link: the underline goes on where the status ends.
+    let (_, bg, deco, _) = build(Some(StatusLine { text: "ab", top: true }), &mut f);
+    assert_eq!(bg[0], 4);
+    assert!(deco.contains(&(0, 4 * w as i16, 15 * w)), "{deco:?}");
+
+    // Nothing to say, or no room: nothing is drawn, nothing panics.
+    let (glyphs, ..) = build(Some(StatusLine { text: "", top: true }), &mut f);
+    assert_eq!(glyphs, [15, 0, 3]);
+    for (cols, rows) in [(1u16, 1u16), (2, 1), (3, 2), (4, 1)] {
+        let t = term(cols, rows, "中");
+        let mut b = FrameBuilder::new(FrameOptions::default());
+        let ov =
+            Overlays { status: Some(StatusLine { text: "https://中文.example", top: false }), ..Overlays::default() };
+        b.build(&t, &mut f, Size::new(cols as u32 * m.width, rows as u32 * m.height), &ov);
+    }
+}

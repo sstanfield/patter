@@ -1518,7 +1518,7 @@ worktrees: the core; the app and PTY; platform, renderers and fonts), plus
 a pass by hand over the two classic holes: what the terminal writes back to
 the program, and what a click on a link runs. 35 entries below (some hold
 several fixes), each with its test unless said otherwise. Three are
-decisions:
+decisions (and D-81 followed from the "Later" list):
 
 **D-78 What opening a link does** (`crates/patter/src/links.rs`). A link's
 target is the program's choice (an OSC 8 hyperlink shows any text over any
@@ -1549,8 +1549,41 @@ CVE-2025-49091 and iTerm2's CVE-2023-46321. Now:
 
 Left: between the check and the opener the file could be swapped (needs
 local write access to the path); `mailto:` goes to the mail program
-whatever its parameters; and patter does not show a link's target before
-the click (below, "Later").
+whatever its parameters. A link's target is shown before the click since
+D-81.
+
+**D-81 A link's target is shown before the click** (2026-12-01, after
+the review, at Steve's request). An OSC 8 link can read
+`https://bank.example` and lead anywhere; other terminals show the target
+while hovering, and patter showed nothing. Now a status line says where
+the link leads while the pointer is on it with the link modifier held,
+and while the context menu is open on one (the two ways to open a link):
+
+- **What it says** (`links::describe`): what `target` decided, in
+  words. A URL as it is; a local file as its resolved path, with "(a
+  program: shown, not opened)" when it is only revealed; "(another
+  computer: not opened)"; "(not opened)" for anything else. Controls,
+  zero-width characters, direction marks and overrides, the soft hyphen
+  and tag characters are shown as U+FFFD: nothing in the address is
+  invisible or reordered (patter draws cells left to right; there is no
+  bidi to abuse, and the hidden characters are the rest of that trick).
+  Not done: a mixed-script host name (Cyrillic `е` in `example`) is
+  shown as it is, as text; browsers show punycode there.
+- **Where** (`Overlays::status`, a `StatusLine`, drawn by the frame
+  builder as cells in the terminal's font): over the top row when the
+  pointer is in the lower half of the grid, else over the bottom row, so
+  it covers neither the link nor, mostly, the menu; from the left, a
+  blank cell each side, in inverse colors (the default foreground as
+  background), cut with `…` (the start of an address is the part that
+  matters). It replaces what the row shows there, its underline and the
+  cursor included, and takes a wide character's second half with the
+  first. Not a Turbo Ferret popup: it has to appear with no delay, stay
+  out of the pointer's way and never take input.
+- Tests: `the_status_line_says_where_a_link_leads`, `the_status_line_
+  covers_its_row_and_is_cut_to_it`, `the_status_line_keeps_away_from_
+  the_pointer`; golden scenes `link_status`, `link_status_cut`,
+  `link_status_short` (Metal and GL match them); `cache_fuzz` draws
+  random status lines.
 
 **D-79 No control characters inside a bracketed paste** (changes
 `PLAN.md` 10.5, which removed ESC only). A Ctrl+C (0x03) in pasted text
@@ -1723,10 +1756,8 @@ against a fresh one, pixel for pixel).
 
 Later, noted and not done:
 
-- **A link's target is not shown before the click.** An OSC 8 link can
-  read `https://bank.example` and point elsewhere; other terminals show
-  the target while hovering. Wants a small overlay (or a line in the
-  context menu). The file half of the risk is closed by D-78.
+- A link's target was not shown before the click: done since (D-81).
+  Left of it: mixed-script host names are shown as they are.
 - Text on several atlas pages is drawn in one run per change of page
   (frame order, the post-M8 fix): thousands of draws for a screen of
   CJK text over three pages. Draw page by page where no glyphs of

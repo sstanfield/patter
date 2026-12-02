@@ -5,7 +5,7 @@
 //! `CACHE_FUZZ_STEPS=60000` for a long run.
 
 use patter_font::{FontConfig, FontData, Fonts};
-use patter_render::{FrameBuilder, FrameOptions, Insets, Overlays, Size, Span, render};
+use patter_render::{FrameBuilder, FrameOptions, Insets, Overlays, Size, Span, StatusLine, render};
 use patter_render_soft::SoftRenderer;
 use patter_vt::{GridSize, NoHost, ScrollDelta, TermOptions, Terminal};
 
@@ -253,7 +253,12 @@ fn run(seed: u64, steps: usize, small_pages: bool) {
             1 => Some("e\u{301}x"),
             _ => None,
         };
-        let ov = Overlays { selection: &sel, search: &search, search_current: current, preedit, link: &link };
+        let status = match r.below(8) {
+            0 => Some(StatusLine { text: "https://example.com/a/long/path/中文/x", top: true }),
+            1 => Some(StatusLine { text: "x.y", top: false }),
+            _ => None,
+        };
+        let ov = Overlays { selection: &sel, search: &search, search_current: current, preedit, link: &link, status };
         b1.set_options(opts);
         let frame = b1.build(&t, &mut f1, viewport, &ov);
         render(&frame, &mut r1);

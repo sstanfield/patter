@@ -452,6 +452,11 @@ impl Popups {
         self.menu.is_some() || self.search.is_some() || self.dialog.is_some()
     }
 
+    /// The context menu is open.
+    pub fn menu_open(&self) -> bool {
+        self.menu.is_some()
+    }
+
     /// A modal popup (menu or message window) is open: nothing reaches the
     /// terminal until it closes.
     pub fn is_modal(&self) -> bool {

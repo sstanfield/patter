@@ -371,6 +371,10 @@ The builder (`builder.rs`):
    the cell's glyph again in the background color; unfocused it is hollow.
    Input method text (`Overlays::preedit`) replaces the cursor: default
    colors, underlined, shifted left to fit the row and cut if wider.
+   The status line (`Overlays::status`, a `StatusLine`: where a hovered
+   link leads) is drawn first, over the top or bottom row in inverse
+   colors, cut with `…`; link underlines and the cursor under it are left
+   out, and it never ends in the middle of a wide character.
    Overlays that replace what is under them blank it first: `clear_cells`
    empties the row's glyphs whose middle lies in the area and cuts its
    decorations around it (`row_starts` says where each display row's
@@ -516,6 +520,10 @@ after any shader change, on X11 (and on macOS with the fallback).
   or `Elsewhere` (another machine: a message). Pure but for the file
   checks; `Term::open_link` (`app/ui.rs`) applies it through
   `Platform::open_url` / `open_path`. Add a scheme here, nowhere else.
+  `describe(uri, hostname)` is the same in words, for the status line
+  (D-81): `Term` keeps it with the hovered link (`hover_status`, set in
+  `update_hover`) and with the link the context menu was opened on
+  (`menu_status`), each with the row it goes over (`status_on_top`).
 - `io.rs`: `SharedLock` (the terminal and `HostState`, which collects what
   `advance` reports: replies, title, bell, OSC 52, OSC 7); the reader thread
   (only reads, into a `ReadQueue` of at most 1 MiB) and the parser thread

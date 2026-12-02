@@ -130,6 +130,13 @@ fn link_hover() {
     check("link_hover");
 }
 
+#[test]
+fn link_status() {
+    check("link_status");
+    check("link_status_cut");
+    check("link_status_short");
+}
+
 /// Glyphs spread over several atlas pages, drawn in frame order.
 #[test]
 fn glyph_order_over_pages() {

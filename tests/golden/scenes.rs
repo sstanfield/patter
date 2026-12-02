@@ -8,7 +8,8 @@
 use patter_font::{FontConfig, FontData, Fonts};
 #[allow(unused_imports)]
 use patter_render::{
-    FrameBuilder, FrameOptions, Insets, Overlays, Renderer, Size, Span, UiBatch, UiBitmapOp, UiFrame, UiQuad, render,
+    FrameBuilder, FrameOptions, Insets, Overlays, Renderer, Size, Span, StatusLine, UiBatch, UiBitmapOp, UiFrame,
+    UiQuad, render,
 };
 #[allow(unused_imports)]
 use patter_vt::{GridSize, NoHost, TermOptions, Terminal};
@@ -77,6 +78,8 @@ struct Scene {
     preedit: Option<&'static str>,
     /// A hovered link's cells (underlined).
     link: Vec<Span>,
+    /// The status line (where the hovered link leads).
+    status: Option<StatusLine<'static>>,
     /// UI quads drawn over the frame (Turbo Ferret's popups).
     ui: Option<fn() -> UiFrame>,
 }
@@ -97,6 +100,7 @@ impl Scene {
             search_current: None,
             preedit: None,
             link: Vec::new(),
+            status: None,
             ui: None,
         }
     }
@@ -123,6 +127,7 @@ impl Scene {
             search_current: self.search_current,
             preedit: self.preedit,
             link: &self.link,
+            status: self.status,
         };
         let ui = self.ui.map(|make| make());
         let mut builder = FrameBuilder::new(self.opts);
@@ -231,6 +236,27 @@ fn scenes() -> Vec<Scene> {
     // in the foreground color, across a soft wrap, over colored text.
     let mut s = Scene::new("link_hover", "see \x1b[33mhttps://example.com/a\x1b[m/b now", 20, 2);
     s.link = vec![Span { row: 0, col0: 4, col1: 20 }, Span { row: 1, col0: 0, col1: 7 }];
+    v.push(s);
+
+    // The status line (D-81): where the hovered link leads, over the bottom
+    // row in inverse colors, replacing what was there (colored text, the
+    // cursor); and over the top row, too long for it (cut with `…`), over
+    // a wide character that is cut in half by its end and over the link's
+    // own underline.
+    let text = "an \x1b]8;;https://evil.example/login\x1b\\innocent link\x1b]8;;\x1b\\ here\r\n\r\n\x1b[32mgreen text below\x1b[m";
+    let mut s = Scene::new("link_status", text, 28, 3);
+    s.opts.cursor_on = true;
+    s.opts.focused = true;
+    s.link = vec![Span { row: 0, col0: 3, col1: 16 }];
+    s.status = Some(StatusLine { text: "https://evil.example/login", top: false });
+    v.push(s);
+    let text = "\x1b[1;23H中\x1b[1;1H\x1b[44mlink that fills the row\x1b[m\r\nrow two";
+    let mut s = Scene::new("link_status_cut", text, 24, 2);
+    s.link = vec![Span { row: 0, col0: 0, col1: 23 }];
+    s.status = Some(StatusLine { text: "https://example.com/a/very/long/path/日本語/index.html", top: true });
+    v.push(s);
+    let mut s = Scene::new("link_status_short", "ab\r\ncd中文 after", 14, 2);
+    s.status = Some(StatusLine { text: "x.y", top: false });
     v.push(s);
 
     // M7 acceptance: the Unicode test page (`tests/unicode/test-page.txt`),

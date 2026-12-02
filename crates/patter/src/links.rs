@@ -13,6 +13,9 @@
 //!   opening cannot run it; otherwise it is shown in the file manager;
 //! - a file on another machine (`ls --hyperlink` over ssh) is not opened:
 //!   the same path here is another file.
+//!
+//! And before the click, the user sees where the link leads ([`describe`],
+//! D-81): its text may say `https://bank.example` over any other target.
 
 use std::path::{Path, PathBuf};
 
@@ -103,6 +106,33 @@ pub fn target(uri: &str, local_host: Option<&str>) -> Option<Target> {
         return Some(Target::Elsewhere { host: host.chars().take(80).collect(), path });
     }
     file_target(&path_from_bytes(path)?, cfg!(target_os = "macos"))
+}
+
+/// What the status line says while the pointer is on a link (or its menu
+/// is open): where a click leads, in the words of [`target`]. A URL as it
+/// is; a local file as its resolved path, with a note when it is only
+/// shown; a file elsewhere and anything not opened, with a note saying so.
+/// Characters that would not show (controls, zero-width and
+/// direction-changing ones) are replaced by `\u{FFFD}`: nothing hides in it.
+pub fn describe(uri: &str, local_host: Option<&str>) -> String {
+    let text = match target(uri, local_host) {
+        Some(Target::Url(url)) => url,
+        Some(Target::File { path, reveal: false }) => path.display().to_string(),
+        Some(Target::File { path, reveal: true }) => format!("{} (a program: shown, not opened)", path.display()),
+        Some(Target::Elsewhere { host, path }) => format!("{host}: {path} (another computer: not opened)"),
+        None => format!("{uri} (not opened)"),
+    };
+    text.chars().map(|c| if hidden(c) { '\u{FFFD}' } else { c }).collect()
+}
+
+/// Characters with nothing to see that change how text reads: controls,
+/// zero-width spaces and joiners outside emoji, direction marks and
+/// overrides, the soft hyphen, the byte-order mark.
+fn hidden(c: char) -> bool {
+    c.is_control()
+        || matches!(c,
+            '\u{AD}' | '\u{61C}' | '\u{180E}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{206F}' | '\u{FEFF}' | '\u{E0000}'..='\u{E007F}')
 }
 
 /// The host and the path (percent-decoded bytes) of a `file://host/path`
@@ -225,6 +255,31 @@ mod tests {
         ] {
             assert_eq!(target(u, None), None, "{u:?}");
         }
+    }
+
+    /// The status line says where a click leads, whatever the link's text
+    /// says, and shows what would otherwise be invisible.
+    #[test]
+    fn the_status_line_says_where_a_link_leads() {
+        assert_eq!(describe("https://evil.example/login", None), "https://evil.example/login");
+        assert_eq!(describe("mailto:a@example.com", None), "mailto:a@example.com");
+        assert_eq!(describe("ssh://host/", None), "ssh://host/ (not opened)");
+        assert_eq!(describe("https://a.example/\u{1b}[2J", None), "https://a.example/\u{fffd}[2J (not opened)");
+        // A right-to-left override or a zero-width space cannot dress a host up.
+        assert_eq!(
+            describe("https://exa\u{200b}mple.com/\u{202e}moc.live", None),
+            "https://exa\u{fffd}mple.com/\u{fffd}moc.live"
+        );
+        assert_eq!(
+            describe("file://elsewhere/etc/hosts", Some("box")),
+            "elsewhere: /etc/hosts (another computer: not opened)"
+        );
+        assert_eq!(describe("file:///no/such/file.txt", None), "file:///no/such/file.txt (not opened)");
+        // Local files: the resolved path, and what will happen to a program.
+        let sh = std::fs::canonicalize("/bin/sh").unwrap();
+        assert_eq!(describe("file:///bin/sh", None), format!("{} (a program: shown, not opened)", sh.display()));
+        let dir = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+        assert_eq!(describe(&format!("file://{}", dir.display()), None), dir.display().to_string());
     }
 
     #[test]
