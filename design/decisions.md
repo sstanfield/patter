@@ -210,7 +210,8 @@ Emoji base, or a regional-indicator pair. A cluster that would need to widen
 with no room (last column) stays narrow (mode 2027, VS16) or starts a new cell
 on the next line (default mode), matching `wcswidth`. Clusters are capped at 64
 bytes; further combining code points are dropped. *Emoji sequences changed
-by D-76: they are two cells in the default mode too.*
+by D-76: they are two cells in the default mode too (a skin tone only on
+an Emoji_Modifier_Base: third review).*
 
 **D-17 Parser: differences from `vte`, and string termination** (2026-11-30).
 CAN/SUB inside an OSC or DCS string dispatch the string before executing (the
@@ -1508,6 +1509,239 @@ of chords matches both; Ctrl and Shift chords reach the app past AppKit's
 key equivalents (native macOS backend). A program using the kitty protocol no longer
 sees those chords on macOS, as on Linux. Test:
 `ctrl_shift_shortcuts_work_everywhere`.
+
+## Review (2026-12-01, third: security and a cross-check against other terminals)
+
+Steve asked for another review with security in mind, checked against the
+problems other terminals have had. Done as before (three reviewers in
+worktrees: the core; the app and PTY; platform, renderers and fonts), plus
+a pass by hand over the two classic holes: what the terminal writes back to
+the program, and what a click on a link runs. 35 entries below (some hold
+several fixes), each with its test unless said otherwise. Three are
+decisions:
+
+**D-78 What opening a link does** (`crates/patter/src/links.rs`). A link's
+target is the program's choice (an OSC 8 hyperlink shows any text over any
+URI) and went straight to `open` / `xdg-open`, which do whatever the
+system does with it: for a local file that can mean running it (a
+`.command` or `.terminal` file, an application bundle, a `.desktop`
+launcher). This is the class of kitty's CVE-2025-43929, Konsole's
+CVE-2025-49091 and iTerm2's CVE-2023-46321. Now:
+
+- `http`, `https` and `mailto` URIs go to the opener as they are; a URI
+  with a control character is no link.
+- A `file` URI must name this machine (no host, `localhost`, or
+  `gethostname`, with or without the domain). One of another machine (`ls
+  --hyperlink` over ssh) is not opened: a message names the machine and
+  the path (`Dialog::LinkElsewhere`).
+- The path is percent-decoded (an encoded extension hides nothing; a NUL
+  refuses it; `#L10` and `?x` are dropped) and resolved (`canonicalize`: a
+  symbolic link is judged by what it points to, and the opener gets the
+  path that was looked at, not the URI).
+- It is opened only if opening cannot run it. An executable file, a
+  launcher by its extension (`LAUNCHERS`: also those that need no
+  executable bit: `.terminal`, `.inetloc`, `.webloc`, `.jar`, `.desktop`,
+  installers, disk images) and, on macOS, any directory with an extension
+  (bundles) are **revealed** instead: `open -R` (selected in the Finder),
+  or on Linux the folder is opened. Nothing is asked: revealing is always
+  safe, and the user can still open it there.
+- `Platform::open_path(path, reveal)` is new; the policy is the app's.
+
+Left: between the check and the opener the file could be swapped (needs
+local write access to the path); `mailto:` goes to the mail program
+whatever its parameters; and patter does not show a link's target before
+the click (below, "Later").
+
+**D-79 No control characters inside a bracketed paste** (changes
+`PLAN.md` 10.5, which removed ESC only). A Ctrl+C (0x03) in pasted text
+interrupts zsh and bash in the middle of the paste: the terminal driver
+sends SIGINT before the shell reads the byte, the shell drops the paste,
+and the rest of the text is read as typed, a command line with its Enter
+included. Reproduced in the shim with both shells (`echo one^Cecho
+BROKE-OUT` ran the second command). Now every C0 control except tab and
+newline, DEL, and the C1 controls (U+0080 to U+009F) are removed inside
+the brackets, whatever `paste_sanitize` says (it is for programs without
+bracketed paste), as xterm, VTE and Alacritty do. Test:
+`bracketed_paste_cannot_be_escaped`.
+
+**D-80 The session ends when the child exits.** Readers of the PTY
+report the end of output once the child has exited and nothing is left
+to read, not only when the terminal closes. On Linux a pseudo-terminal
+is not hung up when its session leader exits, so a job the shell left
+behind (`sleep 1000 &`, `gitk &`, then `exit`) kept the terminal open
+and the window stayed, with no shell. A thread per `Pty` watches the
+child with `waitid(WNOWAIT)` (it does not reap: `wait`, `child_exited`
+and `Drop` are unchanged) and closes a pipe the readers poll; output
+still on its way gets 30 ms. **Not seen failing here** (macOS revokes
+the terminal, so the test passes before and after): Steve's Linux run
+of `cargo test -p patter-pty` is the confirmation.
+
+Security, besides D-78 and D-79:
+
+1. The OSC 52 "Allow clipboard reading?" question (only with `osc52 =
+   "copy-paste"`) appears when a program likes: the user's next Enter or
+   Space pressed "Allow" and the clipboard was sent at once. Keys no
+   longer answer it (Escape denies); the mouse does.
+   `typing_does_not_allow_clipboard_reading`.
+2. The multi-line paste question counted lines with `str::lines`, which
+   does not know a bare CR, which the paste sends as Enter: text with CR
+   line ends ran three commands unasked. It also cut long lines at 60
+   bytes with no mark, hiding a command after a run of blanks. Lines are
+   counted as Enters; a cut line ends with `…`; control characters show
+   as signs. `the_paste_question_counts_lines_as_enters_and_shows_what_
+   was_cut`.
+3. OSC 52 read replies went around the reply limit (a flood of queries,
+   each answered with the whole clipboard); they are replies like the
+   others now.
+4. OSC 7's directory for New Window is only taken from a URI of this
+   machine, decoded strictly (`%+f` was a byte; `%00` made the spawn fail
+   silently). `the_osc7_directory_must_be_on_this_machine`.
+5. An `ESC k` title starting with `52;` got OSC 52's limit: a megabyte
+   of title to the window system, copied by each `CSI 22 t`.
+   `an_esc_k_title_starting_with_52_keeps_the_osc_limit`.
+6. X11: a middle click pasted patter's own older selection whenever
+   reading PRIMARY failed (the owner slow, or its selection sent in
+   pieces): a command line selected an hour ago instead of nothing. Now
+   only what the owner gives, or patter's own when it was too big to
+   offer and nobody has selected since (`primary_text`). A property with
+   more than was asked for is refused, not pasted in part; a
+   `SelectionClear` from before a newer `Own` no longer disowns it. By
+   reading and type-checking for Linux: `primary_between_two_clients`
+   needs an X server.
+7. macOS: text from the input system with an unpaired surrogate was
+   undefined behaviour in objc2's `to_string` (NULL from `UTF8String`
+   made into a slice): an abort in debug builds, the string lost in
+   release. Read as UTF-16 now. `text_with_an_unpaired_surrogate_keeps_
+   the_rest`.
+8. Variables describing the terminal patter was started from no longer
+   reach the child: `TMUX`, `TMUX_PANE`, `STY`, `WINDOWID`, `TERMCAP`,
+   `ITERM_*`, `KITTY_*`, `LC_TERMINAL*`, `VTE_VERSION` and the like
+   (`STALE_VARS`). `the_environment_does_not_describe_another_terminal`.
+9. Font discovery read anything named like a font: a FIFO blocked the
+   scan (on the main thread) for ever. Regular files up to 1 GiB only.
+
+Checked and sound: everything written back to the program (DA, DSR,
+DECRQM, DECRQSS, XTGETTCAP, XTVERSION, the kitty query, OSC 4/10/11/12
+queries, OSC 52) is built from state or from parsed values, never from
+the program's own bytes, and there is no title report (`CSI 21 t`: the
+hole of xterm, rxvt, Ghostty and iTerm2 at one time or another); ENQ has
+no answerback; synchronized output times out; `--install-terminfo`
+writes no file in a shared directory; descriptors are close-on-exec;
+nothing between fork and exec allocates; a reply flood stays near 1 MB
+queued.
+
+Denial of service (the terminal locked or memory growing from output):
+
+10. REP in insert mode shifted the row for every character (5.3 s of
+    lock per 64 KiB of `CSI 9999 b` at 300×80), and without autowrap
+    rewrote the last column through the row's side table (15.7 s). REP
+    now works row by row (`State::repeat`): one shift per row in insert
+    mode, the count cut at the last column without autowrap. On an odd
+    width a wide character's REP left old text in the last column of
+    rows that literal printing scrolls out: two screenfuls there.
+    `rep_floods_stay_fast_in_insert_mode_and_without_autowrap`,
+    `rep_equals_printing_in_every_mode` (random cases against literal
+    printing in every mode; 30,000 in a long run).
+11. Reflow placed OSC 133 marks with a pass over all of them per cell:
+    one long line with a mark on each row took 3 s to resize.
+12. The link lookup counted brackets again for each trailing one it cut:
+    57 ms per mouse move on a URL followed by rows of `)`.
+13. Word selection in a one-column alternate screen underflowed (a hang
+    in release builds).
+14. The glyph caches kept every cluster that draws nothing (they take
+    no atlas room, so the atlas filling never dropped them): 43 MB for
+    2.5 MB of output, without limit. All three caches are capped
+    (`CACHE_CAP`).
+15. The configuration's duplicate check was quadratic (20,000 entries:
+    seconds); a set now.
+
+Behaviour:
+
+16. **A scroll region from the top row feeds the scrollback** (rows kept
+    below it: a status line, apt's progress bar), as in xterm, VTE and
+    Alacritty and as `PLAN.md` 3.3 says ("rows that scroll off the top
+    of the primary screen"). They were dropped: the old test
+    `partial_scroll_region_does_not_feed_scrollback` asserted it, and is
+    now `a_region_from_the_top_row_feeds_scrollback`.
+17. **The child gets a UTF-8 locale when none is inherited** (patter
+    started from the Finder or the Dock: `ls` showed `caf??`): `LANG`
+    from the system's locale (`NSLocale`) if installed, else
+    `en_US.UTF-8`, else `C.UTF-8`. `LC_ALL`, `LC_CTYPE` or `LANG` set by
+    the user stay.
+18. The terminal is told its input is UTF-8 (`IUTF8`): Backspace in a
+    line the terminal driver reads (a password prompt) erased one byte
+    of a character.
+19. Clear Scrollback and Reset Terminal were bytes fed through the
+    parser, which is often in the middle of the program's own sequence
+    or character at that moment: `196mred` printed as text. They are
+    `Terminal::clear_scrollback` and `Terminal::reset` now; Reset also
+    abandons a string that never ended (what a user resets for).
+20. A skin-tone modifier (D-76) joined any character with the Emoji
+    property: `1`, `#`, `*`, ©. Only an Emoji_Modifier_Base now (a new
+    property bit from `ucdgen`).
+21. A pictograph that is text by default and that only the emoji font
+    has (🛠; ⏺ before STIX was added) was a missing-glyph box until some
+    emoji had loaded that font, and stayed one after (the miss was
+    cached). Emoji and pictographs load the emoji font when nothing else
+    has them.
+22. A padding mark was set on a row that does not wrap (the last line
+    below a scroll region); reflow then counted the cell as text.
+23. `Pty::spawn` failed when patter's own working directory had been
+    deleted (also a New Window from such a patter): the child starts at
+    home or `/`.
+24. No context menu over a question (its entries acted with the question
+    open). Key and mouse releases are handled while a popup is open (a
+    key or button the program saw go down stayed down for it; a drag
+    stayed selecting). Losing focus clears the link hover.
+25. New Window passes `-c` and `-g` on. Closing asks under `-e program`
+    when the program is not a shell (`is_shell`).
+26. Replies were dropped while more than 1 MiB of anything waited for
+    the child, a large paste included; only replies count now.
+27. The visual bell's blend left the frame non-opaque (alpha 207; on a
+    composited X11 or Wayland desktop the window would flash
+    see-through) and had no specification. It is premultiplied like
+    glyphs and UI quads (`patter_render::flash_premultiplied`), and the
+    GPU checks cover it (`check_flash`).
+28. A preedit on the last row cut link underlines on other rows.
+29. X11 and Wayland: a wake from the parser thread called miniquad's
+    `schedule_update`, whose lock miniquad's main loop reads with
+    `try_lock().unwrap()`: a rare panic of the main thread, for a call
+    that does nothing without a blocking loop (tf-updates.md M-9).
+30. macOS: a draw asked for before the wake source existed was recorded
+    as pending with nothing signalled; later requests were no-ops.
+31. A byte-order mark at the start of the configuration file lost its
+    first line.
+32. GL: each glyph run's instance buffer started at 1024 instances and
+    was kept (42 MiB for a screen of CJK text over three atlas pages);
+    runs after the first start at 16. Not tested (needs a GL context).
+
+Tests kept from the reviewers: `crates/patter-vt/tests/fuzz_more.rs`
+(run on demand: split-feed equivalence, text and cursor across reflow,
+the readers and more invariants on random screens) and
+`crates/patter-render-soft/tests/cache_fuzz.rs` (a long-lived builder
+against a fresh one, pixel for pixel).
+
+Later, noted and not done:
+
+- **A link's target is not shown before the click.** An OSC 8 link can
+  read `https://bank.example` and point elsewhere; other terminals show
+  the target while hovering. Wants a small overlay (or a line in the
+  context menu). The file half of the risk is closed by D-78.
+- Text on several atlas pages is drawn in one run per change of page
+  (frame order, the post-M8 fix): thousands of draws for a screen of
+  CJK text over three pages. Draw page by page where no glyphs of
+  different pages overlap.
+- REP of a non-ASCII character still costs about 1 s of lock per 64 KiB
+  of `CSI 9999 b` at 300×80 (0.1 to 0.2 s at 80×24): a screenful of
+  `print` calls per sequence. Writing the cells directly per row would
+  bring it to the ASCII path's 80 ms.
+- A configuration reload does not reach the popups (their colors and
+  fonts are from the start).
+- X11 PRIMARY: a late answer to a read that timed out is taken as the
+  answer to the next read.
+- Not confirmed on Linux (no machine here): D-80, the X11 PRIMARY
+  changes, the wake change, the visual bell's blend and the GL buffer
+  size. `try-me.md` section 11 lists what to run.
 
 ## Review (2026-12-01, after M8)
 

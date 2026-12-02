@@ -167,6 +167,13 @@ overwriting `[a, b)` (or splitting at `a == b`), then mutate through
 - `tests/fuzz.rs`: random bytes biased towards real sequences, resizes,
   scrollback moves, with invariant checks after every step. Quick in
   `cargo test`; `long_fuzz` is `#[ignore]`d (`FUZZ_SECS`, `FUZZ_SEED`).
+- `tests/fuzz_more.rs` (all `#[ignore]`d, `FUZZ_SECS` each): more
+  invariants and the readers (search, links, selection) on random screens;
+  a stream fed whole, in chunks and byte by byte gives the same result;
+  every resize keeps the text and the cursor's place. Run them after
+  touching the parser, printing, scrolling or reflow.
+- `rep_equals_printing_in_every_mode` (`tests/csi.rs`): REP against
+  literal printing on random setups (`REP_CASES` for a long run).
 - `tests/parser_diff.rs`: normalised action streams against `vte`; each
   intentional difference is handled in one place (D-17).
 - `tests/corpus.rs`: replays `tests/corpus/*.bin` at 80×24 and compares with
@@ -183,14 +190,17 @@ compiles on other targets and fails `spawn` with `Unsupported` (ConPTY later).
 `Pty::spawn`:
 
 1. In the parent, before anything else: the environment (inherited, minus
-   `LINES`/`COLUMNS`, plus `TERM` (default `xterm-256color`), `COLORTERM`,
+   what describes the terminal patter was started from: `STALE_VARS`,
+   `STALE_PREFIXES` (`LINES`, `TMUX`, `WINDOWID`, `ITERM_*`, ...), plus
+   `TERM` (default `xterm-256color`), `COLORTERM`,
    `TERM_PROGRAM(_VERSION)`, plus `PtyConfig::env`), the program's path (a
    `PATH` search; we call `execve`, not `execvp`, because the child may not
    allocate), argv (with `-name` as `argv[0]` for a login shell), envp and the
    working directory as C strings.
 2. `posix_openpt` + `grantpt` + `unlockpt`; the slave name (`ptsname_r` on
    Linux, `ptsname` under a lock elsewhere); the slave opened with `O_NOCTTY`;
-   the size set with `TIOCSWINSZ`. All descriptors close-on-exec (atomically
+   `IUTF8` set on it (Backspace erases a character, not a byte, in lines
+   the terminal driver reads); the size set with `TIOCSWINSZ`. All descriptors close-on-exec (atomically
    where the platform allows) and moved above 2 (`above_stdio`): a parent
    running with stdin or stderr closed would otherwise get them at 0..=2,
    where the child's `dup2`s clobber them.
@@ -207,9 +217,14 @@ compiles on other targets and fails `spawn` with `Unsupported` (ConPTY later).
    errno, returned as the error (after reaping the child).
 
 Readers and writers are `try_clone`s of the master (`File`s). A reader waits
-with `poll` on the master and on a wake pipe whose write end the `Pty` owns:
-dropping the `Pty` closes it and every reader returns end-of-output, even if
-the child ignores SIGHUP and keeps the terminal open. The reader also turns
+with `poll` on the master and on two pipes. The wake pipe's write end the
+`Pty` owns: dropping the `Pty` closes it and every reader returns
+end-of-output, even if the child ignores SIGHUP and keeps the terminal
+open. The exit pipe's write end is closed by a thread that watches the
+child (`watch_exit`: `waitid` with `WNOWAIT`, so it never reaps): once the
+child has exited and nothing is left to read (30 ms of grace), readers
+return end-of-output too (D-80: on Linux a job the shell left behind keeps
+the terminal open, and the window would stay). The reader also turns
 Linux's `EIO` at the end into EOF and tolerates a non-blocking master
 (`PtyWriter::set_nonblocking`, for queued pastes; the flag is shared by all
 handles). `child_exited` uses `waitpid(WNOHANG)`; `wait` blocks in `waitpid`
@@ -300,6 +315,13 @@ Turbo Ferret's `color_glyph` at the em size, scaled to fit the cells, into
 glyphs. For a cluster, `seq::ligature` first finds the sequence's own glyph
 in the same font (D-67); a glyph without an image falls back to
 `resolve_outline` (outline fonts only).
+
+`resolve`'s last step: text no other font has is taken from a color font
+that is loaded already; an emoji or pictograph that is text by default (🛠)
+loads the color font for it (a Nerd icon never does: the emoji font is
+188 MB). The three caches (`cache`, `clusters`, `resolved`) are capped at
+`CACHE_CAP` entries: glyphs that draw nothing take no atlas room, so the
+atlas filling up never drops them.
 
 **Atlas full:** everything (both atlases) is cleared and `generation`
 bumped (see the traps in CLAUDE.md). Pages are 1024² by default, at most
@@ -442,8 +464,10 @@ there are no vertex descriptors. The fragment shaders work in integers from
 `[[position]]` (pixel centers): glyph texels are `read()` at
 `uv + (pixel − origin)`, coverage goes through the gamma table passed as 256
 bytes, and `rect_fs` is `rect_covers` transcribed. Blending is
-`(One, OneMinusSourceAlpha)` for glyphs and `(SourceAlpha,
-OneMinusSourceAlpha)` for the visual bell, as in GL.
+`(One, OneMinusSourceAlpha)` for everything blended, the visual bell
+included (its color premultiplied on the CPU:
+`patter_render::flash_premultiplied`, the specification the checks compare
+with), as in GL.
 
 Frames: `draw_grid` uploads instances into the next of three buffer sets
 (`Slot`), after waiting for the last command buffer that read that set;
@@ -473,7 +497,8 @@ OneMinusSrcAlpha)`, `rect_covers` in the decoration shader with divisions
 that stay exact on a GPU (`tests/patterns.rs` checks the arithmetic). 16-bit attributes arrive unsigned (`s16()` restores
 negative positions). Extras: `redraw_last()` re-issues the last frame's draws
 from the buffers already on the GPU; `set_flash()` is the visual bell (the
-background shader, blended, over the whole window); `set_offscreen()` and
+background shader over the whole window, its color premultiplied and
+blended as glyphs are, so the frame stays opaque); `set_offscreen()` and
 `read_offscreen()` render into a texture for the check and screenshots.
 
 `examples/check.rs` renders every golden scene with both renderers and
@@ -485,6 +510,12 @@ after any shader change, on X11 (and on macOS with the fallback).
 - `main.rs`: command line, configuration, fonts, the terminal and the child
   are all set up before the window opens (the child starts early); then
   `patter_platform::run` with an `app::Term`.
+- `links.rs`: what a click on a link does (D-78): `target(uri, hostname)`
+  gives `Url` (http, https, mailto: to the opener), `File { path, reveal }`
+  (a file of this machine, resolved; `reveal` when opening could run it)
+  or `Elsewhere` (another machine: a message). Pure but for the file
+  checks; `Term::open_link` (`app/ui.rs`) applies it through
+  `Platform::open_url` / `open_path`. Add a scheme here, nowhere else.
 - `io.rs`: `SharedLock` (the terminal and `HostState`, which collects what
   `advance` reports: replies, title, bell, OSC 52, OSC 7); the reader thread
   (only reads, into a `ReadQueue` of at most 1 MiB) and the parser thread
@@ -492,7 +523,9 @@ after any shader change, on X11 (and on macOS with the fallback).
   wake). Two threads because a macOS PTY holds about 1 KiB: parsing between
   reads stalled the child (see "Closing the CJK gap" in decisions.md);
   `Writer` (a thread that owns the PTY's write side; everything for the child
-  goes through it, in order); `FrameWaker` (coalesces wakes and paces them,
+  goes through it, in order; `send_reply` for answers to the program's
+  queries, dropped while more than 1 MiB of replies waits: use it for
+  anything a program can ask for in a loop); `FrameWaker` (coalesces wakes and paces them,
   D-43); `Timers` (a thread that wakes the main thread at deadlines).
 - `app.rs`: `Term` handles events and draws. It holds the renderer as a
   `Box<dyn WindowRenderer>`, made by `renderer_for` from the window's `Gpu`
@@ -514,9 +547,13 @@ after any shader change, on X11 (and on macOS with the fallback).
   search bar and message windows; input returns whether the UI used it;
   results come back as `UiEvent`s (`take_events`). `app/ui.rs` is the
   terminal's side (a second `impl Term`): routing input to the popups first,
-  building the menu, menu actions, the search (overlays, stepping,
-  scrolling), and the questions (close, paste, OSC 52 read, config
-  problems). `draw` paints the UI each frame while it is `active` and
+  building the menu, menu actions (Clear Scrollback and Reset call
+  `Terminal::clear_scrollback` / `reset`: never feed bytes to the parser
+  from the main thread, it may be in the middle of the program's
+  sequence), the search (overlays, stepping, scrolling), and the
+  questions (close, paste, OSC 52 read, config problems, a link to
+  another machine). A question a program can make appear (OSC 52 read)
+  is not answered by keys (`Popups::key`). `draw` paints the UI each frame while it is `active` and
   rebuilds the frame then.
 - `mouse.rs`: pointer to grid (`grid_pos`: cell, nearest boundary, rows
   outside for autoscroll), click counting, what a press does (`press`);
@@ -543,6 +580,10 @@ after any shader change, on X11 (and on macOS with the fallback).
 - **A new configuration key:** a field with its default in `Config`, a match
   arm in `Config::apply`, a commented line in `DEFAULT_CONFIG` with the
   default value (the test `default_file_matches_defaults` checks it).
+- **A new reply to the program** (a report, a query's answer): build it
+  from the terminal's state or from parsed values, never from the
+  program's own bytes (an echo is typed into the shell: the XTGETTCAP
+  bug), and send it with `Writer::send_reply`.
 - **Debugging what the window shows without looking at it:**
   `PATTER_SCREENSHOT=/tmp/s.ppm patter -e sh -c '...'` writes the final screen
   (drawn offscreen by the real pipeline) when the child exits; `sips -s

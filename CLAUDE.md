@@ -25,7 +25,7 @@ test, are in `design/escape-sequences.md`.
 
 ## Where things stand (picking up after a break)
 
-Last updated 2026-12-01 (after M9 and its review). Steve pushes;
+Last updated 2026-12-01 (after M9, its review and the third review). Steve pushes;
 commit locally, never push (give him the command if asked). Run
 `git log --oneline origin/main..` to see what he has not pushed yet.
 
@@ -66,6 +66,14 @@ commit locally, never push (give him the command if asked). Run
   M9)" in `design/decisions.md`): emoji sequences are two cells in the
   default mode (D-76), STIX Two Math in the fallbacks (⏺), glyph blending
   in whole bytes so GPUs match exactly (D-77; Linux GL check to rerun).
+- **Third review done** (2026-12-01, "Review (2026-12-01, third: security
+  and a cross-check against other terminals)"): what a link opens (D-78,
+  `crates/patter/src/links.rs`), no control characters in a bracketed
+  paste (D-79), the session ends when the child exits (D-80), and some
+  thirty more fixes. Its "Later" list: a link's target is not shown before
+  the click; draws per atlas page. Several Linux-side fixes were made by
+  reading only (no Linux machine): `try-me.md` section 11 says what Steve
+  should run.
 - **Known gaps (by design for now):** each milestone's "Not done" lists in
   `design/decisions.md` (M6: no match count in the search bar, unavailable
   menu items omitted). X11/Wayland idle CPU waits
@@ -87,7 +95,7 @@ commit locally, never push (give him the command if asked). Run
 | `crates/patter-platform` | Window, events, clipboard, wakeups (`Platform`/`App` traits): native AppKit on macOS (`macos.rs`, objc2), miniquad 0.4.11 on X11/Wayland and as the macOS fallback (`mq.rs`), X11 PRIMARY (`x11_primary.rs`). `unsafe` allowed (Objective-C, Xlib) |
 | `crates/patter-render-metal` | GPU `Renderer` on Metal (macOS; empty elsewhere). `unsafe` allowed (Metal calls). Test `check`: Metal vs soft renderer on the golden scenes, no window needed |
 | `crates/patter-render-miniquad` | GPU `Renderer` on OpenGL (instanced, GLSL 100), for X11/Wayland. Example `check`: GL vs soft renderer on the golden scenes |
-| `crates/patter` | The application: CLI, config file, font choice, threads, frame pacing, keys, mouse, popups (`popups.rs` owns Turbo Ferret's `Ui`; `app/ui.rs` the terminal's side) (`src/`) |
+| `crates/patter` | The application: CLI, config file, font choice, threads, frame pacing, keys, mouse, what a link opens (`links.rs`), popups (`popups.rs` owns Turbo Ferret's `Ui`; `app/ui.rs` the terminal's side) (`src/`) |
 | `terminfo/patter.terminfo` | The terminfo entry (`patter --install-terminfo`) |
 | `tools/ucdgen` | Generates `patter-unicode/src/tables.rs` from the UCD (not published) |
 | `tools/vtreplay` | Replays recorded output into the core: final screen, or MB/s (not published) |
@@ -134,6 +142,9 @@ cargo run --release -p patter-vtreplay -- --bench --synthetic ascii --synthetic 
 cargo run -p patter-vtreplay -- --stats tests/corpus/vim.bin   # final screen + ignored sequences
 BLESS=1 cargo test -p patter-vt --test corpus                # rewrite tests/corpus/*.snap (then LOOK at them)
 FUZZ_SECS=1800 cargo test --profile fuzz -p patter-vt --test fuzz -- --ignored --nocapture   # release + overflow checks
+FUZZ_SECS=120 cargo test --profile fuzz -p patter-vt --test fuzz_more -- --ignored   # split feeds, reflow text, readers
+REP_CASES=30000 cargo test --release -p patter-vt --test csi rep_equals   # REP against literal printing
+cargo check --target x86_64-unknown-linux-gnu --workspace --all-targets   # from macOS: the Linux code at least type-checks
 cargo +nightly fuzz run advance -- -max_len=4096             # in crates/patter-vt/fuzz; seed corpus/advance from tests/corpus
 ```
 
@@ -222,6 +233,15 @@ cargo +nightly fuzz run advance -- -max_len=4096             # in crates/patter-
 12. **Never delete a miniquad texture** (OpenGL renderer; `delete_texture` leaves a stale
    binding-cache entry and the next texture with the reused GL name is never
    bound: tf-updates.md M-7). Reuse or retire it (`MiniquadRenderer::retired`).
+14. **Bytes for the terminal come from the program only.** Never feed the
+   parser from the main thread (`Terminal::advance` with made-up bytes): it
+   may be in the middle of the program's sequence. Act on the terminal
+   directly (`clear_scrollback`, `reset`). And never write the program's
+   own bytes back to it in a reply: build replies from state.
+15. **What the user's click or paste hands to the system or the shell is
+   checked first**: links through `links::target` (a file link may be a
+   program), pastes through `encode_paste` (control characters end a
+   bracketed paste early).
 13. **Turbo Ferret's `Ui` is single-threaded and not re-entrant from its
    own handlers.** Listeners only queue `UiEvent`s; the app acts after the
    UI call returned (`app/ui.rs` `handle_ui_events`). A popup's key answer

@@ -95,11 +95,22 @@ The command runs in a pseudo-terminal with these in its environment:
 - `TERM_PROGRAM=patter`
 - `TERM_PROGRAM_VERSION`
 
-`LINES` and `COLUMNS` are removed, so programs ask the terminal for its
-size.
+What described the terminal patter itself was started from is removed, as
+it is wrong for a program in a new terminal: `LINES` and `COLUMNS` (so
+programs ask the terminal for its size), `TMUX`, `TMUX_PANE` and `STY`
+(patter started from a tmux pane is not in that pane), `WINDOWID`,
+`TERMCAP`, and other terminals' own variables (`ITERM_*`, `KITTY_*`,
+`LC_TERMINAL`, `VTE_VERSION` and the like).
 
-When the command exits, the window closes, unless you used `--hold`.
-Closing the window (the close button, or Cmd+Q on macOS) ends the command.
+If patter was started with no locale in its environment (from the Finder,
+the Dock or a desktop launcher: none of `LC_ALL`, `LC_CTYPE`, `LANG`),
+it sets `LANG` for the command: your system's language and region in
+UTF-8 (macOS), else `en_US.UTF-8`, else `C.UTF-8`. A locale you set
+yourself is left alone.
+
+When the command exits, the window closes, unless you used `--hold`, even
+if a job it started in the background still runs. Closing the window (the
+close button, or Cmd+Q on macOS) ends the command.
 
 ## 3. Configuration
 
@@ -150,7 +161,7 @@ take effect the next time patter starts.
 | `osc52` | `"copy"` | Clipboard access for programs: `"off"`, `"copy"` (set it), `"copy-paste"` (also read it) |
 | `paste_sanitize` | true | Remove control characters from pastes (when the program doesn't use bracketed paste) |
 | `copy_on_select` | false | Selecting also copies to the clipboard (it always sets the primary selection) |
-| `confirm_close` | true | Ask before closing while a program other than the shell runs |
+| `confirm_close` | true | Ask before closing while a program other than the shell runs (also the program given with `-e`, unless it is a shell) |
 | `confirm_multiline_paste` | false | Ask before pasting several lines into a program that does not use bracketed paste |
 | `word_separators` | ``" \t`'\"()[]{}<>\|,;│"`` | Characters that end a word for double-click selection |
 
@@ -382,7 +393,8 @@ when a program has the mouse) opens a menu:
 - **Open Link:** on a link (see below).
 - **Terminal:** Clear Scrollback, Reset Terminal.
 - **Font size:** Bigger Font, Smaller Font, Reset Font Size.
-- **New Window.**
+- **New Window:** another patter in the shell's directory, with the same
+  `--config`, `-f`, `-s`, `-c` and `-g`.
 
 Arrow keys and Enter choose; Escape or a click elsewhere closes it.
 
@@ -400,9 +412,16 @@ a search bar at the bottom right:
 **Confirmations.** patter asks before:
 
 - closing the window while a program other than the shell runs
-  (`confirm_close`);
+  (`confirm_close`): a job in the shell, or the program you started with
+  `-e` (unless that is a shell);
 - pasting several lines into a program that doesn't use bracketed paste,
-  showing the first lines (`confirm_multiline_paste`, off by default).
+  showing the first lines (`confirm_multiline_paste`, off by default). A
+  line too long to show ends with `…`, and control characters are shown
+  as signs (`␛`), so nothing is pasted unseen;
+- letting a program read the clipboard (`osc52 = "copy-paste"`). This
+  one only the mouse answers (or Escape, for no): a program makes it
+  appear when it likes, and a key you were about to type must not allow
+  it.
 
 Problems in the configuration file are shown in a window when patter
 starts, and when it reloads it.
@@ -488,7 +507,9 @@ on. The complete list, each sequence with its test, is
   - underline styles (single, double, curly, dotted, dashed) with their own
     colour (`CSI 4:3 m`, `CSI 58:2::r:g:b m`).
 - **Screens:** the alternate screen with the primary screen's scrollback
-  kept; scroll regions; insert and delete of characters and lines.
+  kept; scroll regions (lines scrolled off the top go to the scrollback,
+  also when a program keeps a status line at the bottom, as apt's
+  progress bar does); insert and delete of characters and lines.
 - **Cursor:** the cursor shape (`DECSCUSR`) and blinking.
 - **Input modes:**
   - the kitty keyboard protocol, which neovim, helix, fish and others turn
@@ -559,6 +580,9 @@ Not there yet (see PLAN.md section 15, "Later"):
   `xterm-256color` means the terminfo entry isn't installed
   (`patter --install-terminfo`). Over ssh, see section 1.
 - **A font isn't found:** `patter --list-fonts` lists what patter sees.
+- **Accented or Asian file names show as `?`:** the program runs in a
+  locale that is not UTF-8. `locale` shows it; patter only sets one when
+  none was inherited (section 2).
 - **A configuration line is ignored:** patter prints why on stderr when it
   starts. Run it from another terminal to see the message.
 - **It feels slow:** `patter --stats` prints frame times and throughput

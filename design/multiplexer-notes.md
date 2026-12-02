@@ -81,6 +81,23 @@ interfaces. Add to it when a change touches these seams.*
     the XTGETTCAP one (after-M9 review) impossible, also for a multiplexer
     forwarding replies.
 
+11. **The user's commands act on the terminal, not through the parser.**
+    Clear Scrollback and Reset are `Terminal::clear_scrollback` and
+    `Terminal::reset` (third review: bytes fed in from the main thread
+    cut the program's own sequence). A multiplexer's commands on a pane
+    (clear, reset, resize) go the same way.
+12. **Policy on what leaves the terminal is in one place each.** What a
+    link opens (`crates/patter/src/links.rs`, D-78) and what a paste
+    sends (`patter_vt::input::encode_paste`, D-79) are pure functions; a
+    multiplexer client uses the same ones, and the links module would
+    move out of the app crate for it. The child's environment
+    (`patter-pty`'s `STALE_VARS`) is where a multiplexer would set its
+    own variable for panes.
+13. **The end of a session** is the child's exit (D-80: readers end when
+    the child has exited and nothing is left to read), not the terminal
+    closing: what a multiplexer server needs to reap panes whose shell
+    left a job behind.
+
 ## Not to do now
 
 No code for any of this until patter is Steve's daily driver on both

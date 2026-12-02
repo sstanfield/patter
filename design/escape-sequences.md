@@ -42,7 +42,7 @@ Parameters in `<>`; a missing or 0 count means 1.
 | `ESC ( 0`, `ESC ( B`, `ESC ) 0`, `ESC ) B` | DEC Special Graphics / ASCII for G0 / G1 (graphics always narrow) | `dec_special_graphics`, `dec_graphics_stay_narrow_with_wide_ambiguous` |
 | `ESC # 8` | DECALN | `decaln_fills_with_e` |
 | `ESC \` | ST | `string_terminator_alone_is_harmless` |
-| `ESC k <title> ST` | old screen/st title | `sgr_osc_dcs.rs` `osc_title` |
+| `ESC k <title> ST` | old screen/st title (4096 bytes at most, whatever it starts with) | `sgr_osc_dcs.rs` `osc_title`, `an_esc_k_title_starting_with_52_keeps_the_osc_limit` |
 | other ESC | ignored, counted | `unknown_esc_is_ignored_and_counted` |
 
 ## CSI (6.2)
@@ -58,8 +58,8 @@ Parameters in `<>`; a missing or 0 count means 1.
 | `J`, `? J` | ED 0/1/2, ED 3 clears scrollback; DECSED as ED | `ed_erases_display`, `ed3_clears_scrollback_only` |
 | `K`, `? K` | EL 0/1/2; DECSEL as EL | `el_erases_line`, `erase_uses_the_current_background` |
 | `L` `M` | IL, DL (inside the region only) | `il_dl_inside_the_scroll_region` |
-| `S` `T` | SU, SD (SU on the full screen feeds scrollback) | `su_sd_scroll_the_region`, `su_on_the_full_screen_feeds_scrollback` |
-| `b` | REP (past a screenful: a screenful and the remainder, the same result) | `rep_repeats_the_last_character`, `rep_repeats_wide_and_ascii_characters`, `huge_repeat_and_tab_counts_are_cheap` |
+| `S` `T` | SU, SD (SU feeds scrollback when the region starts at the top row, as every scroll off the top of the primary screen does) | `su_sd_scroll_the_region`, `su_on_the_full_screen_feeds_scrollback`, `a_region_from_the_top_row_feeds_scrollback` |
+| `b` | REP (row by row; past a screenful: a screenful and the remainder, the same result in every mode) | `rep_repeats_the_last_character`, `rep_repeats_wide_and_ascii_characters`, `huge_repeat_and_tab_counts_are_cheap`, `rep_equals_printing_in_every_mode`, `rep_floods_stay_fast_in_insert_mode_and_without_autowrap` |
 | `c`, `> c` | DA1 `CSI ? 62 ; 22 c`, DA2 `CSI > 1 ; 100 ; 0 c` | `da1_da2` |
 | `g` | TBC 0, 3 | `tbc_clears_tab_stops` |
 | `h` `l` | SM / RM: IRM (4), LNM (20) | `irm_inserts`, `irm_pushes_text_off_the_edge`; `c0_esc.rs` `lnm_makes_lf_return_too` |
@@ -113,8 +113,8 @@ All reportable with DECRQM (`modes.rs` `decrqm_reports_every_mode`).
 | 0, 2 (1 ignored) | title | `osc_title` |
 | 4, 104 | palette set/query/reset; queries answered with the query's terminator | `osc_4_sets_queries_and_104_resets_the_palette` |
 | 10, 11, 12, 110, 111, 112 | default fg/bg/cursor set/query/reset (chained `10;fg;bg`) | `osc_10_11_12_and_resets` |
-| 7 | `Host::set_cwd` | `osc_7_reports_the_working_directory` |
-| 8 | hyperlinks stored per cell | `osc_8_hyperlinks` |
+| 7 | `Host::set_cwd` (used for New Window only if the URI names this machine) | `osc_7_reports_the_working_directory`, `the_osc7_directory_must_be_on_this_machine` |
+| 8 | hyperlinks stored per cell (what a click opens: decision D-78, `crates/patter/src/links.rs`) | `osc_8_hyperlinks` |
 | 52 | clipboard set (default), query only with `Osc52::CopyPaste` (patter answers from the main thread with `osc52_reply`, ended by ST) | `osc_52_sets_the_clipboard`, `osc_52_query_is_off_by_default`, `osc_52_accepts_large_payloads`, `osc52_reply_format` |
 | 133 | shell integration marks A (prompt), B (input), C (output), D (end) on the cursor's row (`Row::marks`); other kinds ignored | `osc_133_marks_rows_and_prompts_are_found`, `recycled_rows_lose_their_marks` |
 | 9, 777, others | ignored, counted | `unknown_osc_is_ignored` |
@@ -135,5 +135,6 @@ All reportable with DECRQM (`modes.rs` `decrqm_reports_every_mode`).
 `enter_tab_backspace_escape`, `super_never_reaches_the_child`), mouse
 (`mouse_sgr_encoding`, `mouse_motion_modes`, `mouse_sgr_pixels`,
 `mouse_legacy_x10_encoding`), paste (`paste_normalizes_newlines`,
-`paste_without_brackets_strips_controls`, `bracketed_paste_cannot_be_escaped`),
+`paste_without_brackets_strips_controls`, `bracketed_paste_cannot_be_escaped`:
+no control character but tab and newline gets inside the brackets, D-79),
 focus (`focus_reporting`).

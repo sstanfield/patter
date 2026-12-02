@@ -124,6 +124,41 @@ compiles the shaders (cached after that). Nothing to report there.
       the same for hyperlinks; right click on one: Open Link.
 - [ ] In vim with `set mouse=a`, Cmd/Ctrl+click on a URL opens it instead
       of moving vim's cursor; a click without the key still goes to vim.
+- [ ] (new, D-78) File links open only what cannot run. In a scratch
+      directory: `echo hi > note.txt; printf '#!/bin/sh\necho ran\n' >
+      run.command; chmod +x run.command`, then
+      `printf '\e]8;;file://%s/note.txt\e\\note\e]8;;\e\\ \e]8;;file://%s/run.command\e\\looks harmless\e]8;;\e\\\n' "$PWD" "$PWD"`.
+      Cmd/Ctrl+click on `note`: your editor opens it. On `looks harmless`:
+      the Finder shows `run.command` selected (Linux: the folder opens);
+      nothing runs.
+- [ ] (new) A link to a file on another machine is only named:
+      `printf '\e]8;;file://elsewhere/etc/hosts\e\\remote\e]8;;\e\\\n'`,
+      Cmd/Ctrl+click: a message "A file on another computer".
+
+### After the third review (2026-12-01, new)
+
+- [ ] Pasting text with control characters cannot run anything (D-79):
+      `printf 'echo one\003echo BROKE-OUT\n' | pbcopy` (Linux: `xclip
+      -selection clipboard`), paste at a zsh or bash prompt: the line
+      `echo oneecho BROKE-OUT` waits at the prompt; nothing ran.
+- [ ] Start Patter.app from the Finder or the Dock: `locale` shows a UTF-8
+      locale, and `ls` in a directory with accented or Asian file names
+      shows them (it showed `?`).
+- [ ] At a prompt, `cat`, type `é`, Backspace, `ok`, Enter: `ok` comes
+      back (not `?ok`). Ctrl+D ends cat.
+- [ ] A status line keeps its history: `sudo apt install` something with
+      the progress bar (Linux), or
+      `printf '\e[1;%dr' $((LINES-1)); seq 200; printf '\e[r'`: scrolling
+      back shows the numbers that went off the top.
+- [ ] Right-click, Clear Scrollback and Reset Terminal while output
+      streams (`yes | head -100000 | nl`): no stray bits of escape
+      sequences appear.
+- [ ] `patter -e vim`: closing the window asks first. `patter -e zsh`
+      does not.
+- [ ] Started from a tmux pane, `tmux` inside patter starts without the
+      "sessions should be nested" complaint, and `echo $TMUX` is empty.
+- [ ] `patter -g 100x30 -c work`, then New Window: also 100×30 (and on
+      Linux in the same window class).
 
 ### Prompt marks (M9, D-72, new)
 
@@ -398,7 +433,15 @@ Each should look and behave as it does in iTerm2:
 - [ ] `cargo run -p patter-render-miniquad --example check`: says
       "all scenes match". If not, send the output and the images it names.
       (Your first run had 18 scenes one level off; text blending changed
-      to whole bytes, D-77, which should make them exact.)
+      to whole bytes, D-77, which made them exact. The check now has two
+      more lines, `flash` and `flash_red`, for the visual bell: please run
+      it once more.)
+- [ ] (new, D-80: could not be tested on macOS) `cargo test -p patter-pty`
+      passes; and by hand: `sleep 300 &` then `exit` in bash: the window
+      closes at once (it used to stay until the sleep ended).
+- [ ] (new) The visual bell (`bell = "visual"`, then `printf '\a'`) is a
+      brief light flash; the desktop behind the window does not show
+      through it.
 - [ ] Keypad digits type once; arrows and Ctrl chords as on macOS.
 - [ ] Focus (D-54, new on X11): the cursor turns hollow when another window
       has focus. Also check the cursor doesn't go hollow just from moving
@@ -416,6 +459,13 @@ Each should look and behave as it does in iTerm2:
       - Select in another app, middle-click in patter: you get it.
       - Select in patter again: the other app's highlight goes away (it lost
         PRIMARY).
+      - (new: changed by reading only, please try) Select a line in
+        patter, then select a very large text in another app (a whole
+        long web page), middle-click in patter: either that text or
+        nothing, never the line selected in patter before.
+      - Select more than 200 KB in patter (`seq 40000`, select all),
+        middle-click in patter: it pastes (patter keeps what is too big
+        to offer other programs).
 - [ ] Wayland (`PATTER_BACKEND=wayland`): starts and types. No focus events
       expected there.
 - [ ] Throughput against alacritty: `time cat bigfile` in each (the plan
