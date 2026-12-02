@@ -17,16 +17,18 @@ decisions and deviations from the plan are in `design/decisions.md`; what
 patter needs from Turbo Ferret and miniquad is in `tf-updates.md`.
 
 **Read before changing anything substantial:** `design/codebase-guide.md` (how
-the code works, recipes, traps). A companion multiplexer may come later:
-`design/multiplexer-notes.md` lists the seams to keep (pane versus window,
-frames into a region, a stable row API); keep it current when a change
-touches them. The supported escape sequences, each with its
+the code works, recipes, traps). A companion multiplexer (pitter) is
+planned, not started: `design/multiplexer-plan.md` is the draft plan
+(milestones P0 to P8; its section 13 holds the decisions Steve has not made
+yet), and `design/multiplexer-notes.md` lists the seams to keep (pane versus
+window, frames into a region, a stable row API); keep both current when a
+change touches them. The supported escape sequences, each with its
 test, are in `design/escape-sequences.md`.
 
 ## Where things stand (picking up after a break)
 
-Last updated 2026-12-01 (after M9, its review, the third review and the
-version stamp with About and Help). Steve pushes;
+Last updated 2026-12-02 (after M9, its review, the third review, the
+version stamp with About and Help, and the multiplexer plan). Steve pushes;
 commit locally, never push (give him the command if asked). Run
 `git log --oneline origin/main..` to see what he has not pushed yet.
 
@@ -53,8 +55,16 @@ commit locally, never push (give him the command if asked). Run
 - **M9 is implemented** (D-71 to D-75): kitty keyboard protocol, prompt
   marks, links, configuration reload, `Patter.app`, the desktop entry, the
   man page; vttest recorded in `design/vttest/`. Helix untested (not
-  installed). Next: Steve's daily use on both platforms; then plan the
-  multiplexer from `design/multiplexer-notes.md`.
+  installed). Next: Steve's daily use on both platforms.
+- **The multiplexer is planned, no code yet** (2026-12-02,
+  `design/multiplexer-plan.md`): a server (`pitter`) with a terminal
+  client for any terminal and patter as a native client whose panes mirror
+  the server's terminals. Its section 3 checked the code: the libraries
+  fit, the application crate does not yet (`Term` is window and session in
+  one; the frame builder takes one terminal; key types and policies need a
+  window system). Waiting on Steve's answers to its section 13 (S-1 to
+  S-12) before P0, which restructures `crates/patter` without changing
+  behaviour.
 - **Post-M8 review done** (2026-12-01, "Review (2026-12-01, after M8)" in
   `design/decisions.md`): 14 bugs fixed, each with its test.
 - **Post-M9 review done** (2026-12-01, "Review (2026-12-01, after M9)"): 16

@@ -4,6 +4,11 @@
 mind while patter settles, so a multiplexer can share its code and its
 interfaces. Add to it when a change touches these seams.*
 
+*2026-12-02: the plan now exists, `design/multiplexer-plan.md` (a draft
+awaiting Steve's decisions). Its section 3 checked these seams against the
+code; what it corrected or added is marked "(check)" below. This file stays
+the list of seams; the plan says what is built on them and in what order.*
+
 ## What already fits
 
 - **The core is a library.** `patter-vt` is `no_std`, has no I/O, and talks
@@ -35,6 +40,13 @@ interfaces. Add to it when a change touches these seams.*
    (a sub-rectangle of the window) would let one frame hold several panes;
    the instance types already carry pixel positions, so it is a small
    change in the builder, none in the renderers.
+   **(check)** Only glyphs and decorations carry pixels. `BgInstance` is
+   in cells from the frame's one padding, its extend flags mean "to the
+   viewport's edge", and a frame has one clear color. The renderers stay
+   untouched only if panes are rectangles of the window's one cell grid
+   (an origin in cells, dividers a cell wide): the plan's choice. Row
+   caches must become per pane (`RowId`s are per terminal, each from 0),
+   and the atlas-overflow retry must cover every pane of the frame.
 3. **A cell-level output path.** A multiplexer that runs inside another
    terminal (tmux's shape) draws panes as escape sequences, not pixels: a
    "VT renderer" that diffs pane rows (`RowId`/`seq` make that cheap) and
@@ -104,7 +116,35 @@ interfaces. Add to it when a change touches these seams.*
     (`Term::about_state`) is per window today: its grid, program and
     scrollback rows are a pane's (seam 1).
 
+15. **(check) Key types sit in the platform crate.** `Chord`, and with it
+    the configuration, is made of `patter_platform::{KeyCode, Mods}`;
+    `patter-platform` links miniquad and AppKit, which a server on a
+    headless host cannot. The types move to a crate with no dependencies
+    (the plan's `patter-keys`); `FrameWaker` and `Timers` likewise only
+    need a closure, not `patter_platform::Waker`.
+16. **(check) The core encodes input but cannot decode it.** A
+    multiplexer drawing into another terminal receives keys, mouse
+    reports, pastes and replies as bytes: `input::decode`, the inverse of
+    the encoders (and testable against them).
+17. **(check) `advance` cannot hand the stream over.** It returns nothing
+    and a DCS arrives whole, at most 4 KiB. An in-band protocol (a session
+    attached through ssh) needs the embedder to take the bytes from an
+    introducer on.
+18. **(check) Damage has one consumer.** `Terminal::take_damage` compares
+    with its previous call, and `display_offset` is in the terminal: fine
+    for one window per terminal, not for several clients drawing one
+    pane, which compare `(RowId, seq)` themselves as the frame builder
+    does.
+19. **(check) The parser thread always sends replies** (`io.rs`). A
+    terminal that mirrors another (seam 4) must not: the original
+    answered.
+20. **(check) `patter-pty` has the child's side only.** Raw mode on the
+    user's own tty, its size, SIGWINCH, leaving the terminal (a daemon)
+    and the peer of a socket are syscalls a multiplexer needs; they go
+    there, where `unsafe` is allowed.
+
 ## Not to do now
 
-No code for any of this until patter is Steve's daily driver on both
-platforms; then plan it properly (PLAN-style), starting from 1 and 2.
+No code for any of this until Steve has answered the plan's decisions
+(`design/multiplexer-plan.md`, section 13). The plan starts from 1 and 2
+(its P0); its section 14 says what that risks while `try-me.md` is open.
