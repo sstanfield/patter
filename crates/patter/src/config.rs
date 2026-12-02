@@ -582,6 +582,57 @@ pub const DEFAULT_CONFIG: &str = r##"# patter configuration. Location: $XDG_CONF
 
 #[cfg(test)]
 mod tests {
+    /// pitter's direct chords are its own: patter binds none of them (they
+    /// reach pitter through patter, P6). The actions both programs have
+    /// take the same chords in both (the multiplexer plan's S-3, S-8).
+    #[test]
+    fn default_keys_agree_with_pitters() {
+        use patter_mux::command::{DEFAULT_BINDINGS, MACOS_BINDINGS};
+        let ours = super::default_keybindings();
+        let name = |a: &super::Action| super::Action::NAMES.iter().find(|(_, x)| x == a).map(|(n, _)| *n);
+        // Both programs add their Cmd chords on macOS only.
+        let mac: &[(&str, &str)] = if cfg!(target_os = "macos") { MACOS_BINDINGS } else { &[] };
+        let pitter: Vec<(Chord, &str)> = DEFAULT_BINDINGS
+            .iter()
+            .chain(mac)
+            .filter(|(k, _)| !k.starts_with("leader"))
+            .map(|(k, c)| (Chord::parse(k).unwrap(), *c))
+            .collect();
+        // The actions that mean the same in both: what a pane does (the
+        // plan's section 8). `new_window` is in both with two meanings (an
+        // OS window in patter, a pitter window in pitter): not shared.
+        const SHARED: &[&str] = &[
+            "copy",
+            "find",
+            "select_all",
+            "scroll_page_up",
+            "scroll_page_down",
+            "scroll_line_up",
+            "scroll_line_down",
+            "scroll_top",
+            "scroll_bottom",
+            "previous_prompt",
+            "next_prompt",
+            "reload_config",
+        ];
+        for (chord, cmd) in &pitter {
+            let shared = SHARED.contains(cmd);
+            let mine = ours.iter().find(|(c, _)| c == chord).map(|(_, a)| name(a));
+            if shared {
+                assert_eq!(mine, Some(Some(*cmd)), "{chord:?}: pitter's {cmd}, patter's {mine:?}");
+            } else {
+                assert_eq!(mine, None, "{chord:?} is pitter's {cmd}, patter binds it too");
+            }
+        }
+        // And patter's chords for those actions are pitter's too.
+        for (chord, a) in &ours {
+            let Some(n) = name(a) else { continue };
+            if SHARED.contains(&n) && pitter.iter().any(|(_, c)| *c == n) {
+                assert!(pitter.contains(&(*chord, n)), "patter's {chord:?} for {n} is not pitter's");
+            }
+        }
+    }
+
     use super::*;
 
     use patter_session::keys::{Keyboard, Outcome};

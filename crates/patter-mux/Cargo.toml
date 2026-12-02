@@ -9,6 +9,7 @@ publish = false
 
 [dependencies]
 patter-vt.workspace = true
+patter-unicode.workspace = true
 patter-pty = { path = "../patter-pty" }
 patter-keys = { path = "../patter-keys" }
 patter-session = { path = "../patter-session" }

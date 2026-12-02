@@ -4,8 +4,9 @@
 mind while patter settles, so a multiplexer can share its code and its
 interfaces. Add to it when a change touches these seams.*
 
-*2026-12-02, later: P0 to P3 are built (`patter-keys`, `patter-session`,
-`input::decode`, `patter-render-vt`, `patter-mux`, `pitter`); seam 21's
+*2026-12-02, later: P0 to P4 are built (`patter-keys`, `patter-session`,
+`input::decode`, `patter-render-vt`, `patter-mux`, `pitter`; P4's
+layout, model, commands and status row in `patter-mux`, D-89); seam 21's
 mode and seam 22's gestures are still ahead (P5, P6).*
 
 *2026-12-02: the plan now exists, `design/multiplexer-plan.md`. Steve chose

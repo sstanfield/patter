@@ -1869,7 +1869,7 @@ is resized under it; the popups still do not follow a configuration reload
 (the "Later" list above), so a reloaded key binding shows in the menu and
 in Help (both are built when opened) but new colors do not.
 
-## The multiplexer, pitter (2026-12-02; P0 to P3 done)
+## The multiplexer, pitter (2026-12-02; P0 to P4 done)
 
 The plan is `design/multiplexer-plan.md`; these are the decisions Steve
 has made on it, then the ones made while building it.
@@ -2024,6 +2024,72 @@ pane, keys, server) and the `pitter` binary (version 0.1.0).
   (`design/vttest/README.md`).
 - patter itself: `PITTER` joins the variables its children do not
   inherit; 0.2.3.
+
+**D-89 P4 as built: windows, splits, the status row, the mouse,
+commands, `pitter.conf`; and what departs from the plan.** Steve: "Go
+ahead to P4." pitter 0.2.0. New in `patter-mux`: `layout.rs`, `model.rs`,
+`command.rs`, `compose.rs`; the server rewritten on them.
+
+- **The current window is the session's, as in tmux**, not each client's
+  (the plan's section 5 said "each client has a current one"). All the
+  clients of a session show its current window; with one size per session
+  (S-4) and one window shown, the command line's `select-window` and a
+  second terminal agree without a rule for whose window a command means.
+  Two terminals on different windows of one session would need tmux's
+  grouped sessions: later, if asked for.
+- **Dividers keep their place as a fraction** of their split's rectangle
+  (the plan said cell counts re-proportioned on resize): a window made
+  small and big again is exactly as it was, and repeated resizes do not
+  drift. Each side keeps the minimum of its whole subtree (2x1 per pane):
+  the property test found a nested pane squeezed to one column by an outer
+  divider that only checked its own side's minimum.
+- **Windows are numbered from 1** (tmux starts at 0): the first window is
+  under the first number key (`leader 1`, `cmd+1`), the change most tmux
+  users make. The lowest free number is reused.
+- **pitter turns on the kitty protocol's first flag** in the outer
+  terminal whatever the pane asked (D-88 mirrored the pane's flags), so
+  `ctrl+shift+d` is told from `ctrl+d` and `ctrl+shift+[` from Escape; keys
+  are encoded again for each pane with its own modes (`encode_for_pane`).
+  Terminals without the protocol ignore the request and only the leader's
+  bindings are available there.
+- **pitter takes the mouse** (`mouse = true`, the default): presses and
+  drags (all motion while a program shown asks for it), SGR. Click
+  focuses, a divider drags, the wheel follows patter's rule, the status
+  row picks windows. The outer terminal's own selection is then reached
+  with Shift (as under tmux with `mouse on`) until pitter has its own
+  (P5). `mouse = false` gives D-88's behaviour for the active pane.
+- **A command names a pane**, and only those that act through the active
+  pane (focus moves, zoom, resize) make it active first; the others
+  (split, rename, scroll, kill) act on it, its window or its session
+  without moving the focus, so a script in a background pane steals
+  nothing. Found by the test: `pitter rename-window` from a pane moved the
+  focus there.
+- **Inside a pane, `pitter` without `-S` or `-L` talks to the pane's own
+  server** (`PITTER`, as tmux reads `TMUX`), and `-t` defaults to the pane
+  it runs in. Found by looking: the first build sent `pitter split-right`
+  from a pane to the default socket. `PITTER` gained the pane:
+  `socket,pid,session,pane`.
+- **`new_window` is in both programs with two meanings** (patter: an OS
+  window, `ctrl+shift+n`; pitter: a pitter window, `ctrl+shift+t`), as
+  the plan's chords already had it. The test that holds the default tables
+  against each other (`patter`'s `config.rs`) lists the actions that are
+  shared (what a pane does: scroll, prompts, copy, find, select all,
+  reload) and checks those have the same chords, and that patter binds
+  none of pitter's direct chords.
+- **Commands are typed by name** with `-` or `_` (`pitter split-right`,
+  `"leader v" = "split_right"`); `list-windows` and `list-panes` were added
+  for scripts and the tests. `close_pane` and `kill_window` ask nothing
+  (tmux asks); a question needs a prompt in the status row, which comes
+  with search (P5).
+- **New panes start in the foreground program's directory** of the pane
+  they come from (`Pty::foreground_cwd`), else the session's starting
+  directory.
+- **`pitter.conf`**: `leader`, `status`, `shell`, `scrollback_lines`,
+  `osc52` (`copy` or `off`: reads are never passed), `mouse`,
+  `[keybindings]`; `copy_on_select` accepted for P5. Read at the server's
+  start (`-f` names it), again on `reload_config` (`leader r`, `pitter
+  reload-config`) or SIGUSR1; problems go to the status row of each
+  terminal that attaches and to `reload-config`'s answer.
 
 ## Review (2026-12-01, after M8)
 

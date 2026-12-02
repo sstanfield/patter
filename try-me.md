@@ -515,7 +515,7 @@ Each should look and behave as it does in iTerm2:
 - [ ] Throughput against alacritty: `time cat bigfile` in each (the plan
       wants patter within 1.5×).
 
-## 12. pitter, the multiplexer (P3, new)
+## 12. pitter, the multiplexer (P3 and P4, new)
 
 Build it: `cargo build --release -p pitter`. It runs anywhere; try it in
 patter first, then in another terminal (Terminal.app or xterm), and over
@@ -539,8 +539,9 @@ ssh on the Linux machine. Commands and keys: manual section 11.
       (`pitter ls` says `no server running`).
 - [ ] `sleep 300 & exit` ends the session (`[exited]`).
 - [ ] In vim or htop with the mouse on (`:set mouse=a` in vim): clicks and
-      the wheel reach the program. With no program asking for the mouse,
-      selecting text in the terminal works as usual.
+      the wheel reach the program. Selecting text in the terminal works
+      with Shift held (pitter has the mouse otherwise; P5 brings its own
+      selection).
 - [ ] Paste a few lines (bracketed paste in the shell; in vim's insert
       mode): they arrive once, intact.
 - [ ] `printf '\e]2;hello\a'` sets the window title; `printf '\a'` rings;
@@ -549,6 +550,38 @@ ssh on the Linux machine. Commands and keys: manual section 11.
 - [ ] In a terminal without truecolor (macOS Terminal.app), colours look
       close (pitter sends the nearest of 256).
 - [ ] Inside a pane, `pitter attach` says `already in a pitter session`.
+
+P4 (splits, windows, status row, mouse, commands, `pitter.conf`):
+
+- [ ] `ctrl+a %` and `ctrl+a "` split; the dividers join (`├`, `┤`, `┼`)
+      and the ones along the active pane are green. `ctrl+a` arrows (or
+      `h` `j` `k` `l`) move between panes; `ctrl+a z` zooms and back;
+      `ctrl+a x` closes a pane; `exit` in a pane closes it too.
+- [ ] In patter (and kitty, ghostty): `ctrl+shift+d` / `ctrl+shift+e`
+      split, `ctrl+shift+w` closes, `ctrl+shift+]` moves on,
+      `ctrl+shift+t` makes a window. In Terminal.app or xterm only the
+      leader's keys work (expected).
+- [ ] `ctrl+a c` makes a window; the status row shows `1:zsh- 2:zsh*`;
+      `ctrl+a 1`, `ctrl+a n`, `ctrl+a tab`, and a click on a window's name
+      switch. Does the status row (green, at the bottom) look right, and
+      is the leader shown at its right end while it waits?
+- [ ] The mouse: a click focuses a pane; dragging a divider resizes; the
+      wheel scrolls a shell's history (a key returns), and scrolls in
+      `less` and vim.
+- [ ] Resize the terminal with a few splits: the panes keep their
+      proportions; make it tiny and big again: the same layout as before.
+- [ ] Two terminals on one session, of different sizes: the one typed into
+      last sets the size; the other shows the top-left part or dots.
+- [ ] From a pane: `pitter split-right`, `pitter rename-window logs`,
+      `pitter list-panes`, `pitter select-window 1` act on this session
+      (no `-S` needed) and do not move the focus.
+- [ ] `pitter --print-default-config > ~/.config/pitter/pitter.conf`, set
+      `leader = "ctrl+b"` and `status = "top"`, then `ctrl+a r` (or
+      `pitter reload-config`): the status row moves to the top and
+      `ctrl+b` is the leader. A mistake in the file shows in the status
+      row.
+- [ ] vim in a split pane: `ESC` is prompt (no lag), `ctrl+v` and
+      `ctrl+w` reach vim, colours and the cursor's shape are right.
 
 ## What to send back
 

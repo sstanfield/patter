@@ -67,6 +67,12 @@ impl Pane {
         let _ = self.pty.resize(WinSize::new(cols, rows));
     }
 
+    /// The working directory of the program in the foreground (new panes
+    /// split from this one start there), best effort.
+    pub fn cwd(&self) -> Option<std::path::PathBuf> {
+        self.pty.foreground_cwd()
+    }
+
     /// The program's process id.
     pub fn pid(&self) -> u32 {
         self.pty.pid()

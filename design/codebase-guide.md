@@ -662,8 +662,8 @@ pitter. No pixels, fonts or window system.
 
 ## patter-mux
 
-pitter's server (the multiplexer plan; P3: one pane per session).
-`#![forbid(unsafe_code)]`; the syscalls are `patter-pty`'s.
+pitter's server (the multiplexer plan; P4: sessions of windows of split
+panes). `#![forbid(unsafe_code)]`; the syscalls are `patter-pty`'s.
 
 - `proto.rs`: frames `u32 len | u8 type | payload`, little-endian, at most
   16 MiB; `Msg` (`Hello`, `Welcome`, `Refuse`, `Input`, `Resize`, `Detach`,
@@ -677,29 +677,85 @@ pitter's server (the multiplexer plan; P3: one pane per session).
 - `pane.rs`: `Pane::spawn`: a `Pty`, a `Terminal` behind
   `patter-session`'s `SharedLock`, its `Writer` and `spawn_reader`, as
   patter has them. `queued` keeps a flood of output to one wake in the
-  server's queue.
-- `keys.rs`: `chord_of` (a decoded key as a `patter-keys` chord, for the
-  bindings) and `encode_for_pane` (a decoded key as the pane's bytes:
-  unchanged when both sides use the same encoding, else as patter would
-  send it; releases only with kitty flag 2; Super never without the
-  protocol).
+  server's queue. `cwd()`: the foreground program's directory (new panes
+  start there).
+- `layout.rs`: a window's tree of splits, pure. A split keeps its divider
+  as a fraction (1/65536ths), not cells, so resizing and resizing back
+  restores the layout exactly; `part` rounds it to cells and clamps so
+  each side keeps the **minimum of its whole subtree** (`min_size`; 2x1
+  per pane, plus dividers). `layout(area)` gives `Placed`: each pane's
+  `Rect` and the `Divider`s (with the path to their split and the split's
+  area, for dragging). `neighbour` picks the pane across a divider that
+  overlaps most. Property test: random splits, removals and resizes tile
+  the area exactly, keep the minimums, and survive a resize and back.
+- `model.rs`: the state machine of the plan's section 5, ids only:
+  `Model` (sessions, `StatusPos`), `Session` (windows sorted by index,
+  `current`, `last_window`, `size` = the active client's, status row
+  included), `Window` (`index` from 1, lowest free; `layout`, `active`,
+  `last`, `zoomed`). `sizes(sid)` is what every pane should be (a zoomed
+  window's other panes are left out: they keep their size). Removing a
+  pane picks the last active one, else the pane now where it was;
+  removing a window picks the last window, else the next.
+- `command.rs`: `Command` (one enum, `parse` from `split_right`,
+  `select-window 3`, `rename_window "a b"`), `DEFAULT_BINDINGS` and
+  `MACOS_BINDINGS` (keys with `leader` for the leader key), `Config`
+  (`pitter.conf`: the leader is read first, then the defaults are made
+  with it, then the file's bindings appended), `load`,
+  `DEFAULT_CONFIG`. patter's `config.rs` has a test holding its default
+  keys against these (pitter's direct chords unbound in patter; the shared
+  pane actions on the same chords).
+- `compose.rs`: what pitter draws itself into a `Frame`: dividers
+  (junctions from the four neighbours; green next to the active pane),
+  the status row (returns where each window's label is, for clicks),
+  dots where a bigger client's rows are outside the session.
+- `keys.rs`: `chord_of` (a decoded key as a `patter-keys` chord; a symbol
+  with Shift alone is its shifted character, so `%` matches however it
+  came), `key_input` (a chord as a key, to send the leader on),
+  `encode_for_pane` (a decoded key as the pane's bytes: unchanged when
+  both sides use the same encoding, else as patter would send it;
+  releases only with kitty flag 2; Super never without the protocol).
 - `server.rs`: `run` binds (refused if a server answers; a dead one's
-  socket replaced), an accept thread checks the peer's uid, and one thread
-  owns everything (`Server::run`: one `mpsc` queue of `Event`s, deadlines
-  for the ESC wait and frame pacing). Per client: a reader thread (frames
-  to events) and `Out` (a writer thread with a byte count). Per client
-  state: a `Decoder`, a `SequenceMatcher` over the bindings, a `Frame` and
-  a `VtRenderer`, what the outer terminal has been set to (`Outer`: mouse
-  mode and kitty flags, mirrored from the pane), bytes to send before the
-  next frame (setup, title, bell, OSC 52).
+  socket replaced), an accept thread checks the peer's uid, SIGUSR1
+  reloads, and one thread owns everything (`Server::run`: one `mpsc`
+  queue of `Event`s, deadlines for the ESC wait, messages and frame
+  pacing). The server owns the panes (`PaneEntry`: the pane, its title,
+  its program's name), the clients and `Meta` per session (active client,
+  last use, starting directory); the arrangement is the `Model`'s.
+  - **After any change to the model, `changed(sid, before)`**: panes take
+    `model.sizes`, focus in/out go to panes that asked (mode 1004), the
+    session's clients are marked dirty. Forgetting it leaves a pane at a
+    stale size.
+  - Keys: the client's `Decoder`, then its `SequenceMatcher` over the
+    bindings (indexes into `commands`: the matcher wants `Copy`), else the
+    active pane (`encode_for_pane`; a scrolled-back pane returns to the
+    live screen).
+  - Commands: `run_command(client, Target { sid, pane }, cmd)`; keys
+    target the active pane, the command line `-t` (`%N`, `name:N`,
+    `name`) or the pane `PITTER` names. Only the commands that act
+    through the active pane (focus moves, zoom, resize) make the named
+    pane active first; the rest never move the focus.
+  - Mouse (`mouse = true`): the status row picks windows; a press on a
+    divider starts a drag (`Divider` kept in the client; motion calls
+    `place_divider`), elsewhere focuses the pane and keeps it as
+    `mouse_pane` for the motion and release (clamped to it); the wheel is
+    patter's rule (program, arrows on the alternate screen, scrollback).
+    Events reach a program in its own cells, only if it asked.
+  - Drawing (`render`): panes copied in (`put_pane`), then dividers,
+    dots, the status row (per client: its own width, message, the leader
+    waiting). The outer terminal's modes follow: mouse 1002 (1003 while a
+    shown program wants all motion; the active pane's own mode with
+    `mouse = false`), kitty flags = the active pane's `| 1` (so
+    `ctrl+shift+d` is told from `ctrl+d`), the title = the active pane's.
   - Pacing: a frame at once after a quiet spell, then at most one per 16
     ms; none while more than 1 MiB waits for a client (skipping is safe:
     the renderer diffs against what it sent), `Drained` resumes.
   - Sizes: a session takes the size of its active client (the last to
-    attach or type: S-4).
-  - A session ends when its pane's output ends (`SharedLock`'s `eof`,
-    D-80 through `patter-pty`); the server ends with its last session
-    (or 10 s after starting with none).
+    attach or type: S-4); when it leaves, another client of the session
+    takes over.
+  - A pane closes when its output ends (`SharedLock`'s `eof`, D-80
+    through `patter-pty`), its window with its last pane, the session
+    with its last window; the server ends with its last session (or 10 s
+    after starting with none).
   - Trap: a closed client's `Out` goes to `closing` and the server waits
     (up to 2 s) for those writers before exiting; dropping it lost the last
     frame and the `Exit` (`the_last_session_ending_is_reported`).
@@ -710,16 +766,25 @@ pitter's server (the multiplexer plan; P3: one pane per session).
 ## pitter
 
 The binary (`crates/pitter`, its own version). `main.rs`: options (`-S`,
-`-L`) before the command; `new` (also the default; `-d` sends a
-`new-session` command instead of attaching), `attach`, `ls`, `kill`,
-`kill-server`, `has-session`, and the hidden `__server` (what a client
-starts: `pitter -S path __server`, which calls `new_session` and
-`chdir("/")`). `client.rs`: `connect` (starts the server when allowed,
-reading its stderr only until it answers, so a failure is reported and a
-later write never blocks), `command`, `attach` (raw mode, a stdin thread,
-SIGWINCH, the socket to stdout, then `TEARDOWN` whatever the server set).
-The client refuses to attach to its own server from inside a pane
-(`PITTER`).
+`-L`, `-f`) before the command; without `-S` or `-L`, `PITTER`'s socket
+(inside a pane: its own server), else `default`. `new` (also the default;
+`-d` sends a `new-session` command instead of attaching), `attach`,
+`ls`, `kill-server`, `has-session`, and every other word as a command
+for the server (checked with `Command::parse` first, `list-windows` and
+`list-panes` as they are), with `-t %pane` added from `PITTER` when run
+inside a pane of that server. The hidden `__server` is what a client
+starts (`pitter -S path [-f file] __server`, which calls `new_session`
+and `chdir("/")`). `client.rs`: `connect` (starts the server when given a
+`Start`, reading its stderr only until it answers, so a failure is
+reported and a later write never blocks), `command`, `attach` (raw mode, a
+stdin thread, SIGWINCH, the socket to stdout, then `TEARDOWN` whatever the
+server set). The client refuses to attach to its own server from inside a
+pane (`PITTER`: socket, server pid, session, pane).
+
+Tests (`tests/`): `common/mod.rs` is the harness (pitter on a pty feeding
+a `patter-vt` terminal; a private socket directory and an empty
+`pitter.conf` per test, never the user's); `session.rs` P3's acceptance;
+`multiplex.rs` P4's, with screens written by hand (`wait_screen`).
 
 Tests (`tests/session.rs`): the client on a `Pty` feeding a `patter-vt`
 terminal, a private socket directory per test in `$TMPDIR` if it is

@@ -3,206 +3,11 @@
 //! "outer" terminal a user would have), with a private server per test.
 #![cfg(unix)]
 
-use std::io::{Read, Write};
-use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+mod common;
+
 use std::time::{Duration, Instant};
 
-use patter_pty::{Pty, PtyConfig, PtyWriter, WinSize};
-use patter_vt::{ClipboardKind, GridSize, Host, TermOptions, Terminal, debug};
-
-const PITTER: &str = env!("CARGO_BIN_EXE_pitter");
-const TIMEOUT: Duration = Duration::from_secs(15);
-
-/// What the outer terminal reported.
-#[derive(Default)]
-struct Rec {
-    replies: Vec<u8>,
-    title: String,
-    bells: usize,
-    clips: Vec<Vec<u8>>,
-}
-
-impl Host for Rec {
-    fn write_to_pty(&mut self, bytes: &[u8]) {
-        self.replies.extend_from_slice(bytes);
-    }
-    fn set_title(&mut self, title: &str) {
-        self.title = title.to_string();
-    }
-    fn bell(&mut self) {
-        self.bells += 1;
-    }
-    fn clipboard_store(&mut self, _kind: ClipboardKind, data: &[u8]) {
-        self.clips.push(data.to_vec());
-    }
-}
-
-/// A program on a pseudo-terminal, shown by a `Terminal`.
-struct Tty {
-    term: Terminal,
-    pty: Pty,
-    writer: PtyWriter,
-    rx: Receiver<Vec<u8>>,
-    eof: bool,
-    host: Rec,
-    /// While set, the terminal's output is not read (a slow terminal).
-    paused: std::sync::Arc<std::sync::atomic::AtomicBool>,
-}
-
-impl Tty {
-    fn run(program: &str, args: &[&str], size: (u16, u16), env: &[(&str, &str)]) -> Tty {
-        let ws = WinSize::new(size.0, size.1);
-        let cfg = PtyConfig {
-            env: env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
-            ..PtyConfig::command(program, args.iter().map(|a| a.to_string()), ws)
-        };
-        let pty = Pty::spawn(&cfg).expect("spawn");
-        let mut reader = pty.reader().unwrap();
-        let (tx, rx) = mpsc::channel();
-        let paused = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let p = paused.clone();
-        std::thread::spawn(move || {
-            let mut buf = vec![0u8; 65536];
-            loop {
-                while p.load(std::sync::atomic::Ordering::Acquire) {
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-                let Ok(n) = reader.read(&mut buf) else { break };
-                if n == 0 || tx.send(buf[..n].to_vec()).is_err() {
-                    break;
-                }
-            }
-        });
-        let writer = pty.writer().unwrap();
-        let term = Terminal::new(GridSize::new(size.0, size.1), TermOptions::default());
-        Tty { term, pty, writer, rx, eof: false, host: Rec::default(), paused }
-    }
-
-    /// Processes output for up to `d`.
-    fn pump(&mut self, d: Duration) {
-        let until = Instant::now() + d;
-        while !self.eof {
-            match self.rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
-                Ok(chunk) => {
-                    self.term.advance(&chunk, &mut self.host);
-                    let r = std::mem::take(&mut self.host.replies);
-                    let _ = self.writer.write_all(&r);
-                }
-                Err(RecvTimeoutError::Timeout) => return,
-                Err(RecvTimeoutError::Disconnected) => self.eof = true,
-            }
-        }
-    }
-
-    fn send(&mut self, b: &[u8]) {
-        self.pump(Duration::ZERO);
-        self.writer.write_all(b).unwrap();
-        // Keys typed by a person come apart: an ESC is not glued to what
-        // follows it into Alt+key.
-        self.pump(Duration::from_millis(60));
-    }
-
-    fn text(&self) -> String {
-        debug::screen_text(&self.term)
-    }
-
-    fn wait_for(&mut self, text: &str) {
-        let until = Instant::now() + TIMEOUT;
-        while !self.text().contains(text) {
-            assert!(!self.eof && Instant::now() < until, "waiting for {text:?}; the screen:\n{}", self.text());
-            self.pump(Duration::from_millis(20));
-        }
-    }
-
-    /// Processes output until none comes for `gap`.
-    fn settle(&mut self, gap: Duration) {
-        let until = Instant::now() + TIMEOUT;
-        while !self.eof && Instant::now() < until {
-            match self.rx.recv_timeout(gap) {
-                Ok(chunk) => {
-                    self.term.advance(&chunk, &mut self.host);
-                    let r = std::mem::take(&mut self.host.replies);
-                    let _ = self.writer.write_all(&r);
-                }
-                Err(RecvTimeoutError::Timeout) => return,
-                Err(RecvTimeoutError::Disconnected) => self.eof = true,
-            }
-        }
-    }
-
-    fn wait_end(&mut self) {
-        let until = Instant::now() + TIMEOUT;
-        while !self.eof {
-            assert!(Instant::now() < until, "the program did not end; the screen:\n{}", self.text());
-            self.pump(Duration::from_millis(20));
-        }
-    }
-}
-
-/// A private socket directory and the server on it, killed at the end.
-struct Server {
-    dir: PathBuf,
-    socket: PathBuf,
-}
-
-impl Server {
-    fn new(name: &str) -> Server {
-        // A socket's path has room for about 100 bytes: the temporary
-        // directory if it is short (`TMPDIR`), else /tmp (macOS's own
-        // temporary directory alone takes half).
-        let tmp = std::env::temp_dir();
-        let base = if tmp.as_os_str().len() <= 48 { tmp } else { PathBuf::from("/tmp") };
-        let dir = base.join(format!("pitter-e2e-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        patter_mux::paths::ensure_private_dir(&dir).unwrap();
-        let socket = dir.join("s");
-        Server { dir, socket }
-    }
-
-    fn s(&self) -> &str {
-        self.socket.to_str().unwrap()
-    }
-
-    /// `pitter -S socket args...` without a terminal: status and output.
-    fn cmd(&self, args: &[&str]) -> (bool, String) {
-        // The environment a server started here gives its panes.
-        let o = std::process::Command::new(PITTER)
-            .arg("-S")
-            .arg(&self.socket)
-            .args(args)
-            .env("PS1", "$ ")
-            .env("ENV", "")
-            .output()
-            .unwrap();
-        let mut text = String::from_utf8_lossy(&o.stdout).into_owned();
-        text.push_str(&String::from_utf8_lossy(&o.stderr));
-        (o.status.success(), text)
-    }
-
-    /// pitter on a terminal of `size`.
-    fn tty(&self, args: &[&str], size: (u16, u16)) -> Tty {
-        let mut all = vec!["-S", self.s()];
-        all.extend_from_slice(args);
-        Tty::run(PITTER, &all, size, &[("PS1", "$ "), ("ENV", "")])
-    }
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        let _ = self.cmd(&["kill-server"]);
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
-const DETACH: &[u8] = b"\x01d";
-
-fn installed(program: &str) -> bool {
-    std::process::Command::new("sh")
-        .args(["-c", &format!("command -v {program}")])
-        .output()
-        .is_ok_and(|o| o.status.success())
-}
+use common::*;
 
 /// Detach, then attach from a terminal of another size: the session is
 /// still there, at the new size.
@@ -220,13 +25,14 @@ fn a_session_outlives_its_terminal() {
     assert!(!t.term.modes().alt_screen);
     assert!(!t.term.modes().bracketed_paste);
     assert_eq!(t.term.modes().kitty_keyboard, 0);
-    assert_eq!(srv.cmd(&["ls"]), (true, String::from("work: 80x24\n")));
+    assert_eq!(srv.cmd(&["ls"]), (true, String::from("work: 1 window (80x24)\n")));
 
     let mut t = srv.tty(&["attach", "-t", "work"], (100, 30));
     t.wait_for("one-2");
+    // The status row takes the last row.
     t.send(b"stty size\r");
-    t.wait_for("30 100");
-    assert_eq!(srv.cmd(&["ls"]), (true, String::from("work: 100x30 (attached)\n")));
+    t.wait_for("29 100");
+    assert_eq!(srv.cmd(&["ls"]), (true, String::from("work: 1 window (100x30) (attached)\n")));
     t.send(b"exit\r");
     t.wait_for("[exited]");
     t.wait_end();
@@ -256,9 +62,10 @@ fn editor_after_attaching_at_another_size(name: &str, editor: &[&str]) {
     t.wait_for("second line");
     t.settle(Duration::from_millis(500));
 
-    // The editor alone at that size, with the TERM pitter gives its panes.
+    // The editor alone at that size less the status row, with the TERM
+    // pitter gives its panes.
     let term = patter_session::terminfo::detect();
-    let mut alone = Tty::run(editor[0], &editor[1..], (100, 30), &[("TERM", term)]);
+    let mut alone = Tty::run(editor[0], &editor[1..], (100, 29), &[("TERM", term)]);
     alone.wait_for("~");
     for k in keys {
         alone.send(k);
@@ -266,7 +73,12 @@ fn editor_after_attaching_at_another_size(name: &str, editor: &[&str]) {
     alone.settle(Duration::from_millis(500));
     // The text and the cursor (a blank the editor cleared and one pitter
     // never wrote look alike).
-    assert_eq!(t.text(), alone.text());
+    let text = t.text();
+    let rows: Vec<&str> = text.lines().collect();
+    let alone_text = alone.text();
+    let alone_rows: Vec<&str> = alone_text.lines().collect();
+    assert_eq!(rows[..29], alone_rows[..]);
+    assert_eq!(rows[29], format!("[0] 1:{}*", editor[0]));
     let (a, b) = (t.term.cursor(), alone.term.cursor());
     assert_eq!((a.col, a.row, a.visible), (b.col, b.row, b.visible));
 
@@ -431,5 +243,5 @@ fn refusals() {
     assert!(t.text().contains("already in a pitter session"), "{}", t.text());
     let (ok, text) = srv.cmd(&["kill", "-t", "a"]);
     assert!(ok, "{text:?}");
-    assert_eq!(srv.cmd(&["ls"]), (true, String::from("b: 100x24 (attached)\n")));
+    assert_eq!(srv.cmd(&["ls"]), (true, String::from("b: 1 window (100x24) (attached)\n")));
 }

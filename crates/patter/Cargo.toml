@@ -26,4 +26,6 @@ patter-render-metal = { path = "../patter-render-metal" }
 
 [dev-dependencies]
 patter-render-soft = { path = "../patter-render-soft" }
+# The test that holds patter's default keys against pitter's.
+patter-mux = { path = "../patter-mux" }
 png = "0.17"

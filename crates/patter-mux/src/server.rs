@@ -1,6 +1,10 @@
-//! The server (the plan's sections 1, 5 and 7, P3's scope): sessions of
-//! one pane each, kept while no terminal shows them; any number of
-//! clients, each a terminal the server draws into with escape sequences.
+//! The server (the plan's sections 1, 5, 7 and 8): sessions of windows of
+//! panes, kept while no terminal shows them; any number of clients, each a
+//! terminal the server draws into with escape sequences.
+//!
+//! The arrangement (sessions, windows, layouts, what is current) is the
+//! [`Model`]; this file owns the panes, the clients
+//! and the sockets, and applies the model's sizes to the panes.
 //!
 //! Threads: one owns everything here and takes every event from one queue
 //! (`Server::run`); one accepts connections; per client one reads frames
@@ -16,14 +20,21 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use patter_keys::{Sequence, SequenceMatcher, Step};
+use patter_keys::{Chord, Sequence, SequenceMatcher, Step};
 use patter_pty::{PtyConfig, WinSize};
 use patter_render_vt::{Caps, Frame, VtRenderer, pane_cursor};
-use patter_vt::input::decode::{Decoder, Input, KeyInput};
-use patter_vt::input::{Key, KeyAction, Mods as VtMods, encode_focus, encode_mouse, encode_paste};
-use patter_vt::{MouseTracking, TermOptions, osc52_reply};
+use patter_vt::input::decode::{Decoder, Input};
+use patter_vt::input::{
+    Key, KeyAction, Mods as VtMods, MouseButton, MouseEvent, MouseEventKind, encode_focus, encode_key, encode_mouse,
+    encode_paste,
+};
+use patter_vt::{MouseTracking, Osc52, ScrollDelta, TermOptions, osc52_reply};
 
-use crate::keys::{chord_of, encode_for_pane};
+use crate::command::{Command, Config, clean_name};
+use crate::compose::{Status, WindowLabel, draw_dividers, draw_outside, draw_status};
+use crate::keys::{chord_of, encode_for_pane, key_input};
+use crate::layout::{Divider, Placed, Split};
+use crate::model::{Model, Removed, SessionId, Window};
 use crate::pane::{Pane, PaneId};
 use crate::proto::{Create, Hello, Kind, MAJOR, Msg, read_msg};
 
@@ -34,6 +45,9 @@ pub struct ServerOptions {
     pub socket: PathBuf,
     /// pitter's version (XTVERSION in panes, `TERM_PROGRAM_VERSION`).
     pub version: String,
+    /// The configuration file given on the command line (else the default
+    /// places are looked in).
+    pub config: Option<PathBuf>,
 }
 
 /// After the last frame, the next is drawn at once; under a flood of
@@ -49,6 +63,12 @@ const BACKLOG: usize = 1 << 20;
 const STARTUP_GRACE: Duration = Duration::from_secs(10);
 /// Sessions at most (a bound on what a peer can make the server allocate).
 const MAX_SESSIONS: usize = 1000;
+/// Panes at most, all sessions together.
+const MAX_PANES: usize = 2000;
+/// How long a message stays in the status row.
+const MESSAGE_TIME: Duration = Duration::from_secs(4);
+/// Lines the wheel scrolls per notch (patter's).
+const WHEEL_LINES: usize = 3;
 
 /// Sent to the outer terminal on attach: save the title, the alternate
 /// screen, bracketed paste, focus reports, a fresh kitty flags entry
@@ -56,7 +76,6 @@ const MAX_SESSIONS: usize = 1000;
 const SETUP: &[u8] = b"\x1b[22;0t\x1b[?1049h\x1b[?2004h\x1b[?1004h\x1b[>0u";
 
 type ClientId = u64;
-type SessionId = u32;
 
 enum Event {
     Connected(UnixStream),
@@ -64,13 +83,7 @@ enum Event {
     Gone(ClientId),
     Pane(PaneId),
     Drained(ClientId),
-}
-
-/// What the bindings do.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Action {
-    Detach,
-    SendLeader,
+    Reload,
 }
 
 /// Runs a server on `opts.socket` until its last session ends.
@@ -91,6 +104,10 @@ pub fn run(opts: ServerOptions) -> io::Result<()> {
             }
         }
     })?;
+    let reload_tx = tx.clone();
+    let _ = patter_pty::on_sigusr1(move || {
+        let _ = reload_tx.send(Event::Reload);
+    });
     let socket_id = file_id(&opts.socket);
     let mut s = Server::new(opts.clone(), tx);
     s.run(&rx);
@@ -180,11 +197,12 @@ enum State {
     Command,
 }
 
-/// What the server has set in a client's terminal, to follow the pane.
+/// What the server has set in a client's terminal, to follow the panes.
 #[derive(Default)]
 struct Outer {
     mouse: MouseTracking,
     kitty: u8,
+    title: Option<String>,
 }
 
 struct Client {
@@ -201,32 +219,61 @@ struct Client {
     dirty: bool,
     last_frame: Option<Instant>,
     outer: Outer,
-    /// Bytes to send before the next frame (setup, bell, title, OSC 52).
+    /// Bytes to send before the next frame (setup, bell, OSC 52).
     pending: Vec<u8>,
+    /// A divider being dragged.
+    drag: Option<Divider>,
+    /// The pane a button went down in: it gets the motion and the release.
+    mouse_pane: Option<PaneId>,
+    /// Where each window's label is in the status row.
+    status_spans: Vec<(u16, u16, u32)>,
+    /// A message for the status row, until then.
+    message: Option<(String, Instant)>,
 }
 
-struct Session {
-    name: String,
+/// A pane and what the server knows of it.
+struct PaneEntry {
     pane: Pane,
-    /// The client whose size the session has (the plan's S-4).
+    /// The title its program set (OSC 0/2).
+    title: String,
+    /// What it runs (its window's name when it sets no title).
+    program: String,
+}
+
+/// Bookkeeping per session that is not the model's.
+struct Meta {
+    /// The client whose size the session has (S-4).
     active: Option<ClientId>,
     /// Last attached or typed into (for `attach` without a name).
     used: Instant,
+    /// Where it was started (new panes start there when no better is known).
+    cwd: Option<PathBuf>,
+}
+
+/// Who a command acts for: a session and one of its panes.
+#[derive(Clone, Copy, Debug)]
+struct Target {
+    sid: SessionId,
+    pane: PaneId,
 }
 
 struct Server {
     opts: ServerOptions,
     tx: mpsc::Sender<Event>,
+    cfg: Config,
+    /// Problems in the configuration, shown to each client that attaches.
+    problems: Vec<String>,
     clients: BTreeMap<ClientId, Client>,
     /// Writers of clients that are gone, still sending their last messages
     /// (the server must not exit before they are out).
     closing: Vec<Out>,
-    sessions: BTreeMap<SessionId, Session>,
-    /// Which session a pane is in.
-    panes: BTreeMap<PaneId, SessionId>,
-    bindings: Vec<(Sequence, Action)>,
+    model: Model,
+    meta: BTreeMap<SessionId, Meta>,
+    panes: BTreeMap<PaneId, PaneEntry>,
+    /// The bindings, as indexes into `commands` (the matcher wants `Copy`).
+    bindings: Vec<(Sequence, usize)>,
+    commands: Vec<Command>,
     next_client: ClientId,
-    next_session: SessionId,
     next_pane: PaneId,
     started: Instant,
     had_session: bool,
@@ -235,22 +282,32 @@ struct Server {
 
 impl Server {
     fn new(opts: ServerOptions, tx: mpsc::Sender<Event>) -> Server {
-        let bind = |s: &str, a| (Sequence::parse(s).expect("default binding"), a);
-        Server {
+        let (cfg, _, problems) = crate::command::load(opts.config.as_deref());
+        let mut s = Server {
             opts,
             tx,
+            model: Model::new(cfg.status),
+            cfg,
+            problems,
             clients: BTreeMap::new(),
             closing: Vec::new(),
-            sessions: BTreeMap::new(),
+            meta: BTreeMap::new(),
             panes: BTreeMap::new(),
-            bindings: vec![bind("ctrl+a d", Action::Detach), bind("ctrl+a a", Action::SendLeader)],
+            bindings: Vec::new(),
+            commands: Vec::new(),
             next_client: 1,
-            next_session: 0,
             next_pane: 0,
             started: Instant::now(),
             had_session: false,
             quit: false,
-        }
+        };
+        s.take_bindings();
+        s
+    }
+
+    fn take_bindings(&mut self) {
+        self.commands = self.cfg.bindings.iter().map(|(_, c)| c.clone()).collect();
+        self.bindings = self.cfg.bindings.iter().enumerate().map(|(i, (k, _))| (k.clone(), i)).collect();
     }
 
     fn run(&mut self, rx: &mpsc::Receiver<Event>) {
@@ -278,7 +335,7 @@ impl Server {
             }
             self.deadlines(Instant::now());
             if self.quit
-                || (self.sessions.is_empty()
+                || (self.model.sessions.is_empty()
                     && (self.had_session || self.started.elapsed() >= STARTUP_GRACE)
                     && !self.clients.values().any(|c| c.state == State::Command))
             {
@@ -303,11 +360,14 @@ impl Server {
             if let Some(t) = c.esc_at {
                 at(t);
             }
+            if let Some((_, t)) = &c.message {
+                at(*t);
+            }
             if c.dirty && !c.out.waiting.load(Ordering::Acquire) {
                 at(c.last_frame.map_or_else(Instant::now, |l| l + FRAME_INTERVAL));
             }
         }
-        if !self.had_session && self.sessions.is_empty() {
+        if !self.had_session && self.model.sessions.is_empty() {
             at(self.started + STARTUP_GRACE);
         }
         next
@@ -317,6 +377,10 @@ impl Server {
         let ids: Vec<ClientId> = self.clients.keys().copied().collect();
         for id in ids {
             let Some(c) = self.clients.get_mut(&id) else { continue };
+            if c.message.as_ref().is_some_and(|(_, t)| *t <= now) {
+                c.message = None;
+                c.dirty = true;
+            }
             if c.esc_at.is_some_and(|t| t <= now) {
                 c.esc_at = None;
                 let mut evs = Vec::new();
@@ -342,6 +406,10 @@ impl Server {
                 if let Some(c) = self.clients.get_mut(&id) {
                     c.dirty = true;
                 }
+            }
+            Event::Reload => {
+                let text = self.reload();
+                self.tell_all(&text);
             }
         }
     }
@@ -378,19 +446,34 @@ impl Server {
             last_frame: None,
             outer: Outer::default(),
             pending: Vec::new(),
+            drag: None,
+            mouse_pane: None,
+            status_spans: Vec::new(),
+            message: None,
         };
         self.clients.insert(id, client);
     }
 
     /// Ends a connection, after `last` if given.
     fn finish(&mut self, id: ClientId, last: Option<Msg>) {
-        if let Some(mut c) = self.clients.remove(&id) {
-            if let Some(m) = last {
-                c.out.send(&m);
+        let Some(mut c) = self.clients.remove(&id) else { return };
+        if let Some(m) = last {
+            c.out.send(&m);
+        }
+        c.out.close();
+        self.closing.retain(|o| !o.done.load(Ordering::Acquire));
+        self.closing.push(c.out);
+        // The session takes the size of another client still on it.
+        if let State::Attached(sid) = c.state
+            && self.meta.get(&sid).is_some_and(|m| m.active == Some(id))
+        {
+            if let Some(m) = self.meta.get_mut(&sid) {
+                m.active = None;
             }
-            c.out.close();
-            self.closing.retain(|o| !o.done.load(Ordering::Acquire));
-            self.closing.push(c.out);
+            let other = self.clients.iter().rev().find(|(_, o)| o.state == State::Attached(sid)).map(|(k, _)| *k);
+            if let Some(o) = other {
+                self.activate(o);
+            }
         }
     }
 
@@ -418,7 +501,7 @@ impl Server {
                 // The terminal rewrapped or cleared what it showed.
                 c.renderer.invalidate();
                 c.dirty = true;
-                if self.sessions.get(&sid).is_some_and(|s| s.active == Some(id)) {
+                if self.meta.get(&sid).is_some_and(|m| m.active == Some(id)) {
                     self.size_session(sid, id);
                 }
             }
@@ -442,11 +525,7 @@ impl Server {
             }
             return;
         }
-        let found = if h.session.is_empty() {
-            self.sessions.iter().max_by_key(|(_, s)| s.used).map(|(k, _)| *k)
-        } else {
-            self.sessions.iter().find(|(_, s)| s.name == h.session).map(|(k, _)| *k)
-        };
+        let found = if h.session.is_empty() { self.last_used() } else { self.session_named(&h.session) };
         let sid = match (h.create, found) {
             (Create::Always, Some(_)) if !h.session.is_empty() => {
                 return self.refuse(id, format!("duplicate session: {}", h.session));
@@ -460,7 +539,8 @@ impl Server {
             },
         };
         let caps = Caps::from_env(&h.term, &h.colorterm);
-        let name = self.sessions[&sid].name.clone();
+        let name = self.model.sessions[&sid].name.clone();
+        let message = (!self.problems.is_empty()).then(|| self.problems.join("; "));
         let Some(c) = self.clients.get_mut(&id) else { return };
         c.state = State::Attached(sid);
         c.cols = h.cols.max(1);
@@ -469,53 +549,53 @@ impl Server {
         c.renderer = VtRenderer::new(caps);
         c.pending.extend_from_slice(SETUP);
         c.dirty = true;
+        c.message = message.map(|m| (m, Instant::now() + MESSAGE_TIME * 2));
         c.out.send(&Msg::Welcome { session: name });
         self.activate(id);
     }
 
-    /// Starts a session; its name, or an error for the user.
-    fn new_session(
+    fn last_used(&self) -> Option<SessionId> {
+        self.meta.iter().max_by_key(|(_, m)| m.used).map(|(k, _)| *k)
+    }
+
+    fn session_named(&self, name: &str) -> Option<SessionId> {
+        self.model.sessions.iter().find(|(_, s)| s.name == name).map(|(k, _)| *k)
+    }
+
+    /// Starts a program (`program`, else the configured shell) in a new pane
+    /// of `size`, for session `sid`.
+    fn spawn_pane(
         &mut self,
-        name: &str,
-        program: &[String],
-        cwd: &str,
+        sid: SessionId,
         size: (u16, u16),
-    ) -> Result<SessionId, String> {
-        if self.sessions.len() >= MAX_SESSIONS {
-            return Err(String::from("too many sessions"));
+        cwd: Option<PathBuf>,
+        program: &[String],
+    ) -> Result<PaneId, String> {
+        if self.panes.len() >= MAX_PANES {
+            return Err(String::from("too many panes"));
         }
-        if name.chars().any(|c| c.is_control()) || name.len() > 64 {
-            return Err(format!("bad session name: {name:?}"));
-        }
-        let sid = self.next_session;
-        let name = if name.is_empty() {
-            // The lowest free number, as tmux names them.
-            (0..)
-                .map(|n: u32| n.to_string())
-                .find(|n| !self.sessions.values().any(|s| &s.name == n))
-                .unwrap_or_default()
-        } else {
-            name.to_string()
-        };
         let pid = self.next_pane;
-        let (cols, rows) = if size.0 == 0 || size.1 == 0 { (80, 24) } else { (size.0.max(2), size.1) };
-        let ws = WinSize::new(cols, rows);
-        let mut cfg = match program.split_first() {
-            None => PtyConfig::shell(ws),
-            Some((p, args)) => PtyConfig::command(p, args.iter().cloned(), ws),
+        let ws = WinSize::new(size.0.max(2), size.1.max(1));
+        let mut cfg = match (program.split_first(), &self.cfg.shell) {
+            (Some((p, args)), _) => PtyConfig::command(p, args.iter().cloned(), ws),
+            (None, Some(shell)) => PtyConfig::command(shell, std::iter::empty::<String>(), ws),
+            (None, None) => PtyConfig::shell(ws),
         };
-        cfg.cwd = if cwd.is_empty() { std::env::var_os("HOME").map(PathBuf::from) } else { Some(PathBuf::from(cwd)) };
+        cfg.cwd = cwd.or_else(|| std::env::var_os("HOME").map(PathBuf::from));
         let term = patter_session::terminfo::detect();
         cfg.env = vec![
             (String::from("TERM"), term.to_string()),
             (String::from("TERM_PROGRAM"), String::from("pitter")),
             (String::from("TERM_PROGRAM_VERSION"), self.opts.version.clone()),
-            (String::from("PITTER"), format!("{},{},{}", self.opts.socket.display(), std::process::id(), sid)),
+            // socket,server,session,pane (tmux's TMUX has the first three).
+            (String::from("PITTER"), format!("{},{},{},{}", self.opts.socket.display(), std::process::id(), sid, pid)),
         ];
         let opts = TermOptions {
             term_name: term.to_string(),
             version: self.opts.version.clone(),
             program: String::from("pitter"),
+            scrollback_lines: self.cfg.scrollback_lines,
+            osc52: if self.cfg.osc52 { Osc52::Copy } else { Osc52::Off },
             ..TermOptions::default()
         };
         let tx = self.tx.clone();
@@ -523,29 +603,75 @@ impl Server {
             let _ = tx.send(Event::Pane(pid));
         })
         .map_err(|e| format!("{}: {e}", cfg.program))?;
-        self.next_session += 1;
+        let name = Path::new(&cfg.program).file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         self.next_pane += 1;
-        self.panes.insert(pid, sid);
-        self.sessions.insert(sid, Session { name, pane, active: None, used: Instant::now() });
+        self.panes.insert(pid, PaneEntry { pane, title: String::new(), program: name.trim_start_matches('-').into() });
+        Ok(pid)
+    }
+
+    /// Starts a session; its id, or an error for the user.
+    fn new_session(
+        &mut self,
+        name: &str,
+        program: &[String],
+        cwd: &str,
+        size: (u16, u16),
+    ) -> Result<SessionId, String> {
+        if self.model.sessions.len() >= MAX_SESSIONS {
+            return Err(String::from("too many sessions"));
+        }
+        let name = clean_name(name).map_err(|_| format!("bad session name: {name:?}"))?;
+        let name = if name.is_empty() {
+            // The lowest free number, as tmux names them.
+            (0..).map(|n: u32| n.to_string()).find(|n| self.session_named(n).is_none()).unwrap_or_default()
+        } else {
+            name
+        };
+        let size = if size.0 == 0 || size.1 == 0 { (80, 24) } else { size };
+        let area = self.model.area_for(size);
+        let cwd = if cwd.is_empty() { None } else { Some(PathBuf::from(cwd)) };
+        let sid = self.model.next_session_id();
+        let pid = self.spawn_pane(sid, (area.w, area.h), cwd.clone(), program)?;
+        let got = self.model.add_session(name, size, pid);
+        debug_assert_eq!(got, sid);
+        self.meta.insert(sid, Meta { active: None, used: Instant::now(), cwd });
         self.had_session = true;
         Ok(sid)
     }
 
-    /// `id` is now the session's active client: the session takes its size.
+    /// `id` is now its session's active client: the session takes its size.
     fn activate(&mut self, id: ClientId) {
         let Some(State::Attached(sid)) = self.clients.get(&id).map(|c| c.state) else { return };
-        let Some(s) = self.sessions.get_mut(&sid) else { return };
-        s.used = Instant::now();
-        if s.active != Some(id) {
-            s.active = Some(id);
+        let Some(m) = self.meta.get_mut(&sid) else { return };
+        m.used = Instant::now();
+        if m.active != Some(id) {
+            m.active = Some(id);
             self.size_session(sid, id);
         }
     }
 
     fn size_session(&mut self, sid: SessionId, id: ClientId) {
         let Some((cols, rows)) = self.clients.get(&id).map(|c| (c.cols, c.rows)) else { return };
-        if let Some(s) = self.sessions.get_mut(&sid) {
-            s.pane.resize(cols, rows);
+        self.model.set_size(sid, (cols, rows));
+        self.changed(sid, None);
+    }
+
+    /// After the model changed: panes take their sizes, a pane that lost
+    /// or gained the focus is told (if it asked), the clients redraw.
+    fn changed(&mut self, sid: SessionId, before: Option<PaneId>) {
+        for (pid, (w, h)) in self.model.sizes(sid) {
+            if let Some(e) = self.panes.get_mut(&pid) {
+                e.pane.resize(w, h);
+            }
+        }
+        let now = self.model.active(sid);
+        if let Some(b) = before
+            && now != Some(b)
+        {
+            self.to_pane(b, |m, out| encode_focus(false, m, out));
+            if let Some(n) = now {
+                self.to_pane(n, |m, out| encode_focus(true, m, out));
+            }
         }
         self.mark_dirty(sid);
     }
@@ -555,6 +681,16 @@ impl Server {
             if c.state == State::Attached(sid) {
                 c.dirty = true;
             }
+        }
+    }
+
+    /// Bytes for a pane, made with its modes.
+    fn to_pane(&self, pid: PaneId, f: impl FnOnce(&patter_vt::Modes, &mut Vec<u8>)) {
+        let Some(e) = self.panes.get(&pid) else { return };
+        let mut out = Vec::new();
+        f(e.pane.shared.lock_main().term.modes(), &mut out);
+        if !out.is_empty() {
+            e.pane.send(out);
         }
     }
 
@@ -578,88 +714,391 @@ impl Server {
             let (code, mods) = chord_of(k);
             let was_pending = !c.matcher.pending().is_empty();
             match c.matcher.key(&self.bindings, code, mods) {
-                Step::Action(a) => return self.action(id, a),
-                Step::Pending => return,
+                Step::Action(i) => {
+                    c.dirty |= was_pending;
+                    let cmd = self.commands[i].clone();
+                    if let Some(pane) = self.model.active(sid)
+                        && let Err(e) = self.run_command(Some(id), Target { sid, pane }, &cmd)
+                        && let Some(c) = self.clients.get_mut(&id)
+                    {
+                        c.message = Some((e, Instant::now() + MESSAGE_TIME));
+                        c.dirty = true;
+                    }
+                    return;
+                }
+                Step::Pending => {
+                    c.dirty = true; // the status row shows the keys so far
+                    return;
+                }
                 // The leader, then a key bound to nothing: both are dropped
                 // (as tmux does), not typed.
-                Step::NoMatch if was_pending => return,
+                Step::NoMatch if was_pending => {
+                    c.dirty = true;
+                    return;
+                }
                 Step::NoMatch => {}
             }
         }
-        let Some(s) = self.sessions.get(&sid) else { return };
-        let mut out = Vec::new();
-        {
-            let g = s.pane.shared.lock_main();
-            let modes = g.term.modes();
-            match ev {
-                Input::Key(k) => encode_for_pane(&k, modes, &mut out),
-                Input::Mouse(m) => {
-                    let (cols, rows) = s.pane.size();
-                    if m.col < cols && m.row < rows {
-                        encode_mouse(m, modes, &mut out);
+        let Some(pid) = self.model.active(sid) else { return };
+        match ev {
+            Input::Mouse(m) => self.mouse(id, sid, m),
+            Input::Key(k) => {
+                let Some(e) = self.panes.get(&pid) else { return };
+                let mut out = Vec::new();
+                let scrolled = {
+                    let mut g = e.pane.shared.lock_main();
+                    // Typing returns a scrolled-back pane to the live screen.
+                    let scrolled = k.action != KeyAction::Release && g.term.display_offset() > 0;
+                    if scrolled {
+                        g.term.scroll_display(ScrollDelta::Bottom);
+                    }
+                    encode_for_pane(&k, g.term.modes(), &mut out);
+                    scrolled
+                };
+                e.pane.send(out);
+                if scrolled {
+                    self.mark_dirty(sid);
+                }
+            }
+            // Checked again for the pane, bracketed or not (D-79).
+            Input::Paste(b) => self.to_pane(pid, |m, out| encode_paste(&String::from_utf8_lossy(&b), m, true, out)),
+            Input::Focus(f) => self.to_pane(pid, |m, out| encode_focus(f, m, out)),
+            // pitter asks the outer terminal nothing yet.
+            Input::Reply(_) => {}
+        }
+    }
+
+    /// The outer terminal's mouse (the plan's section 8): the status row
+    /// chooses windows; with `mouse` on, a press focuses the pane under it,
+    /// a drag on a divider moves it, the wheel scrolls; a program that asked
+    /// for the mouse gets it in its own cells. With `mouse` off the active
+    /// pane alone gets it.
+    fn mouse(&mut self, id: ClientId, sid: SessionId, m: MouseEvent) {
+        let Some(c) = self.clients.get(&id) else { return };
+        if self.model.status_row(c.rows) == Some(m.row) {
+            if m.kind == MouseEventKind::Press && m.button == MouseButton::Left {
+                let hit = c.status_spans.iter().find(|(a, b, _)| (*a..*b).contains(&m.col)).map(|s| s.2);
+                let before = self.model.active(sid);
+                if let Some(index) = hit
+                    && self.model.select_window(sid, index)
+                {
+                    self.changed(sid, before);
+                }
+            }
+            return;
+        }
+        let placed = self.model.placed(sid);
+        if !self.cfg.mouse {
+            if let Some(a) = self.model.active(sid) {
+                self.mouse_to(&placed, a, m, false);
+            }
+            return;
+        }
+        let wheel = matches!(m.button, MouseButton::WheelUp | MouseButton::WheelDown);
+        let Some(c) = self.clients.get_mut(&id) else { return };
+        match m.kind {
+            MouseEventKind::Press if wheel => {
+                if let Some(p) = placed.pane_at(m.col, m.row) {
+                    self.wheel(&placed, p, m);
+                }
+            }
+            MouseEventKind::Press => {
+                if m.button == MouseButton::Left
+                    && let Some(d) = placed.divider_at(m.col, m.row)
+                {
+                    c.drag = Some(d.clone());
+                    return;
+                }
+                let Some(p) = placed.pane_at(m.col, m.row) else { return };
+                c.mouse_pane = Some(p);
+                let before = self.model.active(sid);
+                if self.model.focus_pane(p) {
+                    self.changed(sid, before);
+                }
+                self.mouse_to(&placed, p, m, false);
+            }
+            MouseEventKind::Motion => {
+                if let Some(d) = &c.drag {
+                    let pos = if d.split == Split::Right { m.col } else { m.row };
+                    let (path, area) = (d.path.clone(), d.area);
+                    self.model.place_divider(sid, &path, area, pos);
+                    self.changed(sid, None);
+                } else if let Some(p) = c.mouse_pane {
+                    self.mouse_to(&placed, p, m, true);
+                } else if let Some(p) = placed.pane_at(m.col, m.row) {
+                    self.mouse_to(&placed, p, m, false);
+                }
+            }
+            MouseEventKind::Release => {
+                if c.drag.take().is_some() {
+                    return;
+                }
+                match c.mouse_pane.take() {
+                    Some(p) => self.mouse_to(&placed, p, m, true),
+                    None => {
+                        if let Some(p) = placed.pane_at(m.col, m.row) {
+                            self.mouse_to(&placed, p, m, false);
+                        }
                     }
                 }
-                // Checked again for the pane, bracketed or not (D-79).
-                Input::Paste(b) => encode_paste(&String::from_utf8_lossy(&b), modes, true, &mut out),
-                Input::Focus(f) => encode_focus(f, modes, &mut out),
-                // pitter asks the outer terminal nothing yet.
-                Input::Reply(_) => {}
-            }
-        }
-        s.pane.send(out);
-    }
-
-    fn action(&mut self, id: ClientId, a: Action) {
-        match a {
-            Action::Detach => {
-                let name = match self.clients.get(&id).map(|c| c.state) {
-                    Some(State::Attached(sid)) => self.sessions.get(&sid).map(|s| s.name.clone()).unwrap_or_default(),
-                    _ => String::new(),
-                };
-                self.close(id, Some(&format!("detached (from session {name})")));
-            }
-            Action::SendLeader => {
-                let Some(State::Attached(sid)) = self.clients.get(&id).map(|c| c.state) else { return };
-                let Some(s) = self.sessions.get(&sid) else { return };
-                let leader = KeyInput {
-                    key: Key::Char('a'),
-                    mods: VtMods::CTRL,
-                    action: KeyAction::Press,
-                    shifted: None,
-                    text: String::new(),
-                };
-                let mut out = Vec::new();
-                encode_for_pane(&leader, s.pane.shared.lock_main().term.modes(), &mut out);
-                s.pane.send(out);
             }
         }
     }
 
-    /// The pane's program wrote something (or ended).
+    /// A mouse event to pane `p`, in its cells, if its program asked for
+    /// the mouse (`clamp`: a drag that left the pane is reported at its
+    /// edge, as a terminal reports one that left its window).
+    fn mouse_to(&self, placed: &Placed, p: PaneId, m: MouseEvent, clamp: bool) {
+        let Some(r) = placed.rect(p) else { return };
+        if !clamp && !r.contains(m.col, m.row) {
+            return;
+        }
+        let ev = MouseEvent {
+            col: m.col.saturating_sub(r.x).min(r.w.saturating_sub(1)),
+            row: m.row.saturating_sub(r.y).min(r.h.saturating_sub(1)),
+            px: 0,
+            py: 0,
+            ..m
+        };
+        self.to_pane(p, |modes, out| {
+            encode_mouse(ev, modes, out);
+        });
+    }
+
+    /// The wheel over pane `p`: to its program if it asked for the mouse,
+    /// as arrows on the alternate screen, else its scrollback (patter's).
+    fn wheel(&mut self, placed: &Placed, p: PaneId, m: MouseEvent) {
+        let Some(e) = self.panes.get(&p) else { return };
+        let up = m.button == MouseButton::WheelUp;
+        let mut g = e.pane.shared.lock_main();
+        let modes = *g.term.modes();
+        if modes.mouse != MouseTracking::None {
+            drop(g);
+            return self.mouse_to(placed, p, m, false);
+        }
+        if modes.alt_screen {
+            let mut out = Vec::new();
+            for _ in 0..WHEEL_LINES {
+                encode_key(if up { Key::Up } else { Key::Down }, VtMods::NONE, &modes, &mut out);
+            }
+            drop(g);
+            e.pane.send(out);
+            return;
+        }
+        let n = WHEEL_LINES as isize;
+        g.term.scroll_display(ScrollDelta::Lines(if up { n } else { -n }));
+        drop(g);
+        if let Some((sid, _)) = self.model.find_pane(p) {
+            self.mark_dirty(sid);
+        }
+    }
+
+    /// Runs a command for the pane in `t` (`client`: from its keys).
+    fn run_command(&mut self, client: Option<ClientId>, t: Target, cmd: &Command) -> Result<String, String> {
+        let Target { sid, pane } = t;
+        let before = self.model.active(sid);
+        // The commands that act through the active pane make the pane
+        // named active first (a command line's; keys name the active pane).
+        // The others act on the pane named, or on its window or session,
+        // without moving the focus: a script in a pane steals nothing.
+        let through_active = matches!(
+            cmd,
+            Command::Focus(_)
+                | Command::NextPane
+                | Command::PreviousPane
+                | Command::LastPane
+                | Command::Zoom
+                | Command::Resize(..)
+        );
+        if through_active && before != Some(pane) {
+            self.model.focus_pane(pane);
+        }
+        match cmd {
+            Command::SplitRight => self.split(sid, pane, Split::Right)?,
+            Command::SplitDown => self.split(sid, pane, Split::Down)?,
+            Command::ClosePane => {
+                self.close_pane(pane);
+                return Ok(String::new());
+            }
+            Command::Focus(d) => {
+                self.model.focus(sid, *d);
+            }
+            Command::NextPane => {
+                self.model.cycle_pane(sid, true);
+            }
+            Command::PreviousPane => {
+                self.model.cycle_pane(sid, false);
+            }
+            Command::LastPane => {
+                self.model.last_pane(sid);
+            }
+            Command::NewWindow => {
+                let area = self.model.area(sid);
+                let cwd = self.pane_cwd(sid, pane);
+                let p = self.spawn_pane(sid, (area.w, area.h), cwd, &[])?;
+                self.model.add_window(sid, p);
+            }
+            Command::NextWindow => {
+                self.model.cycle_window(sid, true);
+            }
+            Command::PreviousWindow => {
+                self.model.cycle_window(sid, false);
+            }
+            Command::LastWindow => {
+                self.model.last_window(sid);
+            }
+            Command::SelectWindow(n) => {
+                if !self.model.sessions[&sid].windows.iter().any(|w| w.index == *n) {
+                    return Err(format!("no window {n}"));
+                }
+                self.model.select_window(sid, *n);
+            }
+            Command::KillWindow => {
+                for p in self.model.panes_beside(pane) {
+                    self.close_pane(p);
+                }
+                return Ok(String::new());
+            }
+            Command::Zoom => {
+                self.model.toggle_zoom(sid);
+            }
+            Command::Resize(d, n) => {
+                self.model.resize(sid, *d, *n);
+            }
+            Command::RenameWindow(name) => {
+                self.model.rename_window(pane, name);
+            }
+            Command::RenameSession(name) => {
+                if self.session_named(name).is_some_and(|s| s != sid) {
+                    return Err(format!("duplicate session: {name}"));
+                }
+                if let Some(s) = self.model.sessions.get_mut(&sid) {
+                    s.name = name.clone();
+                }
+            }
+            Command::Detach => {
+                let name = self.model.sessions.get(&sid).map(|s| s.name.clone()).unwrap_or_default();
+                let reason = format!("detached (from session {name})");
+                let ids: Vec<ClientId> = match client {
+                    Some(c) => vec![c],
+                    None => {
+                        self.clients.iter().filter(|(_, c)| c.state == State::Attached(sid)).map(|(k, _)| *k).collect()
+                    }
+                };
+                for id in ids {
+                    self.close(id, Some(&reason));
+                }
+                return Ok(String::new());
+            }
+            Command::KillSession => {
+                self.end_session(sid, "killed");
+                return Ok(String::new());
+            }
+            Command::SendLeader => {
+                if let Some(k) = Chord::parse(&self.cfg.leader).as_ref().and_then(key_input) {
+                    self.to_pane(pane, |modes, out| encode_for_pane(&k, modes, out));
+                }
+                return Ok(String::new());
+            }
+            Command::ReloadConfig => {
+                let text = self.reload();
+                if client.is_some() {
+                    self.tell_all(&text);
+                }
+                return if self.problems.is_empty() { Ok(format!("{text}\n")) } else { Err(text) };
+            }
+            Command::ScrollPageUp => self.scroll(pane, ScrollDelta::PageUp),
+            Command::ScrollPageDown => self.scroll(pane, ScrollDelta::PageDown),
+            Command::ScrollLineUp => self.scroll(pane, ScrollDelta::Lines(1)),
+            Command::ScrollLineDown => self.scroll(pane, ScrollDelta::Lines(-1)),
+            Command::ScrollTop => self.scroll(pane, ScrollDelta::Top),
+            Command::ScrollBottom => self.scroll(pane, ScrollDelta::Bottom),
+            Command::PreviousPrompt | Command::NextPrompt => {
+                let up = *cmd == Command::PreviousPrompt;
+                if let Some(e) = self.panes.get(&pane) {
+                    let mut g = e.pane.shared.lock_main();
+                    let top = g.term.view_top();
+                    match g.term.prompt_line(top, up) {
+                        Some(line) => g.term.scroll_to_line(line),
+                        None if !up => g.term.scroll_display(ScrollDelta::Bottom),
+                        None => {}
+                    }
+                }
+            }
+            Command::ClearScrollback => {
+                if let Some(e) = self.panes.get(&pane) {
+                    e.pane.shared.lock_main().term.clear_scrollback();
+                }
+            }
+            Command::Reset => {
+                if let Some(e) = self.panes.get(&pane) {
+                    let mut g = e.pane.shared.lock_main();
+                    let patter_session::io::Shared { term, host, .. } = &mut *g;
+                    term.reset(host);
+                }
+            }
+            Command::None => {}
+        }
+        self.changed(sid, before);
+        Ok(String::new())
+    }
+
+    fn scroll(&self, pane: PaneId, d: ScrollDelta) {
+        if let Some(e) = self.panes.get(&pane) {
+            e.pane.shared.lock_main().term.scroll_display(d);
+        }
+    }
+
+    /// Where a pane made from `pane` starts: its foreground program's
+    /// directory, else where the session started.
+    fn pane_cwd(&self, sid: SessionId, pane: PaneId) -> Option<PathBuf> {
+        self.panes.get(&pane).and_then(|e| e.pane.cwd()).or_else(|| self.meta.get(&sid).and_then(|m| m.cwd.clone()))
+    }
+
+    fn split(&mut self, sid: SessionId, pane: PaneId, split: Split) -> Result<(), String> {
+        let size = self.model.split_size(pane, split).ok_or_else(|| String::from("no room to split this pane"))?;
+        let cwd = self.pane_cwd(sid, pane);
+        let new = self.spawn_pane(sid, size, cwd, &[])?;
+        self.model.split(pane, split, new);
+        Ok(())
+    }
+
+    /// Closes a pane (its program is hung up), and its window and session
+    /// if it was their last.
+    fn close_pane(&mut self, pid: PaneId) {
+        let before = self.model.find_pane(pid).and_then(|(sid, _)| self.model.active(sid));
+        let removed = self.model.remove_pane(pid);
+        self.panes.remove(&pid); // hangs the program up if it is still there
+        match removed {
+            Some(Removed::Pane(sid) | Removed::Window(sid)) => self.changed(sid, before.filter(|b| *b != pid)),
+            Some(Removed::Session(sid)) => self.end_session(sid, "exited"),
+            None => {}
+        }
+    }
+
+    /// A pane's program wrote something (or ended).
     fn pane_output(&mut self, pid: PaneId) {
-        let Some(&sid) = self.panes.get(&pid) else { return };
-        let Some(s) = self.sessions.get(&sid) else { return };
-        s.pane.queued.store(false, Ordering::Release);
+        let Some(e) = self.panes.get_mut(&pid) else { return };
+        e.pane.queued.store(false, Ordering::Release);
         let (title, bell, clips, eof) = {
-            let mut g = s.pane.shared.lock_main();
+            let mut g = e.pane.shared.lock_main();
             let h = &mut g.host;
             let r = (h.title.take(), std::mem::take(&mut h.bell), std::mem::take(&mut h.clipboard), g.eof);
-            g.host.clipboard_queries.clear(); // reads stay off (osc52 default)
+            g.host.clipboard_queries.clear(); // reads stay off
             r
         };
-        if eof {
-            return self.end_session(sid, "exited");
+        if let Some(t) = title {
+            e.title = t.chars().filter(|c| !c.is_control()).collect();
         }
+        if eof {
+            return self.close_pane(pid);
+        }
+        let Some((sid, _)) = self.model.find_pane(pid) else { return };
         for c in self.clients.values_mut() {
             if c.state != State::Attached(sid) {
                 continue;
             }
             c.dirty = true;
-            if let Some(t) = &title {
-                c.pending.extend_from_slice(b"\x1b]2;");
-                c.pending.extend(t.chars().filter(|ch| !ch.is_control()).collect::<String>().bytes());
-                c.pending.extend_from_slice(b"\x1b\\");
-            }
             if bell {
                 c.pending.push(0x07);
             }
@@ -670,39 +1109,139 @@ impl Server {
     }
 
     fn end_session(&mut self, sid: SessionId, reason: &str) {
-        let Some(s) = self.sessions.remove(&sid) else { return };
-        self.panes.remove(&s.pane.id);
+        let panes = self.model.remove_session(sid);
+        self.meta.remove(&sid);
         let ids: Vec<ClientId> =
             self.clients.iter().filter(|(_, c)| c.state == State::Attached(sid)).map(|(id, _)| *id).collect();
         for id in ids {
-            // What the program drew last is shown before the end.
-            self.render(id);
             self.close(id, Some(reason));
         }
-        drop(s); // hangs the program up if it is still there
+        for p in panes {
+            self.panes.remove(&p); // hangs the programs up
+        }
+    }
+
+    /// Reads the configuration again; what to tell the user.
+    fn reload(&mut self) -> String {
+        let (cfg, path, problems) = crate::command::load(self.opts.config.as_deref());
+        let status_moved = cfg.status != self.cfg.status;
+        self.cfg = cfg;
+        self.problems = problems;
+        self.take_bindings();
+        for c in self.clients.values_mut() {
+            c.matcher.reset();
+            c.dirty = true;
+        }
+        if status_moved {
+            self.model.status = self.cfg.status;
+            let sids: Vec<SessionId> = self.model.sessions.keys().copied().collect();
+            for sid in sids {
+                self.changed(sid, None);
+            }
+        }
+        match (path, self.problems.is_empty()) {
+            (_, false) => self.problems.join("; "),
+            (Some(p), true) => format!("read {}", p.display()),
+            (None, true) => String::from("no configuration file: the defaults"),
+        }
+    }
+
+    /// A message in every attached client's status row.
+    fn tell_all(&mut self, text: &str) {
+        let until = Instant::now() + MESSAGE_TIME;
+        for c in self.clients.values_mut() {
+            if matches!(c.state, State::Attached(_)) {
+                c.message = Some((text.to_string(), until));
+                c.dirty = true;
+            }
+        }
+    }
+
+    /// What a pane is called: its program's title, else the program.
+    fn pane_name(&self, p: PaneId) -> String {
+        self.panes
+            .get(&p)
+            .map_or_else(String::new, |e| if e.title.is_empty() { e.program.clone() } else { e.title.clone() })
+    }
+
+    /// A window's name: the one given, else its active pane's.
+    fn window_name(&self, w: &Window) -> String {
+        w.name.clone().unwrap_or_else(|| self.pane_name(w.active))
     }
 
     /// Draws what changed for client `id`.
     fn render(&mut self, id: ClientId) {
-        let Some(c) = self.clients.get_mut(&id) else { return };
+        let Some(c) = self.clients.get(&id) else { return };
         let State::Attached(sid) = c.state else { return };
-        let Some(s) = self.sessions.get(&sid) else { return };
+        let Some(s) = self.model.sessions.get(&sid) else { return };
         if c.out.queued.load(Ordering::Acquire) > BACKLOG {
             c.out.waiting.store(true, Ordering::Release);
             return;
         }
-        let (cursor, mouse, kitty) = {
-            let g = s.pane.shared.lock_main();
-            let (cols, rows) = s.pane.size();
-            c.frame.clear();
-            c.frame.put_pane(&g.term, (0, 0), (cols as usize, rows as usize));
-            let cursor = pane_cursor(&g.term, (0, 0)).filter(|k| k.col < c.cols as usize && k.row < c.rows as usize);
-            let m = g.term.modes();
-            (cursor, m.mouse, m.kitty_keyboard)
-        };
+        let (cols, rows) = (c.cols, c.rows);
+        let placed = self.model.placed(sid);
+        let area = self.model.area(sid);
+        let status_row = self.model.status_row(rows);
+        // The client's rows for windows.
+        let region = self.model.area_for((cols, rows));
+        let active = s.window().active;
+        let mut status = status_row.map(|_| Status {
+            session: s.name.clone(),
+            windows: s
+                .windows
+                .iter()
+                .map(|w| WindowLabel {
+                    index: w.index,
+                    name: self.window_name(w),
+                    current: w.id == s.current,
+                    last: Some(w.id) == s.last_window,
+                    zoomed: w.zoomed,
+                })
+                .collect(),
+            right: String::new(),
+        });
+        let title = self.pane_name(active);
+        let Some(c) = self.clients.get_mut(&id) else { return };
+        let mut cursor = None;
+        let mut any_motion = false;
+        let (mut active_mouse, mut active_kitty) = (MouseTracking::None, 0);
+        c.frame.clear();
+        for (pid, r) in &placed.panes {
+            let Some(e) = self.panes.get(pid) else { continue };
+            let g = e.pane.shared.lock_main();
+            c.frame.put_pane(&g.term, (r.x as usize, r.y as usize), (r.w as usize, r.h as usize));
+            let modes = g.term.modes();
+            any_motion |= modes.mouse == MouseTracking::AnyMotion;
+            if *pid == active {
+                cursor = pane_cursor(&g.term, (r.x as usize, r.y as usize));
+                active_mouse = modes.mouse;
+                active_kitty = modes.kitty_keyboard;
+            }
+        }
+        let active_rect = if placed.panes.len() > 1 { placed.rect(active) } else { None };
+        draw_dividers(&mut c.frame, &placed, active_rect);
+        draw_outside(&mut c.frame, region, area);
+        // The cursor only where this client sees the session.
+        let seen =
+            |col: usize, row: usize| region.contains(col as u16, row as u16) && area.contains(col as u16, row as u16);
+        cursor = cursor.filter(|k| seen(k.col, k.row));
+        if let (Some(row), Some(st)) = (status_row, status.as_mut()) {
+            st.right = if !c.matcher.pending().is_empty() {
+                Sequence(c.matcher.pending().to_vec()).label(false)
+            } else {
+                c.message.as_ref().map(|(m, _)| m.clone()).unwrap_or_default()
+            };
+            c.status_spans = draw_status(&mut c.frame, row as usize, st);
+        }
         let mut out = std::mem::take(&mut c.pending);
-        // The outer terminal reports the mouse and keys as the pane wants
-        // them, so they come back as the pane's program expects.
+        // The outer terminal reports the mouse as pitter needs it (presses
+        // and drags; all motion while a program shown wants it), or as the
+        // active pane wants it when pitter leaves the mouse alone.
+        let mouse = match (self.cfg.mouse, any_motion) {
+            (true, true) => MouseTracking::AnyMotion,
+            (true, false) => MouseTracking::ButtonMotion,
+            (false, _) => active_mouse,
+        };
         if c.outer.mouse != mouse {
             out.extend_from_slice(b"\x1b[?1003l\x1b[?1002l\x1b[?1000l");
             let on: &[u8] = match mouse {
@@ -714,9 +1253,19 @@ impl Server {
             out.extend_from_slice(on);
             c.outer.mouse = mouse;
         }
+        // Keys as the active pane wants them, always told apart (flag 1) so
+        // that the direct chords (ctrl+shift+d) can be recognised; they are
+        // encoded again for each pane.
+        let kitty = active_kitty | 1;
         if c.outer.kitty != kitty {
             out.extend_from_slice(format!("\x1b[={kitty};1u").as_bytes());
             c.outer.kitty = kitty;
+        }
+        if c.outer.title.as_deref() != Some(title.as_str()) {
+            out.extend_from_slice(b"\x1b]2;");
+            out.extend_from_slice(title.as_bytes());
+            out.extend_from_slice(b"\x1b\\");
+            c.outer.title = Some(title);
         }
         c.renderer.render(&c.frame, cursor, &mut out);
         c.dirty = false;
@@ -726,78 +1275,156 @@ impl Server {
         }
     }
 
+    /// Where a command line's `-t` points: `%N` a pane, `name:N` a session's
+    /// window, `name` a session; none: the last used session.
+    fn resolve(&self, target: Option<&str>) -> Result<Target, String> {
+        let at_session = |sid: SessionId| -> Result<Target, String> {
+            let pane = self.model.active(sid).ok_or_else(|| String::from("can't find session"))?;
+            Ok(Target { sid, pane })
+        };
+        let Some(t) = target else {
+            return self.last_used().ok_or_else(|| String::from("no sessions")).and_then(at_session);
+        };
+        if let Some(n) = t.strip_prefix('%') {
+            let pane = n.parse::<PaneId>().ok();
+            let (sid, _) = pane.and_then(|p| self.model.find_pane(p)).ok_or_else(|| format!("can't find pane: {t}"))?;
+            return Ok(Target { sid, pane: pane.unwrap_or_default() });
+        }
+        if let Some((name, index)) = t.rsplit_once(':')
+            && let Ok(index) = index.parse::<u32>()
+            && let Some(sid) = self.session_named(name)
+        {
+            let w = self.model.sessions[&sid].windows.iter().find(|w| w.index == index);
+            let w = w.ok_or_else(|| format!("can't find window: {t}"))?;
+            return Ok(Target { sid, pane: w.active });
+        }
+        let sid = self.session_named(t).ok_or_else(|| format!("can't find session: {t}"))?;
+        at_session(sid)
+    }
+
     /// A command from the command line: status and text.
     fn command(&mut self, args: &[String]) -> (u8, String) {
-        let target = |args: &[String]| -> Option<String> {
-            args.iter().position(|a| a == "-t").and_then(|i| args.get(i + 1)).cloned()
-        };
-        let find = |s: &Server, name: Option<String>| -> Option<SessionId> {
-            match name {
-                Some(n) => s.sessions.iter().find(|(_, x)| x.name == n).map(|(k, _)| *k),
-                None => s.sessions.iter().max_by_key(|(_, x)| x.used).map(|(k, _)| *k),
+        let Some(verb) = args.first() else { return (1, String::from("no command")) };
+        if verb == "new-session" {
+            return match self.new_session_command(&args[1..]) {
+                Ok(text) => (0, text),
+                Err(text) => (1, text),
+            };
+        }
+        // `-t target` anywhere after the verb; the rest is the argument.
+        let mut target = None;
+        let mut rest = Vec::new();
+        let mut i = 1;
+        while i < args.len() {
+            if args[i] == "-t" {
+                target = args.get(i + 1).cloned();
+                i += 2;
+            } else {
+                rest.push(args[i].clone());
+                i += 1;
             }
-        };
-        let Some(cmd) = args.first() else { return (1, String::from("no command")) };
-        match cmd.as_str() {
-            "list-sessions" | "ls" => {
-                let mut text = String::new();
-                for (sid, s) in &self.sessions {
-                    let (cols, rows) = s.pane.size();
-                    let attached = self.clients.values().any(|c| c.state == State::Attached(*sid));
-                    let a = if attached { " (attached)" } else { "" };
-                    text.push_str(&format!("{}: {cols}x{rows}{a}\n", s.name));
-                }
-                if text.is_empty() { (1, String::from("no sessions")) } else { (0, text) }
-            }
-            "has-session" => match find(self, target(args)) {
-                Some(_) => (0, String::new()),
-                None => (1, String::from("can't find session")),
-            },
-            "kill-session" => match find(self, target(args)) {
-                Some(sid) => {
-                    self.end_session(sid, "killed");
-                    (0, String::new())
-                }
-                None => (1, String::from("can't find session")),
-            },
+        }
+        let result = match verb.as_str() {
+            "list-sessions" | "ls" => self.list_sessions(),
+            "list-windows" => self.resolve(target.as_deref()).map(|t| self.list_windows(t)),
+            "list-panes" => self.resolve(target.as_deref()).map(|t| self.list_panes(t)),
+            "has-session" => self.resolve(target.as_deref()).map(|_| String::new()),
             "kill-server" => {
-                let ids: Vec<SessionId> = self.sessions.keys().copied().collect();
+                let ids: Vec<SessionId> = self.model.sessions.keys().copied().collect();
                 for sid in ids {
                     self.end_session(sid, "server exited");
                 }
                 self.quit = true;
-                (0, String::new())
+                Ok(String::new())
             }
-            "new-session" => {
-                // new-session [-s name] [-x cols] [-y rows] [-c dir] [-- program args]
-                let mut name = String::new();
-                let (mut cols, mut rows, mut cwd) = (80u16, 24u16, String::new());
-                let mut i = 1;
-                let mut program = Vec::new();
-                while i < args.len() {
-                    let v = args.get(i + 1).cloned().unwrap_or_default();
-                    match args[i].as_str() {
-                        "-s" => name = v,
-                        "-x" => cols = v.parse().unwrap_or(80),
-                        "-y" => rows = v.parse().unwrap_or(24),
-                        "-c" => cwd = v,
-                        "--" => {
-                            program = args[i + 1..].to_vec();
-                            break;
-                        }
-                        other => return (1, format!("new-session: unknown option {other}")),
-                    }
-                    i += 2;
-                }
-                if !name.is_empty() && self.sessions.values().any(|s| s.name == name) {
-                    return (1, format!("duplicate session: {name}"));
-                }
-                match self.new_session(&name, &program, &cwd, (cols, rows)) {
-                    Ok(sid) => (0, format!("{}\n", self.sessions[&sid].name)),
-                    Err(e) => (1, e),
-                }
+            _ => {
+                let text = std::iter::once(verb.clone()).chain(rest).collect::<Vec<_>>().join(" ");
+                Command::parse(&text).and_then(|cmd| {
+                    let t = self.resolve(target.as_deref())?;
+                    self.run_command(None, t, &cmd)
+                })
             }
-            other => (1, format!("unknown command: {other}")),
+        };
+        match result {
+            Ok(text) => (0, text),
+            Err(text) => (1, text),
         }
+    }
+
+    fn list_sessions(&self) -> Result<String, String> {
+        let mut text = String::new();
+        for (sid, s) in &self.model.sessions {
+            let (cols, rows) = s.size;
+            let attached = self.clients.values().any(|c| c.state == State::Attached(*sid));
+            let a = if attached { " (attached)" } else { "" };
+            let n = s.windows.len();
+            let windows = if n == 1 { "window" } else { "windows" };
+            text.push_str(&format!("{}: {n} {windows} ({cols}x{rows}){a}\n", s.name));
+        }
+        if text.is_empty() { Err(String::from("no sessions")) } else { Ok(text) }
+    }
+
+    fn list_windows(&self, t: Target) -> String {
+        let s = &self.model.sessions[&t.sid];
+        let area = self.model.area(t.sid);
+        let mut text = String::new();
+        for w in &s.windows {
+            let flag = if w.id == s.current {
+                "*"
+            } else if Some(w.id) == s.last_window {
+                "-"
+            } else {
+                ""
+            };
+            let z = if w.zoomed { "Z" } else { "" };
+            let n = w.layout.panes().len();
+            let panes = if n == 1 { "pane" } else { "panes" };
+            let name = self.window_name(w);
+            text.push_str(&format!("{}: {name}{flag}{z} ({n} {panes}) [{}x{}]\n", w.index, area.w, area.h));
+        }
+        text
+    }
+
+    /// The panes of the target's window: id, size, where.
+    fn list_panes(&self, t: Target) -> String {
+        let Some((_, wid)) = self.model.find_pane(t.pane) else { return String::new() };
+        let s = &self.model.sessions[&t.sid];
+        let Some(w) = s.windows.iter().find(|w| w.id == wid) else { return String::new() };
+        let placed = w.layout.layout(self.model.area(t.sid));
+        let mut text = String::new();
+        for (p, r) in &placed.panes {
+            let (cols, rows) = self.panes.get(p).map_or((0, 0), |e| e.pane.size());
+            let a = if *p == w.active { " (active)" } else { "" };
+            text.push_str(&format!("%{p}: [{cols}x{rows}] at {},{}{a}\n", r.x, r.y));
+        }
+        text
+    }
+
+    /// `new-session [-s name] [-x cols] [-y rows] [-c dir] [-- program args]`
+    fn new_session_command(&mut self, args: &[String]) -> Result<String, String> {
+        let mut name = String::new();
+        let (mut cols, mut rows, mut cwd) = (80u16, 24u16, String::new());
+        let mut i = 0;
+        let mut program = Vec::new();
+        while i < args.len() {
+            let v = args.get(i + 1).cloned().unwrap_or_default();
+            match args[i].as_str() {
+                "-s" => name = v,
+                "-x" => cols = v.parse().unwrap_or(80),
+                "-y" => rows = v.parse().unwrap_or(24),
+                "-c" => cwd = v,
+                "--" => {
+                    program = args[i + 1..].to_vec();
+                    break;
+                }
+                other => return Err(format!("new-session: unknown option {other}")),
+            }
+            i += 2;
+        }
+        if !name.is_empty() && self.session_named(&name).is_some() {
+            return Err(format!("duplicate session: {name}"));
+        }
+        let sid = self.new_session(&name, &program, &cwd, (cols, rows))?;
+        Ok(format!("{}\n", self.model.sessions[&sid].name))
     }
 }

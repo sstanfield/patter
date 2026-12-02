@@ -7,12 +7,14 @@
 //! When they differ (the outer terminal has no kitty protocol, or a mode
 //! changed in between), the key is encoded as patter would encode it.
 
-use patter_keys::{KeyCode, Mods};
+use patter_keys::{Chord, KeyCode, Mods};
 use patter_vt::Modes;
 use patter_vt::input::decode::KeyInput;
 use patter_vt::input::{Key, KeyAction, KeyEvent, Mods as VtMods, encode_key, encode_kitty_key};
 
-/// The chord a decoded key is, for the bindings.
+/// The chord a decoded key is, for the bindings. A symbol typed with Shift
+/// alone is its shifted character, as without the kitty protocol (`%`, not
+/// `shift+5`), so a binding written `%` matches however it was reported.
 pub fn chord_of(k: &KeyInput) -> (KeyCode, Mods) {
     let code = match k.key {
         Key::Char(c) => KeyCode::Char(c),
@@ -48,7 +50,55 @@ pub fn chord_of(k: &KeyInput) -> (KeyCode, Mods) {
         logo: m & VtMods::SUPER.0 != 0,
         ..Mods::default()
     };
+    if let KeyCode::Char(c) = code
+        && mods == (Mods { shift: true, ..Mods::default() })
+        && !c.is_alphabetic()
+    {
+        let s = k.shifted.unwrap_or_else(|| patter_keys::shifted(c));
+        if s != c {
+            return (KeyCode::Char(s), Mods::default());
+        }
+    }
     (code, mods)
+}
+
+/// A chord as a key press (the leader, sent on to a program).
+pub fn key_input(c: &Chord) -> Option<KeyInput> {
+    let key = match c.key {
+        KeyCode::Char(ch) => Key::Char(ch),
+        KeyCode::Enter => Key::Enter,
+        KeyCode::Tab => Key::Tab,
+        KeyCode::Backspace => Key::Backspace,
+        KeyCode::Escape => Key::Escape,
+        KeyCode::Up => Key::Up,
+        KeyCode::Down => Key::Down,
+        KeyCode::Left => Key::Left,
+        KeyCode::Right => Key::Right,
+        KeyCode::Home => Key::Home,
+        KeyCode::End => Key::End,
+        KeyCode::PageUp => Key::PageUp,
+        KeyCode::PageDown => Key::PageDown,
+        KeyCode::Insert => Key::Insert,
+        KeyCode::Delete => Key::Delete,
+        KeyCode::F(n) => Key::F(n),
+        KeyCode::KpDigit(n) => Key::KpDigit(n),
+        KeyCode::KpDecimal => Key::KpDecimal,
+        KeyCode::KpDivide => Key::KpDivide,
+        KeyCode::KpMultiply => Key::KpMultiply,
+        KeyCode::KpSubtract => Key::KpSubtract,
+        KeyCode::KpAdd => Key::KpAdd,
+        KeyCode::KpEnter => Key::KpEnter,
+        KeyCode::KpEqual => Key::KpEqual,
+        KeyCode::Modifier | KeyCode::Other => return None,
+    };
+    let m = c.mods;
+    let mut mods = 0;
+    for (on, bit) in [(m.shift, VtMods::SHIFT), (m.alt, VtMods::ALT), (m.ctrl, VtMods::CTRL), (m.logo, VtMods::SUPER)] {
+        if on {
+            mods |= bit.0;
+        }
+    }
+    Some(KeyInput { key, mods: VtMods(mods), action: KeyAction::Press, shifted: None, text: String::new() })
 }
 
 const NOT_TEXT: u8 = VtMods::ALT.0 | VtMods::CTRL.0 | VtMods::SUPER.0;
@@ -192,5 +242,27 @@ mod tests {
         assert_eq!(chord_of(k), (KeyCode::Char('d'), Mods::default()));
         let k = &decode(b"\x1b[100;6u")[0];
         assert_eq!(chord_of(k), (KeyCode::Char('d'), Mods { ctrl: true, shift: true, ..Mods::default() }));
+        // `%` typed, and Shift+5 as the kitty protocol reports it: the same.
+        let pct = (KeyCode::Char('%'), Mods::default());
+        assert_eq!(chord_of(&decode(b"%")[0]), pct);
+        assert_eq!(chord_of(&decode(b"\x1b[53;2u")[0]), pct);
+        assert_eq!(chord_of(&decode(b"\x1b[53:37;2u")[0]), pct);
+        // Letters keep Shift; so do chords with Ctrl.
+        let k = &decode(b"\x1b[97;2u")[0];
+        assert_eq!(chord_of(k), (KeyCode::Char('a'), Mods { shift: true, ..Mods::default() }));
+        let k = &decode(b"\x1b[93;6u")[0];
+        assert_eq!(chord_of(k), (KeyCode::Char(']'), Mods { ctrl: true, shift: true, ..Mods::default() }));
+    }
+
+    #[test]
+    fn the_leader_as_a_key() {
+        let mut out = Vec::new();
+        let k = key_input(&Chord::parse("ctrl+a").unwrap()).unwrap();
+        encode_for_pane(&k, &Modes::default(), &mut out);
+        assert_eq!(out, b"\x01");
+        out.clear();
+        let k = key_input(&Chord::parse("ctrl+b").unwrap()).unwrap();
+        encode_for_pane(&k, &Modes { kitty_keyboard: 1, ..Modes::default() }, &mut out);
+        assert_eq!(out, b"\x1b[98;5u");
     }
 }

@@ -642,39 +642,157 @@ programs running in sessions while no terminal shows them, and draws
 them into any terminal that attaches, as tmux does: patter, xterm, a
 terminal over ssh. Its terminal core is patter's. The plan is
 [design/multiplexer-plan.md](../design/multiplexer-plan.md); this is its
-third step (P3): one pane per session, no splits, windows or status row
-yet.
+fourth step (P4): sessions of windows of split panes, a status row, the
+mouse, commands, `pitter.conf`. Not yet: selecting and copying text in a
+pane, search (P5), patter passing its own keys through (P6).
+
+### 11.1 Commands
 
 | Command | What it does |
 |---|---|
 | `pitter` or `pitter new [-s name] [-- program args]` | A new session running the program (default: your shell), attached to this terminal. The first one starts the server |
 | `pitter new -d [-s name] [-- program args]` | The same, without attaching (prints the session's name) |
 | `pitter attach [-t name]` | Attach to a session (default: the one used last) |
-| `pitter ls` | The sessions, their size, and whether a terminal shows them |
-| `pitter kill [-t name]` | End a session (its program is hung up) |
+| `pitter ls` | The sessions: windows, size, whether a terminal shows them |
+| `pitter list-windows [-t target]` | A session's windows: number, name (`*` current, `-` the one before, `Z` zoomed), panes |
+| `pitter list-panes [-t target]` | A window's panes: `%id`, size, place, which is active |
+| `pitter kill [-t name]` | End a session (its programs are hung up) |
 | `pitter kill-server` | End every session and the server |
+| `pitter reload-config` | Read `pitter.conf` again (also: the server gets `SIGUSR1`) |
+| `pitter <command> [-t target] [argument]` | Any command of 11.3: `pitter split-right`, `pitter select-window 2`, `pitter rename-window logs` |
+| `pitter --commands` | The commands of 11.3 |
 | `pitter -L name ...` | Use the server called `name` (default `default`) |
 | `pitter -S path ...` | Use the server at this socket |
+| `pitter -f file ...` | The configuration file for a server this starts |
+| `pitter --print-default-config` | `pitter.conf` with every setting at its default |
 | `pitter --install-terminfo` | Install the `patter` terminfo entry; panes then get `TERM=patter` |
 
-In a session:
+A **target** is a session's name, `name:N` (its window `N`), or `%N` (a
+pane, as `list-panes` shows it). Without one, a command run inside a pane
+acts on that pane and its server; elsewhere on the session used last.
+A command from a pane does not move the focus, except those that act
+through the active pane (moving the focus, zoom, resize), which make the
+named pane active first.
+
+### 11.2 Keys
+
+Most keys are the **leader** (`ctrl+a`, see `leader` in 11.4) then
+another key; the status row shows the leader while it waits.
 
 | Keys | What they do |
 |---|---|
-| `ctrl+a` then `d` | Detach: the terminal is left, the session keeps running |
-| `ctrl+a` then `a` | Send `ctrl+a` to the program |
-| `ctrl+a` then any other key | Nothing (both are dropped) |
+| leader `d` | Detach: the terminal is left, the session keeps running |
+| leader `%` or `\|` | Split the pane: the new one to the right |
+| leader `"` or `-` | Split the pane: the new one below |
+| leader `x` | Close the pane (its program is hung up; no question asked) |
+| leader arrows, or `h` `j` `k` `l` | The pane to the left, below, above, to the right |
+| leader `o` / leader `;` | The next pane / the pane active before |
+| leader `z` | Zoom: the pane fills the window, the others wait; again to undo |
+| leader `ctrl`+arrow / `alt`+arrow | Move the pane's edge 1 / 5 cells |
+| leader `c` | A new window |
+| leader `n` / `p` / `tab` | The next / previous / last window |
+| leader `1` to `9` | Window 1 to 9 |
+| leader `&` | Close the window (every pane in it) |
+| leader `r` | Read `pitter.conf` again |
+| leader `pageup` | Scroll the pane back a page |
+| leader leader, or leader `a` | Send the leader key itself to the program |
+| leader then any other key | Nothing (both are dropped) |
 
-- **Sessions** are named `0`, `1`, ... unless named with `-s`. A session
-  ends when its program exits (a background job left behind does not keep
-  it, as in patter), and the server ends with its last session.
+Direct chords, for terminals that report them (patter, kitty, ghostty,
+foot, WezTerm: pitter turns on the kitty keyboard protocol's first flag
+in your terminal and encodes keys again for each program):
+
+| Keys | What they do |
+|---|---|
+| `ctrl+shift+d` / `ctrl+shift+e` | Split right / down |
+| `ctrl+shift+w` | Close the pane |
+| `ctrl+shift+t` | A new window |
+| `ctrl+shift+]` / `ctrl+shift+[` | The next / previous pane |
+| `ctrl+shift+enter` | Zoom |
+| `shift+pageup` / `shift+pagedown`, `shift+home` / `shift+end`, `ctrl+shift+up` / `down` | Scroll the pane, as patter does |
+| `ctrl+shift+z` / `ctrl+shift+x` | The previous / next prompt (OSC 133), as patter |
+
+On macOS the server also binds `cmd+d`, `cmd+shift+d`, `cmd+w`, `cmd+t`,
+`cmd+]`, `cmd+[`, `cmd+shift+enter`, `cmd+1` to `cmd+9`; no terminal sends
+Cmd to programs yet (patter will, P6). In patter, the keys patter uses
+itself (`shift+pageup`, `ctrl+shift+z` ...) act on patter's own scrollback
+for now.
+
+### 11.3 Commands for bindings and the command line
+
+`split_right`, `split_down`, `close_pane`, `focus_left`, `focus_right`,
+`focus_up`, `focus_down`, `next_pane`, `previous_pane`, `last_pane`,
+`new_window`, `next_window`, `previous_window`, `last_window`,
+`select_window N`, `kill_window`, `zoom`, `resize_left N`,
+`resize_right N`, `resize_up N`, `resize_down N` (cells, default 1),
+`rename_window name` (empty: named by its program again),
+`rename_session name`, `detach`, `kill_session`, `send_leader`,
+`reload_config`, `scroll_page_up`, `scroll_page_down`, `scroll_line_up`,
+`scroll_line_down`, `scroll_top`, `scroll_bottom`, `previous_prompt`,
+`next_prompt`, `clear_scrollback`, `reset`, and `none` (in a binding:
+removes a default). On the command line `-` and `_` are the same.
+
+### 11.4 pitter.conf
+
+`$XDG_CONFIG_HOME/pitter/pitter.conf` (else
+`~/.config/pitter/pitter.conf`; on macOS also
+`~/Library/Application Support/pitter/pitter.conf`), or `-f file` when the
+server starts. The format is `patter.conf`'s. Mistakes are shown in the
+status row of each terminal that attaches, and by `pitter
+reload-config`; the rest of the file still applies.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `leader` | `"ctrl+a"` | The key that starts the bindings of several keys |
+| `status` | `"bottom"` | The status row: `"bottom"`, `"top"` or `"off"` |
+| `shell` | `""` | The program new panes run (`""`: your login shell) |
+| `scrollback_lines` | `10000` | History per pane |
+| `osc52` | `"copy"` | `"copy"`: programs' clipboard stores reach your terminal; `"off"`: dropped |
+| `mouse` | `true` | pitter takes the mouse (11.5); `false`: your terminal keeps it, and the active pane's program gets it if it asks |
+
+`[keybindings]` binds keys to commands: `"leader v" = "split_right"`,
+`"ctrl+shift+d" = "none"`, `"leader m" = "select_window 3"`. `leader`
+stands for the leader key. A new `shell`, `scrollback_lines` or `osc52`
+applies to panes made after the reload.
+
+### 11.5 The mouse
+
+With `mouse = true`, pitter asks your terminal for presses and drags:
+
+- **A click** in a pane makes it active (and reaches its program if it
+  asked for the mouse, in its own cells).
+- **Dragging a divider** moves it.
+- **The wheel** over a pane: to its program if it asked for the mouse;
+  arrows on the alternate screen (less, vim); otherwise it scrolls the
+  pane's history (any key returns to the live screen).
+- **A click on a window's name** in the status row chooses it.
+- **Selecting text** is your terminal's own with Shift held (in most
+  terminals, patter included); pitter's own selection is P5.
+
+### 11.6 How it behaves
+
+- **Sessions** are named `0`, `1`, ... unless named with `-s`; windows are
+  numbered from 1, the lowest free number. A pane closes when its program
+  exits (a background job left behind does not keep it, as in patter);
+  a window closes with its last pane, a session with its last window, the
+  server with its last session.
+- **The status row** shows `[session]`, then each window as
+  `number:name`: `*` the current one, `-` the one before, `Z` zoomed. A
+  window is named by its active pane's title (OSC 2), else its program,
+  unless renamed. Messages and the leader waiting show at the right end.
+- **Dividers** are lines one cell wide; those along the active pane are
+  green. A new pane takes half the pane it splits; dividers keep their
+  proportion when the window is resized.
+- **New panes** start in the directory of the program in the pane they
+  come from (the session's starting directory if it cannot be known).
 - **Size**: a session takes the size of the terminal that typed into it
-  or attached last. A smaller terminal shows the top-left part.
-- **What passes through** to your terminal: the title, the bell,
-  clipboard stores (OSC 52, if your terminal allows them), the cursor's
-  shape, links (OSC 8). The program's mouse mode and kitty keyboard flags
-  are set in your terminal while it runs, so the mouse and keys reach it
-  as it asked; otherwise your terminal's own selection works as usual.
+  or attached last. In a smaller terminal it shows the top-left part; in a
+  bigger one, dots where it ends. Each terminal has its own status row.
+- **What passes through** to your terminal: the active pane's title, the
+  bell, clipboard stores (OSC 52, if your terminal allows them), the
+  cursor's shape, links (OSC 8). The active pane's kitty keyboard flags
+  are set in your terminal (with the first flag always on), so keys reach
+  the program as it asked.
 - **Pastes** are bracketed by your terminal and checked again for the
   program: control characters are removed (as patter does).
 - **Colours** are sent as your terminal can show them: truecolor when
@@ -682,8 +800,8 @@ In a session:
   the nearest of 256 or 16 colours.
 - **Programs in a pane** see `TERM=patter` if the entry is installed
   (else `xterm-256color`), `TERM_PROGRAM=pitter`, and `PITTER` (the
-  socket, the server's process id, the session). Attaching to a session
-  of the same server from inside one is refused.
+  socket, the server's process id, the session, the pane). Attaching to a
+  session of the same server from inside one is refused.
 - **The socket** is `$XDG_RUNTIME_DIR/pitter/<name>`, else
   `/tmp/pitter-<uid>/<name>`. The directory must be yours alone (mode
   0700); pitter refuses one that is not. A socket's path must be shorter

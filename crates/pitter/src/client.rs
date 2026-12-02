@@ -18,9 +18,15 @@ use patter_mux::proto::{Hello, Msg, read_msg, write_msg};
 const TEARDOWN: &[u8] = b"\x1b[?2026l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?1006l\x1b[?1004l\x1b[?2004l\x1b[<u\
 \x1b]8;;\x1b\\\x1b[0m\x1b[?25h\x1b[0 q\x1b[?1049l\x1b[23;0t";
 
-/// Connects to the server at `socket`; if none answers and `start`, starts
-/// one first.
-pub fn connect(socket: &Path, start: bool) -> Result<UnixStream, String> {
+/// How to start a server if none answers.
+pub struct Start {
+    /// Its configuration file (`-f`).
+    pub config: Option<std::path::PathBuf>,
+}
+
+/// Connects to the server at `socket`; if none answers and `start` says
+/// how, starts one first.
+pub fn connect(socket: &Path, start: Option<&Start>) -> Result<UnixStream, String> {
     if let Some(dir) = socket.parent() {
         patter_mux::paths::check_private_dir(dir).map_err(|e| e.to_string())?;
     }
@@ -28,15 +34,19 @@ pub fn connect(socket: &Path, start: bool) -> Result<UnixStream, String> {
         Ok(s) => return Ok(s),
         // A path too long for a socket: say so, a server would fail alike.
         Err(e) if e.kind() == io::ErrorKind::InvalidInput => return Err(format!("{}: {e}", socket.display())),
-        Err(_) if start => {}
+        Err(_) if start.is_some() => {}
         Err(_) => return Err(format!("no server running on {}", socket.display())),
     }
+    let config = start.and_then(|s| s.config.as_ref());
     let exe = std::env::current_exe().map_err(|e| format!("cannot find pitter's own program: {e}"))?;
     // Its standard error is read only if it fails to start; once it is up
     // the pipe is closed here, so later writes fail rather than block.
-    let mut child = Command::new(exe)
-        .arg("-S")
-        .arg(socket)
+    let mut cmd = Command::new(exe);
+    cmd.arg("-S").arg(socket);
+    if let Some(f) = config {
+        cmd.arg("-f").arg(f);
+    }
+    let mut child = cmd
         .arg("__server")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -78,7 +88,7 @@ pub fn connect(socket: &Path, start: bool) -> Result<UnixStream, String> {
 }
 
 /// Sends a command, returns the server's status and text.
-pub fn command(socket: &Path, hello: Hello, args: Vec<String>, start: bool) -> Result<(u8, String), String> {
+pub fn command(socket: &Path, hello: Hello, args: Vec<String>, start: Option<&Start>) -> Result<(u8, String), String> {
     let mut s = connect(socket, start)?;
     write_msg(&mut s, &Msg::Hello(hello)).map_err(|e| e.to_string())?;
     write_msg(&mut s, &Msg::Command(args)).map_err(|e| e.to_string())?;
@@ -94,7 +104,7 @@ pub fn command(socket: &Path, hello: Hello, args: Vec<String>, start: bool) -> R
 
 /// Attaches this terminal to a session until it detaches or the session
 /// ends; returns what to tell the user (`[detached (from session 0)]`).
-pub fn attach(socket: &Path, hello: Hello, start: bool) -> Result<String, String> {
+pub fn attach(socket: &Path, hello: Hello, start: Option<&Start>) -> Result<String, String> {
     let stream = connect(socket, start)?;
     let mut reader = io::BufReader::new(stream.try_clone().map_err(|e| e.to_string())?);
     let writer = Arc::new(Mutex::new(stream));
