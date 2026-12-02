@@ -8,7 +8,8 @@ cd "$root"
 cargo build --release -p patter
 # Where cargo put it (CARGO_TARGET_DIR or build.target-dir may move it).
 target=$(cargo metadata --format-version 1 --no-deps | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
-version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+# patter's own version (D-82), not the workspace's.
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/patter/Cargo.toml | head -1)
 app=$target/release/Patter.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"

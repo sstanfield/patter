@@ -86,14 +86,15 @@ patter [options] [-e command [args...]]
 | `--print-default-config` | Print a configuration file with every setting at its default |
 | `--list-fonts` | List the fonts patter can find |
 | `-c class` | The window class on X11, the app id on Wayland (default `patter`, which the desktop entry expects); ignored on macOS |
-| `-v`, `--version` / `-h`, `--help` | Version / help |
+| `-v`, `--version` | The version and what it was built from: `patter 0.2.0 (main 6bfc18e, release, aarch64-apple-darwin, 2026-12-01 18:05 UTC, rustc 1.100.0)`. A `+` after the commit means the sources had changes that were not committed |
+| `-h`, `--help` | Help |
 
 The command runs in a pseudo-terminal with these in its environment:
 
 - `TERM` (see above)
 - `COLORTERM=truecolor`
 - `TERM_PROGRAM=patter`
-- `TERM_PROGRAM_VERSION`
+- `TERM_PROGRAM_VERSION` (patter's version, as `--version` prints it)
 
 What described the terminal patter itself was started from is removed, as
 it is wrong for a program in a new terminal: `LINES` and `COLUMNS` (so
@@ -225,6 +226,7 @@ macOS adds its usual Cmd keys.
 | `scroll_line_up` / `scroll_line_down` | Ctrl+Shift+Up / Down | Cmd+Up / Down |
 | `scroll_top` / `scroll_bottom` | Shift+Home / End | |
 | `new_window` | Ctrl+Shift+N | Cmd+N |
+| `reload_config`, `help`, `about` | Not bound (they are in the context menu) | |
 | `previous_prompt` / `next_prompt` | Ctrl+Shift+Z / X | Cmd+Shift+Up / Down |
 | `none` | Removes a default binding | |
 
@@ -395,16 +397,41 @@ File links are opened with care:
 **The context menu.** Right click (Ctrl+click on macOS; Shift+right click
 when a program has the mouse) opens a menu:
 
-- **Clipboard and selection:** Copy (when something is selected), Paste,
-  Paste Selection (Linux), Select All.
+- **Clipboard and selection:** Copy (dimmed while nothing is selected),
+  Paste, Paste Selection (Linux), Select All.
 - **Find…:** opens the search bar.
-- **Open Link:** on a link (see below).
+- **Open Link:** on a link (see above).
 - **Terminal:** Clear Scrollback, Reset Terminal.
 - **Font size:** Bigger Font, Smaller Font, Reset Font Size.
 - **New Window:** another patter in the shell's directory, with the same
   `--config`, `-f`, `-s`, `-c` and `-g`.
+- **Reload Configuration** (see below).
+- **Help** and **About patter** (see below).
+
+Each entry shows, at its right, the key that does the same: the one you
+bound if you changed it, none if the action has no key. On macOS that is
+the Cmd key (Cmd+C); the Ctrl+Shift one works there too.
 
 Arrow keys and Enter choose; Escape or a click elsewhere closes it.
+
+**Help and About.** *Help* in the menu lists, in a window, the keys as
+they are bound now, the search bar's keys and what the mouse does: this
+section in short. *About patter* shows what you are running:
+
+- the version, the commit it was built from (and whether the sources had
+  uncommitted changes), the build profile and target, when it was built
+  and with which compiler; the Unicode version of its tables and the
+  Turbo Ferret commit;
+- this window: the renderer and the graphics device, the window system,
+  the size in pixels and the scale, the grid and the cell size, the font
+  and its size, how much scrollback is in use, the program running in it
+  and its process id, `TERM`, and the configuration file in use.
+
+*Copy* in the About window puts all of that on the clipboard, for a bug
+report. Enter or Escape closes either window. If the terminal's window is
+too small for the text, the title says "(scroll for more)": the wheel, the
+arrow keys, Page Up and Page Down, Space, Home and End scroll it. Both
+have actions (`help`, `about`) you can bind to a key.
 
 **Searching the scrollback.** Find (Cmd+F, Ctrl+Shift+F, or the menu) opens
 a search bar at the bottom right:
@@ -567,6 +594,7 @@ Environment variables patter reads:
 | `PATTER_BACKEND` | `x11` / `wayland` (Linux); `miniquad` (macOS: the OpenGL window instead of the native one, as a fallback) |
 | `PATTER_BLOCKING` | `1` / `0`: force the miniquad event loop to wait for events, or not |
 | `PATTER_SCREENSHOT` | `file.ppm`: when the program exits, write the final screen as an image (for bug reports and tests) |
+| `PATTER_SHOW` | `about` / `help`: open that window at start (with `PATTER_SCREENSHOT`, for tests) |
 | `XDG_CONFIG_HOME`, `HOME` | Where the configuration is looked for |
 | `SHELL` | The default program |
 | `DISPLAY`, `WAYLAND_DISPLAY` | Which window system is used on Linux |

@@ -514,6 +514,17 @@ after any shader change, on X11 (and on macOS with the fallback).
 - `main.rs`: command line, configuration, fonts, the terminal and the child
   are all set up before the window opens (the child starts early); then
   `patter_platform::run` with an `app::Term`.
+- `build.rs` and `about.rs` (D-82): the build script stamps the commit
+  (`+` if the sources differ from it), the profile, target, time and
+  compiler, and the Turbo Ferret and miniquad versions into the program
+  as `PATTER_*` environment variables; `about.rs` has them as constants,
+  `line()` for `--version`, and the text of the About window
+  (`about_text(&State)`: `Term::about_state` fills the window's part) and
+  of the Help window (`help_text(&Config, mac)`: the keys as bound now).
+  Both texts are columns made with spaces (the UI's font has one width)
+  and pure: their tests read them line by line. The version is this
+  crate's own (`Cargo.toml`), and the one programs are told too
+  (`TermOptions::version` for XTVERSION and DA2, `TERM_PROGRAM_VERSION`).
 - `links.rs`: what a click on a link does (D-78): `target(uri, hostname)`
   gives `Url` (http, https, mailto: to the opener), `File { path, reveal }`
   (a file of this machine, resolved; `reveal` when opening could run it)
@@ -553,9 +564,18 @@ after any shader change, on X11 (and on macOS with the fallback).
   terminal's colors and the terminal's font (D-62; fallback fonts added by
   `cover` when UI text needs them, D-65), the context menu, the
   search bar and message windows; input returns whether the UI used it;
-  results come back as `UiEvent`s (`take_events`). `app/ui.rs` is the
+  results come back as `UiEvent`s (`take_events`). The menu's entries are
+  `MenuEntry`s (the item, its shortcut's label, dimmed or not) shown by
+  patter's own item source and row widget (`MenuSource`, `MenuRow`: Turbo
+  Ferret's string items are one text and cannot be disabled, D-83). About
+  and Help are message windows too (`show_text`; `Dialog::is_text`): the
+  scrolling keys and the wheel scroll their text (`scroll_text`) instead
+  of answering them, and About's second button is `UiEvent::CopyAbout`. `app/ui.rs` is the
   terminal's side (a second `impl Term`): routing input to the popups first,
-  building the menu, menu actions (Clear Scrollback and Reset call
+  building the menu (`menu_items`: what it offers; `menu_entries`: each
+  with the key bound to its action now, `Config::shortcut`, and Copy
+  dimmed without a selection; `menu_action` maps an entry to its action),
+  menu actions (Clear Scrollback and Reset call
   `Terminal::clear_scrollback` / `reset`: never feed bytes to the parser
   from the main thread, it may be in the middle of the program's
   sequence), the search (overlays, stepping, scrolling), and the
@@ -584,7 +604,16 @@ after any shader change, on X11 (and on macOS with the fallback).
 
 - **A new action:** add it to `config::Action` and `Action::NAMES`, handle it
   in `Term::action`, and list it in `DEFAULT_CONFIG` (a test parses that
-  file).
+  file). If users should find it, give it a line in `about::help_text`
+  (it shows once it has a key) and the manual's table.
+- **A new menu entry:** a `MenuItem` with its label and id (`popups.rs`),
+  its place in `menu_items` and its action in `menu_action`, or its own
+  arm in `Term::menu_choice` (`app/ui.rs`). The key shows by itself. The
+  golden `ui_context_menu_whole` has the whole menu in 80×24: it must
+  still fit (bless it and look).
+- **Bumping the version** (every commit that changes the program, D-82):
+  the `version` line in `crates/patter/Cargo.toml`, then `cargo check -p
+  patter` so `Cargo.lock` follows; both go in the commit.
 - **A new configuration key:** a field with its default in `Config`, a match
   arm in `Config::apply`, a commented line in `DEFAULT_CONFIG` with the
   default value (the test `default_file_matches_defaults` checks it).
@@ -596,7 +625,9 @@ after any shader change, on X11 (and on macOS with the fallback).
   `PATTER_SCREENSHOT=/tmp/s.ppm patter -e sh -c '...'` writes the final screen
   (drawn offscreen by the real pipeline) when the child exits; `sips -s
   format png` converts it. For full-screen programs keep their screen after
-  they exit (vim: `-c 'set t_ti= t_te='`).
+  they exit (vim: `-c 'set t_ti= t_te='`). `PATTER_SHOW=about` (or `help`)
+  opens that window at start, so the screenshot has it with the real
+  renderer's and window's values.
 - **Timings:** `patter --stats` prints frames, frame times and parse rate
   every second. `PATTER_BLOCKING=1|0` forces the event loop mode;
   `PATTER_BACKEND=x11|wayland` picks the Linux window system.

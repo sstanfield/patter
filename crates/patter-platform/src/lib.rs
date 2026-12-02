@@ -73,6 +73,16 @@ impl Default for WindowConfig {
     }
 }
 
+/// The window system a window opened with `cfg` uses, for the About
+/// window: `AppKit`, or what miniquad picks (`X11` or `Wayland` on Linux:
+/// the preferred one if its display is reachable, else the other).
+pub fn window_system(cfg: &WindowConfig) -> &'static str {
+    if cfg!(target_os = "macos") {
+        return if cfg.miniquad { "AppKit through miniquad" } else { "AppKit" };
+    }
+    if mq::x11_will_be_used(cfg.wayland) { "X11" } else { "Wayland" }
+}
+
 /// Opens the window and runs until it closes. `make` builds the application
 /// once the window and its drawing context exist.
 pub fn run(cfg: WindowConfig, make: impl FnOnce(&mut dyn Platform, Gpu) -> Box<dyn App> + 'static) {

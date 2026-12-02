@@ -25,7 +25,8 @@ test, are in `design/escape-sequences.md`.
 
 ## Where things stand (picking up after a break)
 
-Last updated 2026-12-01 (after M9, its review and the third review). Steve pushes;
+Last updated 2026-12-01 (after M9, its review, the third review and the
+version stamp with About and Help). Steve pushes;
 commit locally, never push (give him the command if asked). Run
 `git log --oneline origin/main..` to see what he has not pushed yet.
 
@@ -75,6 +76,13 @@ commit locally, never push (give him the command if asked). Run
   after a reload. Several Linux-side fixes were made by
   reading only (no Linux machine): `try-me.md` section 11 says what Steve
   should run.
+- **Version stamp, About and Help** (2026-12-01, D-82 and D-83): patter
+  has its own version (`crates/patter/Cargo.toml`, 0.2.0 then), bumped
+  with every commit that changes the program (see "Rules"); `build.rs`
+  stamps the commit and the build into it (`patter --version`, the About
+  window). The context menu always has Copy (dimmed without a selection),
+  shows each entry's key, and ends with Help (keys and mouse) and About
+  patter (version, build, renderer, window state; Copy for bug reports).
 - **Known gaps (by design for now):** each milestone's "Not done" lists in
   `design/decisions.md` (M6: no match count in the search bar, unavailable
   menu items omitted). X11/Wayland idle CPU waits
@@ -96,7 +104,7 @@ commit locally, never push (give him the command if asked). Run
 | `crates/patter-platform` | Window, events, clipboard, wakeups (`Platform`/`App` traits): native AppKit on macOS (`macos.rs`, objc2), miniquad 0.4.11 on X11/Wayland and as the macOS fallback (`mq.rs`), X11 PRIMARY (`x11_primary.rs`). `unsafe` allowed (Objective-C, Xlib) |
 | `crates/patter-render-metal` | GPU `Renderer` on Metal (macOS; empty elsewhere). `unsafe` allowed (Metal calls). Test `check`: Metal vs soft renderer on the golden scenes, no window needed |
 | `crates/patter-render-miniquad` | GPU `Renderer` on OpenGL (instanced, GLSL 100), for X11/Wayland. Example `check`: GL vs soft renderer on the golden scenes |
-| `crates/patter` | The application: CLI, config file, font choice, threads, frame pacing, keys, mouse, what a link opens (`links.rs`), popups (`popups.rs` owns Turbo Ferret's `Ui`; `app/ui.rs` the terminal's side) (`src/`) |
+| `crates/patter` | The application: CLI, config file, font choice, threads, frame pacing, keys, mouse, what a link opens (`links.rs`), popups (`popups.rs` owns Turbo Ferret's `Ui`; `app/ui.rs` the terminal's side), the version stamp (`build.rs`) and the About and Help texts (`about.rs`) (`src/`) |
 | `terminfo/patter.terminfo` | The terminfo entry (`patter --install-terminfo`) |
 | `tools/ucdgen` | Generates `patter-unicode/src/tables.rs` from the UCD (not published) |
 | `tools/vtreplay` | Replays recorded output into the core: final screen, or MB/s (not published) |
@@ -137,6 +145,8 @@ cargo run -p patter-render-miniquad --example check          # OpenGL vs soft re
 PATTER_BACKEND=miniquad cargo run -p patter                  # macOS: the miniquad/OpenGL fallback instead of AppKit/Metal
 cargo run --release -p patter -- --stats                     # the terminal, with frame timings on stderr
 PATTER_SCREENSHOT=/tmp/s.ppm cargo run -p patter -- -e sh -c 'ls --color'   # final screen as an image, no need to look at the window
+PATTER_SHOW=about PATTER_SCREENSHOT=/tmp/a.ppm cargo run -p patter -- -e sh -c 'sleep 0.7'   # the About window (or `help`) in that image
+cargo run -p patter -- --version                              # the version and the build stamp
 FONT_FUZZ_ITER=20000 cargo test --release -p patter-font --test fonts   # damaged fonts, longer
 cargo +nightly fuzz run font -- -max_len=400000              # in crates/patter-font/fuzz; seed corpus/font from tests/fonts
 cargo run --release -p patter-vtreplay -- --bench --synthetic ascii --synthetic sgr tests/corpus/*.bin
@@ -183,6 +193,13 @@ cargo +nightly fuzz run advance -- -max_len=4096             # in crates/patter-
   from `PLAN.md`, add a numbered entry to `design/decisions.md` saying why.
 - **Commits:** small, described by what changed and why. End the message with
   the `Co-Authored-By` line the session gives you.
+- **Version:** `version` in `crates/patter/Cargo.toml` is patter's (the
+  library crates keep the workspace's). Every commit that changes the
+  program bumps it, in the same commit: the patch number for a fix or a
+  small change, the minor number for a feature or anything bigger (D-82;
+  Steve: "patch bumps for small things and minor for bigger stuff"). A
+  commit of documents only leaves it. After editing the line run `cargo
+  check -p patter` so `Cargo.lock` follows, and commit both.
 
 ## The things that bite
 

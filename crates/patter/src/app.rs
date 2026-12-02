@@ -20,7 +20,7 @@ use crate::io::{FrameWaker, SharedLock, Timers, Writer, spawn_reader};
 use crate::keys::{Keyboard, Outcome};
 use crate::popups::{Popups, Theme};
 
-mod ui;
+pub(crate) mod ui;
 use crate::mouse::{Clicks, GridPos, Press, grid_pos};
 
 /// How long synchronized output (mode 2026) may hold the screen.
@@ -86,6 +86,10 @@ pub struct Setup {
     /// The configuration file given with `--config` (else the default
     /// places are searched), for reloading.
     pub config_path: Option<std::path::PathBuf>,
+    /// The configuration file that was read, if one was found.
+    pub config_file: Option<std::path::PathBuf>,
+    /// What the About window says that `main` knows.
+    pub about: crate::about::Fixed,
     /// `-f` and `-s`: they keep winning over the file after a reload.
     pub cli_font: Option<String>,
     /// See `cli_font`.
@@ -196,6 +200,9 @@ pub struct Term {
     /// The same for the link the context menu was opened on (placed by
     /// where it was opened).
     menu_status: Option<(String, bool)>,
+    /// The configuration file in use (the last one read), for About.
+    config_file: Option<std::path::PathBuf>,
+    about: crate::about::Fixed,
     /// For a configuration reload: `--config`, `-f`, `-s`.
     config_path: Option<std::path::PathBuf>,
     cli_font: Option<String>,
@@ -312,6 +319,8 @@ impl Term {
             menu_link: None,
             hover_status: None,
             menu_status: None,
+            config_file: s.config_file,
+            about: s.about,
             config_path: s.config_path,
             cli_font: s.cli_font,
             cli_size: s.cli_size,
@@ -321,6 +330,13 @@ impl Term {
         };
         if let Some((file, problems)) = s.config_problems {
             term.show_config_problems(&file, &problems);
+        }
+        // Debugging aid, with `PATTER_SCREENSHOT`: the About or the Help
+        // window open from the start (they need a real window's state).
+        match std::env::var("PATTER_SHOW").as_deref() {
+            Ok("about") => term.show_about(),
+            Ok("help") => term.show_help(),
+            _ => {}
         }
         let _ = RELOAD_WAKER.set(term.waker.clone());
         term
@@ -447,6 +463,36 @@ impl Term {
             Action::PreviousPrompt => self.jump_to_prompt(true),
             Action::NextPrompt => self.jump_to_prompt(false),
             Action::ReloadConfig => self.reload_config(),
+            Action::Help => self.show_help(),
+            Action::About => self.show_about(),
+        }
+    }
+
+    /// What the About window says about this window now.
+    pub(crate) fn about_state(&self) -> crate::about::State {
+        let m = self.fonts.metrics();
+        let scrollback = {
+            let g = self.shared.lock_main();
+            (g.term.line_count().saturating_sub(g.term.size().rows as usize), self.cfg.scrollback_lines)
+        };
+        crate::about::State {
+            renderer: self.renderer.info(),
+            window_system: self.about.window_system.clone(),
+            miniquad: self.about.miniquad,
+            grid: self.grid,
+            pixels: (self.viewport.w, self.viewport.h),
+            scale: self.scale,
+            font: self.fontset.regular.family().to_string(),
+            points: self.points,
+            font_px: pixel_size(self.points, self.scale),
+            cell: (m.width, m.height),
+            fallbacks: self.fontset.fallback.len(),
+            term: self.about.term.clone(),
+            program: self.about.program.clone(),
+            pid: self.pty.pid(),
+            scrollback,
+            config: self.config_file.clone(),
+            home: std::env::var_os("HOME").filter(|h| !h.is_empty()).map(std::path::PathBuf::from),
         }
     }
 
@@ -457,7 +503,10 @@ impl Term {
     /// Problems are shown as at start; an unreadable file changes nothing.
     fn reload_config(&mut self) {
         let (cfg, problems) = match crate::config::load(self.config_path.as_deref()) {
-            Ok((cfg, _, problems)) => (cfg, problems),
+            Ok((cfg, file, problems)) => {
+                self.config_file = file;
+                (cfg, problems)
+            }
             Err(e) => {
                 self.show_config_problems("the configuration", &[e]);
                 return;
@@ -1227,7 +1276,9 @@ impl App for Term {
                 self.send_input(out);
             }
             PlatformEvent::Wheel { dy, mods, .. } => {
-                if !self.popup_modal() {
+                if self.popup_modal() {
+                    self.popup_wheel(dy);
+                } else {
                     self.wheel(dy, mods);
                 }
             }

@@ -305,7 +305,7 @@ impl Platform for MqPlatform {
 /// True if miniquad will use X11, which sends a key's text before the key
 /// event (macOS and Wayland send it after). miniquad picks the backend the
 /// same way: the preferred one if its display is reachable, else the other.
-fn x11_will_be_used(prefer_wayland: bool) -> bool {
+pub(crate) fn x11_will_be_used(prefer_wayland: bool) -> bool {
     if cfg!(any(target_os = "macos", target_os = "ios", target_os = "android", windows)) {
         return false;
     }

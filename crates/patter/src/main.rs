@@ -5,6 +5,7 @@
 
 #![forbid(unsafe_code)]
 
+mod about;
 mod app;
 mod cli;
 mod config;
@@ -34,7 +35,7 @@ fn main() {
         return;
     }
     if cli.version {
-        println!("patter {}", env!("CARGO_PKG_VERSION"));
+        println!("{}", about::line());
         return;
     }
     if cli.print_default_config {
@@ -54,7 +55,7 @@ fn main() {
     }
 
     app::handle_sigusr1();
-    let (cfg, _path, problems) = config::load(cli.config.as_deref()).unwrap_or_else(|e| fail(e));
+    let (cfg, config_file, problems) = config::load(cli.config.as_deref()).unwrap_or_else(|e| fail(e));
     let points = cli.font_size.unwrap_or(cfg.font_size);
     let fontset = fonts::load_set(&cfg, cli.font.as_deref()).unwrap_or_else(|e| fail(e));
 
@@ -75,7 +76,7 @@ fn main() {
         (None, None) => PtyConfig::shell(size),
     };
     let term_name = cfg.term.clone().unwrap_or_else(|| terminfo::detect().to_string());
-    pc.env.push((String::from("TERM"), term_name));
+    pc.env.extend(terminal_env(&term_name));
     let installed = |name: &str| std::path::Path::new("/usr/share/locale").join(name).is_dir();
     if let Some(lang) = child_locale(|k| std::env::var(k).ok(), patter_platform::system_locale(), installed) {
         pc.env.push((String::from("LANG"), lang));
@@ -104,6 +105,12 @@ fn main() {
     let miniquad = backend == "miniquad";
     let class = cli.class.clone().unwrap_or_else(|| String::from("patter"));
     let window = WindowConfig { title: title.clone(), width: win_w, height: win_h, wayland, blocking, miniquad, class };
+    let about = about::Fixed {
+        window_system: patter_platform::window_system(&window).to_string(),
+        miniquad: miniquad || !cfg!(target_os = "macos"),
+        term: term_name,
+        program: pc.program.clone(),
+    };
     let setup = app::Setup {
         cfg,
         fontset,
@@ -116,6 +123,8 @@ fn main() {
         grid: (cols, rows),
         config_problems: problems,
         config_path: cli.config.clone(),
+        config_file,
+        about,
         cli_font: cli.font.clone(),
         cli_size: cli.font_size,
         cli_class: cli.class.clone(),
@@ -124,6 +133,13 @@ fn main() {
     };
     patter_platform::run(window, move |platform, gpu| Box::new(app::Term::new(platform, gpu, setup)));
     std::process::exit(0);
+}
+
+/// What the child's environment says about its terminal beyond the PTY's
+/// defaults: `TERM`, and patter's own version as `TERM_PROGRAM_VERSION`
+/// (the default there is the PTY crate's).
+fn terminal_env(term: &str) -> Vec<(String, String)> {
+    vec![(String::from("TERM"), term.to_string()), (String::from("TERM_PROGRAM_VERSION"), String::from(about::VERSION))]
 }
 
 /// Where the shell starts: `-d`, else the current directory, except `/`
@@ -184,6 +200,19 @@ mod tests {
         }
         let empty = |k: &str| (k == "LANG").then(String::new);
         assert_eq!(super::child_locale(empty, Some("de_CH".into()), mac).as_deref(), Some("de_CH.UTF-8"));
+    }
+
+    /// One version everywhere a program can ask: the environment,
+    /// XTVERSION and DA2 give the one `--version` and About show, not the
+    /// library crates' own.
+    #[test]
+    fn programs_are_told_patters_version() {
+        let env = super::terminal_env("xterm-256color");
+        let get = |k: &str| env.iter().find(|(key, _)| key == k).map(|(_, v)| v.as_str());
+        assert_eq!(get("TERM"), Some("xterm-256color"));
+        assert_eq!(get("TERM_PROGRAM_VERSION"), Some(env!("CARGO_PKG_VERSION")));
+        assert_eq!(crate::config::Config::default().term_options().version, env!("CARGO_PKG_VERSION"));
+        assert!(crate::about::line().starts_with(&format!("patter {} (", env!("CARGO_PKG_VERSION"))));
     }
 
     #[test]

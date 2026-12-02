@@ -97,6 +97,12 @@ interfaces. Add to it when a change touches these seams.*
     the child has exited and nothing is left to read), not the terminal
     closing: what a multiplexer server needs to reap panes whose shell
     left a job behind.
+14. **Who the terminal says it is comes from the embedder** (D-82):
+    `TermOptions::version` is what XTVERSION and DA2 report, and the
+    program sets `TERM_PROGRAM_VERSION`; the core and the PTY crate only
+    have defaults. A multiplexer gives its own. The About window's state
+    (`Term::about_state`) is per window today: its grid, program and
+    scrollback rows are a pane's (seam 1).
 
 ## Not to do now
 

@@ -239,7 +239,7 @@ dependencies = [
 
 [[package]]
 name = "patter"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "patter-font",
  "patter-platform",

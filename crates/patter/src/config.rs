@@ -329,12 +329,16 @@ pub enum Action {
     NextPrompt,
     /// Read the configuration file again (also on SIGUSR1).
     ReloadConfig,
+    /// Show the keys and mouse gestures (the menu's Help).
+    Help,
+    /// Show what this patter is: version, build, renderer, window.
+    About,
     /// Nothing: removes a default binding (the key goes to the terminal).
     None,
 }
 
 impl Action {
-    const NAMES: [(&str, Action); 19] = [
+    const NAMES: [(&str, Action); 21] = [
         ("find", Action::Find),
         ("copy", Action::Copy),
         ("paste", Action::Paste),
@@ -353,6 +357,8 @@ impl Action {
         ("previous_prompt", Action::PreviousPrompt),
         ("next_prompt", Action::NextPrompt),
         ("reload_config", Action::ReloadConfig),
+        ("help", Action::Help),
+        ("about", Action::About),
         ("none", Action::None),
     ];
 
@@ -429,6 +435,30 @@ impl Chord {
             }
         };
         Some(Chord { key, mods })
+    }
+
+    /// The chord as menus and the help show it: `Ctrl+Shift+C`, `Cmd+=`,
+    /// `Shift+PageUp`. The modifiers have the platform's names (`mac`:
+    /// Cmd and Option; else Super and Alt).
+    pub fn label(&self, mac: bool) -> String {
+        use patter_platform::KeyCode as K;
+        let m = self.mods;
+        let names = [
+            (m.ctrl, "Ctrl"),
+            (m.logo, if mac { "Cmd" } else { "Super" }),
+            (m.alt, if mac { "Option" } else { "Alt" }),
+            (m.shift, "Shift"),
+        ];
+        let mut out: String = names.iter().filter(|(on, _)| *on).map(|(_, n)| format!("{n}+")).collect();
+        match self.key {
+            K::Char(' ') => out.push_str("Space"),
+            K::Char(c) => out.extend(c.to_uppercase()),
+            K::F(n) => out.push_str(&format!("F{n}")),
+            K::KpEnter => out.push_str("Enter"),
+            // The others are named as they are written (`PageUp`, `Insert`).
+            k => out.push_str(&format!("{k:?}")),
+        }
+        out
     }
 }
 
@@ -785,6 +815,24 @@ impl Config {
         hit.map(|(_, a)| *a)
     }
 
+    /// The chords that trigger `action` now (a binding replaced by a later
+    /// one of the same chord does not count), the one to show first: the
+    /// user's own bindings, newest first; then the defaults, on macOS the
+    /// Cmd ones before the others.
+    pub fn shortcuts(&self, action: Action) -> Vec<Chord> {
+        let all = &self.keybindings;
+        let live = |i: &usize| all[*i].1 == action && !all[*i + 1..].iter().any(|(c, _)| *c == all[*i].0);
+        let defaults = default_keybindings().len().min(all.len());
+        let own = (defaults..all.len()).rev().filter(live);
+        let (cmd, other): (Vec<usize>, Vec<usize>) = (0..defaults).filter(live).partition(|i| all[*i].0.mods.logo);
+        own.chain(cmd).chain(other).map(|i| all[i].0).collect()
+    }
+
+    /// The chord to show for `action` in a menu, if it has one.
+    pub fn shortcut(&self, action: Action) -> Option<Chord> {
+        self.shortcuts(action).into_iter().next()
+    }
+
     /// The terminal's options (at start and after a reload).
     pub fn term_options(&self) -> patter_vt::TermOptions {
         patter_vt::TermOptions {
@@ -793,6 +841,8 @@ impl Config {
             osc52: self.osc52,
             palette: self.palette(),
             cursor_shape: self.cursor_shape,
+            // patter's version (XTVERSION, DA2), not the core crate's.
+            version: String::from(crate::about::VERSION),
             ..patter_vt::TermOptions::default()
         }
     }
@@ -985,8 +1035,9 @@ pub const DEFAULT_CONFIG: &str = r##"# patter configuration. Location: $XDG_CONF
 # font_smaller, font_reset, scroll_page_up, scroll_page_down,
 # scroll_line_up, scroll_line_down, scroll_top, scroll_bottom, new_window,
 # previous_prompt, next_prompt (shell integration: OSC 133), reload_config
-# (not bound by default; also in the context menu and on SIGUSR1), none
-# (removes a default binding).
+# (not bound by default; also in the context menu and on SIGUSR1), help and
+# about (the context menu's windows; not bound by default), none (removes a
+# default binding).
 # Defaults (every platform, macOS too): ctrl+shift+c copy, ctrl+shift+v /
 # shift+insert paste, ctrl+shift+a select all, ctrl+shift+f find,
 # ctrl+shift+= bigger, ctrl+shift+- smaller, ctrl+shift+0 reset,
@@ -1183,6 +1234,48 @@ mod tests {
         assert_eq!(c.keybindings[n - 1], (Chord::parse("ctrl+shift+c").unwrap(), Action::Copy));
         c.keybindings.pop();
         assert_eq!(c, Config::default());
+    }
+
+    /// A chord as menus and the help show it, and which of an action's
+    /// chords comes first: the user's own (the newest), then the defaults
+    /// (Cmd first); a chord bound to something else since does not count.
+    #[test]
+    fn chords_have_labels_and_actions_their_shortcuts() {
+        let label = |s: &str, mac: bool| Chord::parse(s).unwrap().label(mac);
+        assert_eq!(label("ctrl+shift+c", false), "Ctrl+Shift+C");
+        assert_eq!(label("cmd+shift+=", true), "Cmd+Shift+=");
+        assert_eq!(label("super+alt+f5", false), "Super+Alt+F5");
+        assert_eq!(label("ctrl+cmd+option+shift+space", true), "Ctrl+Cmd+Option+Shift+Space");
+        assert_eq!(label("shift+pageup", false), "Shift+PageUp");
+        assert_eq!(label("shift+insert", false), "Shift+Insert");
+        assert_eq!(label("ctrl++", false), "Ctrl++");
+        assert_eq!(label("alt+enter", false), "Alt+Enter");
+        assert_eq!(label("escape", false), "Escape");
+        assert_eq!(label("ctrl+é", false), "Ctrl+É");
+
+        let labels = |c: &Config, a| c.shortcuts(a).iter().map(|c| c.label(false)).collect::<Vec<_>>();
+        let mut c = Config::default();
+        c.keybindings.retain(|(c, _)| !c.mods.logo);
+        assert_eq!(labels(&c, Action::Paste), ["Ctrl+Shift+V", "Shift+Insert"]);
+        assert_eq!(labels(&c, Action::ReloadConfig), [] as [&str; 0]);
+        assert_eq!(c.shortcut(Action::Copy), Chord::parse("ctrl+shift+c"));
+        assert_eq!(c.shortcut(Action::Help), None);
+        // On macOS the defaults have the Cmd chords, shown first.
+        if cfg!(target_os = "macos") {
+            let c = Config::default();
+            let got: Vec<String> = c.shortcuts(Action::Paste).iter().map(|c| c.label(true)).collect();
+            assert_eq!(got, ["Cmd+V", "Ctrl+Shift+V", "Shift+Insert"]);
+        }
+        let (c, problems) = Config::from_text(
+            "[keybindings]\n\"alt+p\" = \"paste\"\n\"f2\" = \"paste\"\n\"shift+insert\" = \"copy\"\n\
+             \"cmd+v\" = \"none\"\n\"cmd+c\" = \"none\"\n\"ctrl+shift+f\" = \"select_all\"\n\"cmd+f\" = \"none\"\n\
+             \"cmd+a\" = \"none\"\n",
+        );
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(labels(&c, Action::Paste), ["F2", "Alt+P", "Ctrl+Shift+V"], "Shift+Insert copies now");
+        assert_eq!(labels(&c, Action::Copy), ["Shift+Insert", "Ctrl+Shift+C"]);
+        assert_eq!(labels(&c, Action::SelectAll), ["Ctrl+Shift+F", "Ctrl+Shift+A"]);
+        assert_eq!(labels(&c, Action::Find), [] as [&str; 0], "its chord selects all now");
     }
 
     /// Every key of the default file (`--print-default-config`) is in the

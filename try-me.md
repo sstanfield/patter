@@ -361,10 +361,42 @@ OSC 52 (programs setting the clipboard):
 
 ## 8. Popups (M6, new; D-61 to D-64)
 
+The menu's keys, Help and About (D-82, D-83, new; both platforms):
+
+- [ ] `patter --version` prints one line: the version, `main` and the
+      commit, the profile, the target, the build time and rustc. Right
+      after a commit there is no `+` after the commit; with an edited
+      source file there is.
+- [ ] The menu always starts with Copy: dimmed with nothing selected (it
+      is not highlighted, the arrow keys pass it, a click does nothing),
+      normal with a selection.
+- [ ] Each entry has its key at the right, dimmer: on macOS the Cmd ones
+      (Cmd+C), on Linux Ctrl+Shift+C. Entries without a key (Clear
+      Scrollback, Reload Configuration, Help) have none.
+- [ ] Bind something (`"f5" = "reload_config"` under `[keybindings]`),
+      Reload Configuration, open the menu again: F5 shows next to it.
+- [ ] The whole menu fits a window of 80×24 without scrolling. Does it
+      feel too long now (17 entries)?
+- [ ] Help: a window with the keys, the search bar and the mouse, in two
+      columns that line up. In an 80×24 window the title ends "(scroll
+      for more)" and the wheel, arrows, Page Up/Down, Space, Home and End
+      scroll it; nothing of that reaches the shell. Enter or Escape
+      closes it. In a tall window all of it shows and the title has no
+      hint.
+- [ ] About patter: the version and build as `--version` has them, then
+      Renderer (Metal and the GPU's name on macOS; OpenGL and the driver
+      on Linux), Window (AppKit / X11 / Wayland, pixels, scale), Grid,
+      Font, Scrollback, Program, TERM, Configuration. Are they right for
+      your window? On Linux there is a `miniquad` row too.
+- [ ] Copy in About, then paste somewhere: the same text. Close and
+      Escape close without touching the clipboard.
+- [ ] `echo $TERM_PROGRAM_VERSION` prints patter's version (it said
+      0.1.0 before, whatever patter was).
+
 Context menu:
 
 - [ ] Right click opens the menu at the pointer; so does Ctrl+click on
-      macOS. Copy is there only with a selection.
+      macOS. Copy is dimmed without a selection.
 - [ ] Hovering highlights entries; arrows plus Enter choose; Escape and a
       click outside close it. That click must not reach the terminal: it
       must not start a selection or reach vim.

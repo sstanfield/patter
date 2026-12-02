@@ -60,7 +60,7 @@ Parameters in `<>`; a missing or 0 count means 1.
 | `L` `M` | IL, DL (inside the region only) | `il_dl_inside_the_scroll_region` |
 | `S` `T` | SU, SD (SU feeds scrollback when the region starts at the top row, as every scroll off the top of the primary screen does) | `su_sd_scroll_the_region`, `su_on_the_full_screen_feeds_scrollback`, `a_region_from_the_top_row_feeds_scrollback` |
 | `b` | REP (row by row; past a screenful: a screenful and the remainder, the same result in every mode) | `rep_repeats_the_last_character`, `rep_repeats_wide_and_ascii_characters`, `huge_repeat_and_tab_counts_are_cheap`, `rep_equals_printing_in_every_mode`, `rep_floods_stay_fast_in_insert_mode_and_without_autowrap` |
-| `c`, `> c` | DA1 `CSI ? 62 ; 22 c`, DA2 `CSI > 1 ; 100 ; 0 c` | `da1_da2` |
+| `c`, `> c` | DA1 `CSI ? 62 ; 22 c`, DA2 `CSI > 1 ; <version> ; 0 c` (patter 1.22.3 is `12203`; the core alone reports its crate's, `100`) | `da1_da2`, `the_version_reported_is_the_programs` |
 | `g` | TBC 0, 3 | `tbc_clears_tab_stops` |
 | `h` `l` | SM / RM: IRM (4), LNM (20) | `irm_inserts`, `irm_pushes_text_off_the_edge`; `c0_esc.rs` `lnm_makes_lf_return_too` |
 | `? h` `? l` | DECSET / DECRST (below) | `modes.rs` |
@@ -71,7 +71,7 @@ Parameters in `<>`; a missing or 0 count means 1.
 | `s` `u` | SCOSC, SCORC | `scosc_scorc` |
 | `t` | XTWINOPS 14, 18, 22, 23 (no move/resize/iconify) | `xtwinops_size_reports_and_title_stack` |
 | `SP q` | DECSCUSR 0 to 6 (0: the configured shape) | `decscusr_sets_cursor_shape`, `decscusr_zero_and_ris_restore_the_configured_shape` |
-| `> q` | XTVERSION `DCS > \| patter <version> ST` | `xtversion` |
+| `> q` | XTVERSION `DCS > \| patter <version> ST` (patter's version, D-82) | `xtversion`, `the_version_reported_is_the_programs` |
 | `! p` | DECSTR (D-20) | `decstr_soft_reset` |
 | `> u` `< u` `= u` `? u` | kitty keyboard protocol: push, pop, set (modes 1 to 3), query (`CSI ? flags u`); a stack per screen, 16 deep (D-71) | `kitty_keyboard_flags_stack`, `kitty_keyboard_stacks_per_screen`; keys: `kitty_keys` (against kitty's encoder), neovim: `neovim_uses_the_kitty_keyboard_protocol` |
 | `> m` | XTMODKEYS: ignored (not SGR) | `xterm_modify_other_keys_is_not_sgr` |

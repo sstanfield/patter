@@ -81,7 +81,7 @@ Print the fonts
 .Nm
 found and exit.
 .It Fl v , Fl -version
-Print the version and exit.
+Print the version, the commit and how it was built, and exit.
 .It Fl h , Fl -help
 Print a summary of the options and exit.
 .El
@@ -100,7 +100,11 @@ Dragging selects, a double click selects a word, a triple click a line,
 Alt/Option+drag a rectangle; the middle button pastes the selection.
 Holding Cmd (macOS) or Ctrl (elsewhere) over a link underlines it and a
 click opens it.
-The right button opens a context menu.
+The right button opens a context menu; each entry shows its key.
+.Sy Help
+in it lists the keys and mouse gestures,
+.Sy About patter
+the version, the build, the renderer and the state of the window.
 .Sh ENVIRONMENT
 .Bl -tag -width Ds
 .It Ev SHELL

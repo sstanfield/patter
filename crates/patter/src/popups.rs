@@ -24,10 +24,15 @@ use patter_font::{Fallback, FontData};
 use patter_platform::{KeyCode, Mods};
 use patter_render::{UiFrame, UiLayer};
 use patter_vt::Rgb;
+use turbo_ferret::layout::size::Gravity;
+use turbo_ferret::layout::stack::LayoutDistribution;
 use turbo_ferret::render::Renderer as TfRenderer;
 use turbo_ferret::services::{Clipboard as TfClipboard, LoadError, MemLoader, ResourceLoader, Services};
+use turbo_ferret::ui::Ctx;
+use turbo_ferret::widget::Widget;
+use turbo_ferret::widgets::select_item::{SelectItemSource, SourceChanges, create_default_item_widget};
 use turbo_ferret::widgets::{
-    EditField, MenuWindow, MessageButtons, MessageSettings, PopupAlignment, SelectList, StringItem, StringItemSource,
+    EditField, Layout, MenuWindow, MessageButtons, MessageSettings, PopupAlignment, SelectList, TextAlign, TextField,
 };
 use turbo_ferret::{
     Align, Config, EventKind, FontDesc, Modifiers, Point, Rect, Size, SizeConstraints, SpecialKey, TbId, Ui,
@@ -63,12 +68,16 @@ pub enum MenuItem {
     NewWindow,
     /// Read the configuration file again.
     ReloadConfig,
+    /// The keys and the mouse, in a window.
+    Help,
+    /// What this patter is, in a window.
+    About,
     /// A line between groups.
     Separator,
 }
 
 impl MenuItem {
-    const ALL: [(MenuItem, &'static str); 13] = [
+    const ALL: [(MenuItem, &'static str); 15] = [
         (MenuItem::Copy, "Copy"),
         (MenuItem::Paste, "Paste"),
         (MenuItem::PastePrimary, "Paste Selection"),
@@ -82,6 +91,8 @@ impl MenuItem {
         (MenuItem::OpenLink, "Open Link"),
         (MenuItem::NewWindow, "New Window"),
         (MenuItem::ReloadConfig, "Reload Configuration"),
+        (MenuItem::Help, "Help"),
+        (MenuItem::About, "About patter"),
     ];
 
     fn id(self) -> TbId {
@@ -99,6 +110,8 @@ impl MenuItem {
             MenuItem::OpenLink => tbid!("m.open_link"),
             MenuItem::NewWindow => tbid!("m.new_window"),
             MenuItem::ReloadConfig => tbid!("m.reload_config"),
+            MenuItem::Help => tbid!("m.help"),
+            MenuItem::About => tbid!("m.about"),
             MenuItem::Separator => TbId::NONE,
         }
     }
@@ -109,6 +122,127 @@ impl MenuItem {
 
     fn from_id(id: TbId) -> Option<MenuItem> {
         MenuItem::ALL.iter().map(|(m, _)| *m).find(|m| m.id() == id)
+    }
+}
+
+/// A context-menu entry as the menu shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MenuEntry {
+    /// What it does.
+    pub item: MenuItem,
+    /// The key that does the same (`Ctrl+Shift+C`), shown at the right.
+    pub shortcut: Option<String>,
+    /// Shown, but it cannot be chosen now (Copy with nothing selected).
+    pub disabled: bool,
+}
+
+impl From<MenuItem> for MenuEntry {
+    fn from(item: MenuItem) -> MenuEntry {
+        MenuEntry { item, shortcut: None, disabled: false }
+    }
+}
+
+/// The context menu's entries for Turbo Ferret's list: a [`MenuRow`] each
+/// (the default item widget is one text).
+struct MenuSource {
+    entries: Vec<MenuEntry>,
+    /// The least space between a label and its shortcut, in pixels.
+    gap: i32,
+    changes: SourceChanges,
+}
+
+impl SelectItemSource for MenuSource {
+    fn num_items(&self) -> usize {
+        self.entries.len()
+    }
+
+    fn item_string(&self, index: usize) -> &str {
+        self.entries.get(index).map_or("", |e| e.item.label())
+    }
+
+    fn item_id(&self, index: usize) -> TbId {
+        self.entries.get(index).map_or(TbId::NONE, |e| e.item.id())
+    }
+
+    fn create_item_widget(&self, ui: &mut Ui, index: usize, _viewer: WidgetId) -> Option<WidgetId> {
+        let e = self.entries.get(index)?;
+        if e.item == MenuItem::Separator {
+            return Some(create_default_item_widget(ui, "-", TbId::NONE, None));
+        }
+        let row = MenuRow {
+            label: e.item.label().to_string(),
+            shortcut: e.shortcut.clone().unwrap_or_default(),
+            gap: self.gap,
+            layout: None,
+        };
+        let w = ui.create(row);
+        ui.set_id(w, e.item.id());
+        // Dimmed, not hovered, skipped by the arrow keys, and a click on
+        // it does nothing.
+        ui.set_disabled(w, e.disabled);
+        Some(w)
+    }
+
+    fn changes(&self) -> &SourceChanges {
+        &self.changes
+    }
+}
+
+/// A menu entry: its label at the left, its shortcut (dimmer) at the
+/// right. After Turbo Ferret's `SelectItemWidget`: a layout inside that
+/// takes no input, so the row itself is hovered and clicked.
+struct MenuRow {
+    label: String,
+    shortcut: String,
+    gap: i32,
+    layout: Option<WidgetId>,
+}
+
+impl MenuRow {
+    fn place(&self, cx: &mut Ctx) {
+        if let Some(l) = self.layout {
+            let inside = cx.padding_rect(cx.this());
+            cx.set_rect(l, inside);
+        }
+    }
+}
+
+impl Widget for MenuRow {
+    fn type_name(&self) -> &'static str {
+        "MenuRow"
+    }
+
+    fn on_create(&mut self, cx: &mut Ctx) {
+        let me = cx.this();
+        cx.set_skin_quiet(me, tbid!("TBSelectItem"));
+        let mut layout = Layout::default();
+        // Both texts may grow: the label's stays at the left of its part,
+        // the shortcut's at the right of its own.
+        layout.distribution = LayoutDistribution::Available;
+        layout.paint_overflow_fadeout = false;
+        layout.spacing = Some(self.gap);
+        let layout = cx.add(me, layout);
+        cx.set_gravity(layout, Gravity::ALL);
+        cx.set_ignore_input(layout, true);
+        cx.add(layout, TextField { text: self.label.clone(), align: TextAlign::Left, squeezable: false });
+        if !self.shortcut.is_empty() {
+            let key =
+                cx.add(layout, TextField { text: self.shortcut.clone(), align: TextAlign::Right, squeezable: false });
+            cx.set_opacity(key, 0.6);
+        }
+        self.layout = Some(layout);
+    }
+
+    fn arrange(&mut self, cx: &mut Ctx, _old: Size, _new: Size) {
+        self.place(cx);
+    }
+
+    fn on_skin_changed(&mut self, cx: &mut Ctx) {
+        self.place(cx);
+    }
+
+    fn text(&self) -> Option<&str> {
+        Some(&self.label)
     }
 }
 
@@ -125,6 +259,10 @@ pub enum Dialog {
     ConfigProblems,
     /// A clicked link names a file on another machine (information only).
     LinkElsewhere,
+    /// What this patter is (information; its second button copies it).
+    About,
+    /// The keys and the mouse (information only).
+    Help,
 }
 
 impl Dialog {
@@ -135,16 +273,26 @@ impl Dialog {
             Dialog::ClipboardRead => tbid!("d.clipboard"),
             Dialog::ConfigProblems => tbid!("d.config"),
             Dialog::LinkElsewhere => tbid!("d.link"),
+            Dialog::About => tbid!("d.about"),
+            Dialog::Help => tbid!("d.help"),
         }
     }
 
-    const ALL: [Dialog; 5] = [
+    const ALL: [Dialog; 7] = [
         Dialog::CloseRunning,
         Dialog::MultilinePaste,
         Dialog::ClipboardRead,
         Dialog::ConfigProblems,
         Dialog::LinkElsewhere,
+        Dialog::About,
+        Dialog::Help,
     ];
+
+    /// A window to read, not a question: the wheel and the arrow keys
+    /// scroll its text when the window is too small for all of it.
+    fn is_text(self) -> bool {
+        matches!(self, Dialog::About | Dialog::Help)
+    }
 }
 
 /// What the user did in a popup.
@@ -163,6 +311,8 @@ pub enum UiEvent {
     SearchClosed,
     /// A message window was answered (`yes`: the first button).
     Answer(Dialog, bool),
+    /// The About window's Copy button: its text is wanted on the clipboard.
+    CopyAbout,
 }
 
 /// Colors for the skin, from the terminal's.
@@ -216,7 +366,9 @@ impl UiListener for Answers {
         }
         if let Some(d) = Dialog::ALL.into_iter().find(|d| d.id() == owner) {
             let yes = ev.ref_id == TbId::new("TBMessageWindow.ok") || ev.ref_id == TbId::new("TBMessageWindow.yes");
-            self.0.borrow_mut().push_back(UiEvent::Answer(d, yes));
+            // About's second button is Copy (Escape still only closes).
+            let copy = d == Dialog::About && ev.ref_id == TbId::new("TBMessageWindow.cancel");
+            self.0.borrow_mut().push_back(if copy { UiEvent::CopyAbout } else { UiEvent::Answer(d, yes) });
         }
         false
     }
@@ -281,6 +433,20 @@ pub struct Popups {
     fallback: Rc<Vec<Fallback>>,
     /// Which fallbacks were added to the UI.
     added: Vec<bool>,
+}
+
+/// The text field of message window `id`.
+fn message_text(ui: &Ui, id: WidgetId) -> Option<WidgetId> {
+    let node = ui.node(id)?;
+    for &c in node.children() {
+        if ui.node(c).is_some_and(|n| n.is::<EditField>()) {
+            return Some(c);
+        }
+        if let Some(t) = message_text(ui, c) {
+            return Some(t);
+        }
+    }
+    None
 }
 
 fn hex(c: Rgb, a: u8) -> String {
@@ -463,23 +629,21 @@ impl Popups {
         self.menu.is_some() || self.dialog.is_some()
     }
 
-    /// Opens the context menu at `at` (framebuffer pixels) with `items`.
-    pub fn open_menu(&mut self, at: (f32, f32), items: &[MenuItem]) {
+    /// Opens the context menu at `at` (framebuffer pixels) with `entries`.
+    pub fn open_menu(&mut self, at: (f32, f32), entries: &[MenuEntry]) {
         self.close_menu();
         // A question is modal: no menu over it (its entries acted with
         // the question still open: Paste under "Paste 3 lines?").
         if self.dialog.is_some() {
             return;
         }
-        let src = StringItemSource::shared();
-        for &item in items {
-            let entry = if item == MenuItem::Separator {
-                StringItem::new("-")
-            } else {
-                StringItem::with_id(item.label(), item.id())
-            };
-            src.borrow_mut().add(entry);
+        for e in entries {
+            self.cover(e.item.label());
+            self.cover(e.shortcut.as_deref().unwrap_or_default());
         }
+        let gap = (UI_FONT_PX * 2.0 * self.scale).round() as i32;
+        let src =
+            Rc::new(RefCell::new(MenuSource { entries: entries.to_vec(), gap, changes: SourceChanges::default() }));
         let root = self.ui.root();
         let p = Point::new(at.0 as i32, at.1 as i32);
         self.menu = self.open(|ui| ui.show_menu(root, tbid!("ctx"), src, &PopupAlignment::at(p, Align::Bottom), -1));
@@ -581,39 +745,32 @@ impl Popups {
         let root = self.ui.root();
         let w = self.open(|ui| ui.show_message(root, d.id(), title, message, &settings));
         if let Some(w) = w {
-            self.widen_message(w, title, message);
+            self.widen_message(w, d, title, message);
         }
         self.dialog = w.map(|w| (w, d));
     }
 
     /// Turbo Ferret sizes a message window from its text field's default
     /// width (narrow: every line wrapped). Make the text as wide as its
-    /// longest line (up to most of the window), then fit as it does.
-    fn widen_message(&mut self, win: WidgetId, title: &str, message: &str) {
-        fn find_text(ui: &Ui, id: WidgetId) -> Option<WidgetId> {
-            let node = ui.node(id)?;
-            for &c in node.children() {
-                if ui.node(c).is_some_and(|n| n.is::<EditField>()) {
-                    return Some(c);
-                }
-                if let Some(t) = find_text(ui, c) {
-                    return Some(t);
-                }
-            }
-            None
-        }
-        let Some(text) = find_text(&self.ui, win) else { return };
+    /// longest line (up to most of the window), then fit as it does. A
+    /// text to read (`d`) that is taller than the window says in its title
+    /// that it scrolls.
+    fn widen_message(&mut self, win: WidgetId, d: Dialog, title: &str, message: &str) {
+        let Some(text) = message_text(&self.ui, win) else { return };
         let px = UI_FONT_PX * self.scale;
         let chars = message.lines().chain([title]).map(|l| l.chars().count()).max().unwrap_or(0);
         let vp = self.ui.viewport();
         let width = ((chars as f32 + 2.0) * px * 0.62).round() as i32;
-        let width = width.min(vp.w * 4 / 5);
+        let width = width.min(vp.w * 9 / 10);
         let lp = turbo_ferret::LayoutParams { pref_w: Some(width), min_w: Some(width), ..Default::default() };
         self.ui.set_layout_params(text, Some(lp));
         self.ui.resize_to_fit_content(win, turbo_ferret::widgets::ResizeFit::Preferred);
         let mut r = self.ui.rect(win);
         r.h += self.ui.get::<EditField>(text).map_or(0, |e| e.overflow_y());
         let bounds = Rect::from_size(vp);
+        if d.is_text() && r.h > bounds.h {
+            self.ui.set_text(win, &format!("{title} (scroll for more)"));
+        }
         self.ui.set_rect(win, r.center_in(&bounds).move_in(&bounds).clip(&bounds));
     }
 
@@ -636,6 +793,28 @@ impl Popups {
             let id = self.ui.add_font(&name, &format!("{FALLBACK_PATH}{i}"));
             self.ui.add_font_fallback(tbid!("UI"), id);
         }
+    }
+
+    /// Shows `text` to read in a window (About, Help), with a Close button
+    /// and, with `second`, another one (About's Copy: [`UiEvent::CopyAbout`]).
+    /// Open already, it gets the new text.
+    pub fn show_text(&mut self, d: Dialog, title: &str, text: &str, second: Option<&str>) {
+        self.ask(d, title, text, "Close", second);
+    }
+
+    /// Scrolls the text of an open About or Help window by `lines` (down
+    /// if positive), when the window is too small to show all of it. True
+    /// if such a window is open.
+    pub fn scroll_text(&mut self, lines: f32) -> bool {
+        let Some((win, d)) = self.dialog else { return false };
+        if !d.is_text() {
+            return false;
+        }
+        if let Some(text) = message_text(&self.ui, win) {
+            let line = UI_FONT_PX * self.scale * 1.25;
+            self.ui.scroll_by(text, Point::new(0, (lines * line).round() as i32));
+        }
+        true
     }
 
     /// The dialog that is open, if any (see also [`asks`](Self::asks)).
@@ -664,6 +843,22 @@ impl Popups {
         // the mouse does.
         if self.dialog() == Some(Dialog::ClipboardRead) && key != KeyCode::Escape {
             return Some(true);
+        }
+        // A window to read scrolls by the keys that scroll.
+        if self.dialog().is_some_and(Dialog::is_text) {
+            let lines = match key {
+                KeyCode::Up => Some(-1.0),
+                KeyCode::Down => Some(1.0),
+                KeyCode::PageUp => Some(-10.0),
+                KeyCode::PageDown | KeyCode::Char(' ') => Some(10.0),
+                KeyCode::Home => Some(-10_000.0),
+                KeyCode::End => Some(10_000.0),
+                _ => None,
+            };
+            if let Some(lines) = lines {
+                self.scroll_text(lines);
+                return Some(true);
+            }
         }
         let tm = mods(m);
         // The menu's list never has the focus: the keys that drive it are
@@ -811,7 +1006,7 @@ impl Popups {
         for e in &events {
             match e {
                 UiEvent::Menu(_) => self.menu = None,
-                UiEvent::Answer(..) => self.dialog = None,
+                UiEvent::Answer(..) | UiEvent::CopyAbout => self.dialog = None,
                 UiEvent::SearchClosed => self.close_search(),
                 _ => {}
             }
@@ -884,6 +1079,20 @@ mod tests {
         }
     }
 
+    /// The popups for a window of `grid` cells as [`golden_at`] draws it.
+    fn popups_for(grid: (u16, u16)) -> Popups {
+        let fonts = patter_font::Fonts::new(patter_font::FontConfig::new(font(), 16.0));
+        let m = fonts.metrics();
+        let mut p = popups();
+        p.resize((grid.0 as u32 * m.width + 8, grid.1 as u32 * m.height + 8), 1.0);
+        p
+    }
+
+    /// Entries without shortcuts, all enabled.
+    fn plain(items: &[MenuItem]) -> Vec<MenuEntry> {
+        items.iter().map(|&i| i.into()).collect()
+    }
+
     fn popups() -> Popups {
         let mut p = Popups::new(font(), vec![test_font("PatterTestCJK.ttf").into()], theme(), 1.0, (400, 300));
         p.set_animate(false);
@@ -922,7 +1131,7 @@ mod tests {
     fn context_menu_by_keyboard_and_outside_click() {
         let mut p = popups();
         let none = Mods::default();
-        p.open_menu((20.0, 20.0), &[MenuItem::Copy, MenuItem::Separator, MenuItem::Paste]);
+        p.open_menu((20.0, 20.0), &plain(&[MenuItem::Copy, MenuItem::Separator, MenuItem::Paste]));
         p.paint_at(0);
         assert!(p.is_modal());
         assert!(p.text('a', none), "modal: text does not reach the terminal");
@@ -931,7 +1140,7 @@ mod tests {
         p.key(KeyCode::Enter, none, None);
         let ev = p.take_events();
         assert!(matches!(ev.as_slice(), [UiEvent::Menu(MenuItem::Paste)] | [UiEvent::Menu(MenuItem::Copy)]), "{ev:?}");
-        p.open_menu((20.0, 20.0), &[MenuItem::Copy]);
+        p.open_menu((20.0, 20.0), &plain(&[MenuItem::Copy]));
         p.paint_at(10);
         assert!(p.pointer_down((390.0, 290.0), 1, none), "the press that closes the menu is taken");
         p.pointer_up((390.0, 290.0), none);
@@ -943,14 +1152,21 @@ mod tests {
     /// compared with `tests/golden-ui/<name>.png` (`BLESS=1` rewrites; look at
     /// the result).
     fn golden(name: &str, p: &mut Popups) {
+        golden_at(name, p, (40, 15));
+    }
+
+    /// [`golden`] in a terminal of `grid` cells.
+    fn golden_at(name: &str, p: &mut Popups, grid: (u16, u16)) {
         use patter_render::{FrameBuilder, FrameOptions, Overlays, render};
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests");
         let data = patter_font::FontData::load(dir.join("fonts/DejaVuSansMono.ttf")).unwrap();
         let mut fonts = patter_font::Fonts::new(patter_font::FontConfig::new(data, 16.0));
-        let mut term = patter_vt::Terminal::new(patter_vt::GridSize::new(40, 15), patter_vt::TermOptions::default());
+        let (cols, rows) = grid;
+        let mut term =
+            patter_vt::Terminal::new(patter_vt::GridSize::new(cols, rows), patter_vt::TermOptions::default());
         term.advance(b"$ ls\r\nCargo.toml  crates  design  docs\r\n$ ", &mut patter_vt::NoHost);
         let m = fonts.metrics();
-        let viewport = patter_render::Size::new(40 * m.width + 8, 15 * m.height + 8);
+        let viewport = patter_render::Size::new(cols as u32 * m.width + 8, rows as u32 * m.height + 8);
         p.resize((viewport.w, viewport.h), 1.0);
         p.paint_at(1_000);
         let mut b = FrameBuilder::new(FrameOptions { cursor_on: false, ..FrameOptions::default() });
@@ -980,9 +1196,20 @@ mod tests {
     #[test]
     fn golden_context_menu_and_search_bar() {
         let mut p = popups();
+        let key = |item, key: &str| MenuEntry { item, shortcut: Some(key.to_string()), disabled: false };
         p.open_menu(
             (60.0, 40.0),
-            &[MenuItem::Copy, MenuItem::Paste, MenuItem::SelectAll, MenuItem::Separator, MenuItem::Find],
+            &[
+                MenuEntry { disabled: true, ..key(MenuItem::Copy, "Ctrl+Shift+C") },
+                key(MenuItem::Paste, "Ctrl+Shift+V"),
+                key(MenuItem::SelectAll, "Ctrl+Shift+A"),
+                MenuItem::Separator.into(),
+                key(MenuItem::Find, "Ctrl+Shift+F"),
+                MenuItem::ClearScrollback.into(),
+                MenuItem::Separator.into(),
+                MenuItem::Help.into(),
+                MenuItem::About.into(),
+            ],
         );
         golden("ui_context_menu", &mut p);
         let mut p = popups();
@@ -991,6 +1218,166 @@ mod tests {
         let mut p = popups();
         p.ask(Dialog::CloseRunning, "Close patter?", "A program is still running.", "Close", Some("Cancel"));
         golden("ui_message", &mut p);
+    }
+
+    /// Where menu entry `index` is (its rectangle in the window).
+    fn menu_row(p: &Popups, index: i32) -> Rect {
+        let list = p.ui.get::<MenuWindow>(p.menu.unwrap()).and_then(|w| w.list()).unwrap();
+        let row = p.ui.get::<SelectList>(list).and_then(|l| l.item_widget(&p.ui, index)).unwrap();
+        let at = p.ui.to_root(row, Point::ZERO);
+        let size = p.ui.rect(row).size();
+        Rect::new(at.x, at.y, size.w, size.h)
+    }
+
+    /// The whole menu as the application builds it, with the default keys
+    /// (without macOS's own, so the image is the same everywhere), over a
+    /// link, in a window of the default size: all of it fits.
+    #[test]
+    fn golden_whole_context_menu() {
+        use crate::app::ui::{menu_entries, menu_items};
+        let mut cfg = crate::config::Config::default();
+        cfg.keybindings.retain(|(c, _)| !c.mods.logo);
+        let entries = menu_entries(&menu_items(true, false), &cfg, false, false);
+        let mut p = popups_for((80, 24));
+        p.open_menu((300.0, 30.0), &entries);
+        p.paint_at(0);
+        let (first, last) = (menu_row(&p, 0), menu_row(&p, entries.len() as i32 - 1));
+        let viewport = p.ui.viewport();
+        assert!(first.y >= 0 && last.y + last.h <= viewport.h, "{first:?} to {last:?} in {viewport:?}");
+        golden_at("ui_context_menu_whole", &mut p, (80, 24));
+    }
+
+    /// An entry that is not available now (Copy with nothing selected) is
+    /// in the menu, but the arrow keys pass it and a click on it chooses
+    /// nothing. An entry is chosen by a click anywhere in its row: on its
+    /// shortcut at the right too.
+    #[test]
+    fn a_dimmed_menu_entry_cannot_be_chosen() {
+        let none = Mods::default();
+        let key = |item, key: &str| MenuEntry { item, shortcut: Some(key.to_string()), disabled: false };
+        let entries = [
+            MenuEntry { disabled: true, ..key(MenuItem::Copy, "Ctrl+Shift+C") },
+            key(MenuItem::Paste, "Ctrl+Shift+V"),
+            MenuItem::SelectAll.into(),
+        ];
+        let mut p = popups();
+        p.open_menu((20.0, 20.0), &entries);
+        p.paint_at(0);
+        p.key(KeyCode::Down, none, None);
+        p.key(KeyCode::Enter, none, None);
+        assert_eq!(p.take_events(), [UiEvent::Menu(MenuItem::Paste)], "Down from nothing passes Copy");
+
+        let click = |p: &mut Popups, at: (f32, f32), t: u64| {
+            p.pointer_move(at, none);
+            p.pointer_down(at, 1, none);
+            p.pointer_up(at, none);
+            p.paint_at(t);
+            p.take_events()
+        };
+        let mut p = popups();
+        p.open_menu((20.0, 20.0), &entries);
+        p.paint_at(0);
+        let (copy, paste) = (menu_row(&p, 0), menu_row(&p, 1));
+        assert_eq!((copy.w, copy.x), (paste.w, paste.x), "rows are as wide as the menu");
+        let middle = |r: Rect| ((r.x + r.w / 2) as f32, (r.y + r.h / 2) as f32);
+        assert_eq!(click(&mut p, middle(copy), 10), [], "a click on the dimmed entry");
+        // The right end of the row, where the shortcut is.
+        let shortcut = ((paste.x + paste.w - 6) as f32, (paste.y + paste.h / 2) as f32);
+        if !p.menu_open() {
+            p.open_menu((20.0, 20.0), &entries);
+            p.paint_at(20);
+        }
+        assert_eq!(click(&mut p, shortcut, 30), [UiEvent::Menu(MenuItem::Paste)]);
+    }
+
+    /// The About window as it looks (sample text: the real one has the
+    /// build's time in it), and its buttons: Copy asks for the text,
+    /// Close and Escape only close.
+    #[test]
+    fn the_about_window_and_its_copy_button() {
+        let none = Mods::default();
+        let text = "patter 0.2.0\nA small, fast GPU terminal emulator.\n\n\
+                    Built from     main 6bfc18e\n\
+                    Build          release, aarch64-apple-darwin\n\
+                    Built          2026-12-01 18:05 UTC\n\
+                    Compiler       1.100.0\n\
+                    Unicode        17.0.0\n\
+                    Turbo Ferret   7c44927\n\n\
+                    Renderer       Metal Apple M2\n\
+                    Window         AppKit, 1296 x 760 pixels, scale 2\n\
+                    Grid           80 x 24 cells of 16 x 31 pixels\n\
+                    Font           Menlo 13 pt (26 px), 9 fallback fonts\n\
+                    Scrollback     12,345 of 100,000 lines\n\
+                    Program        /bin/zsh (pid 4242)\n\
+                    TERM           patter\n\
+                    Configuration  ~/.config/patter/patter.conf";
+        let about = |p: &mut Popups| {
+            p.show_text(Dialog::About, "About patter", text, Some("Copy"));
+            p.paint_at(0);
+        };
+        let mut p = popups_for((80, 24));
+        about(&mut p);
+        golden_at("ui_about", &mut p, (80, 24));
+        // Tab goes to the second button.
+        p.key(KeyCode::Tab, none, None);
+        p.key(KeyCode::Enter, none, None);
+        assert_eq!(p.take_events(), [UiEvent::CopyAbout]);
+        assert_eq!(p.dialog(), None, "closed");
+        let mut p = popups();
+        about(&mut p);
+        p.key(KeyCode::Enter, none, None);
+        assert_eq!(p.take_events(), [UiEvent::Answer(Dialog::About, true)], "Close is the focused button");
+        about(&mut p);
+        p.key(KeyCode::Escape, none, None);
+        assert_eq!(p.take_events(), [UiEvent::Answer(Dialog::About, false)], "Escape does not copy");
+    }
+
+    /// The Help window (the default keys, without macOS's own so the image
+    /// is the same everywhere): in a window too small for all of it the
+    /// arrow keys, Page Up and Down, Home and End and the wheel scroll the
+    /// text instead of going to the terminal or pressing the button.
+    #[test]
+    fn the_help_window_scrolls_in_a_small_window() {
+        let none = Mods::default();
+        let mut cfg = crate::config::Config::default();
+        cfg.keybindings.retain(|(c, _)| !c.mods.logo);
+        let text = crate::about::help_text(&cfg, false);
+        let mut p = popups_for((80, 40));
+        p.show_text(Dialog::Help, "patter: keys and mouse", &text, None);
+        golden_at("ui_help", &mut p, (80, 40));
+        let title = p.ui.text(p.dialog.unwrap().0).map(|t| t.to_string());
+        assert_eq!(title.as_deref(), Some("patter: keys and mouse"), "all of it shows: nothing to scroll");
+
+        let mut p = popups_for((80, 24));
+        p.show_text(Dialog::Help, "patter: keys and mouse", &text, None);
+        golden_at("ui_help_small", &mut p, (80, 24));
+        let (window, _) = p.dialog.unwrap();
+        assert_eq!(p.ui.text(window), Some("patter: keys and mouse (scroll for more)"));
+        let field = message_text(&p.ui, window).unwrap();
+        let pos = |p: &Popups| p.ui.scroll_info(field).unwrap().pos.y;
+        assert_eq!(pos(&p), 0);
+        assert_eq!(p.key(KeyCode::Down, none, None), Some(true));
+        let one = pos(&p);
+        assert!(one > 0, "Down scrolls a line");
+        assert_eq!(p.key(KeyCode::PageDown, none, None), Some(true));
+        assert!(pos(&p) > one * 5, "Page Down more");
+        assert_eq!(p.key(KeyCode::Up, none, None), Some(true));
+        assert!(p.scroll_text(3.0), "the wheel");
+        assert_eq!(p.key(KeyCode::End, none, None), Some(true));
+        let end = pos(&p);
+        assert_eq!(p.key(KeyCode::Down, none, None), Some(true));
+        assert_eq!(pos(&p), end, "the end is the end");
+        golden_at("ui_help_small_end", &mut p, (80, 24));
+        assert_eq!(p.key(KeyCode::Home, none, None), Some(true));
+        assert_eq!(pos(&p), 0);
+        assert_eq!(p.take_events(), [], "none of these answered the window");
+        assert_eq!(p.dialog(), Some(Dialog::Help));
+        p.key(KeyCode::Enter, none, None);
+        assert_eq!(p.take_events(), [UiEvent::Answer(Dialog::Help, true)]);
+        // A question does not scroll: its keys are its own.
+        p.ask(Dialog::CloseRunning, "Close?", "A program is running.", "Close", Some("Cancel"));
+        p.paint_at(0);
+        assert!(!p.scroll_text(1.0));
     }
 
     /// U-7: UI text the terminal's font lacks is drawn from the terminal's
@@ -1114,7 +1501,7 @@ mod tests {
         let mut p = popups();
         p.ask(Dialog::CloseRunning, "Close?", "A program is running.", "Close", Some("Cancel"));
         p.paint_at(0);
-        p.open_menu((20.0, 20.0), &[MenuItem::Paste]);
+        p.open_menu((20.0, 20.0), &plain(&[MenuItem::Paste]));
         p.paint_at(10);
         p.key(KeyCode::Down, Mods::default(), None);
         p.key(KeyCode::Enter, Mods::default(), None);

@@ -16,7 +16,8 @@ use crate::reflow::{self, Point};
 use crate::row::{CellExtra, CellText, Hyperlink, Row, RowId, RowMarks};
 use crate::screen::{Screen, next_id};
 
-/// The crate version, reported by XTVERSION and DA2.
+/// The crate version: what XTVERSION and DA2 report unless the embedding
+/// program gives its own ([`TermOptions::version`]).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Grid dimensions in cells.
@@ -74,6 +75,9 @@ pub struct TermOptions {
     /// The cursor shape at start, after RIS and after `DECSCUSR 0` (config
     /// `cursor_shape`).
     pub cursor_shape: CursorShape,
+    /// The version XTVERSION and DA2 report: the program's that embeds the
+    /// core (this crate's, [`VERSION`], by default).
+    pub version: String,
 }
 
 impl Default for TermOptions {
@@ -86,6 +90,7 @@ impl Default for TermOptions {
             palette: Palette::default(),
             term_name: String::from("patter"),
             cursor_shape: CursorShape::Block,
+            version: String::from(VERSION),
         }
     }
 }
@@ -1633,7 +1638,7 @@ impl Perform for Handler<'_> {
             }
             ([], b'c') if params.value(0) == 0 => self.host.write_to_pty(b"\x1b[?62;22c"),
             ([b'>'], b'c') if params.value(0) == 0 => {
-                let reply = format!("\x1b[>1;{};0c", version_number());
+                let reply = format!("\x1b[>1;{};0c", version_number(&self.st.opts.version));
                 self.host.write_to_pty(reply.as_bytes());
             }
             ([], b'd') => {
@@ -1696,7 +1701,11 @@ impl Perform for Handler<'_> {
                 self.host.cursor_style_changed();
             }
             ([b'>'], b'q') if params.value(0) == 0 => {
-                let reply = format!("\x1bP>|patter {VERSION}\x1b\\");
+                // The embedder's own text, but a reply all the same: only
+                // what a version is made of goes back to the program.
+                let version: String =
+                    self.st.opts.version.chars().filter(|c| c.is_ascii_alphanumeric() || ".-+".contains(*c)).collect();
+                let reply = format!("\x1bP>|patter {version}\x1b\\");
                 self.host.write_to_pty(reply.as_bytes());
             }
             ([b'!'], b'p') => self.st.soft_reset(),
@@ -1794,8 +1803,10 @@ impl Perform for Handler<'_> {
     }
 }
 
-fn version_number() -> u32 {
-    let mut parts = VERSION.split('.').map(|p| p.parse::<u32>().unwrap_or(0));
+/// `major.minor.patch` as DA2's one number (`1.22.3` is 12203; a part
+/// over 99 counts as 99).
+fn version_number(version: &str) -> u32 {
+    let mut parts = version.split('.').map(|p| p.parse::<u32>().unwrap_or(0).min(99));
     let (a, b, c) = (parts.next().unwrap_or(0), parts.next().unwrap_or(0), parts.next().unwrap_or(0));
     a * 10000 + b * 100 + c
 }

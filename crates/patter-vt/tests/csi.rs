@@ -264,6 +264,25 @@ fn xtversion() {
     assert_eq!(replies(b"\x1b[>q"), format!("^[P>|patter {}^[\\", patter_vt::VERSION));
 }
 
+/// XTVERSION and DA2 report the version of the program the core is built
+/// into, when it gives one (patter's own, which is not this crate's).
+#[test]
+fn the_version_reported_is_the_programs() {
+    let reply = |version: &str, input: &[u8]| {
+        let opts = patter_vt::TermOptions { version: version.to_string(), ..Default::default() };
+        let mut t = patter_vt::Terminal::new(patter_vt::GridSize::new(10, 4), opts);
+        let mut h = Rec::default();
+        t.advance(input, &mut h);
+        h.reply()
+    };
+    assert_eq!(reply("1.22.3", b"\x1b[>q"), "^[P>|patter 1.22.3^[\\");
+    assert_eq!(reply("1.22.3", b"\x1b[>c"), "^[[>1;12203;0c");
+    assert_eq!(reply("0.2.0", b"\x1b[>c"), "^[[>1;200;0c");
+    assert_eq!(reply("2.150.7", b"\x1b[>c"), "^[[>1;29907;0c", "a part over 99 does not run into the next");
+    // Nothing but a version's characters goes back to the program.
+    assert_eq!(reply("1.0\x1b\\\rrm -rf x", b"\x1b[>q"), "^[P>|patter 1.0rm-rfx^[\\");
+}
+
 #[test]
 fn decstr_soft_reset() {
     let mut t = term(4, 3);

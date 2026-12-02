@@ -9,7 +9,7 @@ use patter_vt::{MouseTracking, ScrollDelta, Terminal};
 
 use super::Term;
 use crate::config::Action;
-use crate::popups::{Dialog, MenuItem, UiEvent};
+use crate::popups::{Dialog, MenuEntry, MenuItem, UiEvent};
 
 /// Most matches kept (a search for "e" in a long scrollback).
 const MAX_MATCHES: usize = 20_000;
@@ -99,6 +99,16 @@ impl Term {
         self.popups.as_ref().is_some_and(|p| p.is_modal())
     }
 
+    /// The wheel while a modal popup is open: a window to read (About,
+    /// Help) scrolls; nothing else does.
+    pub(super) fn popup_wheel(&mut self, dy: f32) {
+        // `dy` positive is towards the top, as for the scrollback.
+        if self.popups.as_mut().is_some_and(|p| p.scroll_text(-dy * super::WHEEL_LINES)) {
+            self.dirty = true;
+            self.request_frame();
+        }
+    }
+
     fn after_popup_input(&mut self, platform: &mut dyn Platform) {
         if let Some(text) = self.popups.as_mut().and_then(|p| p.take_clipboard()) {
             platform.clipboard().set(ClipboardKind::Clipboard, &text);
@@ -111,34 +121,13 @@ impl Term {
     fn open_context_menu(&mut self, at: (f32, f32)) {
         let has_selection = !self.selection_text().is_empty();
         let link = self.link_at(at).map(|l| l.uri);
-        let mut items = Vec::new();
-        if has_selection {
-            items.push(MenuItem::Copy);
-        }
-        items.push(MenuItem::Paste);
-        if !cfg!(target_os = "macos") {
-            items.push(MenuItem::PastePrimary);
-        }
-        items.extend([MenuItem::SelectAll, MenuItem::Find, MenuItem::Separator]);
-        if link.is_some() {
-            items.extend([MenuItem::OpenLink, MenuItem::Separator]);
-        }
-        items.extend([
-            MenuItem::ClearScrollback,
-            MenuItem::Reset,
-            MenuItem::Separator,
-            MenuItem::FontBigger,
-            MenuItem::FontSmaller,
-            MenuItem::FontReset,
-            MenuItem::Separator,
-            MenuItem::NewWindow,
-            MenuItem::ReloadConfig,
-        ]);
+        let mac = cfg!(target_os = "macos");
+        let entries = menu_entries(&menu_items(link.is_some(), mac), &self.cfg, has_selection, mac);
         let top = self.status_top(at);
         self.menu_status = link.as_deref().map(|uri| (Self::link_status(uri), top));
         self.menu_link = link;
         if let Some(p) = &mut self.popups {
-            p.open_menu(at, &items);
+            p.open_menu(at, &entries);
             self.dirty = true;
             self.request_frame();
         }
@@ -183,26 +172,22 @@ impl Term {
                 UiEvent::SearchNext { newer } => self.search_step(newer),
                 UiEvent::SearchClosed => self.search = Search::default(),
                 UiEvent::Answer(d, yes) => self.answered(d, yes, platform),
+                UiEvent::CopyAbout => {
+                    let text = crate::about::about_text(&self.about_state());
+                    platform.clipboard().set(ClipboardKind::Clipboard, &text);
+                }
             }
         }
     }
 
     fn menu_choice(&mut self, item: MenuItem, platform: &mut dyn Platform) {
-        let action = match item {
-            MenuItem::Copy => Some(Action::Copy),
-            MenuItem::Paste => Some(Action::Paste),
-            MenuItem::PastePrimary => Some(Action::PastePrimary),
-            MenuItem::SelectAll => Some(Action::SelectAll),
-            MenuItem::Find => Some(Action::Find),
-            MenuItem::FontBigger => Some(Action::FontBigger),
-            MenuItem::FontSmaller => Some(Action::FontSmaller),
-            MenuItem::FontReset => Some(Action::FontReset),
-            MenuItem::NewWindow => Some(Action::NewWindow),
-            MenuItem::ReloadConfig => Some(Action::ReloadConfig),
+        if let Some(a) = menu_action(item) {
+            return self.action(a, platform);
+        }
+        match item {
             MenuItem::ClearScrollback => {
                 self.shared.lock_main().term.clear_scrollback();
                 self.terminal_changed();
-                None
             }
             MenuItem::Reset => {
                 let mut g = self.shared.lock_main();
@@ -210,18 +195,34 @@ impl Term {
                 term.reset(host);
                 drop(g);
                 self.terminal_changed();
-                None
             }
             MenuItem::OpenLink => {
                 if let Some(uri) = self.menu_link.take() {
                     self.open_link(&uri, platform);
                 }
-                None
             }
-            MenuItem::Separator => None,
-        };
-        if let Some(a) = action {
-            self.action(a, platform);
+            _ => {}
+        }
+    }
+
+    /// The Help window: the keys as they are bound now, and the mouse.
+    pub(super) fn show_help(&mut self) {
+        let text = crate::about::help_text(&self.cfg, cfg!(target_os = "macos"));
+        if let Some(p) = &mut self.popups {
+            p.show_text(Dialog::Help, "patter: keys and mouse", &text, None);
+            self.dirty = true;
+            self.request_frame();
+        }
+    }
+
+    /// The About window: the version, the build and this window's state;
+    /// its Copy button puts the text on the clipboard (for a bug report).
+    pub(super) fn show_about(&mut self) {
+        let text = crate::about::about_text(&self.about_state());
+        if let Some(p) = &mut self.popups {
+            p.show_text(Dialog::About, "About patter", &text, Some("Copy"));
+            self.dirty = true;
+            self.request_frame();
         }
     }
 
@@ -433,7 +434,7 @@ impl Term {
                 let q = std::mem::take(&mut self.pending_queries);
                 self.answer_queries(q, yes, platform);
             }
-            Dialog::ConfigProblems | Dialog::LinkElsewhere => {}
+            Dialog::ConfigProblems | Dialog::LinkElsewhere | Dialog::About | Dialog::Help => {}
         }
     }
 
@@ -448,6 +449,75 @@ impl Term {
         lines.push(String::from("The defaults are used for these settings."));
         p.ask(Dialog::ConfigProblems, &format!("Problems in {file}"), &lines.join("\n"), "OK", None);
     }
+}
+
+/// The action a menu entry stands for (its shortcut is the action's), if
+/// it is one: the rest act on the terminal or the link directly.
+fn menu_action(item: MenuItem) -> Option<Action> {
+    Some(match item {
+        MenuItem::Copy => Action::Copy,
+        MenuItem::Paste => Action::Paste,
+        MenuItem::PastePrimary => Action::PastePrimary,
+        MenuItem::SelectAll => Action::SelectAll,
+        MenuItem::Find => Action::Find,
+        MenuItem::FontBigger => Action::FontBigger,
+        MenuItem::FontSmaller => Action::FontSmaller,
+        MenuItem::FontReset => Action::FontReset,
+        MenuItem::NewWindow => Action::NewWindow,
+        MenuItem::ReloadConfig => Action::ReloadConfig,
+        MenuItem::Help => Action::Help,
+        MenuItem::About => Action::About,
+        MenuItem::ClearScrollback | MenuItem::Reset | MenuItem::OpenLink | MenuItem::Separator => return None,
+    })
+}
+
+/// What the context menu offers: Open Link on a link, Paste Selection
+/// where there is a primary selection to paste (not on a Mac). Copy is
+/// always there (dimmed with nothing selected, see [`menu_entries`]): a
+/// menu whose entries come and go is hard to learn.
+pub(crate) fn menu_items(on_link: bool, mac: bool) -> Vec<MenuItem> {
+    let mut items = vec![MenuItem::Copy, MenuItem::Paste];
+    if !mac {
+        items.push(MenuItem::PastePrimary);
+    }
+    items.extend([MenuItem::SelectAll, MenuItem::Find, MenuItem::Separator]);
+    if on_link {
+        items.extend([MenuItem::OpenLink, MenuItem::Separator]);
+    }
+    items.extend([
+        MenuItem::ClearScrollback,
+        MenuItem::Reset,
+        MenuItem::Separator,
+        MenuItem::FontBigger,
+        MenuItem::FontSmaller,
+        MenuItem::FontReset,
+        MenuItem::Separator,
+        MenuItem::NewWindow,
+        MenuItem::ReloadConfig,
+        MenuItem::Separator,
+        MenuItem::Help,
+        MenuItem::About,
+    ]);
+    items
+}
+
+/// The menu's entries for `items`: each with the key bound to its action
+/// now (`cfg`; named as on a Mac if `mac`), Copy dimmed without a
+/// selection.
+pub(crate) fn menu_entries(
+    items: &[MenuItem],
+    cfg: &crate::config::Config,
+    has_selection: bool,
+    mac: bool,
+) -> Vec<MenuEntry> {
+    items
+        .iter()
+        .map(|&item| MenuEntry {
+            item,
+            shortcut: menu_action(item).and_then(|a| cfg.shortcut(a)).map(|c| c.label(mac)),
+            disabled: item == MenuItem::Copy && !has_selection,
+        })
+        .collect()
 }
 
 /// The question before pasting `text` into a program without bracketed
@@ -491,7 +561,58 @@ fn paste_question(text: &str) -> Option<(usize, String)> {
 
 #[cfg(test)]
 mod tests {
-    use super::paste_question;
+    use super::{MenuEntry, MenuItem, menu_entries, menu_items, paste_question};
+    use crate::config::Config;
+
+    /// The context menu: Copy is always in it, dimmed while nothing is
+    /// selected; each entry shows the key bound to it now (the user's
+    /// binding, none for an action without a key); Help and About end it.
+    #[test]
+    fn the_menu_has_copy_and_the_keys() {
+        let entry = |entries: &[MenuEntry], item: MenuItem| entries.iter().find(|e| e.item == item).cloned();
+        let key = |entries: &[MenuEntry], item| entry(entries, item).unwrap().shortcut;
+        // The Linux keys (without macOS's own bindings, wherever this runs).
+        let mut cfg = Config::default();
+        cfg.keybindings.retain(|(c, _)| !c.mods.logo);
+        let items = menu_items(false, false);
+        assert_eq!(items[..3], [MenuItem::Copy, MenuItem::Paste, MenuItem::PastePrimary]);
+        assert_eq!(items[items.len() - 2..], [MenuItem::Help, MenuItem::About]);
+        assert!(!items.contains(&MenuItem::OpenLink));
+        assert!(menu_items(true, false).contains(&MenuItem::OpenLink));
+        assert!(!menu_items(false, true).contains(&MenuItem::PastePrimary), "macOS has no primary selection");
+
+        let entries = menu_entries(&items, &cfg, false, false);
+        let copy = entry(&entries, MenuItem::Copy).unwrap();
+        assert!(copy.disabled, "nothing selected");
+        assert_eq!(copy.shortcut.as_deref(), Some("Ctrl+Shift+C"));
+        assert!(entries.iter().all(|e| e.item == MenuItem::Copy || !e.disabled), "only Copy is ever dimmed");
+        assert_eq!(key(&entries, MenuItem::Paste).as_deref(), Some("Ctrl+Shift+V"), "not Shift+Insert");
+        assert_eq!(key(&entries, MenuItem::Find).as_deref(), Some("Ctrl+Shift+F"));
+        assert_eq!(key(&entries, MenuItem::FontBigger).as_deref(), Some("Ctrl+Shift+="));
+        assert_eq!(key(&entries, MenuItem::NewWindow).as_deref(), Some("Ctrl+Shift+N"));
+        for unbound in [MenuItem::PastePrimary, MenuItem::ReloadConfig, MenuItem::ClearScrollback, MenuItem::Help] {
+            assert_eq!(key(&entries, unbound), None, "{unbound:?}");
+        }
+        assert!(!entry(&menu_entries(&items, &cfg, true, false), MenuItem::Copy).unwrap().disabled);
+
+        // The user's bindings show; a default they removed does not.
+        let (cfg, problems) = Config::from_text(
+            "[keybindings]\n\"f5\" = \"reload_config\"\n\"alt+v\" = \"paste\"\n\"ctrl+shift+f\" = \"none\"\n\
+             \"cmd+f\" = \"none\"\n\"f1\" = \"help\"\n",
+        );
+        assert!(problems.is_empty(), "{problems:?}");
+        let entries = menu_entries(&items, &cfg, false, false);
+        assert_eq!(key(&entries, MenuItem::ReloadConfig).as_deref(), Some("F5"));
+        assert_eq!(key(&entries, MenuItem::Paste).as_deref(), Some("Alt+V"));
+        assert_eq!(key(&entries, MenuItem::Find), None);
+        assert_eq!(key(&entries, MenuItem::Help).as_deref(), Some("F1"));
+        // On a Mac the Cmd key is the one shown.
+        if cfg!(target_os = "macos") {
+            let entries = menu_entries(&menu_items(false, true), &Config::default(), true, true);
+            assert_eq!(key(&entries, MenuItem::Copy).as_deref(), Some("Cmd+C"));
+            assert_eq!(key(&entries, MenuItem::FontBigger).as_deref(), Some("Cmd+="));
+        }
+    }
 
     #[test]
     fn the_paste_question_counts_lines_as_enters_and_shows_what_was_cut() {

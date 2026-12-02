@@ -1774,6 +1774,89 @@ Later, noted and not done:
   changes, the wake change, the visual bell's blend and the GL buffer
   size. `try-me.md` section 11 lists what to run.
 
+## The version stamp, About and Help (2026-12-01, at Steve's request)
+
+**D-82 patter has its own version, stamped with what it was built from.**
+`crates/patter/build.rs` (after overlords' `build.rs`) puts into the
+program: `PATTER_COMMIT` (`main 9056171+`: the branch, the commit, `+` if
+the sources differ from it), `PATTER_BUILD` (`release,
+aarch64-apple-darwin, 2026-12-01 18:05 UTC, rustc 1.100.0`: the profile,
+the target, when, the compiler; `SOURCE_DATE_EPOCH` fixes the time), and
+the Turbo Ferret commit and miniquad version it is built with (read from
+the workspace's `Cargo.toml` and `Cargo.lock`). `about.rs` holds them;
+`patter --version` prints them in one line.
+
+- "The sources" are every crate's `src`, `Cargo.toml` and `build.rs`, the
+  terminfo entry and the workspace's manifest and lock file: a change to a
+  test, an example or a document neither marks the build `+` nor runs the
+  script again. A commit does (the script watches git's `HEAD`, `index`
+  and refs).
+- **The version departs from the workspace's.** `crates/patter/Cargo.toml`
+  has its own `version` (0.2.0 with this change); the library crates stay
+  at the workspace's 0.1.0. One number to bump, and the libraries' version
+  requirements on each other (`version = "0.1.0"` in
+  `[workspace.dependencies]`) do not have to follow it.
+- **The rule (Steve):** every commit that changes the program bumps it,
+  in the same commit: the patch number for a fix or a small change, the
+  minor number for a feature or anything bigger. A commit of documents
+  only leaves it. `CLAUDE.md` has the rule and the two commands.
+- `packaging/macos/make-app.sh` takes the bundle's version from the same
+  line.
+- **Programs are told the same number.** XTVERSION and DA2 reported the
+  core crate's version and `TERM_PROGRAM_VERSION` the PTY crate's (both
+  0.1.0 whatever patter was). The core takes the version from its embedder
+  now (`TermOptions::version`; DA2's number is `major*10000 + minor*100 +
+  patch`, each part at most 99), and `main` sets `TERM_PROGRAM_VERSION`.
+
+**D-83 The context menu keeps its shape and shows the keys; Help and
+About.** The menu left Copy out when nothing was selected (Turbo Ferret's
+string items cannot be disabled: tf-updates.md U-1), so Steve did not find
+it. Now:
+
+- Copy is always first, dimmed without a selection. A dimmed entry is not
+  highlighted, the arrow keys pass it and a click on it does nothing
+  (Turbo Ferret's disabled state does all three).
+- Each entry shows the key bound to its action, at the right, dimmer:
+  `Config::shortcut(action)`, so a binding of the user's shows instead of
+  the default, and an entry whose action has no key shows none. Of several
+  chords the first shown is the user's newest, then the defaults with the
+  Cmd one first on macOS (`Cmd+C` there, `Ctrl+Shift+C` on Linux; both
+  work on both since the Ctrl+Shift set was bound everywhere).
+  `Chord::label` names the modifiers as the platform does (Cmd and Option;
+  Super and Alt). Words, not the Mac's symbols: the UI's font is the
+  terminal's, which may lack them.
+- The entries are patter's own item source and row widget (`MenuSource`,
+  `MenuRow` in `popups.rs`: a label and a shortcut in a layout that takes
+  no input, after Turbo Ferret's `SelectItemWidget`). What the menu offers
+  is `menu_items` in `app/ui.rs`, pure and tested; a golden image has the
+  whole menu in a window of 80×24.
+- **Help** opens a window with the keys as they are bound now (up to three
+  chords per action; an action without a key is left out), the search
+  bar's keys and the mouse gestures (`about::help_text`). **About patter**
+  opens one with the version, the stamp of D-82 and the window's state:
+  the renderer and its device, the window system, the size in pixels and
+  the scale, the grid and the cell, the font, the scrollback in use, the
+  program and its process id, `TERM`, and the configuration file
+  (`about::about_text` from `Term::about_state`). Its second button,
+  Copy, puts the text on the clipboard: what a bug report needs.
+- Both are Turbo Ferret message windows whose text is laid out in columns
+  with spaces (the UI's font is the terminal's: one width). When the
+  window is too small for the text, the title says "(scroll for more)" and
+  the wheel, the arrow keys, Page Up and Down, Space, Home and End scroll
+  it (`Popups::scroll_text`; the keys never reach the program and do not
+  press the button). At 80×24 About fits; Help shows about two thirds.
+- `help` and `about` are actions too, not bound by default (F1 belongs to
+  the programs in the terminal: htop, mc).
+- `PATTER_SHOW=about|help` opens the window at start: a debugging aid
+  with `PATTER_SCREENSHOT`, since both need a real window's state.
+- The message window's width limit went from four fifths to nine tenths
+  of the window (a help line is 61 columns).
+
+Not done: the window stays as it was laid out when the terminal's window
+is resized under it; the popups still do not follow a configuration reload
+(the "Later" list above), so a reloaded key binding shows in the menu and
+in Help (both are built when opened) but new colors do not.
+
 ## Review (2026-12-01, after M8)
 
 Four independent reviewers (core resize and reflow; fonts; renderers and

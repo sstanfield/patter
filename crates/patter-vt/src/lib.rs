@@ -41,6 +41,8 @@ mod term;
 pub use cell::{Attrs, Cell, CellChar, Color, ColorKind, UnderlineStyle};
 pub use modes::{BitSet, CursorShape, CursorView, Damage, Modes, MouseEncoding, MouseTracking};
 pub use palette::{Palette, Rgb, parse_color_spec};
+/// The Unicode version of the width and segmentation tables.
+pub use patter_unicode::UNICODE_VERSION;
 pub use row::{CellExtra, CellText, Hyperlink, Row, RowId, RowMarks};
 pub use screen::{Grid, Screen, Scrollback};
 pub use selection::{Anchor, DEFAULT_WORD_SEPARATORS, Resolved, Selection, SelectionKind};

@@ -66,9 +66,12 @@ details. Every key:
 | `paste_sanitize`, `copy_on_select`, `confirm_close`, `confirm_multiline_paste` | Paste and selection behaviour, questions before closing or pasting |
 | `word_separators` | Characters that end a word for double-click selection |
 | `[colors]` | `foreground`, `background`, `cursor`, `selection`, and the 16 colours (`red` … `bright_white`, or `color0` … `color15`) |
-| `[keybindings]` | `"ctrl+shift+c" = "copy"` and the like: copy, paste, paste_primary, select_all, find, font sizes, scrolling, new_window, previous_prompt, next_prompt, reload_config, none |
+| `[keybindings]` | `"ctrl+shift+c" = "copy"` and the like: copy, paste, paste_primary, select_all, find, font sizes, scrolling, new_window, previous_prompt, next_prompt, reload_config, help, about, none |
 
-Reload with the context menu, or `pkill -USR1 patter`.
+Reload with the context menu, or `pkill -USR1 patter`. The context menu
+(right click) shows each entry's key; its Help lists the keys and the
+mouse gestures, and About patter the version (also `patter --version`),
+what it was built from, the renderer and the window's state.
 
 ## Escape sequences
 

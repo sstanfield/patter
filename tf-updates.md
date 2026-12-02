@@ -37,7 +37,7 @@ Open, most important first:
 | M-5, M-6 | PRIMARY / clipboard, IME preedit | nothing in patter now; Turbo Ferret's own use |
 | T-6 | Small font items (UI face in a `.ttc`, name language, copies) | nothing |
 | T-8 | Emoji ligatures (`GSUB`, `morx`) could move into `turbo-ferret-ttf` | nothing (patter has its own, D-67) |
-| U-1 to U-5 | Turbo Ferret UI papercuts | nothing (workarounds in `popups.rs`) |
+| U-1 to U-5, U-8 | Turbo Ferret UI papercuts (U-1 now also: shortcuts in menu items; U-8: a message window to read) | nothing (workarounds in `popups.rs`) |
 
 Done (kept here as one line each; the details are in Turbo Ferret's
 `design/decisions-and-status.md` and patter's D-65):
@@ -227,9 +227,14 @@ names (D-67).
 
 None blocks patter; each has a workaround in `crates/patter/src/popups.rs`.
 
-- **U-1 Disabled menu items.** `StringItemSource` cannot mark an item
-  disabled; patter leaves unavailable items out (Copy without a selection).
-  A `disabled` flag on `StringItem` would let menus keep a stable shape.
+- **U-1 Disabled menu items and shortcuts.** `StringItemSource` cannot
+  mark an item disabled, and an item is one text: no place for the key
+  that does the same. patter left unavailable items out at first (Copy
+  without a selection); since D-83 it has its own `SelectItemSource` and
+  row widget (`MenuSource`, `MenuRow`: a copy of `SelectItemWidget` with a
+  second, right-aligned text, and `set_disabled` on the row). A `disabled`
+  flag and a `shortcut` text on `StringItem`, drawn by the default item
+  widget, would replace both.
 - **U-2 Menu keyboard.** A menu's `SelectList` never has the focus, so the
   host forwards Up/Down/Enter/Esc itself (as `turbo-ferret-miniquad` does).
   Giving the list the focus when a menu opens would remove that.
@@ -247,6 +252,14 @@ None blocks patter; each has a workaround in `crates/patter/src/popups.rs`.
   (menus and message windows answer through their target by bubbling).
   patter uses a global listener. Worth a sentence in the docs, or calling
   per-widget listeners while bubbling.
+- **U-8 A message to read.** `show_message`'s text field scrolls when the
+  window is smaller than the text, but nothing shows it (no scroll bar)
+  and no key reaches it (the focus is on the button). patter says so in
+  the title and scrolls the field itself (`Popups::scroll_text`). A scroll
+  bar when the text overflows, and the arrow and page keys scrolling the
+  text of a message window, would do it there. Also: a third button (or
+  per-window button ids) for About's Copy, which patter makes out of
+  "cancel" (U-4).
 - **U-6 Without `std`/`png`.** Settled: `png` is on since D-65 (through
   `turbo-ferret-ttf`'s default feature), so skins could use images; patter
   keeps its flat skin generated from the terminal's colors by choice.
