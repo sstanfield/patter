@@ -301,3 +301,34 @@ fn unicode_test_page_cursor_positions() {
     // Mode 2027: a Devanagari cluster is one cell, every emoji sequence two.
     assert_eq!(columns(true), want([39, 41, 29, 16, 22, 38, 26, 32, 23, 23]));
 }
+
+/// D-76's skin tones only join an emoji that takes one (Emoji_Modifier_Base):
+/// digits, `#`, `*`, © and ® have the Emoji property too, and `1` plus a
+/// modifier became one two-cell cluster.
+#[test]
+fn a_skin_tone_only_joins_an_emoji_that_takes_one() {
+    check(snap("1\u{1F3FD}x".as_bytes(), 8, 1), "|1🏽›x····|\ncursor 4,0 visible block");
+    check(snap("#\u{1F3FD}x".as_bytes(), 8, 1), "|#🏽›x····|\ncursor 4,0 visible block");
+    check(snap("\u{a9}\u{1F3FD}x".as_bytes(), 8, 1), "|©🏽›x····|\ncursor 4,0 visible block");
+    // 😀 takes none either: the modifier is its own character after it.
+    check(snap("😀\u{1F3FD}x".as_bytes(), 8, 1), "|😀›🏽›x···|\ncursor 5,0 visible block");
+    // 👍 and ☝ do (the tests above); so does a ZWJ sequence's first emoji.
+    check(snap("👩\u{1F3FD}\u{200d}💻x".as_bytes(), 8, 1), "|👩\u{1F3FD}\u{200d}💻›x·····|\ncursor 3,0 visible block");
+}
+
+/// A wide character that does not fit on the last line below the scroll
+/// region: the text continues over the same row, which is not soft-wrapped,
+/// so its last cell is no padding (reflow counted the marked cell as text).
+#[test]
+fn no_padding_mark_on_a_row_that_does_not_wrap() {
+    let mut t = term(4, 3);
+    // Region rows 1-2; the cursor on row 3, column 4; a wide character.
+    t.advance("\x1b[1;2r\x1b[3;1Habc中".as_bytes(), &mut patter_vt::NoHost);
+    let row = t.screen().row(2);
+    assert!(!row.wrapped());
+    assert!(!row.cell(3).attrs.has(patter_vt::Attrs::WRAP_PAD), "padding mark on a row that is not wrapped");
+    // Where the row does wrap, the mark is still set.
+    let mut t = term(4, 3);
+    t.advance("abc中".as_bytes(), &mut patter_vt::NoHost);
+    assert!(t.screen().row(0).wrapped() && t.screen().row(0).cell(3).attrs.has(patter_vt::Attrs::WRAP_PAD));
+}

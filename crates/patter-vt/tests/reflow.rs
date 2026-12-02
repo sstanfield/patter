@@ -311,3 +311,38 @@ fn cursor_on_spacer_placed_in_one_column() {
     let c = t.cursor();
     assert_eq!((c.row, c.col), (2, 0));
 }
+
+/// One long logical line with an OSC 133 mark on every row: placing the
+/// marks was a pass over all of them per cell (3 s to resize 10,000 rows).
+/// The marks still land on the rows where their text starts.
+#[test]
+fn reflow_with_a_mark_on_every_row_of_a_long_line_is_not_quadratic() {
+    let (cols, rows) = (80u16, 10_000usize);
+    let build = |marks: bool| {
+        // Room for every row, also after the resize: line 0 stays cell 0.
+        let opts = TermOptions { scrollback_lines: 20_000, ..TermOptions::default() };
+        let mut t = Terminal::new(GridSize::new(cols, 24), opts);
+        let mut s = Vec::new();
+        for _ in 0..rows {
+            if marks {
+                s.extend_from_slice(b"\x1b]133;A\x07");
+            }
+            s.extend(std::iter::repeat_n(b'x', cols as usize));
+        }
+        t.advance(&s, &mut NoHost);
+        t
+    };
+    let time = |mut t: Terminal| {
+        let start = std::time::Instant::now();
+        t.resize(GridSize::new(cols - 1, 24));
+        (start.elapsed(), t)
+    };
+    let (plain, _) = time(build(false));
+    let (marked, t) = time(build(true));
+    assert!(marked < plain * 10 + std::time::Duration::from_millis(100), "{marked:?} against {plain:?}");
+    // Old row k started at cell 80k: now on new row floor(80k / 79).
+    let marked_rows: Vec<usize> = (0..t.line_count()).filter(|&l| t.line(l).unwrap().marks().0 != 0).take(4).collect();
+    assert_eq!(marked_rows, [0, 1, 2, 3]);
+    let has = |l: usize| t.line(l).unwrap().marks().0 != 0;
+    assert!(has(78) && has(80) && !has(79), "row 79 holds cells 6241..6320: no old row starts there");
+}

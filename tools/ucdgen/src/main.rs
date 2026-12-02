@@ -52,6 +52,7 @@ const EXT_PICT: u16 = 1 << 6;
 const EMOJI: u16 = 1 << 7;
 const EMOJI_PRESENTATION: u16 = 1 << 8;
 const INCB_SHIFT: u16 = 9;
+const EMOJI_MODIFIER_BASE: u16 = 1 << 11;
 
 /// Grapheme_Cluster_Break values in the order of `patter_unicode::GraphemeBreak`.
 const GCB_NAMES: &[&str] = &[
@@ -243,6 +244,7 @@ struct Props {
     ext_pict: Vec<bool>,
     emoji: Vec<bool>,
     emoji_pres: Vec<bool>,
+    emoji_mod_base: Vec<bool>,
     gcb: Vec<u16>,
     incb: Vec<u16>,
 }
@@ -257,6 +259,7 @@ fn load(ucd: &Path) -> Result<Props, String> {
         ext_pict: vec![false; NUM_CP],
         emoji: vec![false; NUM_CP],
         emoji_pres: vec![false; NUM_CP],
+        emoji_mod_base: vec![false; NUM_CP],
         gcb: vec![0; NUM_CP],
         incb: vec![0; NUM_CP],
     };
@@ -300,6 +303,7 @@ fn load(ucd: &Path) -> Result<Props, String> {
     load_flag(&emoji, "Extended_Pictographic", &mut p.ext_pict);
     load_flag(&emoji, "Emoji", &mut p.emoji);
     load_flag(&emoji, "Emoji_Presentation", &mut p.emoji_pres);
+    load_flag(&emoji, "Emoji_Modifier_Base", &mut p.emoji_mod_base);
 
     for l in parse_lines(&read(ucd, "auxiliary/GraphemeBreakProperty.txt")?) {
         let v = GCB_NAMES.iter().position(|n| *n == l.fields[0]).ok_or("GCB: unknown value")? as u16;
@@ -377,6 +381,7 @@ fn generate(ucd: &Path) -> Result<String, String> {
             | if p.ext_pict[cp] { EXT_PICT } else { 0 }
             | if p.emoji[cp] { EMOJI } else { 0 }
             | if p.emoji_pres[cp] { EMOJI_PRESENTATION } else { 0 }
+            | if p.emoji_mod_base[cp] { EMOJI_MODIFIER_BASE } else { 0 }
             | (p.incb[cp] << INCB_SHIFT);
     }
 

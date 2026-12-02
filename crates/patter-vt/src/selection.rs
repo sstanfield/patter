@@ -213,7 +213,9 @@ impl Selection {
 fn skipped_last_cell(term: &Terminal, line: usize) -> bool {
     let Some(row) = term.line(line) else { return false };
     let cols = term.size().cols as usize;
-    row.wrapped() && cols > 0 && row.cell(cols - 1).attrs.has(crate::Attrs::WRAP_PAD)
+    // (Not in one column: there the mark, moved by DCH, is on the only
+    // cell, and `cols - 1 - 1` underflowed in the word search.)
+    row.wrapped() && cols > 1 && row.cell(cols - 1).attrs.has(crate::Attrs::WRAP_PAD)
 }
 
 /// The text of cells `[c0, c1)`: spacers skipped, empty cells as spaces.

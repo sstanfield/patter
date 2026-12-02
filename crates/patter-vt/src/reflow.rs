@@ -146,6 +146,10 @@ fn wrap_line(
     let mut row = Row::new(cols, Cell::DEFAULT, next_id(ids));
     let mut col = 0;
     let mut i = 0;
+    // The next mark to place: they are in order of `at` (a pass over all
+    // of them per cell made one long line with a mark on each row
+    // quadratic: seconds to resize).
+    let mut next_mark = 0;
     while i < len {
         let (k, mut cell) = cells[i];
         let src = &line[k];
@@ -171,10 +175,9 @@ fn wrap_line(
             col = 0;
         }
         let here = out.len();
-        for &(at, m) in &marks {
-            if at == i {
-                row.add_marks(m);
-            }
+        while let Some(&(_, m)) = marks.get(next_mark).filter(|(at, _)| *at <= i) {
+            row.add_marks(m);
+            next_mark += 1;
         }
         for &(p, off) in &offsets {
             // A point on the spacer goes to the second cell, or to the blank
@@ -209,10 +212,8 @@ fn wrap_line(
             moved[p] = Point { row: here, col: (col + off - len).min(cols - 1), pending: false };
         }
     }
-    for &(at, m) in &marks {
-        if at >= len {
-            row.add_marks(m);
-        }
+    for &(_, m) in &marks[next_mark..] {
+        row.add_marks(m);
     }
     if fill != Cell::DEFAULT {
         for c in col..cols {

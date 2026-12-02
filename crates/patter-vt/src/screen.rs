@@ -254,4 +254,25 @@ impl Screen {
         self.scrollback.rows.push_back(old);
         true
     }
+
+    /// Scrolls rows `0..=bottom` up by one, the rows below staying where
+    /// they are: the top row goes to scrollback, a blank row appears at
+    /// `bottom`. Only with a scrollback (`limit > 0`).
+    pub(crate) fn scroll_up_from_top(&mut self, bottom: usize, blank: Cell, ids: &mut u64) {
+        let id = next_id(ids);
+        let cols = self.grid.cols;
+        let fresh = match self.scrollback.rows.len() >= self.scrollback.limit {
+            true => {
+                let mut r = self.scrollback.rows.pop_front().unwrap();
+                r.reset(cols, blank, id);
+                r
+            }
+            false => Row::new(cols, blank, id),
+        };
+        for i in 0..bottom {
+            self.grid.swap(i, i + 1);
+        }
+        let old = core::mem::replace(self.grid.row_mut(bottom), fresh);
+        self.scrollback.rows.push_back(old);
+    }
 }

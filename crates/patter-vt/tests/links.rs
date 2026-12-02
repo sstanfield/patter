@@ -85,3 +85,36 @@ fn a_huge_logical_line_is_looked_at_near_the_pointer() {
     // a debug build); near the pointer it is microseconds.
     assert!(per < std::time::Duration::from_millis(2), "{per:?} per lookup");
 }
+
+/// A URL followed by rows of closing brackets: the lookup runs on every
+/// mouse move, and counted the brackets again for each one it cut
+/// (57 ms per call at 300 columns).
+#[test]
+fn link_lookup_with_many_trailing_brackets_is_not_quadratic() {
+    let cols = 300u16;
+    let mut t = term(cols, 70);
+    let mut s = String::from("https://x.y/");
+    s.push_str(&")".repeat(cols as usize * 66));
+    t.advance(s.as_bytes(), &mut patter_vt::NoHost);
+    let start = std::time::Instant::now();
+    for _ in 0..10 {
+        assert_eq!(link_at(&t, 0, 5).map(|l| l.uri).as_deref(), Some("https://x.y/"));
+    }
+    let per = start.elapsed() / 10;
+    assert!(per < std::time::Duration::from_millis(15), "{per:?} per lookup");
+}
+
+/// Brackets are still balanced as before: one closing bracket too many is
+/// the text's, inner pairs are the URL's.
+#[test]
+fn trailing_brackets_are_balanced() {
+    let uri = |text: &str, col: usize| {
+        let mut t = term(60, 2);
+        t.advance(text.as_bytes(), &mut patter_vt::NoHost);
+        link_at(&t, 0, col).map(|l| l.uri)
+    };
+    assert_eq!(uri("(see https://a.b/w_(x))).", 8).as_deref(), Some("https://a.b/w_(x)"));
+    assert_eq!(uri("[https://a.b/[1]]]", 3).as_deref(), Some("https://a.b/[1]"));
+    assert_eq!(uri("https://a.b/(x)],", 3).as_deref(), Some("https://a.b/(x)"));
+    assert_eq!(uri("https://a.b/x)).", 3).as_deref(), Some("https://a.b/x"));
+}

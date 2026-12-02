@@ -399,3 +399,23 @@ fn xtgettcap_does_not_echo_names_that_are_not_hex() {
     assert_eq!(replies(b"\x1bP+q\rtouch /tmp/x\r\x1b\\"), "^[P0+r^[\\");
     assert_eq!(replies(b"\x1bP+q7878;\x01\x1b\\"), "^[P0+r7878^[\\^[P0+r^[\\");
 }
+
+/// An `ESC k` title that starts with "52;" is a title, not an OSC 52: it
+/// keeps the 4096-byte limit (it got OSC 52's megabyte, went to the window
+/// system whole, and each `CSI 22 t` then copied it).
+#[test]
+fn an_esc_k_title_starting_with_52_keeps_the_osc_limit() {
+    let mut t = term(10, 2);
+    let mut s = Vec::from(&b"\x1bk52;"[..]);
+    s.extend(std::iter::repeat_n(b'a', 1_000_000));
+    s.extend_from_slice(b"\x1b\\");
+    t.advance(&s, &mut Rec::default());
+    assert!(t.title().len() <= 4096, "title of {} bytes", t.title().len());
+    // OSC 52 itself still takes a large clipboard.
+    let mut h = Rec::default();
+    let mut s = Vec::from(&b"\x1b]52;c;"[..]);
+    s.extend(std::iter::repeat_n(b'A', 400_000));
+    s.push(7);
+    t.advance(&s, &mut h);
+    assert_eq!(h.clipboard.len(), 1, "a 300 KB clipboard is stored");
+}

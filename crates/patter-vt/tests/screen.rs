@@ -138,11 +138,40 @@ fn scrollback_limit() {
     assert_eq!(scrollback_text(&t), "");
 }
 
+/// A region from the top row with lines kept below it (a status line:
+/// apt's progress bar) scrolls into the scrollback, as in xterm, VTE and
+/// Alacritty: what goes off the top of the primary screen is history
+/// (`PLAN.md` 3.3). It was dropped. A region that starts lower, and the
+/// alternate screen, keep nothing.
 #[test]
-fn partial_scroll_region_does_not_feed_scrollback() {
+fn a_region_from_the_top_row_feeds_scrollback() {
+    let mut t = term(4, 4);
+    // Rows 1 to 3 scroll, row 4 is the status line.
+    t.advance(b"\x1b[1;3r\x1b[4;1Hbar\x1b[1;1H1\r\n2\r\n3\r\n4\r\n5", &mut Rec::default());
+    check(snapshot(&t), "|3···|\n|4···|\n|5···|\n|bar·|\ncursor 1,2 visible block");
+    assert_eq!(scrollback_text(&t), "1\n2\n");
+    // SU in such a region too; the view stays on what it showed.
+    t.scroll_display(patter_vt::ScrollDelta::Lines(1));
+    t.advance(b"\x1b[2S", &mut Rec::default());
+    assert_eq!(scrollback_text(&t), "1\n2\n3\n4\n");
+    assert_eq!(t.display_offset(), 3);
+    // The limit holds (rows are recycled).
+    let opts = TermOptions { scrollback_lines: 2, ..Default::default() };
+    let mut t = term_with(2, 3, opts);
+    t.advance(b"\x1b[1;2r1\r\n2\r\n3\r\n4\r\n5", &mut Rec::default());
+    assert_eq!(scrollback_text(&t), "2\n3\n");
+    check(snapshot(&t), "|4·|\n|5·|\n|··|\ncursor 1,1 visible block");
+    // A region below the top row, the alternate screen, no scrollback.
     let mut t = term(2, 3);
-    t.advance(b"\x1b[1;2r\x1b[2;1H1\n2\n3", &mut Rec::default());
+    t.advance(b"\x1b[2;3r\x1b[3;1H1\n2\n3", &mut Rec::default());
     assert_eq!(scrollback_text(&t), "");
+    let mut t = term(2, 3);
+    t.advance(b"\x1b[?1049h\x1b[1;2r\x1b[2;1H1\n2\n3\x1b[?1049l", &mut Rec::default());
+    assert_eq!(scrollback_text(&t), "");
+    let mut t = term_with(2, 3, TermOptions { scrollback_lines: 0, ..Default::default() });
+    t.advance(b"\x1b[1;2r\x1b[2;1H1\r\n2\r\n3", &mut Rec::default());
+    assert_eq!(scrollback_text(&t), "");
+    check(snapshot(&t), "|2·|\n|3·|\n|··|\ncursor 1,1 visible block");
 }
 
 #[test]

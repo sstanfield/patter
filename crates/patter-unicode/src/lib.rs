@@ -97,6 +97,7 @@ const EXT_PICT: u16 = 1 << 6;
 const EMOJI: u16 = 1 << 7;
 const EMOJI_PRESENTATION: u16 = 1 << 8;
 const INCB_SHIFT: u16 = 9;
+const EMOJI_MODIFIER_BASE: u16 = 1 << 11;
 
 impl Props {
     /// Width class.
@@ -133,6 +134,13 @@ impl Props {
     #[inline]
     pub fn is_emoji_presentation(self) -> bool {
         self.0 & EMOJI_PRESENTATION != 0
+    }
+
+    /// Emoji_Modifier_Base: an emoji a skin-tone modifier (U+1F3FB to
+    /// U+1F3FF) changes (👍, ☝; not 😀, a digit or ©).
+    #[inline]
+    pub fn is_emoji_modifier_base(self) -> bool {
+        self.0 & EMOJI_MODIFIER_BASE != 0
     }
 
     /// Indic_Conjunct_Break.

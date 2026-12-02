@@ -374,3 +374,137 @@ fn rep_repeats_wide_and_ascii_characters() {
         assert_eq!(snap(rep.as_bytes(), cols, rows), snap(many.as_bytes(), cols, rows), "{ch} x {n} at {cols}x{rows}");
     }
 }
+
+/// REP floods stay cheap in the modes where each print is expensive: in
+/// insert mode every character shifted the row (5 s per 64 KiB of output
+/// at 300x80), and without autowrap every repeat rewrote the last column
+/// through the row's side table (16 s).
+#[test]
+fn rep_floods_stay_fast_in_insert_mode_and_without_autowrap() {
+    use patter_vt::{GridSize, NoHost, TermOptions, Terminal};
+    let seq = b"\x1b[9999b";
+    let flood = seq.repeat(65536 / seq.len());
+    let time = |cols: u16, rows: u16, setup: &[u8]| {
+        let mut t = Terminal::new(GridSize::new(cols, rows), TermOptions::default());
+        t.advance(setup, &mut NoHost);
+        let start = std::time::Instant::now();
+        t.advance(&flood, &mut NoHost);
+        start.elapsed()
+    };
+    // A row holding as many extras as it can (a new underline colour per
+    // cell), autowrap off before the last column, then a non-ASCII
+    // character with one more.
+    let extras = |cols: u16| {
+        let mut s = Vec::new();
+        for n in 0..cols as u32 + 15 {
+            s.extend_from_slice(format!("\x1b[58:2::{}:{}:9mx", n & 255, n >> 8).as_bytes());
+            if n + 2 == cols as u32 {
+                s.extend_from_slice(b"\x1b[?7l");
+            }
+        }
+        s.extend_from_slice("\x1b[58:2::1:1:1mé".as_bytes());
+        s
+    };
+    // Debug builds are some 20 times slower than the release figures above.
+    let limit = std::time::Duration::from_millis(if cfg!(debug_assertions) { 4000 } else { 400 });
+    let (cols, rows) = (300, 80);
+    let insert = time(cols, rows, b"\x1b[4hx");
+    let nowrap = time(cols, rows, &extras(cols));
+    assert!(insert < limit, "insert mode: {insert:?}");
+    assert!(nowrap < limit, "no autowrap: {nowrap:?}");
+}
+
+/// REP leaves the screen that printing the character that many times
+/// leaves, in every mode (insert, no autowrap, regions, origin mode, DEC
+/// graphics, wide characters on odd widths, the alternate screen): random
+/// cases against literal printing. A wide character on an odd width never
+/// writes the last column, and REP's cut left what was there on rows that
+/// literal printing scrolls out.
+#[test]
+fn rep_equals_printing_in_every_mode() {
+    use patter_vt::{GridSize, NoHost, TermOptions, Terminal};
+    check(
+        snap("abcde\r\nfghij\r\nklmno\x1b[H中\x1b[65535b".as_bytes(), 5, 3),
+        "|中›中›·|\\\n|中›中›·|\\\n|中›中›·|\ncursor 4,2 visible block",
+    );
+    struct Rng(u64);
+    impl Rng {
+        fn below(&mut self, n: u64) -> u64 {
+            self.0 ^= self.0 >> 12;
+            self.0 ^= self.0 << 25;
+            self.0 ^= self.0 >> 27;
+            self.0.wrapping_mul(0x2545_f491_4f6c_dd1d) % n.max(1)
+        }
+    }
+    let setups: &[&str] = &[
+        "\x1b[4h",
+        "\x1b[?7l",
+        "\x1b[2;3r",
+        "\x1b[1;2r",
+        "\x1b[2;99r",
+        "\x1b[?6h",
+        "\x1b[99;1H",
+        "\x1b[2;2H",
+        "\x1b[1;99H",
+        "\x1b[3;4H",
+        "abcdefghijklmnopqrstuvwxyz",
+        "中文字中文字中文",
+        "\r\n",
+        "\x1b(0",
+        "\x1b[41m",
+        "\x1b[?2027h",
+        "\x1b]8;;http://x\x07",
+        "\x1b[20h",
+        "\x1b[?1049h",
+    ];
+    let chars = ["x", " ", "q", "中", "é", "👍", "\u{261d}", "─", "🇩", "\u{600}", "\u{1100}"];
+    // `REP_CASES=100000 cargo test --release ... rep_equals` for a long run.
+    let cases: u32 = std::env::var("REP_CASES").ok().and_then(|s| s.parse().ok()).unwrap_or(600);
+    let mut seed = 9u64;
+    for _ in 0..cases {
+        seed = seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut rng = Rng(seed | 1);
+        let size = GridSize::new(1 + rng.below(10) as u16, 1 + rng.below(5) as u16);
+        let mut setup = String::new();
+        for _ in 0..rng.below(6) {
+            setup.push_str(setups[rng.below(setups.len() as u64) as usize]);
+        }
+        let ch = chars[rng.below(chars.len() as u64) as usize];
+        let n = match rng.below(16) {
+            0..=4 => 1 + rng.below(12) as usize,
+            5..=10 => 1 + rng.below(200) as usize,
+            11..=14 => 1 + rng.below(3000) as usize,
+            _ => 65535,
+        };
+        let ambiguous_wide = rng.below(2) == 0;
+        let start = || {
+            let opts = TermOptions { scrollback_lines: 0, ambiguous_wide, ..Default::default() };
+            let mut t = Terminal::new(size, opts);
+            t.advance(setup.as_bytes(), &mut NoHost);
+            t
+        };
+        // A character that was not placed (no room for a wide one) is not
+        // what REP repeats: skip.
+        let mut t = start();
+        t.advance(b"\x1b[?2026$p", &mut NoHost);
+        let before = snapshot(&t);
+        t.advance(ch.as_bytes(), &mut NoHost);
+        if before == snapshot(&t) {
+            continue;
+        }
+        let run = |tail: &str| {
+            let mut t = start();
+            t.advance(ch.as_bytes(), &mut NoHost);
+            t.advance(tail.as_bytes(), &mut NoHost);
+            snapshot(&t)
+        };
+        // Literal printing with the cluster ended between characters, as
+        // REP does (a mode query changes nothing and ends the cluster).
+        let literal: String = (0..n).map(|_| format!("\x1b[?2026$p{ch}")).collect();
+        let (rep, lit) = (run(&format!("\x1b[{n}b")), run(&literal));
+        assert!(
+            rep == lit,
+            "seed {seed:#x}: {size:?} setup {setup:?} char {ch:?} x {n} (ambiguous_wide {ambiguous_wide})\nREP:\n{rep}\nliteral:\n{lit}"
+        );
+    }
+}

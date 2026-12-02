@@ -111,18 +111,20 @@ fn url_around(chars: &[char], i: usize) -> Option<(usize, usize)> {
     })?;
     // Trailing punctuation is the sentence's, and a closing bracket without
     // its opening one inside the URL is the text around it: `(see https://x)`.
+    // The brackets are counted once (counting again for each one cut made
+    // a URL followed by rows of `)` cost 57 ms per mouse move).
+    let count = |ch: char| chars[start..b].iter().filter(|&&c| c == ch).count();
+    let (round, mut round_closed) = (count('('), count(')'));
+    let (square, mut square_closed) = (count('['), count(']'));
     loop {
         let &last = chars[start..b].last()?;
-        let unbalanced = |open: char, close: char| {
-            last == close
-                && chars[start..b].iter().filter(|&&c| c == close).count()
-                    > chars[start..b].iter().filter(|&&c| c == open).count()
-        };
-        if matches!(last, '.' | ',' | ':' | ';' | '!' | '?' | '\'') || unbalanced('(', ')') || unbalanced('[', ']') {
-            b -= 1;
-        } else {
-            break;
+        match last {
+            '.' | ',' | ':' | ';' | '!' | '?' | '\'' => {}
+            ')' if round_closed > round => round_closed -= 1,
+            ']' if square_closed > square => square_closed -= 1,
+            _ => break,
         }
+        b -= 1;
     }
     let scheme_len = TEXT_SCHEMES.iter().find(|p| chars[start..].iter().take(p.len()).copied().eq(p.chars()))?.len();
     // A scheme alone is not a link, and `i` must be inside what is left.

@@ -192,3 +192,27 @@ fn inserted_or_deleted_lines_inside_end_it() {
         assert!(!s.still_valid(&t, SEP), "{seq:?}");
     }
 }
+
+/// A double click in a one-column alternate screen whose row above is
+/// wrapped with the padding mark on its only cell (DCH moved it there):
+/// the word search computed `cols - 1 - 1` and, in a release build, walked
+/// down from `usize::MAX` for ever.
+#[test]
+fn word_selection_in_one_column_does_not_underflow() {
+    let mut t = Terminal::new(GridSize::new(2, 3), TermOptions::default());
+    t.advance("\x1b[?1049ha中\x1b[H\x1b[P".as_bytes(), &mut patter_vt::NoHost);
+    t.resize(GridSize::new(1, 3));
+    let row1 = t.screen().row(1).id();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let s = Selection::new(SelectionKind::Words, Anchor { row: row1, col: 0 });
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            s.resolve(&t, patter_vt::DEFAULT_WORD_SEPARATORS).is_some()
+        }));
+        let _ = tx.send(r.is_ok());
+    });
+    match rx.recv_timeout(std::time::Duration::from_secs(5)) {
+        Ok(ok) => assert!(ok, "resolve panicked (subtraction overflow in the word search)"),
+        Err(_) => panic!("resolve did not return in 5 s"),
+    }
+}

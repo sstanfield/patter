@@ -706,6 +706,18 @@ impl State {
                     self.display_offset = (self.display_offset + 1).min(self.primary.scrollback.len());
                 }
             }
+        } else if top == 0 && !self.modes.alt_screen && self.primary.scrollback.limit() > 0 {
+            // A region from the top row with lines kept below (a status
+            // line, apt's progress bar): what scrolls off the top is
+            // history too, as in xterm, VTE and Alacritty.
+            for _ in 0..n {
+                let mut ids = self.ids;
+                self.primary.scroll_up_from_top(bottom, blank, &mut ids);
+                self.ids = ids;
+                if self.display_offset > 0 {
+                    self.display_offset = (self.display_offset + 1).min(self.primary.scrollback.len());
+                }
+            }
         } else {
             let grid = &mut self.screen_mut().grid;
             for i in top..bottom + 1 - n {
@@ -838,12 +850,17 @@ impl State {
         self.row_mut(r).intern_extra(&e)
     }
 
+    /// True if a soft wrap from row `r` goes on to another row. On the
+    /// last line below the scroll region IND does not move: the text
+    /// continues over the same row, which is then not soft-wrapped.
+    fn wraps_onward(&self, r: usize) -> bool {
+        r == self.bottom || r < self.lines - 1
+    }
+
     /// Soft-wraps: marks the row and moves to the start of the next.
     fn wrap(&mut self) {
         let r = self.cur.row;
-        // On the last line below the scroll region IND does not move: the
-        // text continues over the same row, which is then not soft-wrapped.
-        if r == self.bottom || r < self.lines - 1 {
+        if self.wraps_onward(r) {
             self.row_mut(r).set_wrapped(true);
         }
         self.index();
@@ -870,10 +887,14 @@ impl State {
             }
             // Nothing fits in the last column; xterm leaves it as is and wraps.
             // An empty last cell is marked as padding (reflow drops it).
+            // Only on a row that wraps: the mark means "skip this cell when
+            // joining the row with the next" (reflow counted it as text on
+            // a row that stayed unwrapped).
             let (r, last) = (self.cur.row, cols - 1);
+            let onward = self.wraps_onward(r);
             let row = self.row_mut(r);
             // (Not a wide character's spacer: that is its second half.)
-            if row.cell(last).ch.is_empty() && !row.cell(last).is_spacer() {
+            if onward && row.cell(last).ch.is_empty() && !row.cell(last).is_spacer() {
                 row.cells_mut_to(last + 1)[last].attrs.set(Attrs::WRAP_PAD, true);
             }
             self.wrap();
@@ -924,20 +945,80 @@ impl State {
         }
     }
 
-    /// How many times REP must print `c` to leave what `n` times would.
-    /// Once the screen is full of it, every `k` more (as many as fit in a
-    /// row) only scroll identical rows into the scrollback or rewrite the
-    /// last column: a large `n` is cut to a screenful and the same
-    /// remainder, so `CSI 65535 b` in a loop cannot hold the lock for
-    /// seconds.
-    fn rep_count(&self, c: char, n: usize) -> usize {
-        let w = match patter_unicode::props(c).width() {
+    /// The cells `c` takes when printed now (at least 1).
+    fn printed_width(&self, c: char) -> usize {
+        match patter_unicode::props(c).width() {
             Width::Ambiguous if self.cur.charsets[self.cur.gl] == Charset::DecGraphics => 1,
             w => w.cells(self.opts.ambiguous_wide).max(1),
-        };
+        }
+    }
+
+    /// How many times REP must print `c` to leave what `n` times would, so
+    /// `CSI 65535 b` in a loop cannot hold the lock for seconds.
+    ///
+    /// Without autowrap, once the cursor is in the last column every more
+    /// only rewrites that cell (or, a wide character, is dropped). With
+    /// it, once the screen is full of `c`, every `k` more (as many as fit
+    /// in a row) only scroll identical rows into the scrollback: a large
+    /// `n` is cut to a screenful and the same remainder. Two screenfuls
+    /// where a row has a column left over (a wide character on an odd
+    /// width never writes the last column): only rows that scrolled in
+    /// blank are the same as after printing every one.
+    fn rep_count(&self, c: char, n: usize) -> usize {
+        let w = self.printed_width(c);
+        if !self.modes.autowrap {
+            return n.min(self.cols - self.cur.col + 1);
+        }
         let k = (self.cols / w).max(1);
-        let cap = k * (self.lines + 1);
+        let screens = if self.cols.is_multiple_of(w) { 1 } else { 2 };
+        let cap = k * (screens * self.lines + 1);
         if n <= cap { n } else { cap + (n - cap) % k }
+    }
+
+    /// REP: prints `c` `n` more times, each its own cluster. Row by row: in
+    /// insert mode the rest of the row is shifted once for all the
+    /// characters that fit (not once per character, which made a screenful
+    /// cost columns times as much), and ASCII goes through the fast path.
+    fn repeat(&mut self, c: char, n: usize) {
+        let w = self.printed_width(c);
+        let mut left = self.rep_count(c, n);
+        let ascii = c == ' ' || c.is_ascii_graphic();
+        self.break_cluster();
+        while left > 0 {
+            let room = if self.cur.wrap_pending { 0 } else { (self.cols - self.cur.col) / w };
+            let m = left.min(room);
+            if m == 0 {
+                // This one wraps first (or, without autowrap, rewrites the
+                // last column or is dropped).
+                self.print(c);
+                self.break_cluster();
+                left -= 1;
+                continue;
+            }
+            let insert = self.modes.insert;
+            if insert {
+                let (r, col) = (self.cur.row, self.cur.col);
+                self.insert_blanks(r, col, m * w);
+                self.modes.insert = false;
+            }
+            if ascii {
+                let run = [c as u8; 256];
+                let mut todo = m;
+                while todo > 0 {
+                    let k = todo.min(run.len());
+                    self.print_ascii(&run[..k]);
+                    todo -= k;
+                }
+            } else {
+                for _ in 0..m {
+                    self.print(c);
+                    self.break_cluster();
+                }
+            }
+            self.modes.insert = insert;
+            left -= m;
+        }
+        self.break_cluster();
     }
 
     fn print(&mut self, c: char) {
@@ -977,11 +1058,13 @@ impl State {
         let cell = row.cell(col);
         let cur_w = if cell.is_wide() { 2 } else { 1 };
         let vs16 = c == '\u{FE0F}' && base.is_emoji();
-        // An emoji sequence (D-76): VS16, a skin-tone modifier, or an emoji
-        // joined by ZWJ (the segmenter only continues a cluster with an
-        // Extended_Pictographic code point after `ExtPict Extend* ZWJ`).
-        let emoji_seq =
-            base.is_emoji() && (vs16 || ('\u{1F3FB}'..='\u{1F3FF}').contains(&c) || p.is_extended_pictographic());
+        // An emoji sequence (D-76): VS16, a skin-tone modifier on an emoji
+        // that takes one (not on a digit, `#` or ©, which have the Emoji
+        // property too), or an emoji joined by ZWJ (the segmenter only
+        // continues a cluster with an Extended_Pictographic code point
+        // after `ExtPict Extend* ZWJ`).
+        let modifier = ('\u{1F3FB}'..='\u{1F3FF}').contains(&c) && base.is_emoji_modifier_base();
+        let emoji_seq = vs16 || modifier || (base.is_emoji() && p.is_extended_pictographic());
         let new_w = if self.modes.grapheme_clusters {
             // Mode 2027: the cluster's width; emoji presentation makes it 2.
             let ri_pair = p.grapheme_break() == GraphemeBreak::RegionalIndicator
@@ -1545,23 +1628,7 @@ impl Perform for Handler<'_> {
             ([], b'a') => self.st.move_right(p0(1)),
             ([], b'b') => {
                 if let Some(c) = self.st.last_char {
-                    let n = self.st.rep_count(c, p0(1));
-                    self.st.break_cluster();
-                    if c == ' ' || c.is_ascii_graphic() {
-                        let run = [c as u8; 256];
-                        let mut left = n;
-                        while left > 0 {
-                            let k = left.min(run.len());
-                            self.st.print_ascii(&run[..k]);
-                            left -= k;
-                        }
-                    } else {
-                        for _ in 0..n {
-                            self.st.print(c);
-                            self.st.break_cluster();
-                        }
-                    }
-                    self.st.break_cluster();
+                    self.st.repeat(c, p0(1));
                 }
             }
             ([], b'c') if params.value(0) == 0 => self.host.write_to_pty(b"\x1b[?62;22c"),

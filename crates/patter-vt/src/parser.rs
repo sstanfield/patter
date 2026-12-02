@@ -492,7 +492,8 @@ impl Parser {
     fn string_limit(&self) -> usize {
         match self.state {
             State::DcsPassthrough => self.limits.dcs,
-            _ if self.string.starts_with(b"52;") => self.limits.osc52,
+            // Only an OSC: an `ESC k` title starting with "52;" is a title.
+            State::OscString if self.string.starts_with(b"52;") => self.limits.osc52,
             _ => self.limits.osc,
         }
     }
