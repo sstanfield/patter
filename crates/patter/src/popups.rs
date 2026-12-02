@@ -123,6 +123,8 @@ pub enum Dialog {
     ClipboardRead,
     /// Problems in the configuration file (information only).
     ConfigProblems,
+    /// A clicked link names a file on another machine (information only).
+    LinkElsewhere,
 }
 
 impl Dialog {
@@ -132,11 +134,17 @@ impl Dialog {
             Dialog::MultilinePaste => tbid!("d.paste"),
             Dialog::ClipboardRead => tbid!("d.clipboard"),
             Dialog::ConfigProblems => tbid!("d.config"),
+            Dialog::LinkElsewhere => tbid!("d.link"),
         }
     }
 
-    const ALL: [Dialog; 4] =
-        [Dialog::CloseRunning, Dialog::MultilinePaste, Dialog::ClipboardRead, Dialog::ConfigProblems];
+    const ALL: [Dialog; 5] = [
+        Dialog::CloseRunning,
+        Dialog::MultilinePaste,
+        Dialog::ClipboardRead,
+        Dialog::ConfigProblems,
+        Dialog::LinkElsewhere,
+    ];
 }
 
 /// What the user did in a popup.

@@ -11,6 +11,7 @@ mod config;
 mod fonts;
 mod io;
 mod keys;
+mod links;
 mod mouse;
 mod popups;
 mod terminfo;

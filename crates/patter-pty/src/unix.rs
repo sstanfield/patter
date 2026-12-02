@@ -615,6 +615,19 @@ unsafe fn child(
     }
 }
 
+pub(crate) fn hostname() -> Option<String> {
+    let mut buf = [0u8; 256];
+    // SAFETY: gethostname writes at most `buf.len() - 1` bytes here; the
+    // last byte stays 0, so the name is NUL-terminated even if truncated.
+    let r = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len() - 1) };
+    if r != 0 {
+        return None;
+    }
+    let len = buf.iter().position(|&b| b == 0)?;
+    let name = std::str::from_utf8(&buf[..len]).ok()?;
+    (!name.is_empty()).then(|| name.to_string())
+}
+
 /// The login shell from the passwd database.
 pub(crate) fn passwd_shell() -> Option<String> {
     let mut buf = vec![0 as libc::c_char; 4096];

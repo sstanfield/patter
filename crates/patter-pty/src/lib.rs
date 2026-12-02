@@ -125,6 +125,12 @@ pub fn default_shell() -> String {
     imp::passwd_shell().unwrap_or_else(|| String::from("/bin/sh"))
 }
 
+/// This machine's host name (`gethostname`), to tell a `file://host/path`
+/// URI of this machine from one of another.
+pub fn hostname() -> Option<String> {
+    imp::hostname()
+}
+
 /// A child process on a pseudo-terminal. `Send + Sync`: share it with the
 /// reader thread through an `Arc` if useful; `child_exited` never blocks, even
 /// while another thread is in `wait`.
@@ -238,5 +244,16 @@ impl io::Write for PtyWriter {
 
     fn flush(&mut self) -> io::Result<()> {
         self.inner.flush()
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    /// The machine has a name, without control characters (it is compared
+    /// with the host of `file://` URIs).
+    #[test]
+    fn the_host_has_a_name() {
+        let name = super::hostname().expect("gethostname");
+        assert!(!name.is_empty() && !name.chars().any(char::is_control), "{name:?}");
     }
 }

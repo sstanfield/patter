@@ -151,6 +151,26 @@ impl Term {
         LINK_SCHEMES.iter().any(|s| link.uri.starts_with(s)).then_some(link)
     }
 
+    /// Opens a link the user clicked (`links.rs` has the policy): a URL
+    /// in the browser; a file of this machine with its application, or
+    /// shown in the file manager when opening it could run it; a file on
+    /// another machine only named.
+    pub(super) fn open_link(&mut self, uri: &str, platform: &mut dyn Platform) {
+        use crate::links::Target;
+        match crate::links::target(uri, patter_pty::hostname().as_deref()) {
+            Some(Target::Url(url)) => platform.open_url(&url),
+            Some(Target::File { path, reveal }) => platform.open_path(&path, reveal),
+            Some(Target::Elsewhere { host, path }) => {
+                if let Some(p) = &mut self.popups {
+                    p.ask(Dialog::LinkElsewhere, "A file on another computer", &format!("{host}: {path}"), "OK", None);
+                    self.dirty = true;
+                    self.request_frame();
+                }
+            }
+            None => {}
+        }
+    }
+
     /// Acts on what the user did in the popups.
     pub(super) fn handle_ui_events(&mut self, platform: &mut dyn Platform) {
         let Some(p) = &mut self.popups else { return };
@@ -187,7 +207,7 @@ impl Term {
             }
             MenuItem::OpenLink => {
                 if let Some(uri) = self.menu_link.take() {
-                    platform.open_url(&uri);
+                    self.open_link(&uri, platform);
                 }
                 None
             }
@@ -407,7 +427,7 @@ impl Term {
                 let q = std::mem::take(&mut self.pending_queries);
                 self.answer_queries(q, yes, platform);
             }
-            Dialog::ConfigProblems => {}
+            Dialog::ConfigProblems | Dialog::LinkElsewhere => {}
         }
     }
 

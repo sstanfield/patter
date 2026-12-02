@@ -323,8 +323,10 @@ for the primary selection) sends the text to the program:
 
 - Newlines become carriage returns, as a typed Enter would.
 - If the program uses bracketed paste (modern shells, vim), the text is
-  marked as pasted. Any ESC inside it is removed, so pasted text can't end
-  the bracket early and run commands.
+  marked as pasted. Control characters inside it other than tab and
+  newline are removed (always), so pasted text can't end the bracket
+  early and run commands: neither with an ESC nor with a Ctrl+C, which
+  would interrupt the shell in the middle of the paste.
 - Without bracketed paste, `paste_sanitize` removes control characters
   other than tab and newline.
 
@@ -359,6 +361,17 @@ the text starting with `http://`, `https://` or `file://`, also when it
 wraps onto the next row. Punctuation after a URL (a full stop, a closing
 bracket with no opening one) is not part of it. Only `http`, `https`,
 `mailto` and `file` links open.
+
+A hyperlink's text can say anything, whatever it points to, so file links
+are opened with care:
+
+- A file opens with its application only if opening it cannot run it.
+  Programs and scripts you could run, applications and other bundles
+  (macOS), and launcher files (`.command`, `.terminal`, `.webloc`, `.jar`,
+  `.desktop`, installers, disk images and the like) are shown in the Finder
+  (on Linux: their folder is opened) instead.
+- A link to a file on another computer (`ls --hyperlink` over ssh) is not
+  opened: patter says which computer and path it names.
 
 **The context menu.** Right click (Ctrl+click on macOS; Shift+right click
 when a program has the mouse) opens a menu:

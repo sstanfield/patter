@@ -11,6 +11,10 @@ fn unsupported() -> io::Error {
     io::Error::new(io::ErrorKind::Unsupported, "pseudo-terminals are not implemented on this platform")
 }
 
+pub(crate) fn hostname() -> Option<String> {
+    None
+}
+
 #[derive(Debug)]
 pub(crate) enum Pty {}
 

@@ -1093,6 +1093,10 @@ impl Platform for MacPlatform {
         crate::open_url_with("open", url);
     }
 
+    fn open_path(&mut self, path: &std::path::Path, reveal: bool) {
+        crate::open_path(path, reveal);
+    }
+
     fn set_content_size(&mut self, width: u32, height: u32) {
         let s = self.window.backingScaleFactor().max(0.01);
         self.window.setContentSize(NSSize::new(f64::from(width) / s, f64::from(height) / s));
@@ -1145,6 +1149,7 @@ mod tests {
             &mut self.0
         }
         fn open_url(&mut self, _: &str) {}
+        fn open_path(&mut self, _: &std::path::Path, _: bool) {}
         fn set_content_size(&mut self, _: u32, _: u32) {}
     }
 

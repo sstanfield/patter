@@ -568,7 +568,7 @@ impl Term {
             && Self::link_modifier(mods)
             && let Some(link) = self.link_at((x, y))
         {
-            platform.open_url(&link.uri);
+            self.open_link(&link.uri, platform);
             return;
         }
         let p = self.grid_pos(x, y);
@@ -764,10 +764,7 @@ impl Term {
 
     fn osc7_dir(&self) -> Option<std::path::PathBuf> {
         let g = self.shared.lock_main();
-        let uri = g.host.cwd.as_deref()?;
-        let rest = uri.strip_prefix("file://")?;
-        let path = &rest[rest.find('/')?..];
-        Some(std::path::PathBuf::from(percent_decode(path)))
+        osc7_dir(g.host.cwd.as_deref()?, patter_pty::hostname().as_deref())
     }
 
     /// `dy` in notches (the platform converts its units).
@@ -1102,22 +1099,12 @@ fn frame_options(cfg: &Config, scale: f32) -> FrameOptions {
     }
 }
 
-fn percent_decode(s: &str) -> String {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%'
-            && let Some(v) = s.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok())
-        {
-            out.push(v);
-            i += 3;
-            continue;
-        }
-        out.push(b[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
+/// The directory an OSC 7 URI (`file://host/path`) names, if it is on this
+/// machine: over ssh the shell reports a directory of the other one.
+fn osc7_dir(uri: &str, local_host: Option<&str>) -> Option<std::path::PathBuf> {
+    let (host, path) = crate::links::file_uri(uri)?;
+    let path = String::from_utf8(path).ok()?;
+    crate::links::is_local(host, local_host).then(|| std::path::PathBuf::from(path))
 }
 
 impl App for Term {
@@ -1474,10 +1461,19 @@ mod tests {
         }
     }
 
+    /// The shell's directory from OSC 7, for a new window: decoded, and
+    /// only if the URI names this machine (over ssh it names the other
+    /// one, and the same path here is another directory).
     #[test]
-    fn percent_decoding() {
-        assert_eq!(percent_decode("/home/a%20b/%E4%B8%AD"), "/home/a b/中");
-        assert_eq!(percent_decode("/x%2"), "/x%2");
-        assert_eq!(percent_decode("/x%zz"), "/x%zz");
+    fn the_osc7_directory_must_be_on_this_machine() {
+        let dir = |uri: &str| osc7_dir(uri, Some("box")).map(|p| p.display().to_string());
+        assert_eq!(dir("file:///home/a%20b/%E4%B8%AD").as_deref(), Some("/home/a b/中"));
+        assert_eq!(dir("file://box/src").as_deref(), Some("/src"));
+        assert_eq!(dir("file://localhost/src").as_deref(), Some("/src"));
+        assert_eq!(dir("file:///x%2").as_deref(), Some("/x%2"));
+        assert_eq!(dir("file:///x%zz").as_deref(), Some("/x%zz"));
+        assert_eq!(dir("file://remote.example.com/src"), None);
+        assert_eq!(dir("file:///a%00b"), None);
+        assert_eq!(dir("/src"), None);
     }
 }

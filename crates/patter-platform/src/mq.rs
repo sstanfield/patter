@@ -252,6 +252,10 @@ impl Platform for MqPlatform {
     fn open_url(&mut self, url: &str) {
         crate::open_url_with(if cfg!(target_os = "macos") { "open" } else { "xdg-open" }, url);
     }
+
+    fn open_path(&mut self, path: &std::path::Path, reveal: bool) {
+        crate::open_path(path, reveal);
+    }
 }
 
 /// True if miniquad will use X11, which sends a key's text before the key

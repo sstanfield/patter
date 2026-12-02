@@ -358,6 +358,10 @@ pub trait Platform {
     fn clipboard(&mut self) -> &mut dyn Clipboard;
     /// Opens a URL in the user's browser.
     fn open_url(&mut self, url: &str);
+    /// Opens a local file or directory (an absolute path) with what the
+    /// system uses for it; with `reveal`, shows it in the file manager
+    /// instead, which never runs it.
+    fn open_path(&mut self, path: &std::path::Path, reveal: bool);
     /// Resizes the window so its content is `width` × `height` framebuffer
     /// pixels (best effort; a resize event follows if it changed).
     fn set_content_size(&mut self, width: u32, height: u32);
@@ -397,8 +401,39 @@ pub(crate) fn open_url_with(opener: &'static str, url: &str) {
     if url.starts_with('-') || url.is_empty() {
         return;
     }
+    spawn_opener(opener, &[url.as_ref()]);
+}
+
+/// The opener's command line for a local path: the program and its
+/// arguments. Revealing is `open -R` on macOS (selects it in the Finder)
+/// and opening the directory it is in elsewhere. `None` for a path that is
+/// not absolute (it could be read as an option) or has nothing to show.
+pub(crate) fn path_opener(
+    macos: bool,
+    path: &std::path::Path,
+    reveal: bool,
+) -> Option<(&'static str, Vec<&std::ffi::OsStr>)> {
+    if !path.is_absolute() {
+        return None;
+    }
+    Some(match (macos, reveal) {
+        (true, true) => ("open", vec!["-R".as_ref(), path.as_os_str()]),
+        (true, false) => ("open", vec![path.as_os_str()]),
+        (false, true) => ("xdg-open", vec![path.parent()?.as_os_str()]),
+        (false, false) => ("xdg-open", vec![path.as_os_str()]),
+    })
+}
+
+/// [`Platform::open_path`] for both backends.
+pub(crate) fn open_path(path: &std::path::Path, reveal: bool) {
+    if let Some((opener, args)) = path_opener(cfg!(target_os = "macos"), path, reveal) {
+        spawn_opener(opener, &args);
+    }
+}
+
+fn spawn_opener(opener: &'static str, args: &[&std::ffi::OsStr]) {
     let child = std::process::Command::new(opener)
-        .arg(url)
+        .args(args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -432,5 +467,31 @@ impl Clipboard for MemoryClipboard {
 
     fn has_primary(&self) -> bool {
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    /// Opening a path runs the opener on it; revealing never hands the
+    /// file itself to something that opens it. Only absolute paths (a
+    /// relative one could start with `-`).
+    #[test]
+    fn opener_command_lines() {
+        let args = |mac, p: &'static str, reveal| {
+            path_opener(mac, Path::new(p), reveal)
+                .map(|(o, a)| (o, a.iter().map(|s| s.to_str().unwrap()).collect::<Vec<_>>()))
+        };
+        assert_eq!(args(true, "/tmp/a.txt", false), Some(("open", vec!["/tmp/a.txt"])));
+        assert_eq!(args(true, "/tmp/x.command", true), Some(("open", vec!["-R", "/tmp/x.command"])));
+        assert_eq!(args(false, "/tmp/a.txt", false), Some(("xdg-open", vec!["/tmp/a.txt"])));
+        assert_eq!(args(false, "/tmp/x.desktop", true), Some(("xdg-open", vec!["/tmp"])));
+        assert_eq!(args(false, "/", true), None);
+        for mac in [true, false] {
+            assert_eq!(args(mac, "-R", false), None);
+            assert_eq!(args(mac, "relative/file", true), None);
+        }
     }
 }
