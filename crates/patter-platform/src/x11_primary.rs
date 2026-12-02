@@ -7,6 +7,13 @@
 //!
 //! libX11 is loaded at run time (as miniquad does), so patter starts
 //! without it; then PRIMARY stays in memory only.
+//!
+//! Two things this relies on. Xlib is used from two threads (miniquad's
+//! connection on the main thread, this one on its own), which is safe
+//! because miniquad calls `XInitThreads` before patter connects, and each
+//! connection is used by one thread only. And if the X server goes away,
+//! Xlib's default I/O error handler exits the process from this thread:
+//! the same end the window's own connection meets.
 
 use std::ffi::{CStr, c_char, c_int, c_long, c_uchar, c_uint, c_ulong, c_void};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -181,7 +188,20 @@ enum Cmd {
     Own(String),
     /// A selection too big to offer: stop owning PRIMARY.
     Disown,
-    Read(Sender<Option<String>>),
+    Read(Sender<Primary>),
+}
+
+/// What reading PRIMARY gave.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Primary {
+    /// The selection's text.
+    Text(String),
+    /// No program owns PRIMARY.
+    NoOwner,
+    /// A program owns it and gave nothing usable: no answer in time, not
+    /// text, or too big (sent in pieces). Nothing is pasted then, not an
+    /// older text.
+    Failed,
 }
 
 /// PRIMARY through a private X connection (see the module docs).
@@ -240,22 +260,21 @@ impl X11Primary {
         }
     }
 
-    /// Makes `text` the PRIMARY selection of the display (or, if it is too
-    /// big to offer, makes sure patter no longer offers an older one).
-    pub fn set(&self, text: &str) {
-        if text.len() <= MAX_OWNED {
-            self.send(Cmd::Own(text.to_string()));
-        } else {
-            self.send(Cmd::Disown);
-        }
+    /// Makes `text` the PRIMARY selection of the display; or, if it is too
+    /// big to offer, makes sure patter no longer offers an older one and
+    /// returns false (the caller keeps it, for pasting inside patter).
+    pub fn set(&self, text: &str) -> bool {
+        let offered = text.len() <= MAX_OWNED;
+        self.send(if offered { Cmd::Own(text.to_string()) } else { Cmd::Disown });
+        offered
     }
 
     /// The PRIMARY selection, from whichever program owns it (waits for it
-    /// briefly); `None` if there is none or it did not answer.
-    pub fn get(&self) -> Option<String> {
+    /// briefly).
+    pub fn get(&self) -> Primary {
         let (tx, rx) = channel();
         self.send(Cmd::Read(tx));
-        rx.recv_timeout(READ_TIMEOUT).ok().flatten()
+        rx.recv_timeout(READ_TIMEOUT).unwrap_or(Primary::Failed)
     }
 }
 
@@ -281,7 +300,7 @@ struct Conn {
     /// What patter offers while it owns PRIMARY.
     owned: Option<String>,
     /// A read waiting for the owner's answer.
-    reading: Option<Sender<Option<String>>>,
+    reading: Option<Sender<Primary>>,
 }
 
 // SAFETY: the connection is created on one thread and then used only by
@@ -369,11 +388,16 @@ impl Conn {
             }
             Cmd::Read(tx) => {
                 if let Some(text) = &self.owned {
-                    let _ = tx.send(Some(text.clone()));
+                    let _ = tx.send(Primary::Text(text.clone()));
+                    return;
+                }
+                // SAFETY: a live display and an interned atom.
+                if unsafe { (self.x.get_selection_owner)(self.dpy, self.primary) } == 0 {
+                    let _ = tx.send(Primary::NoOwner);
                     return;
                 }
                 if let Some(old) = self.reading.replace(tx) {
-                    let _ = old.send(None);
+                    let _ = old.send(Primary::Failed);
                 }
                 // SAFETY: a live display, our window, interned atoms.
                 unsafe {
@@ -394,7 +418,16 @@ impl Conn {
     fn event(&mut self, ev: &XEvent) {
         // SAFETY: `kind` is the first field of every event.
         match unsafe { ev.kind } {
-            SELECTION_CLEAR => self.owned = None,
+            SELECTION_CLEAR => {
+                // Unless patter owns it again already: a Clear from before a
+                // later `Own` (commands are handled before queued events)
+                // would leave patter owning PRIMARY with nothing to offer,
+                // refusing every request, its own included.
+                // SAFETY: a live display and an interned atom.
+                if unsafe { (self.x.get_selection_owner)(self.dpy, self.primary) } != self.win {
+                    self.owned = None;
+                }
+            }
             // SAFETY: Xlib put a selection request there (its type says so).
             SELECTION_REQUEST => self.answer(unsafe { ev.request }),
             SELECTION_NOTIFY => {
@@ -404,7 +437,7 @@ impl Conn {
                     && let Some(tx) = self.reading.take()
                 {
                     let text = if n.property == 0 { None } else { self.read_property() };
-                    let _ = tx.send(text);
+                    let _ = tx.send(text.map_or(Primary::Failed, Primary::Text));
                 }
             }
             _ => {}
@@ -501,8 +534,10 @@ impl Conn {
             if status != 0 || data.is_null() {
                 return None;
             }
-            // INCR (a selection too big for one property) is not read.
-            let text = (kind != self.incr && format == 8)
+            // INCR (a selection too big for one property) is not read, and
+            // neither is a property with more than was asked for (`after`):
+            // nothing rather than a part of the text.
+            let text = (kind != self.incr && format == 8 && after == 0)
                 .then(|| String::from_utf8_lossy(std::slice::from_raw_parts(data, items as usize)).into_owned());
             (self.x.free)(data.cast());
             text
@@ -523,18 +558,20 @@ mod tests {
             eprintln!("no X display: skipped");
             return;
         };
-        a.set("from a: ünïcödé 中文");
-        assert_eq!(b.get().as_deref(), Some("from a: ünïcödé 中文"));
-        assert_eq!(a.get().as_deref(), Some("from a: ünïcödé 中文"), "the owner answers itself");
-        b.set("from b");
-        assert_eq!(a.get().as_deref(), Some("from b"), "a lost PRIMARY to b");
+        let text = |s: &str| Primary::Text(s.to_string());
+        assert!(a.set("from a: ünïcödé 中文"));
+        assert_eq!(b.get(), text("from a: ünïcödé 中文"));
+        assert_eq!(a.get(), text("from a: ünïcödé 中文"), "the owner answers itself");
+        assert!(b.set("from b"));
+        assert_eq!(a.get(), text("from b"), "a lost PRIMARY to b");
         let big = "x".repeat(100_000);
         a.set(&big);
-        assert_eq!(b.get().map(|s| s.len()), Some(big.len()));
+        assert_eq!(b.get(), text(&big));
         // Too big to offer: a gives PRIMARY up rather than keep offering the
-        // older text.
-        a.set(&"y".repeat(MAX_OWNED + 1));
-        assert_eq!(b.get(), None);
+        // older text, and says so; nobody owns it then.
+        assert!(!a.set(&"y".repeat(MAX_OWNED + 1)));
+        assert_eq!(b.get(), Primary::NoOwner);
+        assert_eq!(a.get(), Primary::NoOwner);
         drop(a);
     }
 }

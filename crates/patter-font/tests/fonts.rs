@@ -230,3 +230,28 @@ fn damaged_fonts_never_panic() {
 fn fuzz_regression_tiny_cell() {
     exercise(include_bytes!("data/fuzz-tiny-cell.ttf").to_vec());
 }
+
+/// A FIFO named like a font in a font directory does not hang the scan
+/// (which runs on the main thread): only regular files are read. Reading
+/// it blocked until someone wrote to it: for ever.
+#[cfg(unix)]
+#[test]
+fn a_fifo_in_a_font_directory_does_not_hang_the_scan() {
+    use std::time::Duration;
+    let dir = temp_dir("fifo");
+    let fifo = dir.join("pipe.ttf");
+    assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+    let (tx, rx) = std::sync::mpsc::channel();
+    let d = dir.clone();
+    std::thread::spawn(move || {
+        let _ = tx.send(FontIndex::scan(&[d]).entries.len());
+    });
+    let done = rx.recv_timeout(Duration::from_secs(3));
+    // Let a scan that did block go on: a writer opening the FIFO ends its
+    // read (on a thread: with no reader the open itself blocks).
+    let f = fifo.clone();
+    std::thread::spawn(move || drop(std::fs::OpenOptions::new().write(true).open(f)));
+    let _ = rx.recv_timeout(Duration::from_secs(1));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(done, Ok(0), "the scan was still reading the FIFO after 3 s");
+}

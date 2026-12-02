@@ -67,6 +67,42 @@ fn check_gpu(gpu: &mut dyn patter_render::WindowRenderer, tolerance: u8, tag: &s
             );
         }
     }
+    failed += check_flash(gpu, tolerance, tag);
     gpu.set_offscreen(None);
+    failed
+}
+
+/// The visual bell: a translucent color over the whole frame, which the
+/// software renderer does not draw. Its specification is
+/// `patter_render::flash_premultiplied` blended over every pixel with
+/// `blend_over`; the frame stays opaque.
+fn check_flash(gpu: &mut dyn patter_render::WindowRenderer, tolerance: u8, tag: &str) -> usize {
+    let mut failed = 0;
+    for (name, color) in [("flash", [229, 229, 229, 0x40]), ("flash_red", [205, 0, 0, 0x9c])] {
+        let scene = check_scenes().into_iter().find(|s| s.name == "colors").unwrap();
+        let mut soft = patter_render_soft::SoftRenderer::new();
+        let size = scene.render_with(&mut soft);
+        let mut want = soft.pixels().to_vec();
+        let s = patter_render::flash_premultiplied(color).map(u32::from);
+        for px in want.as_chunks_mut::<4>().0 {
+            patter_render::blend_over(px, s);
+        }
+        gpu.set_offscreen(Some(size));
+        gpu.set_flash(Some(color));
+        scene.render_with(gpu);
+        gpu.set_flash(None);
+        let got = gpu.read_offscreen().unwrap();
+        let diff = |a: &[u8; 4], b: &[u8; 4]| (0..4).map(|k| a[k].abs_diff(b[k])).max().unwrap();
+        let pairs = || got.as_chunks::<4>().0.iter().zip(want.as_chunks::<4>().0);
+        let worst = pairs().map(|(a, b)| diff(a, b)).max().unwrap_or(0);
+        match pairs().enumerate().find(|(_, (a, b))| diff(a, b) > tolerance) {
+            None => println!("ok    {name:24} {}x{} (largest difference {worst})", size.w, size.h),
+            Some((i, (a, b))) => {
+                failed += 1;
+                let (x, y) = (i as u32 % size.w, i as u32 / size.w);
+                println!("FAIL  {name:24} largest difference {worst}; first at ({x}, {y}): {tag} {a:?}, the specification {b:?}");
+            }
+        }
+    }
     failed
 }

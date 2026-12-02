@@ -373,13 +373,13 @@ impl MetalRenderer {
             .newLibraryWithSource_options_error(&NSString::from_str(SHADERS), None)
             .map_err(|e| format!("the shaders did not compile: {e}"))?;
         let premultiplied = Some((MTLBlendFactor::One, MTLBlendFactor::OneMinusSourceAlpha));
-        let alpha = Some((MTLBlendFactor::SourceAlpha, MTLBlendFactor::OneMinusSourceAlpha));
         let pipes = Pipelines {
             bg: pipeline(&device, &library, "bg_vs", "bg_fs", None)?,
             glyph: pipeline(&device, &library, "glyph_vs", "glyph_fs", premultiplied)?,
             color_glyph: pipeline(&device, &library, "glyph_vs", "color_glyph_fs", premultiplied)?,
             rect: pipeline(&device, &library, "rect_vs", "rect_fs", None)?,
-            flash: pipeline(&device, &library, "bg_vs", "bg_fs", alpha)?,
+            // The flash's color comes premultiplied (`flash_premultiplied`).
+            flash: pipeline(&device, &library, "bg_vs", "bg_fs", premultiplied)?,
             ui: pipeline(&device, &library, "ui_vs", "ui_fs", premultiplied)?,
         };
         Ok(MetalRenderer {
@@ -493,7 +493,7 @@ impl MetalRenderer {
                 row: 0,
                 span: 1,
                 flags: BgInstance::EXTEND_RIGHT | BgInstance::EXTEND_DOWN,
-                color,
+                color: patter_render::flash_premultiplied(color),
             };
             let vp = [self.viewport.w as f32, self.viewport.h as f32];
             let cell = [self.viewport.w as i32, self.viewport.h as i32];

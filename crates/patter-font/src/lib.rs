@@ -638,6 +638,17 @@ impl Fonts {
                 // A clear while rasterizing empties the map: the slot, taken
                 // after it, goes into the new one.
                 let slot = self.rasterize(&GlyphKey::Cluster(String::from(cluster), style as u8, span));
+                if self.clusters.len() >= CACHE_CAP {
+                    // Clusters that draw nothing take no atlas room, so the
+                    // atlas filling up never drops them (a program printing
+                    // distinct ones grew the map without limit): they go
+                    // first; if that is not enough, everything (a dropped
+                    // glyph is drawn again when it is next needed).
+                    self.clusters.retain(|_, e| e.iter().any(|s| matches!(s, Some(Some(_)))));
+                    if self.clusters.len() >= CACHE_CAP / 2 {
+                        self.clusters.clear();
+                    }
+                }
                 match self.clusters.get_mut(cluster) {
                     Some(e) => e[i] = Some(slot),
                     None => {
@@ -655,6 +666,13 @@ impl Fonts {
         // If the atlas was cleared while adding this glyph, the slot was
         // taken after the clear (valid) and the caches were reset.
         let slot = self.rasterize(&key);
+        if self.cache.len() >= CACHE_CAP {
+            // As for clusters: characters that draw nothing first.
+            self.cache.retain(|_, s| s.is_some());
+            if self.cache.len() >= CACHE_CAP / 2 {
+                self.cache.clear();
+            }
+        }
         self.cache.insert(key, slot);
         slot
     }
@@ -669,8 +687,17 @@ impl Fonts {
             return *r;
         }
         let found = self.resolve_uncached(c, style, emoji);
-        self.resolved.insert(key, found);
+        self.remember_resolved(key, found);
         found
+    }
+
+    /// Remembers which face draws a character (a pure cache: emptied when
+    /// it gets large; every character in every style would be some 100 MB).
+    fn remember_resolved(&mut self, key: (char, u8), found: Option<(FaceRef, u16)>) {
+        if self.resolved.len() >= CACHE_CAP {
+            self.resolved.clear();
+        }
+        self.resolved.insert(key, found);
     }
 
     /// The face and glyph that draw `c` from outlines only (a color font's
@@ -686,7 +713,7 @@ impl Fonts {
         if found.is_none() {
             found = self.resolve_fallback(c, style, false, true);
         }
-        self.resolved.insert(key, found);
+        self.remember_resolved(key, found);
         found
     }
 
@@ -705,11 +732,16 @@ impl Fonts {
         if found.is_none() {
             found = self.resolve_fallback(c, style, false, true);
         }
-        // Text no other font has: a color font already loaded, never one
-        // loaded for it (Apple's emoji font is 188 MB; a Nerd icon with no
-        // Nerd font must not read it).
+        // Text no other font has: a color font. One is loaded for it only
+        // if the character is an emoji or pictograph (🛠 and ⏺ are text by
+        // default, and often only the emoji font has them: they were boxes
+        // until some emoji had loaded the font, and stayed boxes after).
+        // Anything else takes a color font only if it is loaded already
+        // (Apple's emoji font is 188 MB; a Nerd icon with no Nerd font
+        // must not read it), and no color font has those anyway.
         if found.is_none() && !emoji {
-            found = self.resolve_fallback(c, style, true, false);
+            let p = patter_unicode::props(c);
+            found = self.resolve_fallback(c, style, true, p.is_emoji() || p.is_extended_pictographic());
         }
         found
     }
@@ -740,8 +772,9 @@ impl Fonts {
     }
 
     /// The face of fallback `slot`, loading it on first use. A lookup that
-    /// found nothing has loaded every fallback, so no cached miss is made
-    /// wrong by a later load.
+    /// found nothing has loaded every fallback that could have the
+    /// character (`resolve_uncached`), so no cached miss is made wrong by a
+    /// later load.
     fn fallback_face(&mut self, slot: usize) -> Option<u16> {
         match &self.fallback[slot] {
             Slot::Loaded(i) => Some(*i),
@@ -988,6 +1021,10 @@ impl Fonts {
         })
     }
 }
+
+/// Entries a glyph cache holds before it is thinned out (`glyph_cluster`,
+/// `glyph_uncached`, `remember_resolved`).
+const CACHE_CAP: usize = 16 * 1024;
 
 /// The slot of a cluster's glyph for a style and a span (1 or 2) in
 /// `Fonts::clusters`.
@@ -1237,6 +1274,59 @@ mod tests {
         cfg.fallback.push(emoji_font("TFTestEmojiCBDT.ttf").into());
         let mut f = Fonts::new(cfg);
         assert!(f.glyph_cluster("\u{2764}\u{FE0E}", Style::Regular, 1).unwrap().color);
+    }
+
+    /// Clusters that draw nothing (a space with marks no font has) take no
+    /// atlas room, so nothing emptied the cache of them: a program printing
+    /// distinct ones grew it without limit (43 MB for 2.5 MB of output).
+    #[test]
+    fn the_cluster_cache_is_bounded_for_clusters_that_draw_nothing() {
+        let mut f = Fonts::new(FontConfig::new(dejavu(), 16.0));
+        let mut drawn = 0;
+        for i in 0..60_000u32 {
+            let a = char::from_u32(0xE0100 + i % 240).unwrap();
+            let b = char::from_u32(0xE0100 + (i / 240) % 240).unwrap();
+            let cluster: String = [' ', a, b].iter().collect();
+            drawn += f.glyph_cluster(&cluster, Style::Regular, 1).is_some() as u32;
+        }
+        assert_eq!(drawn, 0, "these clusters draw nothing");
+        assert_eq!(f.evictions(), 0, "and take no atlas room, so the atlas never empties the cache");
+        assert!(f.clusters.len() <= CACHE_CAP, "{} clusters cached", f.clusters.len());
+        // Single characters that draw nothing, and the face lookups, too.
+        for i in 0..60_000u32 {
+            let c = char::from_u32(0xF0000 + i).unwrap();
+            let _ = f.glyph_char(c, Style::Regular, 1);
+        }
+        assert!(f.cache.len() <= CACHE_CAP && f.resolved.len() <= CACHE_CAP);
+        // What is drawn after the caches were thinned is still right.
+        let x = f.glyph_char('é', Style::Regular, 1).unwrap();
+        assert_eq!(f.glyph_char('é', Style::Regular, 1), Some(x));
+    }
+
+    /// A pictograph that is text by default and that only the (lazily
+    /// loaded) emoji font has is drawn from it whatever was shown before:
+    /// it was a missing-glyph box until an emoji had loaded the font, and
+    /// the cached miss kept it a box afterwards.
+    #[test]
+    fn a_text_pictograph_of_the_emoji_font_draws_the_same_whatever_came_first() {
+        let cjk = || FontData::parse(include_bytes!("../../../tests/fonts/PatterTestCJK.ttf").to_vec()).unwrap();
+        let fonts = || {
+            let mut cfg = FontConfig::new(cjk(), 16.0);
+            cfg.fallback =
+                alloc::vec![Fallback::Lazy(LazyFace::new(|| Some(emoji_font("TFTestEmojiSbix.ttf"))).with_color(true))];
+            Fonts::new(cfg)
+        };
+        assert!(!cjk().has_glyph('\u{2764}') && emoji_font("TFTestEmojiSbix.ttf").can_draw('\u{2764}'));
+        let mut a = fonts(); // an emoji first, then the heart
+        assert!(a.glyph_char('\u{1F600}', Style::Regular, 2).unwrap().color);
+        assert!(a.glyph_char('\u{2764}', Style::Regular, 1).unwrap().color);
+        let mut b = fonts(); // the heart first
+        assert_eq!(b.loaded_fallbacks(), 0);
+        assert!(b.glyph_char('\u{2764}', Style::Regular, 1).unwrap().color, "false: a missing-glyph box");
+        // A character that is no pictograph does not load the emoji font.
+        let mut c = fonts();
+        let _ = c.glyph_char('\u{E0A0}', Style::Regular, 1);
+        assert_eq!(c.loaded_fallbacks(), 0, "a Nerd icon must not read the emoji font");
     }
 
     /// A color font's glyph without an image (Apple Color Emoji maps

@@ -199,6 +199,15 @@ pub trait Renderer {
     }
 }
 
+/// The visual bell's color as it is blended: premultiplied by its alpha in
+/// whole bytes, then over every pixel of the frame with [`blend_over`]
+/// (the arithmetic of UI quads and glyphs, which every GPU matches; the
+/// frame stays opaque).
+pub fn flash_premultiplied(color: Rgba) -> Rgba {
+    let m = |k: usize| mul255(u32::from(color[k]), u32::from(color[3])) as u8;
+    [m(0), m(1), m(2), color[3]]
+}
+
 /// What the application needs from a GPU backend beyond [`Renderer`]: the
 /// window's back buffer is not kept between frames, the visual bell, and
 /// offscreen drawing (screenshots, the GPU-versus-software checks).

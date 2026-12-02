@@ -250,6 +250,15 @@ fn uniforms_layout() -> UniformBlockLayout {
     }
 }
 
+/// Instances the buffer of glyph run `k` starts with. A frame is one run
+/// unless its text is on several atlas pages; then a run ends at every
+/// change of page (thousands of runs for a screen of CJK text over three
+/// pages), and each run's buffer is kept: at 1024 instances each they took
+/// 42 MiB. Buffers grow to what their run needs.
+fn run_capacity(k: usize) -> usize {
+    if k == 0 { 1024 } else { 16 }
+}
+
 /// A growable instance buffer.
 struct Instances {
     buffer: BufferId,
@@ -258,7 +267,11 @@ struct Instances {
 
 impl Instances {
     fn new(ctx: &mut dyn RenderingBackend, item: usize) -> Instances {
-        let capacity = 1024;
+        Instances::with_capacity(ctx, item, 1024)
+    }
+
+    /// A buffer for `capacity` instances to start with (it grows).
+    fn with_capacity(ctx: &mut dyn RenderingBackend, item: usize, capacity: usize) -> Instances {
         let buffer =
             ctx.new_buffer(BufferType::VertexBuffer, BufferUsage::Stream, BufferSource::empty::<u8>(capacity * item));
         Instances { buffer, capacity }
@@ -413,8 +426,10 @@ impl MiniquadRenderer {
             s,
             PipelineParams::default(),
         );
-        // The visual bell: the background shader, alpha-blended, one instance
-        // covering the viewport (cell = viewport, both EXTEND flags).
+        // The visual bell: the background shader, blended as premultiplied
+        // (`flash_premultiplied`: the frame stays opaque, and the rounding
+        // is the one every GPU matches), one instance covering the viewport
+        // (cell = viewport, both EXTEND flags).
         let s = shader(c, BG_VS, BG_FS, &[]);
         let flash_pipe = c.new_pipeline(
             &[BufferLayout::default(), per_instance(std::mem::size_of::<BgInstance>())],
@@ -424,14 +439,7 @@ impl MiniquadRenderer {
                 VertexAttribute::with_buffer("a_color", VertexFormat::Byte4, 1),
             ],
             s,
-            PipelineParams {
-                color_blend: Some(BlendState::new(
-                    Equation::Add,
-                    BlendFactor::Value(BlendValue::SourceAlpha),
-                    BlendFactor::OneMinusValue(BlendValue::SourceAlpha),
-                )),
-                ..Default::default()
-            },
+            blended,
         );
         let s = shader(c, UI_VS, UI_FS, &["tex"]);
         let ui_pipe = c.new_pipeline(
@@ -781,7 +789,8 @@ impl Renderer for MiniquadRenderer {
         }
         for (k, &(pi, first, n)) in runs.iter().enumerate() {
             while self.glyphs.len() <= k {
-                let inst = Instances::new(&mut *self.ctx, std::mem::size_of::<GlyphInstance>());
+                let capacity = run_capacity(self.glyphs.len());
+                let inst = Instances::with_capacity(&mut *self.ctx, std::mem::size_of::<GlyphInstance>(), capacity);
                 self.glyphs.push(inst);
             }
             self.glyphs[k].upload(&mut *self.ctx, &self.scratch[first..first + n]);
@@ -810,7 +819,7 @@ impl Renderer for MiniquadRenderer {
                 row: 0,
                 span: 1,
                 flags: BgInstance::EXTEND_RIGHT | BgInstance::EXTEND_DOWN,
-                color,
+                color: patter_render::flash_premultiplied(color),
             };
             self.ctx.buffer_update(self.flash_buf, BufferSource::slice(std::slice::from_ref(&inst)));
             let vp = [self.viewport.w as f32, self.viewport.h as f32];

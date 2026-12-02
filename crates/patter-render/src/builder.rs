@@ -378,6 +378,10 @@ impl FrameBuilder {
                     d
                 }));
             }
+            // Where the rows' own glyphs and decorations end: what the
+            // overlays add after is not the last row's (`clear_cells` for a
+            // preedit there cut link underlines of other rows).
+            self.row_starts.push((self.glyphs.len(), self.deco.len()));
             self.overlays(term, fonts, overlays, &ctx, m, vis_cols, vis_lines);
             if fonts.generation() == generation || attempt == 1 {
                 break;

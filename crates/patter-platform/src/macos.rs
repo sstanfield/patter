@@ -129,15 +129,21 @@ fn post_event(ev: PlatformEvent) {
     request_draw();
 }
 
-/// Asks for a draw from the run loop (coalesced until it is drawn).
+/// Asks for a draw from the run loop (coalesced until it is drawn). Before
+/// the wake source exists (AppKit calling the delegate while the window is
+/// set up) nothing is pending: the flag set with nothing signalled made
+/// every later request a no-op, and the window was not drawn until another
+/// thread woke the loop.
 fn request_draw() {
-    if !DRAW_PENDING.replace(true) {
-        WAKE.with_borrow(|w| {
-            if let Some(w) = w {
-                w.signal();
-            }
-        });
+    if DRAW_PENDING.get() {
+        return;
     }
+    WAKE.with_borrow(|w| {
+        if let Some(w) = w {
+            DRAW_PENDING.set(true);
+            w.signal();
+        }
+    });
 }
 
 /// The run-loop source other threads signal to make the main thread draw.
@@ -501,12 +507,23 @@ define_class!(
 /// either).
 fn text_of(string: &AnyObject) -> String {
     if let Some(a) = string.downcast_ref::<NSAttributedString>() {
-        a.string().to_string()
+        utf16_text(&a.string())
     } else if let Some(s) = string.downcast_ref::<NSString>() {
-        s.to_string()
+        utf16_text(s)
     } else {
         String::new()
     }
+}
+
+/// An `NSString`'s text from its UTF-16 units, unpaired surrogates left
+/// out. Not `NSString::to_string`: for a string that is not valid UTF-16
+/// (an input method can send one) `UTF8String` is NULL, which objc2 turns
+/// into a slice (undefined behaviour; an abort in debug builds, the whole
+/// string lost in release builds).
+fn utf16_text(s: &NSString) -> String {
+    // (Every index is below the string's length.)
+    let units = (0..s.length()).map(|i| s.characterAtIndex(i));
+    char::decode_utf16(units).filter_map(Result::ok).collect()
 }
 
 impl PatterView {
@@ -1158,6 +1175,33 @@ mod tests {
         fn open_url(&mut self, _: &str) {}
         fn open_path(&mut self, _: &std::path::Path, _: bool) {}
         fn set_content_size(&mut self, _: u32, _: u32) {}
+    }
+
+    /// Text from the input system with an unpaired surrogate keeps the
+    /// rest (it aborted debug builds and lost the whole string in release).
+    #[test]
+    fn text_with_an_unpaired_surrogate_keeps_the_rest() {
+        let units: [u16; 7] = [0x61, 0x62, 0xD800, 0x63, 0xD83D, 0xDE00, 0x64];
+        // SAFETY: `units` is seven UTF-16 code units, copied by NSString.
+        let s = unsafe {
+            NSString::initWithCharacters_length(
+                <NSString as objc2::AnyThread>::alloc(),
+                std::ptr::NonNull::from(&units).cast(),
+                units.len(),
+            )
+        };
+        assert_eq!(text_of(&s), "abc😀d");
+        assert_eq!(text_of(&NSString::from_str("plain é 中")), "plain é 中");
+    }
+
+    /// A draw asked for before the wake source exists is not recorded as
+    /// pending (nothing was signalled: later requests were then no-ops).
+    #[test]
+    fn a_draw_requested_before_the_wake_source_exists_is_not_pending() {
+        assert!(WAKE.with_borrow(|w| w.is_none()));
+        DRAW_PENDING.set(false);
+        request_draw();
+        assert!(!DRAW_PENDING.get());
     }
 
     /// Events from before the application exists are dropped (a resize at

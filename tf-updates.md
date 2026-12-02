@@ -32,6 +32,7 @@ Open, most important first:
 | M-2 | Set the window title at runtime | OSC 0/2 on X11/Wayland |
 | M-8 | macOS activation and the "minimized" events | nothing (patter works around it; macOS fallback only) |
 | M-7 | `delete_texture` leaves a stale binding | nothing (patter never deletes textures) |
+| M-9 | `schedule_update` from another thread can panic the main loop (`try_lock().unwrap()`) | nothing now (patter no longer calls it on X11/Wayland); it comes back with M-1 |
 | M-4 | Scale-factor change event | nothing (patter checks on resize) |
 | M-5, M-6 | PRIMARY / clipboard, IME preedit | nothing in patter now; Turbo Ferret's own use |
 | T-6 | Small font items (UI face in a `.ttc`, name language, copies) | nothing |
@@ -146,6 +147,24 @@ front on the first frame, and ignores both events. **Change.** Activate with
 `window_minimized_event` call from `windowDidMove:`; report focus as focus
 (M-3) and minimizing only from `windowDidMiniaturize:` / X11 `UnmapNotify`
 / the Wayland toplevel state.
+
+### M-9 `schedule_update` from another thread can panic the main loop (miniquad: X11, Wayland)
+
+**Bug** (found by review, 2026-12-01; by reading, not seen). The X11 and
+Wayland main loops read miniquad's shared display state with
+`native_display().try_lock().unwrap()`, once per loop iteration and once
+per event (`linux_x11.rs`, `linux_wayland.rs`). `window::schedule_update()`
+takes the same lock with `lock()` and sends on a channel while holding it.
+Called from another thread (which is its purpose), it can hold the lock at
+the moment the main loop's `try_lock` runs: `WouldBlock`, the `unwrap`
+panics, the window is gone. Rare (the lock is held some 60 ns per wake),
+but a terminal wakes thousands of times a second under output. **Now.**
+patter calls `schedule_update` only when miniquad's loop blocks (macOS
+fallback, or `PATTER_BLOCKING=1`); on X11/Wayland the loop does not block
+(M-1) and the call did nothing there anyway. **Change.** `lock()` instead
+of `try_lock().unwrap()` in the main loops (or keep the wake flag in an
+atomic outside the mutex). Needed before M-1 is useful: a blocking loop is
+woken exactly this way.
 
 ## turbo-ferret-ttf
 

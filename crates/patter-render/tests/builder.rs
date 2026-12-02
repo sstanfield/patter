@@ -312,3 +312,25 @@ fn an_atlas_overflow_grows_it_and_does_not_thrash() {
     // Every character is drawn (none dropped once the atlas had grown).
     assert!(glyphs >= text.chars().count() - 1, "{glyphs}");
 }
+
+/// Text being composed on the last row does not cut the underline of a
+/// hovered link on another row: the last row's decorations were taken to
+/// run to the end of the list, which the overlays had added to.
+#[test]
+fn preedit_on_the_last_row_leaves_a_link_underline_on_another_row_alone() {
+    let mut f = fonts();
+    let m = f.metrics();
+    // A link on row 0, columns 0..10; the cursor on the last row at column 2.
+    let t = term(20, 3, "http://x.y\x1b[3;3H");
+    let view = Size::new(20 * m.width, 3 * m.height);
+    let link = [Span { row: 0, col0: 0, col1: 10 }];
+    let underlines = |preedit: Option<&str>, f: &mut Fonts| -> Vec<(i16, u16)> {
+        let mut b = FrameBuilder::new(FrameOptions::default());
+        let ov = Overlays { link: &link, preedit, ..Overlays::default() };
+        let frame = b.build(&t, f, view, &ov);
+        frame.decorations.iter().filter(|d| (d.pos[1] as u32) < m.height).map(|d| (d.pos[0], d.size[0])).collect()
+    };
+    let without = underlines(None, &mut f);
+    assert_eq!(without, [(0, 10 * m.width as u16)]);
+    assert_eq!(underlines(Some("ab"), &mut f), without, "composing on row 2 changed the underline on row 0");
+}

@@ -255,9 +255,19 @@ pub fn best_style<'a>(faces: impl Iterator<Item = &'a Entry>, bold: bool, italic
     })
 }
 
+/// Font files larger than this are not read (the largest known, Apple's
+/// emoji collection, is under 200 MB).
+const MAX_FONT_FILE: u64 = 1 << 30;
+
 /// The faces of a font file, one entry each (several for a `.ttc`); none if
 /// it is not a font. Faces that do not parse are left out.
 pub fn read_file(path: &Path) -> Vec<Entry> {
+    // Only regular files of a sane size: reading a FIFO named like a font
+    // blocks for ever, and a link to a device reads until memory runs out
+    // (the scan runs on the main thread).
+    if !fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= MAX_FONT_FILE) {
+        return Vec::new();
+    }
     let Ok(data) = fs::read(path) else { return Vec::new() };
     // Each face is parsed from its own read of the file (from the page
     // cache), one at a time: copying the file for each face held several

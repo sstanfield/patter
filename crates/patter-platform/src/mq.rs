@@ -24,6 +24,17 @@ fn wake_works() -> bool {
     cfg!(target_os = "macos")
 }
 
+/// True if a wake from another thread calls miniquad's `schedule_update`:
+/// only when its event loop blocks. `schedule_update` takes miniquad's
+/// display lock, and miniquad's main loop reads that lock with
+/// `try_lock().unwrap()` once per iteration and per event: a wake landing
+/// in between panics the main thread (tf-updates.md M-9). Without a
+/// blocking loop the call does nothing anyway (the loop draws every
+/// iteration), so there the risk is not taken.
+fn wake_schedules_update(blocking: bool) -> bool {
+    blocking
+}
+
 /// miniquad's configuration for `cfg`.
 fn mq_conf(cfg: &WindowConfig, blocking: bool) -> Conf {
     let platform = MqConf {
@@ -53,7 +64,8 @@ fn mq_conf(cfg: &WindowConfig, blocking: bool) -> Conf {
 /// Opens the window and runs until it closes. `make` builds the application
 /// once the window and its context exist.
 pub fn run(cfg: WindowConfig, make: impl FnOnce(&mut dyn Platform, Gpu) -> Box<dyn App> + 'static) {
-    let conf = mq_conf(&cfg, cfg.blocking.unwrap_or_else(wake_works));
+    let blocking = cfg.blocking.unwrap_or_else(wake_works);
+    let conf = mq_conf(&cfg, blocking);
     let text_first = x11_will_be_used(cfg.wayland);
     let mut make = Some(make);
     set_alive(true);
@@ -66,7 +78,7 @@ pub fn run(cfg: WindowConfig, make: impl FnOnce(&mut dyn Platform, Gpu) -> Box<d
         };
         #[cfg(not(all(unix, not(target_os = "macos"))))]
         let clipboard = SystemClipboard::default();
-        let mut plat = MqPlatform { clipboard, title: cfg.title };
+        let mut plat = MqPlatform { clipboard, title: cfg.title, blocking };
         let gpu = Gpu::Gl(miniquad::window::new_rendering_backend());
         let app = (make.take().unwrap())(&mut plat, gpu);
         Box::new(Stage {
@@ -85,6 +97,8 @@ pub fn run(cfg: WindowConfig, make: impl FnOnce(&mut dyn Platform, Gpu) -> Box<d
 struct MqPlatform {
     clipboard: SystemClipboard,
     title: String,
+    /// miniquad's event loop blocks (it must be woken to draw).
+    blocking: bool,
 }
 
 /// The system clipboard: miniquad's on X11 and Wayland; `pbcopy`/`pbpaste` on
@@ -97,9 +111,29 @@ struct SystemClipboard {
     memory: MemoryClipboard,
     #[cfg(all(unix, not(target_os = "macos")))]
     primary: Option<crate::x11_primary::X11Primary>,
+    /// X11: the last primary selection was too big to offer to other
+    /// programs and is only in `memory`.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    primary_kept: bool,
     /// macOS: `pbcopy` runs on a thread of its own (it takes milliseconds,
     /// and applications can set the clipboard with OSC 52 at will).
     copier: Option<std::sync::mpsc::Sender<String>>,
+}
+
+/// What a middle click pastes on X11. `owner`: what PRIMARY's owner gave
+/// (`None`: nobody owns it; `Some(None)`: an owner that gave nothing
+/// usable). patter's own remembered selection is pasted only when it is
+/// still the latest: too big to offer (`kept`), and nobody has selected
+/// anything since. It used to be the fallback whenever the read failed: a
+/// slow or large selection in another program pasted patter's older text
+/// (a command line, say) instead of nothing.
+#[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
+fn primary_text(owner: Option<Option<String>>, kept: bool, memory: impl FnOnce() -> Option<String>) -> Option<String> {
+    match owner {
+        Some(text) => text,
+        None if kept => memory(),
+        None => None,
+    }
 }
 
 /// Starts a thread that hands texts to `sink`, skipping to the newest when
@@ -122,7 +156,7 @@ impl Clipboard for SystemClipboard {
         self.memory.set(kind, text);
         #[cfg(all(unix, not(target_os = "macos")))]
         if let (ClipboardKind::Primary, Some(p)) = (kind, &self.primary) {
-            p.set(text);
+            self.primary_kept = !p.set(text);
         }
         if kind == ClipboardKind::Clipboard {
             if cfg!(target_os = "macos") {
@@ -152,10 +186,17 @@ impl Clipboard for SystemClipboard {
             }
         }
         #[cfg(all(unix, not(target_os = "macos")))]
-        if let (ClipboardKind::Primary, Some(p)) = (kind, &self.primary)
-            && let Some(text) = p.get()
-        {
-            return Some(text);
+        if let (ClipboardKind::Primary, Some(p)) = (kind, &self.primary) {
+            use crate::x11_primary::Primary;
+            return primary_text(
+                match p.get() {
+                    Primary::Text(t) => Some(Some(t)),
+                    Primary::NoOwner => None,
+                    Primary::Failed => Some(None),
+                },
+                self.primary_kept,
+                || self.memory.get(kind),
+            );
         }
         self.memory.get(kind)
     }
@@ -223,12 +264,15 @@ impl Platform for MqPlatform {
     }
 
     fn waker(&self) -> Waker {
-        Waker::new(|| {
+        let schedule = wake_schedules_update(self.blocking);
+        Waker::new(move || {
             let alive = ALIVE.lock().unwrap_or_else(|e| e.into_inner());
             if !*alive {
                 return;
             }
-            miniquad::window::schedule_update();
+            if schedule {
+                miniquad::window::schedule_update();
+            }
             #[cfg(target_os = "macos")]
             crate::apple::post_wake_event();
         })
@@ -498,6 +542,36 @@ mod tests {
     /// The window class is patter's, not miniquad's "miniquad-application":
     /// the desktop entry's `StartupWMClass=patter` and Wayland's app id
     /// depend on it; `-c` changes it (review, after M9).
+    /// A middle click on X11 pastes what PRIMARY's owner gives, or nothing:
+    /// patter's own older selection only when it was too big to offer and
+    /// nobody has selected anything since.
+    #[test]
+    fn a_failed_primary_read_pastes_nothing_older() {
+        let old = || Some(String::from("rm -rf build"));
+        let text = |s: &str| Some(Some(s.to_string()));
+        assert_eq!(primary_text(text("new"), false, old).as_deref(), Some("new"));
+        assert_eq!(primary_text(text("new"), true, old).as_deref(), Some("new"));
+        // The owner did not answer in time, or sends it in pieces.
+        assert_eq!(primary_text(Some(None), false, old), None);
+        assert_eq!(primary_text(Some(None), true, old), None);
+        // Nobody owns PRIMARY.
+        assert_eq!(primary_text(None, false, old), None);
+        assert_eq!(primary_text(None, true, old).as_deref(), Some("rm -rf build"), "patter's own, too big to offer");
+    }
+
+    /// X11 and Wayland run miniquad's loop without blocking (it cannot be
+    /// woken, tf-updates.md M-1): wakes from the parser and timer threads
+    /// must not call `schedule_update` there (M-9: it can panic the main
+    /// thread, and does nothing in that mode).
+    #[test]
+    fn wakes_leave_miniquads_lock_alone_unless_the_loop_blocks() {
+        assert!(!wake_schedules_update(false));
+        assert!(wake_schedules_update(true));
+        if !cfg!(target_os = "macos") {
+            assert!(!wake_schedules_update(wake_works()), "the default on X11 and Wayland");
+        }
+    }
+
     #[test]
     fn the_window_class_is_patters() {
         let cfg = WindowConfig::default();
@@ -523,7 +597,7 @@ mod tests {
 
     fn stage(text_first: bool) -> (Stage, std::rc::Rc<std::cell::RefCell<Vec<PlatformEvent>>>) {
         let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-        let plat = MqPlatform { clipboard: SystemClipboard::default(), title: String::new() };
+        let plat = MqPlatform { clipboard: SystemClipboard::default(), title: String::new(), blocking: false };
         let app = Box::new(Recorder(log.clone()));
         let stage = Stage {
             app,
