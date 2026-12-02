@@ -1869,6 +1869,64 @@ is resized under it; the popups still do not follow a configuration reload
 (the "Later" list above), so a reloaded key binding shows in the menu and
 in Help (both are built when opened) but new colors do not.
 
+## The multiplexer, pitter (2026-12-02, planned; no code yet)
+
+The plan is `design/multiplexer-plan.md`; these are the decisions Steve
+has made on it. Its open ones are in its section 14.
+
+**D-84 pitter is a generic server; patter is not a special client.** One
+server per user holds the sessions; the only client is a pump on a
+terminal, and the server draws the layout with escape sequences, as tmux
+does. patter's interface (select with the mouse, copy, search, scrollback,
+prompt jumps) is built into pitter with the code patter uses, so it is
+there in every terminal. Steve: "I want to have the same core interface
+but that could be done by just implementing that in pitter I think (then
+I would also get it in any terminal I run in not just patter)"; then "the
+generic server is probably the way to go".
+
+- The plan's first draft had a second, native client: patter kept a
+  mirror of each pane's terminal (restored from a snapshot, fed the
+  program's bytes) and drew panes itself. Dropped, because the interface
+  had to be built in pitter anyway for other terminals; because it needed
+  `Term` cut into window and pane, a multi-pane frame builder, a canonical
+  serialization of all terminal state, an in-band protocol for ssh and
+  the identical core on both ends; and because it was not faster (every
+  byte parsed twice, two scrollbacks).
+- Given up: pitter's prompts are drawn in cells, not patter's popups, and
+  patter has no splits without pitter. `PLAN.md`'s non-goal "tabs, splits"
+  stands.
+- What patter must change is small: shared code leaves the binary crate
+  (key types, key and mouse policy, the configuration parser, the I/O
+  threads), and D-85.
+
+**D-85 A terminal hands its shortcuts to the program through a DEC
+private mode, in-band.** For Cmd+C or Cmd+F to act on a pitter pane,
+patter must not act on them itself. No standard exists (kitty and WezTerm:
+a variable the program sets and the user's configuration tests; Ghostty:
+binding prefixes), so: one private mode the program sets, answered by
+DECRQM. While it is set the terminal sends the chords of its per-session
+actions (copy, find, select all, scrolling, prompt jumps) to the program
+in `CSI u` form, and Cmd chords it has no window action for; it keeps
+paste (a program must not get a way to read the clipboard), new window,
+fonts, reload, Help, About and the system menu's keys. Copy is passed
+only when the terminal has no selection of its own. Steve agreed to the
+mode over a side channel (a socket between the two).
+
+- In-band because the tty goes where the session goes (ssh, sudo,
+  containers), keeps keys and text in one order, and needs no pairing of
+  a socket with a window.
+- Safe when set by a stranger (a file shown with `cat`): it only diverts
+  keys to the program that already reads the typing; the worst case is
+  shortcuts that do nothing until a reset, as with mouse reporting left
+  on. Reset and the child's exit end it; a setting turns it off.
+- The bit is the core's and the policy the embedder's, so pitter honours
+  the mode for its own panes: a pitter inside a pitter (local, then one
+  through ssh) gets the session chords at the innermost pane with no
+  second prefix. Which of two nested pitters gets the mux chords (split,
+  next pane) is the plan's open S-5.
+- The mode's number is chosen when it is implemented (the plan's P6),
+  against the numbers other terminals use; there is no registry.
+
 ## Review (2026-12-01, after M8)
 
 Four independent reviewers (core resize and reflow; fonts; renderers and

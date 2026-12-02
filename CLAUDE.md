@@ -18,11 +18,11 @@ patter needs from Turbo Ferret and miniquad is in `tf-updates.md`.
 
 **Read before changing anything substantial:** `design/codebase-guide.md` (how
 the code works, recipes, traps). A companion multiplexer (pitter) is
-planned, not started: `design/multiplexer-plan.md` is the draft plan
-(milestones P0 to P8; its section 13 holds the decisions Steve has not made
-yet), and `design/multiplexer-notes.md` lists the seams to keep (pane versus
-window, frames into a region, a stable row API); keep both current when a
-change touches them. The supported escape sequences, each with its
+planned, not started: `design/multiplexer-plan.md` is the plan (a generic
+server that draws into any terminal, as tmux does, with patter's interface
+built in; milestones P0 to P7; its section 14 holds the decisions Steve
+has not made yet), and `design/multiplexer-notes.md` lists the seams it
+builds on; keep both current when a change touches them. The supported escape sequences, each with its
 test, are in `design/escape-sequences.md`.
 
 ## Where things stand (picking up after a break)
@@ -57,14 +57,18 @@ commit locally, never push (give him the command if asked). Run
   man page; vttest recorded in `design/vttest/`. Helix untested (not
   installed). Next: Steve's daily use on both platforms.
 - **The multiplexer is planned, no code yet** (2026-12-02,
-  `design/multiplexer-plan.md`): a server (`pitter`) with a terminal
-  client for any terminal and patter as a native client whose panes mirror
-  the server's terminals. Its section 3 checked the code: the libraries
-  fit, the application crate does not yet (`Term` is window and session in
-  one; the frame builder takes one terminal; key types and policies need a
-  window system). Waiting on Steve's answers to its section 13 (S-1 to
-  S-12) before P0, which restructures `crates/patter` without changing
-  behaviour.
+  `design/multiplexer-plan.md`; D-84, D-85): a server (`pitter`) with one
+  kind of client, a pump on any terminal; the server draws with escape
+  sequences and does selection, copy, search and scrollback per pane with
+  patter's own code. patter does not draw panes itself (the first draft's
+  native client is dropped). Seamless in patter through one DEC private
+  mode by which patter passes its per-session chords (and Cmd) to the
+  program; pitter honours the same mode for its panes, so pitters nest.
+  The check of the code: the libraries fit; key types, key and mouse
+  policy, the configuration parser and the I/O threads must leave the
+  binary crate (P0, moves only), and the core needs `input::decode`.
+  Waiting on Steve's answers to the plan's section 14 (S-1 to S-10)
+  before P0.
 - **Post-M8 review done** (2026-12-01, "Review (2026-12-01, after M8)" in
   `design/decisions.md`): 14 bugs fixed, each with its test.
 - **Post-M9 review done** (2026-12-01, "Review (2026-12-01, after M9)"): 16

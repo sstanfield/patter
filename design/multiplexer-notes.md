@@ -4,10 +4,13 @@
 mind while patter settles, so a multiplexer can share its code and its
 interfaces. Add to it when a change touches these seams.*
 
-*2026-12-02: the plan now exists, `design/multiplexer-plan.md` (a draft
-awaiting Steve's decisions). Its section 3 checked these seams against the
-code; what it corrected or added is marked "(check)" below. This file stays
-the list of seams; the plan says what is built on them and in what order.*
+*2026-12-02: the plan now exists, `design/multiplexer-plan.md`. Steve chose
+its shape the same day (D-84, D-85): pitter is a generic server that draws
+into any terminal, with patter's interface built into it; patter does not
+draw a session's panes itself. The plan's section 3 checked these seams
+against the code; what it corrected or added is marked "(check)" below,
+and "Which seams the plan uses" at the end says which of them pitter
+builds on and which are only patter's own, should it ever want panes.*
 
 ## What already fits
 
@@ -143,8 +146,33 @@ the list of seams; the plan says what is built on them and in what order.*
     and the peer of a socket are syscalls a multiplexer needs; they go
     there, where `unsafe` is allowed.
 
+21. **(check) Cmd never reaches the program, and the terminal keeps its
+    own shortcuts.** `Keyboard` acts on every bound chord, and the core's
+    key encoders refuse Super. A program that is itself a terminal
+    (pitter) needs both handed over: the plan's pass-through mode (D-85),
+    a bit in the core's `Modes` with the policy in the embedder, which
+    means the actions must be told apart as the session's (copy, find,
+    scrolling, prompt jumps) or the window's (paste, fonts, new window).
+22. **(check) The mouse gestures are in `app.rs`**, in pixels: what a
+    drag, a release, the wheel and a drag past the edge do. The press
+    policy (`mouse.rs`) is already pure; the rest must be a state machine
+    fed with cells for pitter to select as patter does.
+
+## Which seams the plan uses
+
+- **Built on by pitter:** 3 (the VT renderer), 5 and 15 (bindings and key
+  types out of the binary and platform crates), 6 and 7 (with the plan's
+  P5), 8 (the key policy, shared; not the per-pane fields), 9 to 14, 16,
+  18, 20, 21, 22.
+- **Not needed since D-84** (patter does not draw panes): 1 and 2 (pane
+  versus window, frames into a region), 4 (snapshots), 17 (handing the
+  stream over), 19 (a terminal that mirrors another). They stay true of
+  the code and are what local splits or "save scrollback" would start
+  from.
+
 ## Not to do now
 
-No code for any of this until Steve has answered the plan's decisions
-(`design/multiplexer-plan.md`, section 13). The plan starts from 1 and 2
-(its P0); its section 14 says what that risks while `try-me.md` is open.
+No code until Steve has answered the plan's open decisions
+(`design/multiplexer-plan.md`, section 14). The plan's P0 only moves code
+between crates; its P5 is the first that touches what `try-me.md` checks
+by hand (the mouse).
