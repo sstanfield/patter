@@ -249,6 +249,15 @@ having the child exec the test binary itself (`fd_probe_helper`), which lists
 its descriptors with `fcntl`: shells and `ls` open their own descriptors and
 cannot be used for that.
 
+**The other side of a terminal** (for pitter, `lib.rs` behind
+`cfg(unix)`): `RawMode::enter_stdin` (`cfmakeraw`, restored with
+`TCSADRAIN` on drop), `stdin_size`, `on_sigwinch` (the same self-pipe as
+`on_sigusr1`: `on_signal` takes the signal and its slot, one handler
+`signal_to_pipe` serves both), `uid`, `new_session` (`setsid`: the server
+loses the terminal it was started from), `peer_uid` (`SO_PEERCRED` on
+Linux, `getpeereid` elsewhere). `PITTER` is among `STALE_VARS`: pitter
+sets it again for its own panes.
+
 ## The shim (`crates/patter-vt/examples/shim`)
 
 `run.rs` is the runner, `main.rs` the command line; `tests/shim.rs` includes
@@ -650,6 +659,76 @@ pitter. No pixels, fonts or window system.
 - **Timings:** `patter --stats` prints frames, frame times and parse rate
   every second. `PATTER_BLOCKING=1|0` forces the event loop mode;
   `PATTER_BACKEND=x11|wayland` picks the Linux window system.
+
+## patter-mux
+
+pitter's server (the multiplexer plan; P3: one pane per session).
+`#![forbid(unsafe_code)]`; the syscalls are `patter-pty`'s.
+
+- `proto.rs`: frames `u32 len | u8 type | payload`, little-endian, at most
+  16 MiB; `Msg` (`Hello`, `Welcome`, `Refuse`, `Input`, `Resize`, `Detach`,
+  `Output`, `Exit`, `Command`, `Reply`), encoded by hand. Unknown types are
+  skipped and trailing bytes ignored (fields are only appended); `MAJOR`
+  differs: refused. A list's count is checked against the bytes left
+  before allocating.
+- `paths.rs`: `$XDG_RUNTIME_DIR/pitter/<name>`, else
+  `/tmp/pitter-<uid>/<name>`; `ensure_private_dir`/`check_private_dir`:
+  a real directory (not a link), the user's, mode `& 077 == 0`.
+- `pane.rs`: `Pane::spawn`: a `Pty`, a `Terminal` behind
+  `patter-session`'s `SharedLock`, its `Writer` and `spawn_reader`, as
+  patter has them. `queued` keeps a flood of output to one wake in the
+  server's queue.
+- `keys.rs`: `chord_of` (a decoded key as a `patter-keys` chord, for the
+  bindings) and `encode_for_pane` (a decoded key as the pane's bytes:
+  unchanged when both sides use the same encoding, else as patter would
+  send it; releases only with kitty flag 2; Super never without the
+  protocol).
+- `server.rs`: `run` binds (refused if a server answers; a dead one's
+  socket replaced), an accept thread checks the peer's uid, and one thread
+  owns everything (`Server::run`: one `mpsc` queue of `Event`s, deadlines
+  for the ESC wait and frame pacing). Per client: a reader thread (frames
+  to events) and `Out` (a writer thread with a byte count). Per client
+  state: a `Decoder`, a `SequenceMatcher` over the bindings, a `Frame` and
+  a `VtRenderer`, what the outer terminal has been set to (`Outer`: mouse
+  mode and kitty flags, mirrored from the pane), bytes to send before the
+  next frame (setup, title, bell, OSC 52).
+  - Pacing: a frame at once after a quiet spell, then at most one per 16
+    ms; none while more than 1 MiB waits for a client (skipping is safe:
+    the renderer diffs against what it sent), `Drained` resumes.
+  - Sizes: a session takes the size of its active client (the last to
+    attach or type: S-4).
+  - A session ends when its pane's output ends (`SharedLock`'s `eof`,
+    D-80 through `patter-pty`); the server ends with its last session
+    (or 10 s after starting with none).
+  - Trap: a closed client's `Out` goes to `closing` and the server waits
+    (up to 2 s) for those writers before exiting; dropping it lost the last
+    frame and the `Exit` (`the_last_session_ending_is_reported`).
+  - Trap: input from the outer terminal is decoded, never forwarded raw;
+    pastes go through `encode_paste` with sanitizing on, whatever the
+    outer terminal did.
+
+## pitter
+
+The binary (`crates/pitter`, its own version). `main.rs`: options (`-S`,
+`-L`) before the command; `new` (also the default; `-d` sends a
+`new-session` command instead of attaching), `attach`, `ls`, `kill`,
+`kill-server`, `has-session`, and the hidden `__server` (what a client
+starts: `pitter -S path __server`, which calls `new_session` and
+`chdir("/")`). `client.rs`: `connect` (starts the server when allowed,
+reading its stderr only until it answers, so a failure is reported and a
+later write never blocks), `command`, `attach` (raw mode, a stdin thread,
+SIGWINCH, the socket to stdout, then `TEARDOWN` whatever the server set).
+The client refuses to attach to its own server from inside a pane
+(`PITTER`).
+
+Tests (`tests/session.rs`): the client on a `Pty` feeding a `patter-vt`
+terminal, a private socket directory per test in `$TMPDIR` if it is
+short, else `/tmp` (a socket path must be under about 100 bytes; macOS's
+temporary directory is too long),
+`Server`'s drop kills the server. `Tty::paused` stops reading the client's
+terminal (a slow terminal). Descriptor leaks are compared against the same
+command started directly (`ls` has descriptors of its own: 3, and 4 on
+macOS).
 
 ## tools
 

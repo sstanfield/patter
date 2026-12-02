@@ -207,9 +207,10 @@ fn resolve_program(program: &str, path: Option<&OsStr>, base: &Path) -> io::Resu
 
 /// Variables that describe the terminal (or multiplexer pane) this process
 /// was started from: wrong for the child, which is in a new terminal.
-/// `TMUX` makes tmux refuse to start "nested", `WINDOWID` names another
+/// `TMUX` makes tmux refuse to start "nested" (`PITTER`, pitter's own
+/// variable, is set again for its panes), `WINDOWID` names another
 /// window, the rest identify another terminal to programs that look.
-const STALE_VARS: [&str; 17] = [
+const STALE_VARS: [&str; 18] = [
     "LINES",
     "COLUMNS",
     "WINDOWID",
@@ -227,6 +228,7 @@ const STALE_VARS: [&str; 17] = [
     "TMUX",
     "TMUX_PANE",
     "STY",
+    "PITTER",
 ];
 
 /// Prefixes of such variables.
@@ -780,17 +782,24 @@ fn process_cwd(_pid: libc::pid_t) -> Option<PathBuf> {
     None
 }
 
-// ----- SIGUSR1 (configuration reload, `PLAN.md` 11.2) -----
+// ----- Signals to a thread: SIGUSR1 (configuration reload, `PLAN.md`
+// 11.2) and SIGWINCH (pitter's client: its terminal's size changed) -----
 
-/// The write end of the SIGUSR1 pipe (-1 before `on_sigusr1`).
+/// The write end of each signal's pipe (-1 before it is handled).
 static USR1_PIPE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+static WINCH_PIPE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
 
-extern "C" fn usr1_handler(_: libc::c_int) {
-    let fd = USR1_PIPE.load(std::sync::atomic::Ordering::Relaxed);
+extern "C" fn signal_to_pipe(sig: libc::c_int) {
+    let slot = match sig {
+        libc::SIGUSR1 => &USR1_PIPE,
+        libc::SIGWINCH => &WINCH_PIPE,
+        _ => return,
+    };
+    let fd = slot.load(std::sync::atomic::Ordering::Relaxed);
     if fd >= 0 {
         // SAFETY: write is async-signal-safe; a one-byte buffer that lives
-        // for the call. A full pipe drops the byte: a reload is pending
-        // anyway. errno is saved and restored around it.
+        // for the call. A full pipe drops the byte: one is pending anyway.
+        // errno is saved and restored around it.
         unsafe {
             let saved = *errno_location();
             libc::write(fd, b"r".as_ptr().cast(), 1);
@@ -811,7 +820,14 @@ unsafe fn errno_location() -> *mut libc::c_int {
     unsafe { libc::__error() }
 }
 
-pub(crate) fn on_sigusr1(f: Box<dyn Fn() + Send>) -> io::Result<()> {
+/// Calls `f` on a thread named `name` each time `sig` arrives (the
+/// handler only writes to a pipe). Once per signal.
+fn on_signal(
+    sig: libc::c_int,
+    slot: &'static std::sync::atomic::AtomicI32,
+    name: &str,
+    f: Box<dyn Fn() + Send>,
+) -> io::Result<()> {
     let (r, w) = cloexec_pipe()?;
     // SAFETY: nonblocking, so the handler never blocks on a full pipe.
     let flags = cvt(unsafe { libc::fcntl(w.as_raw_fd(), libc::F_GETFL) })?;
@@ -819,20 +835,20 @@ pub(crate) fn on_sigusr1(f: Box<dyn Fn() + Send>) -> io::Result<()> {
     cvt(unsafe { libc::fcntl(w.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK) })?;
     // The write end lives as long as the process (the handler uses it).
     let ordering = std::sync::atomic::Ordering::Relaxed;
-    if USR1_PIPE.compare_exchange(-1, w.as_raw_fd(), ordering, ordering).is_err() {
-        return Err(io::Error::other("SIGUSR1 is already handled"));
+    if slot.compare_exchange(-1, w.as_raw_fd(), ordering, ordering).is_err() {
+        return Err(io::Error::other("the signal is already handled"));
     }
     std::mem::forget(w);
     // SAFETY: a plain sigaction installing an async-signal-safe handler;
     // SA_RESTART so other threads' system calls are not interrupted.
     unsafe {
         let mut sa: libc::sigaction = std::mem::zeroed();
-        sa.sa_sigaction = usr1_handler as *const () as usize;
+        sa.sa_sigaction = signal_to_pipe as *const () as usize;
         sa.sa_flags = libc::SA_RESTART;
         libc::sigemptyset(&mut sa.sa_mask);
-        cvt(libc::sigaction(libc::SIGUSR1, &sa, std::ptr::null_mut()))?;
+        cvt(libc::sigaction(sig, &sa, std::ptr::null_mut()))?;
     }
-    std::thread::Builder::new().name("patter-sigusr1".into()).spawn(move || {
+    std::thread::Builder::new().name(name.into()).spawn(move || {
         let mut file = std::fs::File::from(r);
         let mut buf = [0u8; 16];
         while let Ok(n) = std::io::Read::read(&mut file, &mut buf) {
@@ -843,6 +859,83 @@ pub(crate) fn on_sigusr1(f: Box<dyn Fn() + Send>) -> io::Result<()> {
         }
     })?;
     Ok(())
+}
+
+pub(crate) fn on_sigusr1(f: Box<dyn Fn() + Send>) -> io::Result<()> {
+    on_signal(libc::SIGUSR1, &USR1_PIPE, "patter-sigusr1", f)
+}
+
+pub(crate) fn on_sigwinch(f: Box<dyn Fn() + Send>) -> io::Result<()> {
+    on_signal(libc::SIGWINCH, &WINCH_PIPE, "patter-sigwinch", f)
+}
+
+// ----- The user's side of a terminal, and the server's (pitter) -----
+
+/// Standard input's terminal settings, restored on drop.
+pub(crate) struct RawMode {
+    saved: libc::termios,
+}
+
+impl RawMode {
+    pub(crate) fn enter_stdin() -> io::Result<RawMode> {
+        // SAFETY: termios is plain data; tcgetattr fills it or fails.
+        let mut t: libc::termios = unsafe { std::mem::zeroed() };
+        // SAFETY: fd 0 and a valid termios to fill.
+        cvt(unsafe { libc::tcgetattr(0, &mut t) })?;
+        let saved = t;
+        // SAFETY: cfmakeraw only changes the struct it is given.
+        unsafe { libc::cfmakeraw(&mut t) };
+        // SAFETY: fd 0 and a valid termios.
+        cvt(unsafe { libc::tcsetattr(0, libc::TCSANOW, &t) })?;
+        Ok(RawMode { saved })
+    }
+}
+
+impl Drop for RawMode {
+    fn drop(&mut self) {
+        // SAFETY: fd 0 and the settings read from it. TCSADRAIN: what was
+        // written in raw mode is out before the settings change.
+        unsafe { libc::tcsetattr(0, libc::TCSADRAIN, &self.saved) };
+    }
+}
+
+pub(crate) fn stdin_size() -> io::Result<WinSize> {
+    // SAFETY: winsize is plain data.
+    let mut ws: libc::winsize = unsafe { std::mem::zeroed() };
+    // SAFETY: TIOCGWINSZ fills a winsize; fd 0 may not be a terminal (then
+    // it fails with ENOTTY).
+    cvt(unsafe { libc::ioctl(0, libc::TIOCGWINSZ, &mut ws) })?;
+    Ok(WinSize { cols: ws.ws_col, rows: ws.ws_row, px_w: ws.ws_xpixel, px_h: ws.ws_ypixel })
+}
+
+pub(crate) fn uid() -> u32 {
+    // SAFETY: getuid cannot fail.
+    unsafe { libc::getuid() }
+}
+
+pub(crate) fn new_session() -> io::Result<()> {
+    // SAFETY: no arguments; fails (EPERM) for a process group leader.
+    cvt(unsafe { libc::setsid() }).map(|_| ())
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(crate) fn peer_uid(fd: RawFd) -> io::Result<u32> {
+    // SAFETY: ucred is plain data.
+    let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
+    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    // SAFETY: SO_PEERCRED fills a ucred of `len` bytes.
+    cvt(unsafe {
+        libc::getsockopt(fd, libc::SOL_SOCKET, libc::SO_PEERCRED, (&mut cred as *mut libc::ucred).cast(), &mut len)
+    })?;
+    Ok(cred.uid)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+pub(crate) fn peer_uid(fd: RawFd) -> io::Result<u32> {
+    let (mut uid, mut gid) = (0, 0);
+    // SAFETY: getpeereid fills two ids for a connected Unix socket.
+    cvt(unsafe { libc::getpeereid(fd, &mut uid, &mut gid) })?;
+    Ok(uid)
 }
 
 #[cfg(test)]
@@ -862,6 +955,7 @@ mod tests {
             "TMUX",
             "TMUX_PANE",
             "STY",
+            "PITTER",
             "ITERM_SESSION_ID",
             "ITERM_PROFILE",
             "LC_TERMINAL",
@@ -895,6 +989,26 @@ mod tests {
         assert_eq!(get("TERM").as_deref(), Some(DEFAULT_TERM));
         assert_eq!(get("TERM_PROGRAM").as_deref(), Some("patter"));
         assert_eq!(get("PATTER_X").as_deref(), Some("new"), "the configuration's wins");
+    }
+
+    /// The other end of a socket pair is this process: same user.
+    #[test]
+    fn a_peer_has_our_user_id() {
+        let (a, _b) = std::os::unix::net::UnixStream::pair().unwrap();
+        assert_eq!(peer_uid(a.as_raw_fd()).unwrap(), uid());
+    }
+
+    /// SIGWINCH reaches the function on its thread.
+    #[test]
+    fn sigwinch_calls_the_function() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        on_sigwinch(Box::new(move || {
+            let _ = tx.send(());
+        }))
+        .unwrap();
+        // SAFETY: a signal to this process, which handles it.
+        unsafe { libc::kill(libc::getpid(), libc::SIGWINCH) };
+        rx.recv_timeout(std::time::Duration::from_secs(5)).expect("no call");
     }
 
     /// Where the child starts: the configured directory, else ours; when

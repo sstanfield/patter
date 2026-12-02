@@ -71,7 +71,7 @@ Parameters in `<>`; a missing or 0 count means 1.
 | `s` `u` | SCOSC, SCORC | `scosc_scorc` |
 | `t` | XTWINOPS 14, 18, 22, 23 (no move/resize/iconify) | `xtwinops_size_reports_and_title_stack` |
 | `SP q` | DECSCUSR 0 to 6 (0: the configured shape) | `decscusr_sets_cursor_shape`, `decscusr_zero_and_ris_restore_the_configured_shape` |
-| `> q` | XTVERSION `DCS > \| patter <version> ST` (patter's version, D-82) | `xtversion`, `the_version_reported_is_the_programs` |
+| `> q` | XTVERSION `DCS > \| patter <version> ST` (patter's version, D-82; the embedder's name and version: `pitter <version>` in pitter's panes) | `xtversion`, `the_version_reported_is_the_programs` |
 | `! p` | DECSTR (D-20) | `decstr_soft_reset` |
 | `> u` `< u` `= u` `? u` | kitty keyboard protocol: push, pop, set (modes 1 to 3), query (`CSI ? flags u`); a stack per screen, 16 deep (D-71) | `kitty_keyboard_flags_stack`, `kitty_keyboard_stacks_per_screen`; keys: `kitty_keys` (against kitty's encoder), neovim: `neovim_uses_the_kitty_keyboard_protocol` |
 | `> m` | XTMODKEYS: ignored (not SGR) | `xterm_modify_other_keys_is_not_sgr` |

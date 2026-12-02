@@ -22,3 +22,20 @@ To record it again (vttest installed), from the repository root:
     # then, for each choice N and number of screens S, run the shim with
     #   --size 80x24 --wait-for choice --send 'N\r' --quiet 300
     #   (--quiet 300 --dump --send '\r') x S  -- vttest
+
+## Through pitter (P3 acceptance, 2026-12-02)
+
+`pitter/test-1.txt` and `pitter/test-2.txt`: choices 1 (cursor movements)
+and 2 (screen features) the same way, with vttest in a pitter pane and the
+shim showing pitter's client (`-- pitter -S DIR/s new -- vttest`, a
+private socket directory, `pitter -S DIR/s kill-server` after). Compared
+with `test-1.txt` and `test-2.txt` above: every screen's text, cursor and
+attributes are the same, but for two things that do not show:
+
+- no row of the outer terminal is soft-wrapped (`\` in the dump): pitter
+  places each row with a cursor move, so nothing wraps there;
+- reverse video (DECSCNM) is drawn: pitter sends every cell of a pane in
+  that mode inverted (`attrs ... inverse` in the dump, and cells that were
+  inverse are not), where the direct dump only records the mode.
+
+macOS, vttest 2.7 (20251205).

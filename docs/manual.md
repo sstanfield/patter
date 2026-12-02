@@ -17,6 +17,7 @@ rest is [PLAN.md](../PLAN.md).
 8. [Platforms and environment variables](#8-platforms-and-environment-variables)
 9. [Not yet](#9-not-yet)
 10. [Troubleshooting](#10-troubleshooting)
+11. [pitter, the multiplexer (early)](#11-pitter-the-multiplexer-early)
 
 ## 1. Building and installing
 
@@ -632,3 +633,58 @@ Not there yet (see PLAN.md section 15, "Later"):
 - **Report a rendering problem with a picture:**
   `PATTER_SCREENSHOT=/tmp/s.ppm patter -e your-command` writes the final
   screen.
+
+## 11. pitter, the multiplexer (early)
+
+`pitter` is a separate program built from the same workspace
+(`cargo build --release -p pitter`; `target/release/pitter`). It keeps
+programs running in sessions while no terminal shows them, and draws
+them into any terminal that attaches, as tmux does: patter, xterm, a
+terminal over ssh. Its terminal core is patter's. The plan is
+[design/multiplexer-plan.md](../design/multiplexer-plan.md); this is its
+third step (P3): one pane per session, no splits, windows or status row
+yet.
+
+| Command | What it does |
+|---|---|
+| `pitter` or `pitter new [-s name] [-- program args]` | A new session running the program (default: your shell), attached to this terminal. The first one starts the server |
+| `pitter new -d [-s name] [-- program args]` | The same, without attaching (prints the session's name) |
+| `pitter attach [-t name]` | Attach to a session (default: the one used last) |
+| `pitter ls` | The sessions, their size, and whether a terminal shows them |
+| `pitter kill [-t name]` | End a session (its program is hung up) |
+| `pitter kill-server` | End every session and the server |
+| `pitter -L name ...` | Use the server called `name` (default `default`) |
+| `pitter -S path ...` | Use the server at this socket |
+| `pitter --install-terminfo` | Install the `patter` terminfo entry; panes then get `TERM=patter` |
+
+In a session:
+
+| Keys | What they do |
+|---|---|
+| `ctrl+a` then `d` | Detach: the terminal is left, the session keeps running |
+| `ctrl+a` then `a` | Send `ctrl+a` to the program |
+| `ctrl+a` then any other key | Nothing (both are dropped) |
+
+- **Sessions** are named `0`, `1`, ... unless named with `-s`. A session
+  ends when its program exits (a background job left behind does not keep
+  it, as in patter), and the server ends with its last session.
+- **Size**: a session takes the size of the terminal that typed into it
+  or attached last. A smaller terminal shows the top-left part.
+- **What passes through** to your terminal: the title, the bell,
+  clipboard stores (OSC 52, if your terminal allows them), the cursor's
+  shape, links (OSC 8). The program's mouse mode and kitty keyboard flags
+  are set in your terminal while it runs, so the mouse and keys reach it
+  as it asked; otherwise your terminal's own selection works as usual.
+- **Pastes** are bracketed by your terminal and checked again for the
+  program: control characters are removed (as patter does).
+- **Colours** are sent as your terminal can show them: truecolor when
+  `COLORTERM` is `truecolor` (or the terminal is known to have it), else
+  the nearest of 256 or 16 colours.
+- **Programs in a pane** see `TERM=patter` if the entry is installed
+  (else `xterm-256color`), `TERM_PROGRAM=pitter`, and `PITTER` (the
+  socket, the server's process id, the session). Attaching to a session
+  of the same server from inside one is refused.
+- **The socket** is `$XDG_RUNTIME_DIR/pitter/<name>`, else
+  `/tmp/pitter-<uid>/<name>`. The directory must be yours alone (mode
+  0700); pitter refuses one that is not. A socket's path must be shorter
+  than about 100 bytes.

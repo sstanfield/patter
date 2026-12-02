@@ -1,0 +1,148 @@
+//! The client: a pump between the terminal it runs in and the server. It
+//! puts the terminal in raw mode and passes bytes both ways and size
+//! changes to the server; all the thinking is the server's.
+
+use std::io::{self, Read, Write};
+use std::os::unix::net::UnixStream;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use patter_mux::proto::{Hello, Msg, read_msg, write_msg};
+
+/// What the client sends its terminal on leaving, whatever the server set:
+/// the end of a synchronized update, mouse and focus reports, bracketed
+/// paste off, the kitty flags of before (pop), no link, plain colors, the
+/// cursor back, the main screen and the saved title.
+const TEARDOWN: &[u8] = b"\x1b[?2026l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?1006l\x1b[?1004l\x1b[?2004l\x1b[<u\
+\x1b]8;;\x1b\\\x1b[0m\x1b[?25h\x1b[0 q\x1b[?1049l\x1b[23;0t";
+
+/// Connects to the server at `socket`; if none answers and `start`, starts
+/// one first.
+pub fn connect(socket: &Path, start: bool) -> Result<UnixStream, String> {
+    if let Some(dir) = socket.parent() {
+        patter_mux::paths::check_private_dir(dir).map_err(|e| e.to_string())?;
+    }
+    match UnixStream::connect(socket) {
+        Ok(s) => return Ok(s),
+        // A path too long for a socket: say so, a server would fail alike.
+        Err(e) if e.kind() == io::ErrorKind::InvalidInput => return Err(format!("{}: {e}", socket.display())),
+        Err(_) if start => {}
+        Err(_) => return Err(format!("no server running on {}", socket.display())),
+    }
+    let exe = std::env::current_exe().map_err(|e| format!("cannot find pitter's own program: {e}"))?;
+    // Its standard error is read only if it fails to start; once it is up
+    // the pipe is closed here, so later writes fail rather than block.
+    let mut child = Command::new(exe)
+        .arg("-S")
+        .arg(socket)
+        .arg("__server")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("cannot start the server: {e}"))?;
+    let mut errors = child.stderr.take();
+    let until = Instant::now() + Duration::from_secs(5);
+    let result = loop {
+        match UnixStream::connect(socket) {
+            Ok(s) => break Ok(s),
+            Err(e) => {
+                if let Ok(Some(_)) = child.try_wait() {
+                    let mut text = String::new();
+                    if let Some(mut err) = errors.take() {
+                        let _ = err.read_to_string(&mut text);
+                    }
+                    // Another client may have started one at the same time.
+                    if let Ok(s) = UnixStream::connect(socket) {
+                        break Ok(s);
+                    }
+                    let text = text.trim().trim_start_matches("pitter: ");
+                    break Err(format!(
+                        "the server did not start: {}",
+                        if text.is_empty() { e.to_string() } else { text.to_string() }
+                    ));
+                }
+                if Instant::now() >= until {
+                    break Err(format!("the server did not start: {e}"));
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    };
+    drop(errors);
+    // Reaped when it ends (it may outlive this client by far).
+    std::thread::spawn(move || child.wait());
+    result
+}
+
+/// Sends a command, returns the server's status and text.
+pub fn command(socket: &Path, hello: Hello, args: Vec<String>, start: bool) -> Result<(u8, String), String> {
+    let mut s = connect(socket, start)?;
+    write_msg(&mut s, &Msg::Hello(hello)).map_err(|e| e.to_string())?;
+    write_msg(&mut s, &Msg::Command(args)).map_err(|e| e.to_string())?;
+    loop {
+        match read_msg(&mut s) {
+            Ok(Some(Msg::Reply { status, text })) => return Ok((status, text)),
+            Ok(Some(Msg::Refuse { reason })) => return Err(reason),
+            Ok(Some(_)) => {}
+            Ok(None) | Err(_) => return Err(String::from("lost server")),
+        }
+    }
+}
+
+/// Attaches this terminal to a session until it detaches or the session
+/// ends; returns what to tell the user (`[detached (from session 0)]`).
+pub fn attach(socket: &Path, hello: Hello, start: bool) -> Result<String, String> {
+    let stream = connect(socket, start)?;
+    let mut reader = io::BufReader::new(stream.try_clone().map_err(|e| e.to_string())?);
+    let writer = Arc::new(Mutex::new(stream));
+    write_msg(&mut *writer.lock().unwrap_or_else(|e| e.into_inner()), &Msg::Hello(hello)).map_err(|e| e.to_string())?;
+    match read_msg(&mut reader) {
+        Ok(Some(Msg::Welcome { .. })) => {}
+        Ok(Some(Msg::Refuse { reason })) => return Err(reason),
+        _ => return Err(String::from("lost server")),
+    }
+    let raw = patter_pty::RawMode::enter_stdin().map_err(|e| format!("the terminal: {e}"))?;
+    // The size, whenever it changes.
+    let w = writer.clone();
+    let _ = patter_pty::on_sigwinch(move || {
+        if let Ok(ws) = patter_pty::stdin_size() {
+            let msg = Msg::Resize { cols: ws.cols, rows: ws.rows };
+            let _ = write_msg(&mut *w.lock().unwrap_or_else(|e| e.into_inner()), &msg);
+        }
+    });
+    // The keyboard, as it comes.
+    let w = writer.clone();
+    std::thread::spawn(move || {
+        let mut stdin = io::stdin();
+        let mut buf = vec![0u8; 64 * 1024];
+        loop {
+            let n = match stdin.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => n,
+            };
+            if write_msg(&mut *w.lock().unwrap_or_else(|e| e.into_inner()), &Msg::Input(buf[..n].to_vec())).is_err() {
+                break;
+            }
+        }
+    });
+    let mut out = io::stdout().lock();
+    let reason = loop {
+        match read_msg(&mut reader) {
+            Ok(Some(Msg::Output(b))) => {
+                if out.write_all(&b).and_then(|()| out.flush()).is_err() {
+                    break String::from("lost terminal");
+                }
+            }
+            Ok(Some(Msg::Exit { reason })) => break reason,
+            Ok(Some(_)) => {}
+            Ok(None) | Err(_) => break String::from("lost server"),
+        }
+    };
+    let _ = out.write_all(TEARDOWN);
+    let _ = out.flush();
+    drop(raw);
+    Ok(format!("[{reason}]"))
+}

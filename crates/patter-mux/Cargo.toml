@@ -1,0 +1,15 @@
+[package]
+name = "patter-mux"
+description = "pitter's server: sessions of panes that outlive the terminal they are shown in, drawn into any terminal."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+patter-vt.workspace = true
+patter-pty = { path = "../patter-pty" }
+patter-keys = { path = "../patter-keys" }
+patter-session = { path = "../patter-session" }
+patter-render-vt = { path = "../patter-render-vt" }

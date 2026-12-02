@@ -5,7 +5,8 @@
 pitter itself, and one private mode by which a terminal hands its shortcuts
 to the program inside it (D-84, D-85 in `design/decisions.md`). The first
 draft's native client, where patter mirrored the server's terminals, is
-dropped; section 1 says why. Nothing here is implemented. Section 3 is the
+dropped; section 1 says why. P0 to P3 are implemented (2026-12-02; what
+changed on the way: D-87, D-88). Section 3 is the
 check of the current code; section 14 lists the decisions, all made (D-86). "pitter" is the working name; milestones are P0 to
 P7 so they are not confused with patter's M0 to M9.*
 
@@ -277,8 +278,9 @@ differences work; a major difference is refused with a message that says
 what to do. Since the client only pumps bytes, there is little to differ.
 
 **A slow client never slows a program.** A client's output queue is
-bounded; past the bound the server drops what is queued for it and, when
-its socket drains, draws its screen whole.
+bounded; past the bound the server draws nothing new for it until its
+socket drains, then draws what changed (D-88: frames are diffs from what
+was sent, so skipping them is safe).
 
 ---
 

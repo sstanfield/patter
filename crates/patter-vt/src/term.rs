@@ -78,6 +78,9 @@ pub struct TermOptions {
     /// The version XTVERSION and DA2 report: the program's that embeds the
     /// core (this crate's, [`VERSION`], by default).
     pub version: String,
+    /// The name XTVERSION reports before the version: the program's that
+    /// embeds the core (`patter` by default; pitter's panes say `pitter`).
+    pub program: String,
 }
 
 impl Default for TermOptions {
@@ -91,6 +94,7 @@ impl Default for TermOptions {
             term_name: String::from("patter"),
             cursor_shape: CursorShape::Block,
             version: String::from(VERSION),
+            program: String::from("patter"),
         }
     }
 }
@@ -1705,7 +1709,9 @@ impl Perform for Handler<'_> {
                 // what a version is made of goes back to the program.
                 let version: String =
                     self.st.opts.version.chars().filter(|c| c.is_ascii_alphanumeric() || ".-+".contains(*c)).collect();
-                let reply = format!("\x1bP>|patter {version}\x1b\\");
+                let program: String =
+                    self.st.opts.program.chars().filter(|c| c.is_ascii_alphanumeric() || "-_".contains(*c)).collect();
+                let reply = format!("\x1bP>|{program} {version}\x1b\\");
                 self.host.write_to_pty(reply.as_bytes());
             }
             ([b'!'], b'p') => self.st.soft_reset(),

@@ -515,6 +515,41 @@ Each should look and behave as it does in iTerm2:
 - [ ] Throughput against alacritty: `time cat bigfile` in each (the plan
       wants patter within 1.5×).
 
+## 12. pitter, the multiplexer (P3, new)
+
+Build it: `cargo build --release -p pitter`. It runs anywhere; try it in
+patter first, then in another terminal (Terminal.app or xterm), and over
+ssh on the Linux machine. Commands and keys: manual section 11.
+
+- [ ] `pitter` starts a shell in a session. Type, run `ls --color`, `vim`,
+      `less`, `htop` or `top`: everything looks as it does without pitter
+      (colours, wide characters, emoji, the cursor's shape in vim's insert
+      mode).
+- [ ] `ctrl+a d` detaches: `[detached (from session 0)]`, and the terminal
+      is as before (no stray mouse reporting, the old title back, the
+      screen you had before).
+- [ ] `pitter ls` lists the session; `pitter attach` brings it back, as it
+      was. Attach from a terminal of another size (a new window, or after
+      resizing): the program redraws at that size.
+- [ ] Resize the window while attached: the program follows.
+- [ ] Close the terminal window while attached (or kill the client with
+      `kill -9`): `pitter ls` still lists the session; attach again.
+- [ ] `pitter new -s work` and `pitter attach -t work`; `pitter kill -t
+      work` ends it. `exit` in the last session ends the server
+      (`pitter ls` says `no server running`).
+- [ ] `sleep 300 & exit` ends the session (`[exited]`).
+- [ ] In vim or htop with the mouse on (`:set mouse=a` in vim): clicks and
+      the wheel reach the program. With no program asking for the mouse,
+      selecting text in the terminal works as usual.
+- [ ] Paste a few lines (bracketed paste in the shell; in vim's insert
+      mode): they arrive once, intact.
+- [ ] `printf '\e]2;hello\a'` sets the window title; `printf '\a'` rings;
+      an OSC 52 copy (`printf '\e]52;c;%s\a' $(printf hi | base64)`)
+      reaches patter's clipboard.
+- [ ] In a terminal without truecolor (macOS Terminal.app), colours look
+      close (pitter sends the nearest of 256).
+- [ ] Inside a pane, `pitter attach` says `already in a pitter session`.
+
 ## What to send back
 
 For each problem: the item, what happened, and the output of

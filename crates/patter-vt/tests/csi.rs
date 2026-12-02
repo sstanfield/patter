@@ -281,6 +281,16 @@ fn the_version_reported_is_the_programs() {
     assert_eq!(reply("2.150.7", b"\x1b[>c"), "^[[>1;29907;0c", "a part over 99 does not run into the next");
     // Nothing but a version's characters goes back to the program.
     assert_eq!(reply("1.0\x1b\\\rrm -rf x", b"\x1b[>q"), "^[P>|patter 1.0rm-rfx^[\\");
+    // And the program's name, as the embedder gives it (pitter's panes).
+    let opts = patter_vt::TermOptions {
+        version: String::from("0.1.0"),
+        program: String::from("pitter\x1b]x"),
+        ..Default::default()
+    };
+    let mut t = patter_vt::Terminal::new(patter_vt::GridSize::new(10, 4), opts);
+    let mut h = Rec::default();
+    t.advance(b"\x1b[>q", &mut h);
+    assert_eq!(h.reply(), "^[P>|pitterx 0.1.0^[\\");
 }
 
 #[test]

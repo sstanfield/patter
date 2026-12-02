@@ -45,6 +45,63 @@ pub fn on_sigusr1(f: impl Fn() + Send + 'static) -> io::Result<()> {
     imp::on_sigusr1(Box::new(f))
 }
 
+/// Calls `f`, on a thread of its own, each time the terminal this process
+/// runs in changes size (SIGWINCH). Once per process. Unsupported off Unix.
+pub fn on_sigwinch(f: impl Fn() + Send + 'static) -> io::Result<()> {
+    imp::on_sigwinch(Box::new(f))
+}
+
+/// Standard input's terminal in raw mode (no echo, no line editing, no
+/// signals from keys, bytes as typed) until this is dropped: what a program
+/// that passes the terminal on needs (pitter's client).
+#[cfg(unix)]
+pub struct RawMode {
+    _inner: unix::RawMode,
+}
+
+#[cfg(unix)]
+impl RawMode {
+    /// Puts standard input's terminal in raw mode; fails if it is not a
+    /// terminal.
+    pub fn enter_stdin() -> io::Result<RawMode> {
+        Ok(RawMode { _inner: unix::RawMode::enter_stdin()? })
+    }
+}
+
+#[cfg(unix)]
+impl std::fmt::Debug for RawMode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RawMode")
+    }
+}
+
+/// The size of standard input's terminal.
+#[cfg(unix)]
+pub fn stdin_size() -> io::Result<WinSize> {
+    unix::stdin_size()
+}
+
+/// This process's real user id.
+#[cfg(unix)]
+pub fn uid() -> u32 {
+    unix::uid()
+}
+
+/// Starts a new session with no controlling terminal (`setsid`): a server
+/// started from a terminal no longer gets its hangup. Fails in a process
+/// group leader.
+#[cfg(unix)]
+pub fn new_session() -> io::Result<()> {
+    unix::new_session()
+}
+
+/// The user id of the process at the other end of a Unix socket.
+#[cfg(unix)]
+pub fn peer_uid(stream: &std::os::unix::net::UnixStream) -> io::Result<u32> {
+    use std::os::fd::AsRawFd;
+    unix::peer_uid(stream.as_raw_fd())
+}
+
 /// The `TERM` value set when [`PtyConfig::env`] does not set one.
 pub const DEFAULT_TERM: &str = "xterm-256color";
 

@@ -239,7 +239,7 @@ dependencies = [
 
 [[package]]
 name = "patter"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "patter-font",
  "patter-keys",
@@ -268,6 +268,17 @@ dependencies = [
 [[package]]
 name = "patter-keys"
 version = "0.1.0"
+
+[[package]]
+name = "patter-mux"
+version = "0.1.0"
+dependencies = [
+ "patter-keys",
+ "patter-pty",
+ "patter-render-vt",
+ "patter-session",
+ "patter-vt",
+]
 
 [[package]]
 name = "patter-platform"
@@ -383,6 +394,16 @@ version = "0.1.0"
 dependencies = [
  "patter-font",
  "patter-render",
+ "patter-vt",
+]
+
+[[package]]
+name = "pitter"
+version = "0.1.0"
+dependencies = [
+ "patter-mux",
+ "patter-pty",
+ "patter-session",
  "patter-vt",
 ]
 

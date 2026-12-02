@@ -1869,7 +1869,7 @@ is resized under it; the popups still do not follow a configuration reload
 (the "Later" list above), so a reloaded key binding shows in the menu and
 in Help (both are built when opened) but new colors do not.
 
-## The multiplexer, pitter (2026-12-02; P0 to P2 done)
+## The multiplexer, pitter (2026-12-02; P0 to P3 done)
 
 The plan is `design/multiplexer-plan.md`; these are the decisions Steve
 has made on it, then the ones made while building it.
@@ -1977,6 +1977,53 @@ with the last frame it sent, cell by cell, and writes the changed spans
   not show otherwise); a cell holding a control character is drawn as
   U+FFFD and link targets lose control characters, so a pane's program
   cannot reach the outer terminal with sequences of its own.
+
+**D-88 P3 as built: one pane per session, and what was settled on the
+way.** Steve: "go ahead with P0 to P3". `patter-mux` (protocol, paths,
+pane, keys, server) and the `pitter` binary (version 0.1.0).
+
+- **The protocol's hello** carries what attaching needs in one message:
+  the kind of connection (attach or command), `TERM`, `COLORTERM`, the
+  size, the session, whether it may or must be created, and for a new one
+  the program and directory. Commands are argument lists, as on the
+  command line; `pitter new -d` is the `new-session` command.
+- **The server starts on demand**: the client runs `pitter -S path
+  __server` (standard error read until it answers, so a failure is
+  reported); the server calls `setsid` and goes to `/`. It exits with its
+  last session, or 10 s after starting with none.
+- **Mouse and kitty flags follow the pane**: the server sets in the outer
+  terminal the mouse mode and kitty flags the pane's program asked for
+  (always SGR encoding), so a program gets keys and the mouse as it asked
+  and, otherwise, the outer terminal's own selection still works. pitter's
+  own selection (P5) will change this. The kitty flags are pushed on
+  attach and popped by the client on leaving.
+- **A slow client skips frames** instead of having its queue dropped and
+  its screen redrawn whole (the plan's section 6): while more than 1 MiB
+  waits for it nothing new is drawn for it, and since the renderer diffs
+  against what it sent, the next frame is right. Memory per client: 1 MiB
+  and one frame.
+- **Leader**: `ctrl+a d` detaches, `ctrl+a a` sends `ctrl+a` (screen's
+  convention); the leader then a key bound to nothing drops both (tmux's
+  way). Fixed bindings for now; `pitter.conf` is P4.
+- **XTVERSION in a pane** is `pitter <version>`, the form patter's has
+  (`TermOptions::program`, new; S-9 wrote `pitter(version)`).
+- **Capabilities come from `TERM` and `COLORTERM` only**: no queries at
+  attach yet, so `same_widths` is off even in patter (a cursor move after
+  each non-ASCII cell; correct, a few bytes more).
+- **The socket path** must fit `sun_path` (104 bytes on macOS); the client
+  says so rather than starting a server that cannot listen.
+- **Attaching to one's own server from inside a pane is refused**
+  (`PITTER` names the socket), as tmux refuses nesting without unsetting
+  `TMUX`; another server's sessions can be attached (nesting is P6).
+- Found while testing: a server that left with its last session dropped
+  its clients' queues, so a client that was behind saw `[lost server]`
+  instead of the end; closed clients' writers are now waited for (test
+  `the_last_session_ending_is_reported`, which makes the client slow).
+- vttest's cursor and screen tests through pitter are the same as direct
+  but for wrap markers and reverse video drawn as inverse cells
+  (`design/vttest/README.md`).
+- patter itself: `PITTER` joins the variables its children do not
+  inherit; 0.2.3.
 
 ## Review (2026-12-01, after M8)
 

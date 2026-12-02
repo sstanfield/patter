@@ -12,6 +12,8 @@ members = [
     "crates/patter-render-vt",
     "crates/patter-keys",
     "crates/patter-session",
+    "crates/patter-mux",
+    "crates/pitter",
     "crates/patter-platform",
     "crates/patter",
     "tools/ucdgen",

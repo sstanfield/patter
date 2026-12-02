@@ -4,6 +4,10 @@
 mind while patter settles, so a multiplexer can share its code and its
 interfaces. Add to it when a change touches these seams.*
 
+*2026-12-02, later: P0 to P3 are built (`patter-keys`, `patter-session`,
+`input::decode`, `patter-render-vt`, `patter-mux`, `pitter`); seam 21's
+mode and seam 22's gestures are still ahead (P5, P6).*
+
 *2026-12-02: the plan now exists, `design/multiplexer-plan.md`. Steve chose
 its shape the same day (D-84, D-85): pitter is a generic server that draws
 into any terminal, with patter's interface built into it; patter does not
