@@ -545,13 +545,19 @@ pub fn encode_mouse(ev: MouseEvent, modes: &Modes, out: &mut Vec<u8>) -> bool {
 }
 
 /// Encodes pasted text. Newlines become CR. With bracketed paste (2004) the
-/// text is wrapped in `ESC[200~ … ESC[201~` and every ESC inside is removed,
-/// so pasted content cannot end the bracket early. Without it, and with
-/// `sanitize`, C0 controls other than HT, CR and LF (and DEL) are removed.
+/// text is wrapped in `ESC[200~ … ESC[201~` and every control character
+/// inside other than HT, CR and LF is removed, so pasted content cannot end
+/// the bracket early: not with ESC (the end marker itself), and not with a
+/// character the terminal driver acts on before the program reads it
+/// (Ctrl+C interrupts zsh and bash in the middle of the paste, and what
+/// follows is then read as typed: a command line and its Enter). Without
+/// bracketed paste the same characters are removed if `sanitize`. C0, DEL
+/// and C1 (U+0080 to U+009F) count as control characters.
 pub fn encode_paste(text: &str, modes: &Modes, sanitize: bool, out: &mut Vec<u8>) {
     if modes.bracketed_paste {
         out.extend_from_slice(b"\x1b[200~");
     }
+    let strip = sanitize || modes.bracketed_paste;
     let bytes = text.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
@@ -565,9 +571,10 @@ pub fn encode_paste(text: &str, modes: &Modes, sanitize: bool, out: &mut Vec<u8>
                 }
             }
             b'\n' => out.push(b'\r'),
-            0x1b if modes.bracketed_paste => {}
             b'\t' => out.push(b),
-            0x00..=0x1f | 0x7f if sanitize && !modes.bracketed_paste => {}
+            0x00..=0x1f | 0x7f if strip => {}
+            // A C1 control in UTF-8: 0xC2 and a byte from 0x80 to 0x9F.
+            0xc2 if strip && bytes.get(i).is_some_and(|n| (0x80..=0x9f).contains(n)) => i += 1,
             _ => out.push(b),
         }
     }

@@ -181,15 +181,24 @@ fn paste_normalizes_newlines() {
 fn paste_without_brackets_strips_controls() {
     let m = Modes::default();
     assert_eq!(paste("a\x1b[31mb\tc\x07\x7fd", &m, true), "a[31mb\tcd");
-    assert_eq!(paste("a\x1bb", &m, false), "a^[b");
+    assert_eq!(paste("a\u{9b}31mb", &m, true), "a31mb");
+    assert_eq!(paste("a\x1bb\x03\u{9b}", &m, false), "a^[b\x03\u{9b}");
 }
 
 #[test]
 fn bracketed_paste_cannot_be_escaped() {
     let m = Modes { bracketed_paste: true, ..Modes::default() };
     assert_eq!(paste("x\x1b[201~rm -rf /\n", &m, true), "^[[200~x[201~rm -rf /\r^[[201~");
-    // Other controls are kept inside brackets: the application decides.
-    assert_eq!(paste("a\tb\x03", &m, true), "^[[200~a\tb\x03^[[201~");
+    // Ctrl+C interrupts zsh and bash in the middle of a paste (the terminal
+    // driver sends the signal before they read it), and the rest is then
+    // read as typed: no control character gets in, whatever `sanitize` says
+    // (it is for programs without bracketed paste). Tabs and newlines stay.
+    for sanitize in [true, false] {
+        assert_eq!(paste("echo one\x03rm -rf /\n", &m, sanitize), "^[[200~echo onerm -rf /\r^[[201~");
+        assert_eq!(paste("a\tb\x04\x1a\x1c\x15\x7f\x00c", &m, sanitize), "^[[200~a\tbc^[[201~");
+        // C1 controls (CSI as U+009B) too; other two-byte characters stay.
+        assert_eq!(paste("a\u{9b}201~b\u{80}\u{9f}é\u{a0}", &m, sanitize), "^[[200~a201~bé\u{a0}^[[201~");
+    }
 }
 
 #[test]
