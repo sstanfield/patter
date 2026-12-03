@@ -266,16 +266,13 @@ impl Glx {
         }
 
         // _sapp_x11_grab_error_handler(libx11);
-        let attribs: [libc::c_int; 8] = [
-            GLX_CONTEXT_MAJOR_VERSION_ARB,
-            2,
-            GLX_CONTEXT_MINOR_VERSION_ARB,
-            1,
-            GLX_CONTEXT_FLAGS_ARB,
-            GLX_CONTEXT_CORE_PROFILE_BIT_ARB,
-            0,
-            0,
-        ];
+        // Version 2.1 or later, no flags, no profile: the driver gives its
+        // newest compatibility context, which is what the GL layer is
+        // written for (GLSL 100, no vertex array object). Upstream also
+        // passed GLX_CONTEXT_FLAGS_ARB with the value of
+        // GLX_CONTEXT_CORE_PROFILE_BIT_ARB, which among the flags is the
+        // debug bit: every window ran on a debug context.
+        let attribs: [libc::c_int; 6] = [GLX_CONTEXT_MAJOR_VERSION_ARB, 2, GLX_CONTEXT_MINOR_VERSION_ARB, 1, 0, 0];
         let glx_ctx = self.extensions.glxCreateContextAttribsARB.unwrap()(
             display,
             self.fbconfig,
@@ -470,7 +467,7 @@ pub unsafe extern "C" fn gl_choose_fbconfig(
                     ((*desired).depth_bits - (*current).depth_bits) * ((*desired).depth_bits - (*current).depth_bits);
             }
             if (*desired).stencil_bits != -1 {
-                extra_diff = ((*desired).stencil_bits - (*current).stencil_bits)
+                extra_diff += ((*desired).stencil_bits - (*current).stencil_bits)
                     * ((*desired).stencil_bits - (*current).stencil_bits);
             }
             if (*desired).samples != -1 {
@@ -497,4 +494,39 @@ pub unsafe extern "C" fn gl_choose_fbconfig(
         }
     }
     closest
+}
+
+#[cfg(test)]
+mod fbconfig_tests {
+    use super::{gl_choose_fbconfig, GLFBConfig};
+
+    /// Review of the copy: between configurations that miss nothing and
+    /// have the wanted color sizes, the sizes of the other buffers decide
+    /// ("lastly size match for other buffers", above). The stencil term is
+    /// assigned where the others are added, so the alpha and depth
+    /// differences before it are lost and the first such configuration
+    /// wins whatever its depth and alpha sizes.
+    #[test]
+    fn the_depth_size_decides_between_configs_that_are_otherwise_equal() {
+        let desired = GLFBConfig {
+            red_bits: 8,
+            green_bits: 8,
+            blue_bits: 8,
+            alpha_bits: 8,
+            depth_bits: 24,
+            stencil_bits: 8,
+            samples: 0,
+            doublebuffer: true,
+            handle: 0,
+        };
+        // A 16-bit depth buffer where 24 are wanted, listed first; then
+        // the configuration that is exactly what is wanted.
+        let alternatives = [GLFBConfig { depth_bits: 16, handle: 1, ..desired }, GLFBConfig { handle: 2, ..desired }];
+        // SAFETY: both pointers are to live values, and the count is the
+        // array's length.
+        let closest = unsafe { gl_choose_fbconfig(&desired, alternatives.as_ptr(), 2) };
+        assert!(!closest.is_null());
+        // SAFETY: not null, so it points into `alternatives`.
+        assert_eq!(unsafe { (*closest).handle }, 2, "the configuration with the wanted depth size");
+    }
 }

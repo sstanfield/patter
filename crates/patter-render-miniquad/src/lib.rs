@@ -360,12 +360,14 @@ fn shader(ctx: &mut dyn RenderingBackend, vs: &str, fs: &str, images: &[&str]) -
 
 impl MiniquadRenderer {
     /// Builds the pipelines on the window's context. Panics without
-    /// instancing (GL 2.1 / GLES 2), which patter needs.
+    /// instanced arrays or texture swizzle (OpenGL before 3.3 without the
+    /// two extensions, GLES 2), which patter needs.
     pub fn new(mut ctx: Box<dyn RenderingBackend>) -> MiniquadRenderer {
+        let info = ctx.info();
         assert!(
-            ctx.info().features.instancing,
-            "patter needs OpenGL 3.3 / GLES 3 (instancing); this context is {}",
-            ctx.info().gl_version_string
+            info.features.instancing && info.features.alpha_swizzle,
+            "patter needs OpenGL 3.3 or GLES 3 (instanced arrays, texture swizzle); this context is {}",
+            info.gl_version_string
         );
         let c = &mut *ctx;
         let corners: [f32; 8] = [0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0];

@@ -42,18 +42,12 @@ jobs:
       - name: X11 PRIMARY selection (under Xvfb)
         if: runner.os == 'Linux'
         run: xvfb-run -a cargo test -p patter-platform primary -- --nocapture
-      - name: The event loop waits and is woken from another thread (under Xvfb)
+      # The copy of miniquad and the OpenGL renderer: every test that opens
+      # a window or needs a GL context (they skip without a display, so the
+      # workspace run above passed over them).
+      - name: Window and OpenGL tests (under Xvfb)
         if: runner.os == 'Linux'
-        run: xvfb-run -a cargo test -p patter-miniquad --test wake -- --nocapture
-      - name: The window's title changes while it is open (under Xvfb; xwininfo reads it)
-        if: runner.os == 'Linux'
-        run: xvfb-run -a cargo test -p patter-miniquad --test title -- --nocapture
-      - name: Focus and the keypad, driven over a second X connection (under Xvfb)
-        if: runner.os == 'Linux'
-        run: xvfb-run -a cargo test -p patter-miniquad --test input -- --nocapture
-      - name: A texture made after a deletion holds its own pixels (under Xvfb)
-        if: runner.os == 'Linux'
-        run: xvfb-run -a cargo test -p patter-miniquad --test texture -- --nocapture
+        run: xvfb-run -a -s "-screen 0 1600x1200x24" cargo test -p patter-miniquad -p patter-render-miniquad --no-fail-fast
       - name: OpenGL renderer against the software renderer (under Xvfb)
         if: runner.os == 'Linux'
         run: xvfb-run -a -s "-screen 0 1600x1200x24" cargo run -p patter-render-miniquad --example check

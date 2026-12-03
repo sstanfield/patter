@@ -180,7 +180,11 @@ pub unsafe fn create_egl_context(
         EGL_ALPHA_SIZE, alpha_size,
         EGL_DEPTH_SIZE, 16,
         EGL_STENCIL_SIZE, 0,
-        EGL_SAMPLES, sample_count as u32,
+        // "At least this many", and 1 is a multisampled buffer of one
+        // sample: only 0 asks for none (upstream passed the default count
+        // of 1 and got a 4x buffer on Mesa: four times the memory and a
+        // resolve every frame).
+        EGL_SAMPLES, if sample_count > 1 { sample_count as u32 } else { 0 },
         EGL_NONE,
     ];
     let mut available_cfgs: Vec<EGLConfig> = vec![null_mut(); 32];

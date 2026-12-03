@@ -537,11 +537,16 @@ pub struct Features {
     /// With resolve_attachments: false, not-none resolve_img in new_render_pass will
     /// result in a runtime panic.
     pub resolve_attachments: bool,
+    /// `TextureFormat::Alpha` textures give their value as alpha (patter's:
+    /// the layer stores it in the red channel and has OpenGL swizzle it,
+    /// which is OpenGL 3.3, GLES 3 or an extension; without it the alpha
+    /// read is 1 everywhere and nothing reported it).
+    pub alpha_swizzle: bool,
 }
 
 impl Default for Features {
     fn default() -> Features {
-        Features { instancing: true, resolve_attachments: true }
+        Features { instancing: true, resolve_attachments: true, alpha_swizzle: true }
     }
 }
 

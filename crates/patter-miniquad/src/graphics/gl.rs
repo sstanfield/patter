@@ -90,7 +90,10 @@ impl From<TextureFormat> for (GLenum, GLenum, GLenum) {
         match format {
             TextureFormat::RGB8 => (GL_RGB, GL_RGB, GL_UNSIGNED_BYTE),
             TextureFormat::RGBA8 => (GL_RGBA, GL_RGBA, GL_UNSIGNED_BYTE),
-            TextureFormat::RGBA16F => (GL_RGBA16F, GL_RGBA, GL_FLOAT),
+            // Four 16-bit floats a texel, which is what `TextureFormat::size`
+            // counts (upstream said GL_FLOAT: OpenGL then read 16 bytes a
+            // texel from a slice checked for 8).
+            TextureFormat::RGBA16F => (GL_RGBA16F, GL_RGBA, GL_HALF_FLOAT),
             TextureFormat::Depth => (GL_DEPTH_COMPONENT, GL_DEPTH_COMPONENT, GL_UNSIGNED_SHORT),
             TextureFormat::Depth32 => (GL_DEPTH_COMPONENT, GL_DEPTH_COMPONENT, GL_FLOAT),
             TextureFormat::Alpha => (GL_R8, GL_RED, GL_UNSIGNED_BYTE), // texture updates will swizzle Red -> Alpha
@@ -297,6 +300,10 @@ impl Texture {
         ctx.cache.bind_texture(0, self.params.kind.into(), raw);
 
         let (internal_format, format, pixel_type) = self.params.format.into();
+        if let Some(source) = source {
+            // OpenGL reads this many bytes whatever the slice holds.
+            assert_eq!(self.size(width, height), source.len(), "texture_resize: the data is not the new size");
+        }
 
         self.params.width = width;
         self.params.height = height;
@@ -376,9 +383,18 @@ impl Texture {
         let raw = self.raw.texture().expect("read_pixels not yet implemented for RenderBuffer(multisampled) textures");
 
         let (_, format, pixel_type) = self.params.format.into();
+        // OpenGL writes this many bytes whatever the slice can take.
+        assert!(
+            bytes.len() >= self.size(self.params.width, self.params.height),
+            "texture_read_pixels: the slice is shorter than the texture"
+        );
 
         let mut fbo = 0;
         unsafe {
+            // Rows one after the other, as the uploads are (the default
+            // pads each row to four bytes: wrong pixels for a texture whose
+            // rows are not a multiple of four, and a write past the slice).
+            glPixelStorei(GL_PACK_ALIGNMENT, 1);
             let mut binded_fbo: i32 = 0;
             glGetIntegerv(gl::GL_DRAW_FRAMEBUFFER_BINDING, &mut binded_fbo);
             glGenFramebuffers(1, &mut fbo);
@@ -532,7 +548,13 @@ fn load_shader_internal(
 ) -> Result<ShaderInternal, ShaderError> {
     unsafe {
         let vertex_shader = load_shader(GL_VERTEX_SHADER, vertex_shader)?;
-        let fragment_shader = load_shader(GL_FRAGMENT_SHADER, fragment_shader)?;
+        let fragment_shader = match load_shader(GL_FRAGMENT_SHADER, fragment_shader) {
+            Ok(shader) => shader,
+            Err(e) => {
+                glDeleteShader(vertex_shader);
+                return Err(e);
+            }
+        };
 
         let program = glCreateProgram();
         glAttachShader(program, vertex_shader);
@@ -550,14 +572,12 @@ fn load_shader_internal(
             let mut max_length: i32 = 0;
             glGetProgramiv(program, GL_INFO_LOG_LENGTH, &mut max_length as *mut _);
 
-            let mut error_message = vec![0u8; max_length as usize + 1];
-            glGetProgramInfoLog(program, max_length, &mut max_length as *mut _, error_message.as_mut_ptr() as *mut _);
-            assert!(max_length >= 1);
-            let error_message = std::string::String::from_utf8_lossy(&error_message[0..max_length as usize - 1]);
-            return Err(ShaderError::LinkError(error_message.to_string()));
+            let mut error_message = vec![0u8; max_length.max(0) as usize + 1];
+            let mut written: i32 = 0;
+            glGetProgramInfoLog(program, max_length, &mut written as *mut _, error_message.as_mut_ptr() as *mut _);
+            glDeleteProgram(program);
+            return Err(ShaderError::LinkError(info_log(&error_message, written)));
         }
-
-        glUseProgram(program);
 
         #[rustfmt::skip]
         let images = meta.images.iter().map(|name| ShaderImage {
@@ -585,8 +605,11 @@ pub fn load_shader(shader_type: GLenum, source: &str) -> Result<GLuint, ShaderEr
         assert!(shader != 0);
 
         let cstring = CString::new(source)?;
-        let csource = [cstring];
-        glShaderSource(shader, 1, csource.as_ptr() as *const _, std::ptr::null());
+        // One pointer to the source (upstream passed a `[CString]` as an
+        // array of C pointers, which holds only while that is how the
+        // standard library lays a `CString` out).
+        let csource: *const GLchar = cstring.as_ptr();
+        glShaderSource(shader, 1, &csource, std::ptr::null());
         glCompileShader(shader);
 
         let mut is_compiled = 0;
@@ -595,17 +618,11 @@ pub fn load_shader(shader_type: GLenum, source: &str) -> Result<GLuint, ShaderEr
             let mut max_length: i32 = 0;
             glGetShaderiv(shader, GL_INFO_LOG_LENGTH, &mut max_length as *mut _);
 
-            let mut error_message = vec![0u8; max_length as usize + 1];
-            glGetShaderInfoLog(shader, max_length, &mut max_length as *mut _, error_message.as_mut_ptr() as *mut _);
-
-            assert!(max_length >= 1);
-            let mut error_message =
-                std::string::String::from_utf8_lossy(&error_message[0..max_length as usize - 1]).into_owned();
-
-            // On Wasm + Chrome, for unknown reason, string with zero-terminator is returned. On Firefox there is no zero-terminators in JavaScript string.
-            if error_message.ends_with('\0') {
-                error_message.pop();
-            }
+            let mut error_message = vec![0u8; max_length.max(0) as usize + 1];
+            let mut written: i32 = 0;
+            glGetShaderInfoLog(shader, max_length, &mut written as *mut _, error_message.as_mut_ptr() as *mut _);
+            let error_message = info_log(&error_message, written);
+            glDeleteShader(shader);
 
             return Err(ShaderError::CompilationError {
                 shader_type: match shader_type {
@@ -712,17 +729,79 @@ impl GlContext {
     }
 }
 
+/// The context's version from `GL_VERSION`: whether it is OpenGL ES, and
+/// its major and minor numbers (0.0 for a string that has none).
+fn gl_version(version: &str) -> (bool, u32, u32) {
+    let (es, rest) = match version.strip_prefix("OpenGL ES") {
+        // "OpenGL ES 3.2 Mesa ..." and the 1.x forms "OpenGL ES-CM 1.1".
+        Some(rest) => (true, rest.trim_start_matches(|c: char| c == '-' || c.is_ascii_alphabetic()).trim_start()),
+        None => (false, version),
+    };
+    let mut numbers = rest.split(|c: char| !c.is_ascii_digit()).map(|n| n.parse::<u32>().unwrap_or(0));
+    let major = numbers.next().unwrap_or(0);
+    let minor = numbers.next().unwrap_or(0);
+    (es, major, minor)
+}
+
+/// What a context can do, from its version and its extensions (`has`).
+/// Upstream went by the version string's first character alone and took
+/// everything that was not "2" for modern: a 3.0 to 3.2 context was told
+/// to have instanced arrays (core in 3.3) and drew garbage.
+fn features_of(version: &str, has: &dyn Fn(&str) -> bool) -> Features {
+    let (es, major, minor) = gl_version(version);
+    let at_least = |a: u32, b: u32| (major, minor) >= (a, b);
+    if es {
+        let es3 = major >= 3;
+        return Features { instancing: es3, resolve_attachments: es3, alpha_swizzle: es3 };
+    }
+    Features {
+        instancing: at_least(3, 3) || (at_least(2, 0) && has("GL_ARB_instanced_arrays")),
+        resolve_attachments: at_least(3, 0),
+        alpha_swizzle: at_least(3, 3) || has("GL_ARB_texture_swizzle") || has("GL_EXT_texture_swizzle"),
+    }
+}
+
+/// The names of the context's extensions. A compatibility or old context
+/// gives them as one string; a core context one by one.
+fn gl_extensions() -> Vec<String> {
+    // SAFETY: a context is current (the caller is its creation); the
+    // strings GL returns are NUL-terminated and stay valid for the context.
+    unsafe {
+        let all = glGetString(GL_EXTENSIONS);
+        if !all.is_null() {
+            let all = std::ffi::CStr::from_ptr(all as _).to_string_lossy();
+            return all.split_whitespace().map(String::from).collect();
+        }
+        // The query above is an error in a core context: forget it.
+        while glGetError() != 0 {}
+        let mut count = 0;
+        glGetIntegerv(GL_NUM_EXTENSIONS, &mut count);
+        (0..count.max(0) as u32)
+            .filter_map(|i| {
+                let name = glGetStringi(GL_EXTENSIONS, i);
+                (!name.is_null()).then(|| std::ffi::CStr::from_ptr(name as _).to_string_lossy().into_owned())
+            })
+            .collect()
+    }
+}
+
+/// The text of a shader's or program's info log: the `written` characters
+/// OpenGL said it wrote (the count leaves out the NUL), without a NUL some
+/// drivers count all the same. Upstream cut the log's last character and
+/// panicked on an empty log.
+fn info_log(log: &[u8], written: i32) -> String {
+    let written = (written.max(0) as usize).min(log.len());
+    String::from_utf8_lossy(&log[..written]).trim_end_matches('\0').to_string()
+}
+
 #[allow(clippy::field_reassign_with_default)]
 fn gl_info() -> ContextInfo {
     let version_string = unsafe { glGetString(super::gl::GL_VERSION) };
     let gl_version_string = unsafe { std::ffi::CStr::from_ptr(version_string as _) }.to_str().unwrap().to_string();
     //let gles2 = !gles3 && gl_version_string.contains("OpenGL ES");
 
-    let gl2 = gl_version_string.is_empty()
-        || gl_version_string.starts_with("2")
-        || gl_version_string.starts_with("OpenGL ES 2");
-
-    let features = Features { instancing: !gl2, resolve_attachments: !gl2 };
+    let extensions = gl_extensions();
+    let features = features_of(&gl_version_string, &|name| extensions.iter().any(|e| e == name));
 
     let mut glsl_support = GlslSupport::default();
 
@@ -758,6 +837,9 @@ impl RenderingBackend for GlContext {
     fn new_shader(&mut self, shader: ShaderSource, meta: ShaderMeta) -> Result<ShaderId, ShaderError> {
         let ShaderSource::Glsl { fragment, vertex } = shader;
         let shader = load_shader_internal(vertex, fragment, meta)?;
+        // (Upstream left the new program in use here: a shader made between
+        // `apply_pipeline` and `draw` took over the draw. Nothing in the
+        // making of a shader needs it in use.)
         Ok(ShaderId(self.shaders.add(shader)))
     }
 
@@ -789,6 +871,9 @@ impl RenderingBackend for GlContext {
     }
 
     fn delete_pipeline(&mut self, pipeline: Pipeline) {
+        if self.cache.cur_pipeline == Some(pipeline) {
+            self.cache.cur_pipeline = None;
+        }
         self.pipelines.remove(pipeline.0);
     }
 
@@ -956,10 +1041,19 @@ impl RenderingBackend for GlContext {
                     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0 + i as u32, GL_TEXTURE_2D, raw, 0);
                     let fb_status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
                     assert!(fb_status != 0);
-                    glDrawBuffers(1, attachments.as_ptr() as _);
+                    // This framebuffer's one texture is at attachment `i`
+                    // (upstream named attachment 0 for every one of them,
+                    // so only the first attachment was ever resolved).
+                    glDrawBuffers(1, &attachments[i] as *const _ as _);
                 }
             }
-            glBindFramebuffer(GL_FRAMEBUFFER, self.default_framebuffer);
+            // Back to what was bound: a pass made while another is being
+            // drawn must not send the rest of that one to the window.
+            let bound = match self.cache.cur_pass {
+                Some(pass) => self.passes[pass.0].gl_fb,
+                None => self.default_framebuffer,
+            };
+            glBindFramebuffer(GL_FRAMEBUFFER, bound);
         }
         let pass = RenderPassInternal { gl_fb, color_textures: color_img.to_vec(), resolves, depth_texture: depth_img };
 
@@ -1094,15 +1188,22 @@ impl RenderingBackend for GlContext {
                 glEnable(GL_SCISSOR_TEST);
             }
 
-            if pipeline.params.depth_write {
-                unsafe {
+            // The test and the write are two settings (upstream tested
+            // only where it wrote: a pipeline that compares against the
+            // depth buffer without writing to it was not tested at all).
+            // OpenGL writes depth only while the test is enabled, so a
+            // pipeline that writes without comparing still enables it, with
+            // its comparison (`Always`).
+            let depth_write = pipeline.params.depth_write;
+            let depth_test = !matches!(pipeline.params.depth_test, Comparison::Always);
+            unsafe {
+                if depth_write || depth_test {
                     glEnable(GL_DEPTH_TEST);
-                    glDepthFunc(pipeline.params.depth_test.into())
-                }
-            } else {
-                unsafe {
+                    glDepthFunc(pipeline.params.depth_test.into());
+                } else {
                     glDisable(GL_DEPTH_TEST);
                 }
+                glDepthMask(depth_write as _);
             }
 
             match pipeline.params.front_face_order {
@@ -1315,10 +1416,10 @@ impl RenderingBackend for GlContext {
         for uniform in shader.uniforms.iter() {
             use UniformType::*;
 
-            assert!(
-                offset as i32 <= size as i32 - uniform.uniform_type.size() as i32 / 4,
-                "Uniforms struct does not match shader uniforms layout"
-            );
+            // `offset` counts 4-byte values, `size` bytes: OpenGL reads the
+            // whole of this uniform (every element of an array) from there.
+            let end = offset * 4 + uniform.uniform_type.size() * uniform.array_count.max(0) as usize;
+            assert!(end <= size, "Uniforms struct does not match shader uniforms layout");
 
             unsafe {
                 let data = (uniform_ptr as *const f32).add(offset);
@@ -1384,7 +1485,17 @@ impl RenderingBackend for GlContext {
         }
 
         if bits != 0 {
+            // A clear obeys the masks the last pipeline left: write every
+            // channel and the depth for it (the next pipeline sets its own
+            // again: the color mask through the cache, the depth mask
+            // always).
+            if bits & GL_COLOR_BUFFER_BIT != 0 {
+                self.set_color_write((true, true, true, true));
+            }
             unsafe {
+                if bits & GL_DEPTH_BUFFER_BIT != 0 {
+                    glDepthMask(1);
+                }
                 glClear(bits);
             }
         }
@@ -1486,5 +1597,63 @@ impl RenderingBackend for GlContext {
                 num_instances,
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod context_tests {
+    use super::{features_of, gl_version, info_log};
+
+    #[test]
+    fn the_version_is_read_from_the_strings_drivers_give() {
+        assert_eq!(gl_version("4.6 (Compatibility Profile) Mesa 26.3.1-arch1.3"), (false, 4, 6));
+        assert_eq!(gl_version("3.3.0 NVIDIA 550.54.14"), (false, 3, 3));
+        assert_eq!(gl_version("2.1 Mesa 20.0.8"), (false, 2, 1));
+        assert_eq!(gl_version("OpenGL ES 3.2 Mesa 26.3.1"), (true, 3, 2));
+        assert_eq!(gl_version("OpenGL ES 2.0"), (true, 2, 0));
+        assert_eq!(gl_version("OpenGL ES-CM 1.1"), (true, 1, 1));
+        assert_eq!(gl_version(""), (false, 0, 0));
+        assert_eq!(gl_version("Mesa"), (false, 0, 0));
+    }
+
+    #[test]
+    fn features_follow_the_version_and_the_extensions() {
+        let none = |_: &str| false;
+        let instanced = |name: &str| name == "GL_ARB_instanced_arrays";
+        let swizzle = |name: &str| name == "GL_ARB_texture_swizzle";
+        let f = |version: &str, has: &dyn Fn(&str) -> bool| {
+            let f = features_of(version, has);
+            (f.instancing, f.resolve_attachments, f.alpha_swizzle)
+        };
+        // Instanced arrays and texture swizzle are core from OpenGL 3.3.
+        assert_eq!(f("4.6 (Compatibility Profile) Mesa 26.3.1", &none), (true, true, true));
+        assert_eq!(f("3.3.0 NVIDIA 550.54.14", &none), (true, true, true));
+        // 3.0 to 3.2 have framebuffer blits, and the other two only as
+        // extensions.
+        assert_eq!(f("3.2 (Compatibility Profile) Mesa 26.2.4", &none), (false, true, false));
+        assert_eq!(f("3.2 (Compatibility Profile) Mesa 26.2.4", &instanced), (true, true, false));
+        assert_eq!(f("3.0 Mesa 10.1", &swizzle), (false, true, true));
+        assert_eq!(f("2.1 Mesa 20.0.8", &none), (false, false, false));
+        assert_eq!(f("1.4 (2.1 Mesa 7.0)", &instanced), (false, false, false));
+        assert_eq!(f("", &none), (false, false, false));
+        // OpenGL ES: all three from 3.0.
+        assert_eq!(f("OpenGL ES 3.2 Mesa 26.3.1", &none), (true, true, true));
+        assert_eq!(f("OpenGL ES 3.0", &none), (true, true, true));
+        assert_eq!(f("OpenGL ES 2.0", &none), (false, false, false));
+        assert_eq!(f("OpenGL ES-CM 1.1", &none), (false, false, false));
+    }
+
+    #[test]
+    fn an_info_log_is_whole_and_may_be_empty() {
+        // GL wrote 8 characters and a NUL into a buffer of 9.
+        assert_eq!(info_log(b"error: x\0", 8), "error: x");
+        // A driver that counts the NUL.
+        assert_eq!(info_log(b"error: x\0", 9), "error: x");
+        // No log at all (upstream panicked).
+        assert_eq!(info_log(b"\0", 0), "");
+        assert_eq!(info_log(b"", 0), "");
+        // A count past the buffer or below zero reads nothing outside it.
+        assert_eq!(info_log(b"ab\0", 40), "ab");
+        assert_eq!(info_log(b"ab\0", -1), "");
     }
 }
