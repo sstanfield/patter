@@ -212,8 +212,7 @@ struct Stage {
     plat: MqPlatform,
     /// The backend sends text before its key event (X11): hold the text
     /// until the key event has been delivered, so the application always
-    /// sees the key first and can claim the text that belongs to it. Also
-    /// means X11's "minimized"/"restored" events are focus out/in.
+    /// sees the key first and can claim the text that belongs to it.
     text_first: bool,
     pending_text: Option<PlatformEvent>,
     /// The application used the last key: its text is dropped.
@@ -395,22 +394,12 @@ impl EventHandler for Stage {
         self.send(PlatformEvent::KeyUp { key: key(k), mods: mods(m) });
     }
 
-    // miniquad calls these on X11 focus out / in, not on minimizing: there
-    // they are taken as focus. On Wayland they are not reliable focus
-    // (tf-updates.md M-3): ignored.
-    fn window_minimized_event(&mut self) {
+    // The keyboard focus, when it changes (patter's copy of miniquad says
+    // so itself now, on X11 and Wayland: D-108).
+    fn window_focus_event(&mut self, focused: bool) {
         // Keys released in another window are never seen: forget them.
         self.mods = Mods::default();
-        if self.text_first {
-            self.send(PlatformEvent::Focus(false));
-        }
-    }
-
-    fn window_restored_event(&mut self) {
-        self.mods = Mods::default();
-        if self.text_first {
-            self.send(PlatformEvent::Focus(true));
-        }
+        self.send(PlatformEvent::Focus(focused));
     }
 
     fn quit_requested_event(&mut self) {
@@ -502,19 +491,17 @@ mod tests {
             .collect()
     }
 
-    /// miniquad's "minimized" and "restored" are not about minimizing (X11:
-    /// focus out and in). patter once stopped drawing on them. On X11 they
-    /// are focus; on Wayland they reach the application as nothing.
+    /// The window's focus reaches the application on X11 and on Wayland
+    /// (on Wayland it once reached it as nothing: the window always looked
+    /// focused and DEC mode 1004 reported nothing).
     #[test]
-    fn minimized_and_restored_are_focus_on_x11_only() {
-        let (mut s, log) = stage(false);
-        s.window_minimized_event();
-        s.window_restored_event();
-        assert!(log.borrow().is_empty(), "{:?}", log.borrow());
-        let (mut s, log) = stage(true);
-        s.window_minimized_event();
-        s.window_restored_event();
-        assert_eq!(*log.borrow(), [PlatformEvent::Focus(false), PlatformEvent::Focus(true)]);
+    fn focus_reaches_the_application_on_x11_and_wayland() {
+        for x11 in [false, true] {
+            let (mut s, log) = stage(x11);
+            s.window_focus_event(false);
+            s.window_focus_event(true);
+            assert_eq!(*log.borrow(), [PlatformEvent::Focus(false), PlatformEvent::Focus(true)]);
+        }
     }
 
     /// The application gets a key event before its text (X11 sends the
@@ -577,8 +564,8 @@ mod tests {
         let none = KeyMods { shift: false, ctrl: false, alt: false, logo: false };
         let (mut s, log) = stage(true);
         s.key_down_event(MqKey::LeftAlt, none, false);
-        s.window_minimized_event();
-        s.window_restored_event();
+        s.window_focus_event(false);
+        s.window_focus_event(true);
         s.mouse_button_down_event(miniquad::MouseButton::Left, 1.0, 1.0);
         let l = log.borrow();
         assert!(matches!(l.last(), Some(PlatformEvent::MouseDown { mods, .. }) if !mods.alt), "{l:?}");

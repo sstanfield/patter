@@ -195,15 +195,17 @@ pub trait EventHandler {
         }
     }
 
-    /// Window has been minimized
-    /// On X11 it will be called on focus change events,
-    /// on Wayland when the keyboard leaves the window.
-    fn window_minimized_event(&mut self) {}
-
-    /// Window has been restored
-    /// On X11 it will be called on focus change events,
-    /// on Wayland when the keyboard enters the window.
-    fn window_restored_event(&mut self) {}
+    /// The window got (`true`) or lost (`false`) the keyboard focus
+    /// (patter's: tf-updates.md M-3). Called when it changes, never twice
+    /// with the same value. X11: `FocusIn` and `FocusOut`, but not those of
+    /// a keyboard grab (a window manager's key chord or its menu takes the
+    /// keyboard for a moment; the window is still the one in use). Wayland:
+    /// the keyboard entering and leaving the window.
+    ///
+    /// Upstream called `window_restored_event` and `window_minimized_event`
+    /// here, grabs included; nothing in this copy told of minimizing, and
+    /// the two are gone.
+    fn window_focus_event(&mut self, _focused: bool) {}
 
     /// This event is sent when the userclicks the window's close button
     /// or application code calls the ctx.request_quit() function. The event

@@ -51,6 +51,23 @@ pub struct X11Display {
     cursor_visible: bool,
     update_requested: bool,
     drag_n_drop: drag_n_drop::X11DnD,
+    focus: super::Focus,
+}
+
+/// What a `FocusIn` (9) or `FocusOut` (10) event of the given mode says
+/// about the window's focus: `None` for the pair a keyboard grab makes
+/// (modes `NotifyGrab`, 1, and `NotifyUngrab`, 2). A window manager grabs
+/// the keyboard for a key chord, for its window menu and while it moves a
+/// window; the window stays the one in use, and a terminal that reported
+/// those would flicker its cursor and send focus reports (DEC mode 1004)
+/// to its program at every chord. GLFW and SDL leave them out too.
+fn x11_focus(event_type: libc::c_int, mode: libc::c_int) -> Option<bool> {
+    const NOTIFY_GRAB: libc::c_int = 1;
+    const NOTIFY_UNGRAB: libc::c_int = 2;
+    if mode == NOTIFY_GRAB || mode == NOTIFY_UNGRAB {
+        return None;
+    }
+    Some(event_type == 9)
 }
 
 impl X11Display {
@@ -140,11 +157,13 @@ impl X11Display {
             8 => {
                 event_handler.mouse_leave_event();
             }
-            9 => {
-                event_handler.window_restored_event();
-            }
-            10 => {
-                event_handler.window_minimized_event();
+            // FocusIn, FocusOut.
+            9 | 10 => {
+                if let Some(now) = x11_focus(event.type_0, event.xfocus.mode) {
+                    if let Some(focused) = self.focus.set(now) {
+                        event_handler.window_focus_event(focused);
+                    }
+                }
             }
             22 => {
                 let mut d = crate::native_display().lock().unwrap();
@@ -585,6 +604,7 @@ where
             cursor_cache: HashMap::new(),
             update_requested: true,
             drag_n_drop: Default::default(),
+            focus: Default::default(),
             cursor_icon: CursorIcon::Default,
             cursor_visible: true,
         };
@@ -609,4 +629,23 @@ where
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod focus_tests {
+    use super::x11_focus;
+
+    #[test]
+    fn a_keyboard_grab_is_no_change_of_focus() {
+        // NotifyNormal (0) and NotifyWhileGrabbed (3) are real changes.
+        assert_eq!(x11_focus(9, 0), Some(true));
+        assert_eq!(x11_focus(10, 0), Some(false));
+        assert_eq!(x11_focus(9, 3), Some(true));
+        assert_eq!(x11_focus(10, 3), Some(false));
+        // NotifyGrab (1) and NotifyUngrab (2) are not.
+        for mode in [1, 2] {
+            assert_eq!(x11_focus(9, mode), None);
+            assert_eq!(x11_focus(10, mode), None);
+        }
+    }
 }

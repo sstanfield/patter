@@ -71,4 +71,38 @@ pub mod egl;
 
 pub(crate) mod wake;
 
+/// The keyboard focus as the application was last told: it hears of
+/// changes only (`EventHandler::window_focus_event`).
+#[derive(Default)]
+pub(crate) struct Focus(Option<bool>);
+
+impl Focus {
+    /// The window system says the window has the focus (or not): the value
+    /// to pass on, if it is news.
+    pub(crate) fn set(&mut self, focused: bool) -> Option<bool> {
+        if self.0 == Some(focused) {
+            return None;
+        }
+        self.0 = Some(focused);
+        Some(focused)
+    }
+}
+
+#[cfg(test)]
+mod focus_tests {
+    use super::Focus;
+
+    #[test]
+    fn only_changes_of_focus_are_passed_on() {
+        let mut f = Focus::default();
+        // The first word is news, whichever it is.
+        assert_eq!(f.set(false), Some(false));
+        assert_eq!(f.set(false), None);
+        assert_eq!(f.set(true), Some(true));
+        assert_eq!(f.set(true), None);
+        assert_eq!(f.set(false), Some(false));
+        assert_eq!(Focus::default().set(true), Some(true));
+    }
+}
+
 pub mod gl;

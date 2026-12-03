@@ -415,8 +415,8 @@ enum WaylandEvent {
     Touch(crate::TouchPhase, u64, f32, f32),
     FilesDropped(String),
     Resize(f32, f32),
-    WindowMinimized,
-    WindowRestored,
+    /// The keyboard entered (`true`) or left the window.
+    Focus(bool),
 }
 
 unsafe extern "C" fn keyboard_handle_keymap(
@@ -449,7 +449,7 @@ unsafe extern "C" fn keyboard_handle_enter(
     let display: &mut WaylandPayload = &mut *(data as *mut _);
     // Needed for setting the clipboard
     display.keyboard_context.enter_serial = Some(serial);
-    display.events.push(WaylandEvent::WindowRestored);
+    display.events.push(WaylandEvent::Focus(true));
 }
 unsafe extern "C" fn keyboard_handle_leave(
     data: *mut ::core::ffi::c_void,
@@ -462,7 +462,7 @@ unsafe extern "C" fn keyboard_handle_leave(
     (display.xkb.xkb_state_update_mask)(display.xkb_state, 0, 0, 0, 0, 0, 0);
     display.keyboard_context.repeated_key = None;
     display.keyboard_context.enter_serial = None;
-    display.events.push(WaylandEvent::WindowMinimized);
+    display.events.push(WaylandEvent::Focus(false));
 }
 unsafe extern "C" fn keyboard_handle_key(
     data: *mut ::core::ffi::c_void,
@@ -959,6 +959,7 @@ where
         // track cursor visibility and icon separately, so that we can show/hide cursor without resetting icon
         let mut cursor_icon = crate::CursorIcon::Default;
         let mut cursor_visible = true;
+        let mut focus = super::Focus::default();
 
         while !crate::native_display().lock().unwrap().quit_ordered {
             while let Ok(request) = rx.try_recv() {
@@ -1014,8 +1015,11 @@ where
                     WaylandEvent::PointerAxis(x, y) => event_handler.mouse_wheel_event(x, y),
                     WaylandEvent::Touch(phase, id, x, y) => event_handler.touch_event(phase, id, x, y),
                     WaylandEvent::Resize(width, height) => event_handler.resize_event(width, height),
-                    WaylandEvent::WindowMinimized => event_handler.window_minimized_event(),
-                    WaylandEvent::WindowRestored => event_handler.window_restored_event(),
+                    WaylandEvent::Focus(now) => {
+                        if let Some(focused) = focus.set(now) {
+                            event_handler.window_focus_event(focused);
+                        }
+                    }
                     WaylandEvent::FilesDropped(filenames) => {
                         let mut d = crate::native_display().lock().unwrap();
                         d.dropped_files = Default::default();
