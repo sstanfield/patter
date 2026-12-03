@@ -18,7 +18,10 @@ pub(crate) struct NativeDisplayData {
     pub quit_requested: bool,
     pub quit_ordered: bool,
     pub native_requests: mpsc::Sender<Request>,
-    pub clipboard: Box<dyn Clipboard>,
+    /// The backend's clipboard, until `set_display` moves it to its own
+    /// lock: a read of the clipboard waits for another program, and must
+    /// not hold this structure's lock while it does.
+    pub clipboard: Option<Box<dyn Clipboard>>,
     pub dropped_files: DroppedFiles,
     pub blocking_event_loop: bool,
 }
@@ -39,7 +42,7 @@ impl NativeDisplayData {
             quit_requested: false,
             quit_ordered: false,
             native_requests,
-            clipboard,
+            clipboard: Some(clipboard),
             dropped_files: Default::default(),
             blocking_event_loop: false,
         }

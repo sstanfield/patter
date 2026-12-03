@@ -2,6 +2,14 @@
 //! what a window manager or a person does (give it the focus, grab the
 //! keyboard, press a key). libX11 is loaded by name, as the crate itself loads it:
 //! nothing links to it.
+//!
+//! `more.rs` has what another program does with selections, properties
+//! and the keyboard's map. Each test file uses a part of all this.
+#![allow(dead_code)]
+
+mod more;
+#[allow(unused_imports)]
+pub use more::*;
 
 use std::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void, CString};
 use std::process::Command;
@@ -53,6 +61,8 @@ pub const NUM_LOCK: c_uint = 1 << 4;
 /// The connection and the calls the tests make on it. Used by the thread
 /// that opened it only.
 pub struct X {
+    /// libX11, for the functions `more.rs` looks up by name.
+    lib: *mut c_void,
     display: *mut c_void,
     root: Window,
     set_input_focus: SetInputFocus,
@@ -101,7 +111,17 @@ impl X {
         }
         // SAFETY: `display` is the open connection.
         let root = unsafe { root(display) };
-        Some(X { display, root, set_input_focus, grab_keyboard, ungrab_keyboard, sync, keysym_to_keycode, send_event })
+        Some(X {
+            lib,
+            display,
+            root,
+            set_input_focus,
+            grab_keyboard,
+            ungrab_keyboard,
+            sync,
+            keysym_to_keycode,
+            send_event,
+        })
     }
 
     /// Gives `window` the keyboard focus; 0 (`None`) takes it from every

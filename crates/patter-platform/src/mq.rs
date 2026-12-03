@@ -10,7 +10,7 @@ use crate::{
 };
 
 /// True if the event loop waits for events and wakes by default, so that
-/// an idle patter uses no CPU: on X11. patter's miniquad can be woken from
+/// an idle patter uses no CPU: on X11 (`x11`; false asks for Wayland). patter's miniquad can be woken from
 /// other threads on X11 and on Wayland (`patter-miniquad`'s
 /// `native/wake.rs`; it could not before, tf-updates.md M-1, and the loop
 /// drew every vsync, never idle), but the waiting loop has only been run
@@ -22,9 +22,13 @@ fn waits_by_default(x11: bool) -> bool {
 }
 
 /// miniquad's configuration for `cfg`.
-fn mq_conf(cfg: &WindowConfig, blocking: bool) -> Conf {
+/// Which of X11 and Wayland the window lands on is only known once it is
+/// open (one is the fallback of the other), so the configuration says
+/// whether the loop waits for each.
+fn mq_conf(cfg: &WindowConfig) -> Conf {
     let platform = MqConf {
-        blocking_event_loop: blocking,
+        blocking_event_loop: cfg.blocking.unwrap_or_else(|| waits_by_default(true)),
+        wayland_blocking_event_loop: Some(cfg.blocking.unwrap_or_else(|| waits_by_default(false))),
         swap_interval: Some(1),
         linux_backend: if cfg.wayland {
             LinuxBackend::WaylandWithX11Fallback
@@ -49,11 +53,18 @@ fn mq_conf(cfg: &WindowConfig, blocking: bool) -> Conf {
 /// Opens the window and runs until it closes. `make` builds the application
 /// once the window and its context exist.
 pub fn run(cfg: WindowConfig, make: impl FnOnce(&mut dyn Platform, Gpu) -> Box<dyn App> + 'static) {
-    let text_first = x11_will_be_used(cfg.wayland);
-    let blocking = cfg.blocking.unwrap_or_else(|| waits_by_default(text_first));
-    let conf = mq_conf(&cfg, blocking);
+    let conf = mq_conf(&cfg);
+    let guess = x11_will_be_used(cfg.wayland);
     let mut make = Some(make);
-    miniquad::start(conf, move || {
+    let ran = miniquad::try_start(conf, move || {
+        // The window is open: miniquad knows which system it is on. (The
+        // guess from the environment is wrong when a display is named and
+        // not there; it used to decide the order of key and text, the
+        // wheel's unit and whether PRIMARY is connected.)
+        let text_first = match miniquad::window::window_system() {
+            Some(system) => system == miniquad::WindowSystem::X11,
+            None => guess,
+        };
         // X11: PRIMARY through a connection of patter's own.
         let clipboard = SystemClipboard {
             primary: if text_first { crate::x11_primary::X11Primary::connect() } else { None },
@@ -64,6 +75,12 @@ pub fn run(cfg: WindowConfig, make: impl FnOnce(&mut dyn Platform, Gpu) -> Box<d
         let app = (make.take().unwrap())(&mut plat, gpu);
         Box::new(Stage { app, plat, text_first, pending_text: None, drop_text: false, mods: Mods::default() })
     });
+    if let Err(e) = ran {
+        // No display to reach (ssh without forwarding, a console): say so
+        // and fail, as any program does. (It used to be a panic's text.)
+        eprintln!("patter: {e}");
+        std::process::exit(1);
+    }
 }
 
 struct MqPlatform {
@@ -114,10 +131,13 @@ impl Clipboard for SystemClipboard {
 
     fn get(&mut self, kind: ClipboardKind) -> Option<String> {
         if kind == ClipboardKind::Clipboard {
-            let system = miniquad::window::clipboard_get();
-            if system.is_some() {
-                return system;
-            }
+            // What the system's clipboard holds, or nothing. patter's own
+            // remembered copy is no fallback: when the read gives nothing,
+            // somebody else owns the clipboard (with something that is no
+            // text, or too slowly), and what patter copied before that is
+            // older than it. It used to be pasted then: a command line
+            // from an hour ago in place of nothing.
+            return miniquad::window::clipboard_get();
         }
         if let (ClipboardKind::Primary, Some(p)) = (kind, &self.primary) {
             use crate::x11_primary::Primary;
@@ -199,9 +219,10 @@ impl Platform for MqPlatform {
     }
 }
 
-/// True if miniquad will use X11, which sends a key's text before the key
-/// event (Wayland sends it after). miniquad picks the backend the same
-/// way: the preferred one if its display is reachable, else the other.
+/// True if miniquad will probably use X11: a guess from the environment,
+/// for what is said before a window is open (`--version`). miniquad picks
+/// the preferred backend if its display is reachable, else the other, and
+/// says which it was in `window::window_system` once the window is open.
 pub(crate) fn x11_will_be_used(prefer_wayland: bool) -> bool {
     let set = |k: &str| std::env::var_os(k).is_some_and(|v| !v.is_empty());
     if prefer_wayland { !set("WAYLAND_DISPLAY") } else { set("DISPLAY") || !set("WAYLAND_DISPLAY") }
@@ -436,8 +457,19 @@ mod tests {
     /// upstream's `schedule_update` this panicked: no display to lock.)
     #[test]
     fn the_loop_waits_and_a_wake_needs_no_window() {
-        assert!(mq_conf(&WindowConfig::default(), waits_by_default(true)).platform.blocking_event_loop);
-        assert!(!waits_by_default(false), "Wayland: not until it has been tried under a compositor");
+        let platform = mq_conf(&WindowConfig::default()).platform;
+        assert!(platform.blocking_event_loop);
+        assert_eq!(
+            platform.wayland_blocking_event_loop,
+            Some(false),
+            "Wayland: not until it has been tried under a compositor"
+        );
+        // PATTER_BLOCKING decides for both.
+        for asked in [true, false] {
+            let platform = mq_conf(&WindowConfig { blocking: Some(asked), ..WindowConfig::default() }).platform;
+            assert_eq!(platform.blocking_event_loop, asked);
+            assert_eq!(platform.wayland_blocking_event_loop, Some(asked));
+        }
         let plat = MqPlatform { clipboard: SystemClipboard::default(), title: String::new() };
         let waker = plat.waker();
         let threads: Vec<_> = (0..4)
@@ -455,9 +487,9 @@ mod tests {
     #[test]
     fn the_window_class_is_patters() {
         let cfg = WindowConfig::default();
-        assert_eq!(mq_conf(&cfg, false).platform.linux_wm_class, "patter");
+        assert_eq!(mq_conf(&cfg).platform.linux_wm_class, "patter");
         let cfg = WindowConfig { class: "work".into(), ..WindowConfig::default() };
-        assert_eq!(mq_conf(&cfg, false).platform.linux_wm_class, "work");
+        assert_eq!(mq_conf(&cfg).platform.linux_wm_class, "work");
     }
 
     /// Records events; uses keypad keys (as the terminal does in keypad

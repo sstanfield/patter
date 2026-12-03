@@ -81,17 +81,58 @@ macro_rules! declare_module {
         }
         impl $name {
             pub fn try_load() -> Result<Self, $crate::native::module::Error> {
+                // A library without one of the symbols is an error like a
+                // missing library (upstream unwrapped each symbol: a panic
+                // where the callers fall back to another backend).
                 $crate::native::module::Module::load($path)$(.or_else(|_| $crate::native::module::Module::load($fallback)))*
-                .map(|module|
-                    $name {
-                        $($s_name: module.get_symbol::<$s_type>(stringify!($s_name)).unwrap(),)*
-                        $($f_name: module.get_symbol::<unsafe extern "C" fn ($($f_arg),*)$( -> $f_ret)?>(stringify!($f_name)).unwrap(),)*
-                        $($v_name: module.get_symbol::<unsafe extern "C" fn ($($v_arg),*, ...)$( -> $v_ret)?>(stringify!($v_name)).unwrap(),)*
+                .and_then(|module|
+                    Ok($name {
+                        $($s_name: module.get_symbol::<$s_type>(stringify!($s_name))?,)*
+                        $($f_name: module.get_symbol::<unsafe extern "C" fn ($($f_arg),*)$( -> $f_ret)?>(stringify!($f_name))?,)*
+                        $($v_name: module.get_symbol::<unsafe extern "C" fn ($($v_arg),*, ...)$( -> $v_ret)?>(stringify!($v_name))?,)*
                         $($field: Default::default(),)*
                         _module: module.into(),
-                    }
+                    })
                 )
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Error;
+
+    crate::declare_module!(
+        LibcWithMore,
+        "libc.so.6",
+        ...
+        ...
+        pub fn getpid() -> libc::c_int,
+        pub fn patter_no_such_function_in_libc() -> libc::c_int,
+        ...
+        ...
+    );
+
+    crate::declare_module!(
+        NoSuchLibrary,
+        "libpatter-no-such-library.so.9",
+        ...
+        ...
+        pub fn getpid() -> libc::c_int,
+        ...
+        ...
+    );
+
+    #[test]
+    fn a_missing_symbol_or_library_is_an_error_not_a_panic() {
+        assert_eq!(
+            LibcWithMore::try_load().err(),
+            Some(Error::DlSymError(String::from("patter_no_such_function_in_libc")))
+        );
+        assert_eq!(
+            NoSuchLibrary::try_load().err(),
+            Some(Error::DlOpenError(String::from("libpatter-no-such-library.so.9")))
+        );
     }
 }

@@ -117,6 +117,12 @@ pub struct Platform {
     /// [`schedule_update`]: super::window::schedule_update
     pub blocking_event_loop: bool,
 
+    /// [`Platform::blocking_event_loop`] for a window that ends up on
+    /// Wayland, when that should differ (patter's: with a fallback between
+    /// the two, the caller does not know which it will be when it fills
+    /// this in). `None`: as `blocking_event_loop`.
+    pub wayland_blocking_event_loop: Option<bool>,
+
     /// If `true`, the framebuffer includes an alpha channel.
     pub framebuffer_alpha: bool,
 
@@ -138,6 +144,7 @@ impl Default for Platform {
             linux_x11_gl: LinuxX11Gl::default(),
             linux_backend: LinuxBackend::default(),
             blocking_event_loop: false,
+            wayland_blocking_event_loop: None,
             swap_interval: None,
             framebuffer_alpha: false,
             wayland_decorations: WaylandDecorations::default(),

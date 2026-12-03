@@ -824,9 +824,11 @@ where
 
         let wdisplay = (client.wl_display_connect)(std::ptr::null_mut());
         if wdisplay.is_null() {
-            eprintln!("Failed to connect to Wayland display.");
             return None;
         }
+        crate::set_window_system(crate::WindowSystem::Wayland);
+        // Whether the loop waits for events, on Wayland.
+        let waits = conf.platform.wayland_blocking_event_loop.unwrap_or(conf.platform.blocking_event_loop);
 
         let registry: *mut wl_registry =
             wl_request_constructor!(client, wdisplay, WL_DISPLAY_GET_REGISTRY, client.wl_registry_interface);
@@ -880,7 +882,7 @@ where
         crate::set_display(NativeDisplayData {
             high_dpi: conf.high_dpi,
             dpi_scale: 1., // At this point dpi_scale is not known to us
-            blocking_event_loop: conf.platform.blocking_event_loop,
+            blocking_event_loop: waits,
             ..NativeDisplayData::new(conf.window_width, conf.window_height, tx, clipboard)
         });
 
@@ -991,7 +993,7 @@ where
             // for through `wake.rs` (from any thread); taken on every turn,
             // so the pipe never fills.
             display.update_requested |= super::wake::take_update();
-            let blocking = conf.platform.blocking_event_loop && !display.update_requested;
+            let blocking = waits && !display.update_requested;
             display.poll_new_event(blocking);
             // With a blocking loop a turn that handled events draws, as on
             // X11 (upstream drew only when asked).
@@ -1052,7 +1054,7 @@ where
                 }
             }
 
-            if !conf.platform.blocking_event_loop || display.update_requested {
+            if !waits || display.update_requested {
                 display.update_requested = false;
                 event_handler.update();
                 event_handler.draw();

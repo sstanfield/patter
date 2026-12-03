@@ -22,12 +22,15 @@ use std::collections::HashMap;
 pub enum X11Error {
     LibraryNotFound(module::Error),
     GLXError(String),
+    /// No X server answered (`DISPLAY` not set, or naming one that is gone).
+    NoDisplay,
 }
 impl std::fmt::Display for X11Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::LibraryNotFound(e) => write!(f, "Library not found error: {e}"),
             Self::GLXError(msg) => write!(f, "GLX error:\n{msg}"),
+            Self::NoDisplay => write!(f, "no X server to connect to"),
         }
     }
 }
@@ -585,8 +588,11 @@ where
 
         let x11_display = (libx11.XOpenDisplay)(std::ptr::null());
         if x11_display.is_null() {
-            panic!("XOpenDisplay() failed!");
+            // An error, so that Wayland is tried where the caller asked for
+            // that (upstream panicked here, fallback or not).
+            return Err(X11Error::NoDisplay);
         }
+        crate::set_window_system(crate::WindowSystem::X11);
 
         // screen selection process. The place to do something about
         // proper multi-monitor support

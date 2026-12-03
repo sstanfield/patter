@@ -87,8 +87,42 @@ use std::sync::{Mutex, OnceLock};
 
 static NATIVE_DISPLAY: OnceLock<Mutex<native::NativeDisplayData>> = OnceLock::new();
 
-fn set_display(display: native::NativeDisplayData) {
-    NATIVE_DISPLAY.set(Mutex::new(display)).unwrap_or_else(|_| panic!("NATIVE_DISPLAY already set"));
+/// The backend's clipboard, behind its own lock. Reading the clipboard
+/// waits for the program that owns it; upstream did that with the
+/// display's lock held, which every other `window::*` call and (on
+/// Wayland) the backend's own listeners take: a paste while the pointer
+/// moved locked the one thread twice.
+static CLIPBOARD: Mutex<Option<Box<dyn native::Clipboard>>> = Mutex::new(None);
+
+/// The window system the window was opened on: 0 none yet, 1 X11, 2 Wayland.
+static WINDOW_SYSTEM: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// The window system a window is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowSystem {
+    X11,
+    Wayland,
+}
+
+/// Called by a backend once it has reached its display.
+pub(crate) fn set_window_system(system: WindowSystem) {
+    let n = match system {
+        WindowSystem::X11 => 1,
+        WindowSystem::Wayland => 2,
+    };
+    WINDOW_SYSTEM.store(n, std::sync::atomic::Ordering::Release);
+}
+
+fn set_display(mut display: native::NativeDisplayData) {
+    *CLIPBOARD.lock().unwrap() = display.clipboard.take();
+    // A backend that got this far and then gave up leaves its data here;
+    // the backend tried next replaces it (upstream panicked: "already set").
+    match NATIVE_DISPLAY.get() {
+        Some(current) => *current.lock().unwrap() = display,
+        None => {
+            let _ = NATIVE_DISPLAY.set(Mutex::new(display));
+        }
+    }
 }
 fn native_display() -> &'static Mutex<native::NativeDisplayData> {
     NATIVE_DISPLAY.get().expect("Backend has not initialized NATIVE_DISPLAY yet.")
@@ -232,16 +266,29 @@ pub mod window {
         request(native::Request::SetWindowTitle(title_text(title)));
     }
 
-    /// Get current OS clipboard value
+    /// Get current OS clipboard value. `None` before there is a window.
     pub fn clipboard_get() -> Option<String> {
-        let mut d = native_display().lock().unwrap();
-        d.clipboard.get()
+        CLIPBOARD.lock().unwrap().as_mut()?.get()
     }
 
     /// Save value to OS clipboard
     pub fn clipboard_set(data: &str) {
-        let mut d = native_display().lock().unwrap();
-        d.clipboard.set(data)
+        if let Some(clipboard) = CLIPBOARD.lock().unwrap().as_mut() {
+            clipboard.set(data)
+        }
+    }
+
+    /// The window system the window is on (patter's: with a fallback
+    /// between the two, only the backend that started knows; an
+    /// application that guessed from the environment guessed wrong when a
+    /// display was named and not there). `None` before a backend has
+    /// reached its display.
+    pub fn window_system() -> Option<WindowSystem> {
+        match WINDOW_SYSTEM.load(std::sync::atomic::Ordering::Acquire) {
+            1 => Some(WindowSystem::X11),
+            2 => Some(WindowSystem::Wayland),
+            _ => None,
+        }
     }
     pub fn dropped_file_count() -> usize {
         let d = native_display().lock().unwrap();
@@ -310,30 +357,55 @@ pub(crate) fn title_c(title: &str) -> std::ffi::CString {
     std::ffi::CString::new(title_text(title)).unwrap_or_default()
 }
 
-/// Start miniquad.
+/// No window could be opened: why, for each window system that was tried.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoWindow(pub String);
+
+impl std::fmt::Display for NoWindow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "no window could be opened ({})", self.0)
+    }
+}
+
+impl std::error::Error for NoWindow {}
+
+/// Start miniquad. Returns when the window has closed, and also, with a
+/// line on standard error, when none could be opened ([`try_start`] says
+/// which it was).
 pub fn start<F>(conf: conf::Conf, f: F)
+where
+    F: 'static + FnOnce() -> Box<dyn EventHandler>,
+{
+    if let Err(e) = try_start(conf, f) {
+        eprintln!("{e}");
+    }
+}
+
+/// Opens the window and runs until it closes; an error when no window
+/// could be opened on the window systems `conf` asks for (patter's:
+/// upstream panicked for some reasons and returned silently for others,
+/// and with no X server never tried the Wayland it was to fall back to).
+pub fn try_start<F>(conf: conf::Conf, f: F) -> Result<(), NoWindow>
 where
     F: 'static + FnOnce() -> Box<dyn EventHandler>,
 {
     let mut f = Some(f);
     let f = &mut f;
-    match conf.platform.linux_backend {
-        conf::LinuxBackend::X11Only => native::linux_x11::run(&conf, f).expect("X11 backend failed"),
-        conf::LinuxBackend::WaylandOnly => native::linux_wayland::run(&conf, f).expect("Wayland backend failed"),
+    let x11 = |f: &mut Option<F>| native::linux_x11::run(&conf, f).map_err(|e| format!("X11: {e}"));
+    let wayland = |f: &mut Option<F>| {
+        native::linux_wayland::run(&conf, f).ok_or_else(|| String::from("Wayland: no compositor or library to use"))
+    };
+    let tried = match conf.platform.linux_backend {
+        conf::LinuxBackend::X11Only => x11(f),
+        conf::LinuxBackend::WaylandOnly => wayland(f),
         conf::LinuxBackend::X11WithWaylandFallback => {
-            if let Err(err) = native::linux_x11::run(&conf, f) {
-                eprintln!("{err:?}");
-                eprintln!("Failed to initialize through X11! Trying wayland instead");
-                native::linux_wayland::run(&conf, f);
-            }
+            x11(f).or_else(|first| wayland(f).map_err(|second| format!("{first}; {second}")))
         }
         conf::LinuxBackend::WaylandWithX11Fallback => {
-            if native::linux_wayland::run(&conf, f).is_none() {
-                eprintln!("Failed to initialize through wayland! Trying X11 instead");
-                native::linux_x11::run(&conf, f).unwrap()
-            }
+            wayland(f).or_else(|first| x11(f).map_err(|second| format!("{first}; {second}")))
         }
-    }
+    };
+    tried.map_err(NoWindow)
 }
 
 #[cfg(test)]
