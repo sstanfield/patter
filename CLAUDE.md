@@ -75,7 +75,11 @@ see what he has not pushed yet.
   resets as xterm, keypad text under the kitty protocol (Linux followed
   in D-109). Decisions D-95 to D-101. Its
   "Later" list holds what was seen and not done. CI had never passed (the
-  toolchain step); fixed, to be confirmed by Steve's next push.
+  toolchain step); fixed. On Steve's push of 2026-12-03 (d4304cd) the
+  Ubuntu jobs passed for the first time, every step, the copy's tests
+  under Xvfb among them; the macOS jobs got no runner from GitHub that
+  day ("not acquired by Runner"), so macOS on CI is still unconfirmed
+  (`gh run list`, then `gh run view <id>`).
 - **Linux:** Steve's X11 machine can be used over ssh (see the memory note
   "Linux test machine"): run the tests there, not only
   `cargo check --target x86_64-unknown-linux-gnu`. Still by hand for Steve:
