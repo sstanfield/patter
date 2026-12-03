@@ -577,6 +577,7 @@ crate::declare_module!(
     pub wl_compositor_interface: *mut wl_interface,
     pub wl_subcompositor_interface: *mut wl_interface,
     pub wl_surface_interface: *mut wl_interface,
+    pub wl_callback_interface: *mut wl_interface,
     pub wl_subsurface_interface: *mut wl_interface,
     pub wl_buffer_interface: *mut wl_interface,
     pub wl_seat_interface: *mut wl_interface,
@@ -595,7 +596,7 @@ crate::declare_module!(
     pub fn wl_display_get_fd(*mut wl_display) -> c_int,
     pub fn wl_display_create_queue(*mut wl_display) -> *mut wl_event_queue,
     pub fn wl_event_queue_destroy(*mut wl_event_queue),
-    pub fn wl_display_flush(*mut wl_display),
+    pub fn wl_display_flush(*mut wl_display) -> c_int,
     pub fn wl_display_roundtrip(*mut wl_display) -> c_int,
     pub fn wl_display_roundtrip_queue(*mut wl_display, *mut wl_event_queue) -> c_int,
     pub fn wl_display_prepare_read(*mut wl_display) -> c_int,
@@ -638,30 +639,6 @@ impl LibWaylandClient {
             version,
         );
         id as *mut _
-    }
-    pub unsafe fn data_offer_receive(
-        &mut self,
-        display: *mut wl_display,
-        data_offer: *mut wl_data_offer,
-        mime_type: *const c_char,
-    ) -> Option<Vec<u8>> {
-        let mut fds: [c_int; 2] = [0; 2];
-        assert_eq!(libc::pipe(fds.as_mut_ptr()), 0);
-        (self.wl_proxy_marshal)(data_offer as _, WL_DATA_OFFER_RECEIVE, mime_type, fds[1]);
-        libc::close(fds[1]);
-        (self.wl_display_roundtrip)(display);
-        let mut bytes = Vec::new();
-        loop {
-            let mut buf = [0_u8; 1024];
-            let n = libc::read(fds[0], buf.as_mut_ptr() as _, buf.len());
-            match n {
-                n if n > 0 => bytes.extend_from_slice(&buf[..n as usize]),
-                0 => break,
-                _ => return None,
-            }
-        }
-        libc::close(fds[0]);
-        Some(bytes)
     }
 }
 

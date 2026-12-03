@@ -1,0 +1,312 @@
+//! The Wayland backend under a real compositor (review of the copy). The
+//! review's own tests play a compositor over a socket pair; this one runs
+//! sway, headless, and drives the window as a person would: keys through a
+//! virtual keyboard (`wtype`), the clipboard through another program
+//! (`wl-copy`, `wl-paste`), the monitor's scale and the window's place
+//! through `swaymsg`.
+//!
+//! What it checks, in one window: typed text; a dead key and the compose
+//! key (F9: none on Wayland before); a paste of another program's text and
+//! a copy another program reads (F3, F4, F7); a scale changed under the
+//! window and an odd size at scale 2 (F10: a protocol error that ended the
+//! connection); and, last, the window hidden on another workspace, asked
+//! for a frame and then closed (F12: the loop waited in `eglSwapBuffers`
+//! for a frame the compositor never asks of a window it does not show, and
+//! the close was not heard until the window was shown again).
+//!
+//! Each loop is tried, the waiting one and the one that draws every frame
+//! (`PATTER_BLOCKING`, D-105), each in a process of its own: one window to
+//! a process. Needs sway, swaymsg, wtype, wl-copy and wl-paste, and skips
+//! without any of them (`cargo test -p patter-miniquad --test wayland`; no
+//! display is needed, and none is used). The compose part needs libX11's
+//! Compose file for en_US.UTF-8, and is left out without it.
+#![cfg(target_os = "linux")]
+
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use miniquad::conf::{Conf, LinuxBackend, Platform};
+use miniquad::{window, EventHandler, KeyMods};
+
+const APP_ID: &str = "patter-miniquad-wayland-test";
+/// Set in the child, which opens the window: whether its loop waits.
+const CHILD: &str = "PATTER_MQ_WAYLAND_CHILD";
+const COMPOSE: &str = "/usr/share/X11/locale/en_US.UTF-8/Compose";
+
+/// What was typed into the window, but for the two commands below.
+static TYPED: Mutex<String> = Mutex::new(String::new());
+/// What a paste gave (`[` asks for one).
+static PASTED: Mutex<Option<Option<String>>> = Mutex::new(None);
+static DRAWS: AtomicUsize = AtomicUsize::new(0);
+static PROBLEM: Mutex<Option<String>> = Mutex::new(None);
+
+/// Counts its frames, keeps what is typed; `[` pastes, `]` copies.
+struct Window;
+
+impl EventHandler for Window {
+    fn update(&mut self) {}
+    fn draw(&mut self) {
+        DRAWS.fetch_add(1, Ordering::SeqCst);
+    }
+    fn char_event(&mut self, character: char, _: KeyMods, _: bool) {
+        match character {
+            '[' => *PASTED.lock().unwrap() = Some(window::clipboard_get()),
+            ']' => window::clipboard_set("copied by the window"),
+            c => TYPED.lock().unwrap().push(c),
+        }
+    }
+}
+
+/// Runs `program` with `args`; its standard output, or why not.
+fn run(program: &str, args: &[&str]) -> Result<String, String> {
+    let out = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .map_err(|e| format!("{}: {}", program, e))?;
+    if !out.status.success() {
+        return Err(format!("{} {:?}: {}", program, args, out.status));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Waits up to `limit` for `done`.
+fn until(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
+    let end = Instant::now() + limit;
+    while Instant::now() < end {
+        if done() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    done()
+}
+
+fn swaymsg(command: &str) -> Result<(), String> {
+    run("swaymsg", &[command]).map(|_| ())
+}
+
+fn typed() -> String {
+    TYPED.lock().unwrap().clone()
+}
+
+/// The window's side: what the person does, and what the window should
+/// have seen. Ends with the window closed by the compositor while hidden.
+fn control() -> Result<(), String> {
+    let second = Duration::from_secs(1);
+    let frame_after = |what: &str| {
+        let before = DRAWS.load(Ordering::SeqCst);
+        window::schedule_update();
+        if until(2 * second, || DRAWS.load(Ordering::SeqCst) > before) {
+            Ok(())
+        } else {
+            Err(format!("no frame drawn {}", what))
+        }
+    };
+    if !until(5 * second, || DRAWS.load(Ordering::SeqCst) > 0) {
+        return Err(String::from("the window drew no first frame"));
+    }
+
+    run("wtype", &["abc"])?;
+    if !until(2 * second, || typed() == "abc") {
+        return Err(format!("typed abc, the window has {:?}", typed()));
+    }
+    if Path::new(COMPOSE).exists() {
+        run("wtype", &["-k", "dead_acute", "-k", "e"])?;
+        run("wtype", &["-k", "Multi_key", "-k", "o", "-k", "c"])?;
+        if !until(2 * second, || typed() == "abcé©") {
+            return Err(format!("dead_acute e and Multi_key o c: the window has {:?}", typed()));
+        }
+    }
+
+    // wl-copy stays to serve its text, until the window's copy replaces it.
+    run("wl-copy", &["from wl-copy"])?;
+    run("wtype", &["["])?;
+    if !until(2 * second, || PASTED.lock().unwrap().is_some()) {
+        return Err(String::from("the paste did not come back"));
+    }
+    let pasted = PASTED.lock().unwrap().clone().flatten();
+    if pasted.as_deref() != Some("from wl-copy") {
+        return Err(format!("pasted {:?}", pasted));
+    }
+    run("wtype", &["]"])?;
+    let mut read = String::new();
+    if !until(2 * second, || {
+        read = run("wl-paste", &["-n"]).unwrap_or_default();
+        read == "copied by the window"
+    }) {
+        return Err(format!("wl-paste read {:?} after the window's copy", read));
+    }
+
+    swaymsg("output HEADLESS-1 scale 2")?;
+    if !until(2 * second, || window::dpi_scale() == 2.0) {
+        return Err(format!("the output at scale 2, the window at {}", window::dpi_scale()));
+    }
+    frame_after("at scale 2")?;
+    let me = format!("[app_id=\"{}\"]", APP_ID);
+    swaymsg(&format!("{} floating enable", me))?;
+    swaymsg(&format!("{} resize set width 401 px height 301 px", me))?;
+    if !until(2 * second, || window::screen_size() == (802.0, 602.0)) {
+        return Err(format!("401 by 301 at scale 2, the window is {:?}", window::screen_size()));
+    }
+    frame_after("at an odd size")?;
+    std::thread::sleep(Duration::from_millis(200));
+    frame_after("with the connection still there after the odd size")?;
+
+    swaymsg("workspace 2")?;
+    std::thread::sleep(Duration::from_millis(300));
+    frame_after("while hidden (the loop stays in EGL)")?;
+    // The last: the loop ends when the close is heard.
+    swaymsg(&format!("{} kill", me))
+}
+
+/// The child: the window, and the person beside it.
+fn child(waits: bool) {
+    let controller = std::thread::spawn(|| {
+        if let Err(problem) = control() {
+            *PROBLEM.lock().unwrap() = Some(problem);
+            window::order_quit();
+        }
+    });
+    let conf = Conf {
+        window_title: String::from("patter-miniquad wayland test"),
+        // As patter: drawn at the monitor's scale.
+        high_dpi: true,
+        platform: Platform {
+            linux_backend: LinuxBackend::WaylandOnly,
+            linux_wm_class: APP_ID,
+            blocking_event_loop: waits,
+            wayland_blocking_event_loop: Some(waits),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    miniquad::start(conf, || Box::new(Window));
+    controller.join().unwrap();
+    assert_eq!(*PROBLEM.lock().unwrap(), None);
+}
+
+/// A headless sway with a runtime directory of its own, and a keyboard on
+/// its seat for the test's length (without one a `wtype` brings a keyboard
+/// and takes it away with its keys, before the window has bound it).
+struct Sway {
+    dir: PathBuf,
+    socket: String,
+    sway: Child,
+    keyboard: Option<Child>,
+}
+
+impl Sway {
+    fn start() -> Option<Sway> {
+        let dir = std::env::temp_dir().join(format!("patter-mq-wayland-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).ok()?;
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).ok()?;
+        let config = dir.join("sway.conf");
+        std::fs::write(&config, "output HEADLESS-1 resolution 1280x800 scale 1\ndefault_border none\n").ok()?;
+        let sway = Command::new("sway")
+            .arg("-c")
+            .arg(&config)
+            .env("XDG_RUNTIME_DIR", &dir)
+            .env("WLR_BACKENDS", "headless")
+            .env("WLR_LIBINPUT_NO_DEVICES", "1")
+            .env_remove("DISPLAY")
+            .env_remove("WAYLAND_DISPLAY")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()?;
+        let mut me = Sway { dir, socket: String::new(), sway, keyboard: None };
+        let found = until(Duration::from_secs(5), || {
+            let names = std::fs::read_dir(&me.dir).into_iter().flatten().flatten();
+            match names.map(|e| e.file_name().to_string_lossy().into_owned()).find(|n| is_socket_name(n)) {
+                Some(name) => {
+                    me.socket = name;
+                    true
+                }
+                None => false,
+            }
+        });
+        if !found || !until(Duration::from_secs(5), || me.ipc().is_some()) {
+            eprintln!("skipped: sway did not start");
+            return None;
+        }
+        me.keyboard = me.command("wtype").args(["-s", "600000", "-k", "Shift_L"]).spawn().ok();
+        Some(me)
+    }
+
+    fn ipc(&self) -> Option<PathBuf> {
+        let names = std::fs::read_dir(&self.dir).ok()?.flatten();
+        names.map(|e| e.path()).find(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("sway-ipc.")))
+    }
+
+    /// `program`, talking to this compositor only.
+    fn command(&self, program: &str) -> Command {
+        let mut c = Command::new(program);
+        c.env("XDG_RUNTIME_DIR", &self.dir)
+            .env("WAYLAND_DISPLAY", &self.socket)
+            .env("SWAYSOCK", self.ipc().unwrap_or_default())
+            .env_remove("DISPLAY")
+            .stdin(Stdio::null());
+        c
+    }
+}
+
+impl Drop for Sway {
+    fn drop(&mut self) {
+        // The children, by their handles.
+        if let Some(keyboard) = self.keyboard.as_mut() {
+            let _ = keyboard.kill();
+            let _ = keyboard.wait();
+        }
+        let _ = self.sway.kill();
+        let _ = self.sway.wait();
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// "wayland-1", not "wayland-1.lock".
+fn is_socket_name(name: &str) -> bool {
+    name.strip_prefix("wayland-").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+#[test]
+fn the_window_on_a_real_compositor() {
+    if let Ok(waits) = std::env::var(CHILD) {
+        child(waits == "1");
+        return;
+    }
+    for tool in ["sway", "swaymsg", "wtype", "wl-copy", "wl-paste"] {
+        if run("sh", &["-c", &format!("command -v {}", tool)]).is_err() {
+            eprintln!("skipped: no {}", tool);
+            return;
+        }
+    }
+    let Some(sway) = Sway::start() else { return };
+    for waits in [true, false] {
+        let mut window = sway
+            .command(&std::env::current_exe().unwrap().to_string_lossy())
+            .args(["--exact", "the_window_on_a_real_compositor", "--nocapture", "--test-threads=1"])
+            .env(CHILD, if waits { "1" } else { "0" })
+            .env("LC_ALL", "en_US.UTF-8")
+            .spawn()
+            .expect("the test's own binary");
+        let ended = until(Duration::from_secs(40), || matches!(window.try_wait(), Ok(Some(_))));
+        if !ended {
+            // The child, by its handle.
+            let _ = window.kill();
+        }
+        let status = window.wait().unwrap();
+        assert!(ended, "the window (loop waits: {}) was still open: the close while hidden was not heard", waits);
+        assert!(status.success(), "the window (loop waits: {}): {}", waits, status);
+        // Back to how the next window starts.
+        let ws1 = sway.command("swaymsg").arg("workspace 1").output();
+        let scale1 = sway.command("swaymsg").arg("output HEADLESS-1 scale 1").output();
+        assert!(ws1.is_ok() && scale1.is_ok());
+    }
+}

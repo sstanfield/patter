@@ -33,3 +33,10 @@ wayland_interface!(
         (unset_mode, "", ())],
     [("configure", "u")]
 );
+
+crate::wl_listener!(
+    zxdg_toplevel_decoration_v1_listener,
+    zxdg_toplevel_decoration_v1,
+    zxdg_toplevel_decoration_v1_dummy,
+    fn configure(mode: core::ffi::c_uint),
+);

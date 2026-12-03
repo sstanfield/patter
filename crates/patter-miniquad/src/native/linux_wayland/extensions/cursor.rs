@@ -2,6 +2,7 @@ use super::super::libwayland_client::{wl_interface, wl_message};
 use crate::wayland_interface;
 
 pub const CURSOR_SHAPE_MANAGER_GET_POINTER: u32 = 1;
+pub const CURSOR_SHAPE_DEVICE_DESTROY: u32 = 0;
 pub const CURSOR_SHAPE_DEVICE_SET_SHAPE: u32 = 1;
 
 #[rustfmt::skip]

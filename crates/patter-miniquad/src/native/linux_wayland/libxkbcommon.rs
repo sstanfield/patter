@@ -36,7 +36,9 @@ crate::declare_module!(
     ...
     pub fn xkb_context_new(c_int) -> *mut xkb_context,
     pub fn xkb_context_unref(*mut xkb_context),
-    pub fn xkb_keymap_new_from_string(*mut xkb_context, *mut libc::FILE, c_int, c_int) -> *mut xkb_keymap,
+    // The text with its length (since xkbcommon 0.3.0): the map comes from
+    // another program, and nothing says it ends with a NUL.
+    pub fn xkb_keymap_new_from_buffer(*mut xkb_context, *const c_char, usize, c_int, c_int) -> *mut xkb_keymap,
     pub fn xkb_keymap_unref(*mut xkb_keymap),
     pub fn xkb_keymap_key_repeats(*mut xkb_keymap, xkb_keycode_t) -> c_int,
     pub fn xkb_state_new(*mut xkb_keymap) -> *mut xkb_state,

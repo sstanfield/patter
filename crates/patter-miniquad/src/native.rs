@@ -74,6 +74,8 @@ pub mod linux_wayland;
 
 pub mod egl;
 
+pub mod compose;
+
 pub(crate) mod wake;
 
 /// The keyboard focus as the application was last told: it hears of
