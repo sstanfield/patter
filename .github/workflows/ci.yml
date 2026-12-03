@@ -25,17 +25,24 @@ jobs:
           rustup target add x86_64-pc-windows-gnu
           rustc --version
       # The shim tests run vim and less (they skip with a note if missing);
-      # Xvfb is the X server for the PRIMARY selection test; mandoc checks
-      # the man pages.
+      # Xvfb is the X server for the PRIMARY selection test and for the
+      # OpenGL renderer's check, which draws with Mesa's software renderer
+      # through the libraries patter's miniquad loads (libX11, libXi,
+      # libxkbcommon, libGL); mandoc checks the man pages.
       - name: Programs for the tests
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y vim less xvfb libx11-6 mandoc
+        run: >
+          sudo apt-get update && sudo apt-get install -y vim less xvfb mandoc
+          libx11-6 libxi6 libxkbcommon0 libgl1 libglx-mesa0 libgl1-mesa-dri
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
       - name: X11 PRIMARY selection (under Xvfb)
         if: runner.os == 'Linux'
         run: xvfb-run -a cargo test -p patter-platform primary -- --nocapture
+      - name: OpenGL renderer against the software renderer (under Xvfb)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a -s "-screen 0 1600x1200x24" cargo run -p patter-render-miniquad --example check
       - name: Fuzz for a minute (release speed, overflow checks on)
         run: FUZZ_SECS=60 cargo test --profile fuzz -p patter-vt --test fuzz -- --ignored
       - name: Docs
