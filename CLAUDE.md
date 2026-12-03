@@ -45,18 +45,24 @@ see what he has not pushed yet.
   errors with the EGL fallback run for the first time, safety comments
   outside Wayland. **Not done**, in this order:
   1. Wayland: nineteen findings with failing tests, listed in that
-     section's "Wayland: found, not yet fixed". The tests and whatever
-     fixes were written are on the branch
+     section's "Wayland: found, not yet fixed", which also says exactly
+     what state the fixes are in. In short: branch
      `worktree-agent-a0e794b28ea1a53a3` (worktree
-     `.claude/worktrees/agent-a0e794b28ea1a53a3`, Linux copy
-     `~/claude-patter/review-wayland`), unreviewed: read its log and its
-     diff against main before taking anything. Do not remove that
-     worktree or branch until it is merged.
+     `.claude/worktrees/agent-a0e794b28ea1a53a3`; main merged in at
+     05925c0, so merge main again first) holds the tests (commit
+     `cface6d`), then fixes that were **written and never compiled or
+     run** (`cb3e00c`, which does not build), and in `wip/` the new body
+     of `linux_wayland.rs` as text, not spliced in. Treat all of it as a
+     draft by someone else: read it, make it build, run the tests on
+     Linux (`cargo test -p patter-miniquad --lib -- linux_wayland`),
+     then take it into main with `git diff main <branch> | git apply`.
+     Do not remove that worktree or branch until then.
   2. Compose and dead keys, one module for X11 and Wayland
-     (`native/compose.rs` on xkbcommon); X11's failing test is
-     `crates/patter-miniquad/tests/compose.rs` on the branch
-     `worktree-agent-a36c0ede92d7cf356` (keep that branch until then; the
-     GL reviewer's, `worktree-agent-aa72e71ba81e02ab7`, can go).
+     (`native/compose.rs` on xkbcommon, drafted on the Wayland branch,
+     never compiled); X11's failing test is kept as
+     `wip/x11-compose-test.rs.txt` on that branch (it goes to
+     `crates/patter-miniquad/tests/compose.rs`), and X11's wiring is not
+     written.
   3. Drag and drop out of the Wayland backend, then `files_dropped_event`
      and `window::dropped_file_*` out of the copy (D-116).
   4. `// SAFETY:` on the Wayland blocks, then

@@ -3211,11 +3211,43 @@ Nineteen findings, each with a failing test, in a test module appended to
 (commit `cface6d`; worktree `.claude/worktrees/agent-a0e794b28ea1a53a3`;
 22 tests, 19 failing, about 10 s, no display needed:
 `cargo test -p patter-miniquad --lib -- linux_wayland` on Linux). The
-reviewer was then asked to fix them on that branch, with main merged in,
-and was stopped when the session ended: whatever it committed after
-`cface6d` is unreviewed work in progress. To continue: read that
-branch's log and diff against main, run its tests on the Linux machine,
-take what is right. Three of its findings are already fixed in main,
+reviewer was then asked to fix them on that branch, with main merged in
+(`bef2379`, main at 05925c0), and was stopped when the session ended.
+What it left, by its own account, none of it compiled or run:
+
+- `cb3e00c` "WIP", which **does not build**: `clipboard.rs` (F3, F4, F7,
+  the leaked offers, a copy without a serial), `decorations.rs` and the
+  libdecor and decoration tables (F16, F17, the decoration listener,
+  close as an event), `native/compose.rs` (F9's module:
+  `Compose::new()`, `for_locale()`, `feed(keysym)` giving
+  `NotComposing`, `Composing`, `Text` or `Cancelled`, `reset()`), and
+  drag and drop removed. They are written against a new body of
+  `linux_wayland.rs` that is not in that commit.
+- `57d6948`: that new body as text, `wip/linux_wayland-head.rs.txt`
+  (1520 lines, to replace everything before the test module; it holds
+  F1, F5, F6, F8, F9's wiring, F10, F11, F13, F14, F18, repeat delay 0,
+  the compositor going away), and X11's compose test.
+- Not started: the test module's changes for the new shapes (its
+  `connect` must use `WaylandPayload::new(..)` then `listen()`; `told()`
+  must match `PointerButton(_, down, ..)`), and new tests for what the
+  fixes add. Two tests need a change for a reason: F10's needs a
+  `before_swap()` step before it looks for `set_buffer_scale` (the scale
+  is sent with the first buffer drawn for it; sent with the configure's
+  commit it meets the old buffer, a protocol error when that buffer's
+  size is odd), and F9's child needs `LC_ALL=en_US.UTF-8` (the Linux
+  machine's ssh environment has no locale).
+- Its design choices, to be judged when the diff is read: our own
+  selection is known by a private type the source offers
+  (`application/x-miniquad-window-<pid>-<time>`); a paste makes no round
+  trip, only a flush and a bounded read (1 s of silence, 5 s in all,
+  32 MiB); a copy claims with the last input serial, or at the first
+  keyboard enter when there is none yet. F12 and the wheel's unit were
+  left alone as told.
+
+Before the fixes, on the merged tree, the F2 and F15 tests pass and the
+other seventeen fail. To continue: merge main into the branch, read the
+draft as one reads a stranger's patch, splice the body in, make it
+build, run the tests on the Linux machine, and take what is right. Three of its findings are already fixed in main,
 without their tests: F2 (the clipboard's own lock, D-114), F15 (no
 multisampling by default, D-111) and F19 (`window_system`, D-113).
 
