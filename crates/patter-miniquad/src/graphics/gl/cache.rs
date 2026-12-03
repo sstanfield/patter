@@ -114,6 +114,22 @@ impl GlCache {
         self.index_buffer = 0;
     }
 
+    /// The texture `texture` was deleted (patter's: tf-updates.md M-7).
+    /// OpenGL unbinds a deleted texture wherever it was bound and gives its
+    /// name to a later texture; a slot that still said the name was bound
+    /// made `bind_texture` skip the bind for that new texture, whose
+    /// storage and pixels then went to whatever was really bound.
+    pub fn forget_texture(&mut self, texture: GLuint) {
+        for slot in self.textures.iter_mut() {
+            if slot.texture == texture {
+                *slot = CachedTexture { target: 0, texture: 0 };
+            }
+        }
+        if self.stored_texture == texture {
+            self.stored_texture = 0;
+        }
+    }
+
     pub fn clear_texture_bindings(&mut self) {
         for ix in 0..MAX_SHADERSTAGE_IMAGES {
             if self.textures[ix].texture != 0 {

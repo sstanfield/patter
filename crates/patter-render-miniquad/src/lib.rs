@@ -334,14 +334,6 @@ pub struct MiniquadRenderer {
     /// `patter_render::gamma_table` for `gamma_of`, 256×1.
     gamma_tex: TextureId,
     gamma_of: f32,
-    /// Textures no longer used. Never deleted: miniquad 0.4.11's
-    /// `delete_texture` leaves the name in its binding cache, GL reuses the
-    /// name for the next texture, and that one is then never bound (its
-    /// uploads go astray; tf-updates.md M-7). Pages and targets are reused
-    /// when the size allows, so this stays small.
-    retired: Vec<TextureId>,
-    /// Render passes no longer used (kept for the same reason).
-    retired_passes: Vec<RenderPass>,
 }
 
 /// The draws of the last frame: the instance buffers still hold their data.
@@ -522,8 +514,6 @@ impl MiniquadRenderer {
             ui_pipe,
             ui_bufs: Vec::new(),
             ui_textures: vec![Some((white, 1, 1))],
-            retired: Vec::new(),
-            retired_passes: Vec::new(),
         }
     }
 
@@ -606,10 +596,10 @@ impl WindowRenderer for MiniquadRenderer {
                 self.target = Some((pass, tex, old));
                 return;
             }
-            // Not `delete_render_pass`: it deletes the texture too, which
-            // miniquad's binding cache does not survive (tf-updates.md M-7).
-            self.retired_passes.push(pass);
-            self.retired.push(tex);
+            // The pass and its texture (upstream miniquad's binding cache
+            // did not survive a deleted texture, and both were kept for
+            // good: tf-updates.md M-7, fixed in patter's copy, D-110).
+            self.ctx.delete_render_pass(pass);
         }
         if let Some(size) = size {
             let tex = self.ctx.new_render_texture(TextureParams {
@@ -657,7 +647,7 @@ impl Renderer for MiniquadRenderer {
                     self.ui_textures.resize_with(i + 1, || None);
                 }
                 if let Some((old, _, _)) = self.ui_textures[i].take() {
-                    self.retired.push(old); // never deleted (M-7)
+                    self.ctx.delete_texture(old);
                 }
                 let tex = self.ctx.new_texture(
                     TextureAccess::Static,
@@ -689,7 +679,7 @@ impl Renderer for MiniquadRenderer {
                     && let Some(slot) = self.ui_textures.get_mut(*id as usize)
                     && let Some((tex, _, _)) = slot.take()
                 {
-                    self.retired.push(tex);
+                    self.ctx.delete_texture(tex);
                 }
             }
         }
@@ -719,7 +709,7 @@ impl Renderer for MiniquadRenderer {
                 self.pages[i] = Some(old);
                 return;
             }
-            self.retired.push(old.texture);
+            self.ctx.delete_texture(old.texture);
         }
         let tf = match format {
             AtlasFormat::R8 => TextureFormat::Alpha,

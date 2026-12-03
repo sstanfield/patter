@@ -768,13 +768,14 @@ impl RenderingBackend for GlContext {
     }
 
     fn delete_texture(&mut self, texture: TextureId) {
-        //self.cache.clear_texture_bindings();
-
         let t = self.textures.get(texture);
         match &t.raw {
-            TextureOrRenderbuffer::Texture(raw) => unsafe {
-                glDeleteTextures(1, raw as *const _);
-            },
+            TextureOrRenderbuffer::Texture(raw) => {
+                unsafe {
+                    glDeleteTextures(1, raw as *const _);
+                }
+                self.cache.forget_texture(*raw);
+            }
             TextureOrRenderbuffer::Renderbuffer(raw) => unsafe {
                 glDeleteRenderbuffers(1, raw as *const _);
             },
@@ -971,6 +972,9 @@ impl RenderingBackend for GlContext {
         let pass_id = render_pass.0;
 
         let render_pass = self.passes.remove(pass_id);
+        if self.cache.cur_pass.is_some_and(|p| p.0 == pass_id) {
+            self.cache.cur_pass = None;
+        }
 
         unsafe { glDeleteFramebuffers(1, &render_pass.gl_fb as *const _) }
 

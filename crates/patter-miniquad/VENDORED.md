@@ -58,3 +58,5 @@ Kept short; the commits and `design/decisions.md` have the detail.
   focus (D-108).
 - A keypad key is named by what it does now: `Kp7` while it types, `Home`
   with Num Lock off (D-109).
+- `delete_texture` takes the texture's name out of the binding cache
+  (D-110).

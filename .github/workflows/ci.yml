@@ -51,6 +51,9 @@ jobs:
       - name: Focus and the keypad, driven over a second X connection (under Xvfb)
         if: runner.os == 'Linux'
         run: xvfb-run -a cargo test -p patter-miniquad --test input -- --nocapture
+      - name: A texture made after a deletion holds its own pixels (under Xvfb)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a cargo test -p patter-miniquad --test texture -- --nocapture
       - name: OpenGL renderer against the software renderer (under Xvfb)
         if: runner.os == 'Linux'
         run: xvfb-run -a -s "-screen 0 1600x1200x24" cargo run -p patter-render-miniquad --example check
