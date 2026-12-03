@@ -77,6 +77,8 @@ crate::declare_module! {
         EGLNativeWindowType,
         *const EGLint,
     ) -> EGLSurface,
+    pub fn eglDestroyContext(EGLDisplay, EGLContext) -> EGLBoolean,
+    pub fn eglDestroySurface(EGLDisplay, EGLSurface) -> EGLBoolean,
     pub fn eglGetConfigAttrib(
         EGLDisplay,
         EGLConfig,

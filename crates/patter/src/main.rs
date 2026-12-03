@@ -107,12 +107,7 @@ fn main() {
     };
     let class = cli.class.clone().unwrap_or_else(|| String::from("patter"));
     let window = WindowConfig { title: title.clone(), width: win_w, height: win_h, wayland, blocking, class };
-    let about = about::Fixed {
-        window_system: patter_platform::window_system(&window).to_string(),
-        miniquad: cfg!(target_os = "linux"),
-        term: term_name,
-        program: pc.program.clone(),
-    };
+    let about = about::Fixed { miniquad: cfg!(target_os = "linux"), term: term_name, program: pc.program.clone() };
     let setup = app::Setup {
         cfg,
         fontset,

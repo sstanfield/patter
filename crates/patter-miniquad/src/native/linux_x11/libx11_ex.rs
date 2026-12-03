@@ -1,12 +1,52 @@
 // little helpers for LibX11
 use super::*;
 
+use std::sync::atomic::{AtomicPtr, AtomicU8, Ordering};
+
+/// The display whose errors [`keep_x_error`] keeps (null: none).
+static WATCHED: AtomicPtr<Display> = AtomicPtr::new(std::ptr::null_mut());
+/// The first error code kept, 0 for none (no X error has code 0).
+static WATCHED_ERROR: AtomicU8 = AtomicU8::new(0);
+
+/// An X error handler that keeps the first error of the watched display
+/// (`LibX11::watch_errors`) and otherwise only returns.
+unsafe extern "C" fn keep_x_error(display: *mut Display, event: *mut XErrorEvent) -> libc::c_int {
+    if display == WATCHED.load(Ordering::SeqCst) && !event.is_null() {
+        // SAFETY (Xlib's): `event` is the error being reported, for the
+        // call.
+        let code = (*event).error_code;
+        let _ = WATCHED_ERROR.compare_exchange(0, code, Ordering::SeqCst, Ordering::SeqCst);
+    }
+    0
+}
+
+/// An X error's name, by its code (X.h), for a message.
+pub(crate) fn x_error_name(code: u8) -> String {
+    let name = match code {
+        2 => "BadValue",
+        3 => "BadWindow",
+        8 => "BadMatch",
+        9 => "BadDrawable",
+        10 => "BadAccess",
+        11 => "BadAlloc",
+        12 => "BadColor",
+        14 => "BadIDChoice",
+        16 => "BadLength",
+        17 => "BadImplementation",
+        _ => return format!("X error {code}"),
+    };
+    String::from(name)
+}
+
 impl LibX11 {
-    pub unsafe fn update_system_dpi(&mut self, display: *mut Display) -> f32 {
+    /// The scale `Xft.dpi` says (its value over 96), 1 without one. It is
+    /// read from the root window's `RESOURCE_MANAGER` as it is now:
+    /// desktops change it while windows are open (upstream read the copy
+    /// Xlib keeps from when the display was opened, once).
+    pub unsafe fn update_system_dpi(&mut self, display: *mut Display, root: Window) -> f32 {
         let mut dpi_scale = 1.;
-        let rms = (self.XResourceManagerString)(display);
-        if !rms.is_null() {
-            let db = (self.XrmGetStringDatabase)(rms);
+        if let Some(rms) = self.resources(display, root) {
+            let db = (self.XrmGetStringDatabase)(rms.as_ptr());
             if !db.is_null() {
                 let mut value = XrmValue { size: 0, addr: std::ptr::null_mut::<libc::c_char>() };
                 let mut type_ = std::ptr::null_mut();
@@ -23,25 +63,62 @@ impl LibX11 {
         dpi_scale
     }
 
-    pub unsafe fn grab_error_handler(&mut self) {
-        pub unsafe extern "C" fn _sapp_x11_error_handler(
-            mut _display: *mut Display,
-            event: *mut XErrorEvent,
-        ) -> libc::c_int {
-            eprintln!("Error: {}", (*event).error_code);
-            0 as libc::c_int
+    /// The root window's `RESOURCE_MANAGER` (what `xrdb` loads): text, at
+    /// most a megabyte. `None` if there is none.
+    unsafe fn resources(&mut self, display: *mut Display, root: Window) -> Option<std::ffi::CString> {
+        const MOST: libc::c_long = 1 << 20;
+        let (mut kind, mut format, mut items, mut after) = (0 as Atom, 0, 0, 0);
+        let mut data = std::ptr::null_mut::<libc::c_uchar>();
+        let status = (self.XGetWindowProperty)(
+            display,
+            root,
+            self.extensions.resource_manager,
+            0,
+            MOST / 4,
+            false as _,
+            31, // STRING
+            &mut kind,
+            &mut format,
+            &mut items,
+            &mut after,
+            &mut data,
+        );
+        let text = (status == 0 && format == 8 && !data.is_null()).then(|| {
+            // SAFETY: Xlib returned `items` bytes (format 8) at `data`.
+            let bytes = std::slice::from_raw_parts(data, items as usize);
+            // A NUL inside ends it, as it ends the C string Xrm reads.
+            let end = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len());
+            std::ffi::CString::new(&bytes[..end]).unwrap_or_default()
+        });
+        if !data.is_null() {
+            (self.XFree)(data as *mut libc::c_void);
         }
-
-        (self.XSetErrorHandler)(Some(
-            _sapp_x11_error_handler as unsafe extern "C" fn(_: *mut Display, _: *mut XErrorEvent) -> libc::c_int,
-        ));
+        text
     }
 
-    pub unsafe fn release_error_handler(&mut self, display: *mut Display) {
+    /// Starts keeping the first X error of `display`'s requests from here
+    /// on; [`Self::watched_error`] says what it was. A request's answer
+    /// may be an error that comes later: what Xlib returns (a new window's
+    /// id) says nothing of it. Errors of other connections (PRIMARY's in
+    /// patter) are not kept, and none is printed.
+    pub unsafe fn watch_errors(&mut self, display: *mut Display) {
+        // The errors of earlier requests go to the ignoring handler.
+        (self.XSync)(display, false as _);
+        WATCHED.store(display, Ordering::SeqCst);
+        WATCHED_ERROR.store(0, Ordering::SeqCst);
+        (self.XSetErrorHandler)(Some(keep_x_error));
+    }
+
+    /// Waits until the server has handled every request since
+    /// [`Self::watch_errors`] and gives the first error's code, if one
+    /// came; errors are ignored again from here on.
+    pub unsafe fn watched_error(&mut self, display: *mut Display) -> Option<u8> {
         (self.XSync)(display, false as _);
         // Back to the copy's own handler (upstream: to Xlib's, which ends
         // the process).
         self.ignore_errors();
+        WATCHED.store(std::ptr::null_mut(), Ordering::SeqCst);
+        std::num::NonZeroU8::new(WATCHED_ERROR.swap(0, Ordering::SeqCst)).map(|code| code.get())
     }
 
     /// X errors do not end the process (patter's). Xlib's own handler
@@ -145,7 +222,7 @@ impl LibX11 {
         visual: *mut Visual,
         depth: libc::c_int,
         conf: &crate::conf::Conf,
-    ) -> Window {
+    ) -> Result<Window, X11Error> {
         let mut wa = XSetWindowAttributes {
             background_pixmap: 0,
             background_pixel: 0,
@@ -170,6 +247,8 @@ impl LibX11 {
         );
         let wamask = (CWBorderPixel | CWColormap | CWEventMask) as u32;
 
+        // The colormap's errors are the window's too.
+        self.watch_errors(display);
         if !visual.is_null() {
             let colormap = (self.XCreateColormap)(display, root, visual, AllocNone);
             wa.colormap = colormap;
@@ -187,7 +266,6 @@ impl LibX11 {
             | EnterWindowMask
             | LeaveWindowMask
             | PropertyChangeMask;
-        self.grab_error_handler();
 
         let window = (self.XCreateWindow)(
             display,
@@ -203,8 +281,15 @@ impl LibX11 {
             wamask as libc::c_ulong,
             &mut wa,
         );
-        self.release_error_handler(display);
-        assert!(window != 0, "X11: Failed to create window");
+        // The id comes from Xlib before the server has seen the request
+        // (upstream asserted it was not 0, which it never is): the server's
+        // refusal is an error, which comes later.
+        if let Some(code) = self.watched_error(display) {
+            if wa.colormap != 0 {
+                (self.XFreeColormap)(display, wa.colormap);
+            }
+            return Err(X11Error::WindowRefused(x_error_name(code)));
+        }
 
         let mut protocols: [Atom; 1] = [self.extensions.wm_delete_window];
         (self.XSetWMProtocols)(display, window, protocols.as_mut_ptr(), 1 as libc::c_int);
@@ -235,7 +320,7 @@ impl LibX11 {
         // otherwise X11 will skip ChangeProperty(WM_ICON)
         self.update_window_title(display, window, &conf.window_title);
 
-        window
+        Ok(window)
     }
 
     pub unsafe fn show_window(&mut self, display: *mut Display, window: Window) {

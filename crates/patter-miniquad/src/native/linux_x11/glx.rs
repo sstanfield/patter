@@ -1,6 +1,6 @@
 #![allow(dead_code, non_snake_case, clippy::upper_case_acronyms)]
 
-use super::{X11Error, libx11::*};
+use super::{X11Error, libx11::*, libx11_ex::x_error_name};
 
 use crate::native::module;
 
@@ -190,6 +190,12 @@ impl Glx {
         conf: &crate::conf::Conf,
     ) -> Result<Glx, X11Error> {
         let mut libgl = LibGlx::try_load()?;
+        // libGL stays loaded for the life of the process (a second load
+        // that is never closed). Once it has spoken to the display, Xlib
+        // calls GLX's hooks when the display is closed, and that is after
+        // this `Glx` is gone when GLX fails and EGL is tried: the hook was
+        // in a library unloaded by then, and closing the display crashed.
+        std::mem::forget(LibGlx::try_load());
 
         let mut errorbase = 0;
         let mut eventbase = 0;
@@ -274,12 +280,22 @@ impl Glx {
         Ok(Glx { libgl, multisample, visual, depth, extensions, fbconfig })
     }
 
-    pub unsafe fn create_context(&mut self, display: *mut Display, window: Window) -> (GLXContext, GLXWindow) {
-        if self.extensions.glxCreateContextAttribsARB.is_none() {
-            panic!("GLX: ARB_create_context and ARB_create_context_profile required");
-        }
+    /// The context and the GLX window for `window`, or an error, which
+    /// leaves neither behind (upstream panicked: a driver that offers less
+    /// than OpenGL 2.1 ended the program where EGL could have followed).
+    /// A refusal may come as an X error, after the call: both are waited
+    /// for.
+    pub unsafe fn create_context(
+        &mut self,
+        libx11: &mut super::LibX11,
+        display: *mut Display,
+        window: Window,
+    ) -> Result<(GLXContext, GLXWindow), X11Error> {
+        let Some(create_context) = self.extensions.glxCreateContextAttribsARB else {
+            return Err(X11Error::GLXError("GLX_ARB_create_context is required".to_string()));
+        };
+        let because = |error: Option<u8>| error.map_or(String::new(), |e| format!(" ({})", x_error_name(e)));
 
-        // _sapp_x11_grab_error_handler(libx11);
         // Version 2.1 or later, no flags, no profile: the driver gives its
         // newest compatibility context, which is what the GL layer is
         // written for (GLSL 100, no vertex array object). Upstream also
@@ -287,20 +303,25 @@ impl Glx {
         // GLX_CONTEXT_CORE_PROFILE_BIT_ARB, which among the flags is the
         // debug bit: every window ran on a debug context.
         let attribs: [libc::c_int; 6] = [GLX_CONTEXT_MAJOR_VERSION_ARB, 2, GLX_CONTEXT_MINOR_VERSION_ARB, 1, 0, 0];
-        let glx_ctx = self.extensions.glxCreateContextAttribsARB.unwrap()(
-            display,
-            self.fbconfig,
-            std::ptr::null_mut(),
-            true as _,
-            attribs.as_ptr(),
-        );
-        assert!(!glx_ctx.is_null(), "GLX: failed to create GL context");
-        // _sapp_x11_release_error_handler(libx11);
+        libx11.watch_errors(display);
+        let glx_ctx = create_context(display, self.fbconfig, std::ptr::null_mut(), true as _, attribs.as_ptr());
+        let refused = libx11.watched_error(display);
+        if glx_ctx.is_null() || refused.is_some() {
+            if !glx_ctx.is_null() {
+                self.libgl.glxDestroyContext.unwrap()(display, glx_ctx);
+            }
+            return Err(X11Error::GLXError(format!("no OpenGL 2.1 context{}", because(refused))));
+        }
 
+        libx11.watch_errors(display);
         let glx_window = self.libgl.glxCreateWindow.unwrap()(display, self.fbconfig, window, std::ptr::null());
-        assert!(glx_window != 0, "GLX: failed to create window");
+        let refused = libx11.watched_error(display);
+        if glx_window == 0 || refused.is_some() {
+            self.destroy_context(display, if refused.is_some() { 0 } else { glx_window }, glx_ctx);
+            return Err(X11Error::GLXError(format!("no GLX window{}", because(refused))));
+        }
 
-        (glx_ctx, glx_window)
+        Ok((glx_ctx, glx_window))
     }
 
     pub unsafe fn destroy_context(&mut self, display: *mut Display, window: GLXWindow, ctx: GLXContext) {

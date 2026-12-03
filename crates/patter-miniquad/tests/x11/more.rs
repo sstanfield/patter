@@ -58,6 +58,26 @@ pub struct ClientMessage {
     pub data: [c_long; 5],
 }
 
+/// Xlib's `XPropertyEvent` (`PropertyNotify`): a property of a window
+/// this connection listens to changed.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct PropertyEvent {
+    kind: c_int,
+    serial: c_ulong,
+    send_event: c_int,
+    display: *mut c_void,
+    pub window: Window,
+    pub atom: Atom,
+    pub time: c_ulong,
+    /// [`NEW_VALUE`] or [`DELETED`].
+    pub state: c_int,
+}
+
+/// `PropertyNewValue` and `PropertyDelete`.
+pub const NEW_VALUE: c_int = 0;
+pub const DELETED: c_int = 1;
+
 /// Xlib's `XEvent`, with the structures used here.
 #[repr(C)]
 union Event {
@@ -66,6 +86,7 @@ union Event {
     request: SelectionRequest,
     notify: SelectionNotify,
     message: ClientMessage,
+    property: PropertyEvent,
     pad: [c_long; 24],
 }
 
@@ -75,6 +96,7 @@ pub enum Heard {
     Request(SelectionRequest),
     Notify(SelectionNotify),
     Message(ClientMessage),
+    Property(PropertyEvent),
     /// Any other event, by its type.
     Other(c_int),
 }
@@ -126,6 +148,8 @@ type GetWindowProperty = unsafe extern "C" fn(
     *mut c_ulong,
     *mut *mut u8,
 ) -> c_int;
+type DeleteProperty = unsafe extern "C" fn(*mut c_void, Window, Atom) -> c_int;
+type SelectInput = unsafe extern "C" fn(*mut c_void, Window, c_long) -> c_int;
 type Pending = unsafe extern "C" fn(*mut c_void) -> c_int;
 type NextEvent = unsafe extern "C" fn(*mut c_void, *mut Event) -> c_int;
 type Free = unsafe extern "C" fn(*mut c_void) -> c_int;
@@ -151,7 +175,6 @@ impl X {
     /// window for it (EWMH). One client at a time may; under Xvfb there
     /// is no window manager, so this connection can.
     pub fn be_window_manager(&self) {
-        type SelectInput = unsafe extern "C" fn(*mut c_void, Window, c_long) -> c_int;
         let select: SelectInput = self.function("XSelectInput");
         // SAFETY: the open connection and its root window;
         // SubstructureNotifyMask | SubstructureRedirectMask.
@@ -348,9 +371,44 @@ impl X {
             Some(match event.kind {
                 30 => Heard::Request(event.request),
                 31 => Heard::Notify(event.notify),
+                28 => Heard::Property(event.property),
                 33 => Heard::Message(event.message),
                 kind => Heard::Other(kind),
             })
+        }
+    }
+
+    /// The root window of the screen.
+    pub fn root(&self) -> Window {
+        self.root
+    }
+
+    /// Hears the changes of `window`'s properties (`PropertyChangeMask`),
+    /// or with `false` no longer.
+    pub fn listen_to_properties(&self, window: Window, listen: bool) {
+        let select: SelectInput = self.function("XSelectInput");
+        // SAFETY: the open connection; PropertyChangeMask is 1 << 22.
+        unsafe { select(self.display, window, if listen { 1 << 22 } else { 0 }) };
+        self.sync();
+    }
+
+    /// Deletes a window's property.
+    pub fn delete_property(&self, window: Window, property: Atom) {
+        let delete: DeleteProperty = self.function("XDeleteProperty");
+        // SAFETY: the open connection.
+        unsafe { delete(self.display, window, property) };
+        self.sync();
+    }
+
+    /// Waits for the next change of `property` of `window` to `state`
+    /// ([`NEW_VALUE`] or [`DELETED`]); other events are dropped.
+    pub fn hear_property(&self, window: Window, property: Atom, state: c_int, limit: Duration) -> Option<()> {
+        let end = Instant::now() + limit;
+        loop {
+            match self.hear(end.saturating_duration_since(Instant::now()))? {
+                Heard::Property(p) if p.window == window && p.atom == property && p.state == state => return Some(()),
+                _ => continue,
+            }
         }
     }
 

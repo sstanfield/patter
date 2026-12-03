@@ -13,6 +13,7 @@
 //! was thrown away.)
 
 use std::convert::TryFrom;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::libx11::*;
@@ -198,11 +199,12 @@ pub(crate) fn item_bytes(format: libc::c_int) -> usize {
 
 // The text the window owns CLIPBOARD with. Behind a lock: it is set by
 // whichever thread sets the clipboard and read by the event loop (upstream
-// had a `static mut` here).
-static MESSAGE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+// had a `static mut` here). Shared with the transfers in pieces that send
+// it (`Sends`), which go on with it after a newer copy.
+static MESSAGE: std::sync::Mutex<Option<Arc<str>>> = std::sync::Mutex::new(None);
 
 fn owned() -> Option<String> {
-    MESSAGE.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    MESSAGE.lock().unwrap_or_else(|e| e.into_inner()).as_deref().map(String::from)
 }
 
 /// Another program has taken CLIPBOARD (`SelectionClear`): the text is no
@@ -213,18 +215,162 @@ pub(crate) fn forget_owned() {
 
 /// Claim that our app is X11 clipboard owner
 /// Now when some other linux app will ask X11 for clipboard content - it will be redirected to our app
-unsafe fn claim_clipboard_ownership(libx11: &mut LibX11, display: *mut Display, window: Window, message: String) {
-    *MESSAGE.lock().unwrap_or_else(|e| e.into_inner()) = Some(message);
+unsafe fn claim_clipboard_ownership(libx11: &mut LibX11, display: *mut Display, window: Window, message: &str) {
+    *MESSAGE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::from(message));
     (libx11.XSetSelectionOwner)(display, libx11.extensions.clipboard, window, CurrentTime as Time);
 }
 
 /// The most bytes one request to the server carries as a property's
-/// value. More would need the INCR protocol, which the owner's side does
-/// not speak: such a text is refused (the asker hears "no" at once).
+/// value. A text that is more is sent in pieces (`Sends`).
 unsafe fn one_request_max(libx11: &mut LibX11, display: *mut Display) -> usize {
     let units = (libx11.XExtendedMaxRequestSize)(display).max((libx11.XMaxRequestSize)(display));
     // 4-byte units, less the request's own header.
     (units.max(0) as usize * 4).saturating_sub(64)
+}
+
+/// How long the window waits for an asker to take each piece of a text
+/// sent in pieces; then it gives the transfer up.
+const SEND_WAIT: Duration = Duration::from_secs(5);
+
+/// The most transfers in pieces at once: one more asker is refused.
+const SENDS_MAX: usize = 8;
+
+/// The most bytes in one piece.
+const PIECE_MAX: usize = 1 << 20;
+
+/// A text sent in pieces to one asker (ICCCM 2.7.2, INCR).
+struct Transfer {
+    requestor: Window,
+    property: Atom,
+    /// The type of the pieces (`UTF8_STRING`, `STRING`, ...).
+    kind: Atom,
+    bytes: Arc<[u8]>,
+    /// How many of `bytes` were sent; past their end once the empty
+    /// piece that ends the transfer was.
+    sent: usize,
+    /// When the asker must have taken the last piece.
+    deadline: Instant,
+}
+
+/// The texts being sent in pieces, by the event loop. The asker deletes
+/// the property to ask for the next piece: the window hears that
+/// (`PropertyNotify` on the asker's window, which it listens to for the
+/// transfer's time) and writes the next, until a piece of length zero. An
+/// asker that stops taking pieces is given up after `SEND_WAIT`, and the
+/// text it held is let go: the loop never waits for an asker.
+#[derive(Default)]
+pub(crate) struct Sends {
+    list: Vec<Transfer>,
+}
+
+impl Sends {
+    /// Starts sending `bytes` to the asker of `request`: tells it the
+    /// transfer is in pieces. False if it cannot be started (too many).
+    unsafe fn start(
+        &mut self,
+        libx11: &mut LibX11,
+        display: *mut Display,
+        request: &XSelectionRequestEvent,
+        property: Atom,
+        kind: Atom,
+        bytes: Arc<[u8]>,
+    ) -> bool {
+        // An asker that asks again into the same place starts over.
+        self.list.retain(|s| (s.requestor, s.property) != (request.requestor, property));
+        if self.list.len() >= SENDS_MAX {
+            return false;
+        }
+        (libx11.XSelectInput)(display, request.requestor, PropertyChangeMask);
+        // The type INCR, and a lower bound of the size (ICCCM 2.7.2).
+        let size: [libc::c_ulong; 1] = [bytes.len() as libc::c_ulong];
+        (libx11.XChangeProperty)(
+            display,
+            request.requestor,
+            property,
+            libx11.extensions.incr,
+            32,
+            PropModeReplace,
+            size.as_ptr() as *const libc::c_uchar,
+            1,
+        );
+        let deadline = Instant::now() + SEND_WAIT;
+        self.list.push(Transfer { requestor: request.requestor, property, kind, bytes, sent: 0, deadline });
+        true
+    }
+
+    /// A property changed on a window the window does not own: when it is
+    /// an asker deleting a piece's property, the next piece.
+    pub(crate) unsafe fn property_changed(
+        &mut self,
+        libx11: &mut LibX11,
+        display: *mut Display,
+        event: &XPropertyEvent,
+    ) {
+        const PROPERTY_DELETE: libc::c_int = 1;
+        if event.state != PROPERTY_DELETE {
+            return;
+        }
+        let Some(at) = self.list.iter().position(|s| s.requestor == event.window && s.property == event.atom) else {
+            return;
+        };
+        let send = &mut self.list[at];
+        let piece_max = one_request_max(libx11, display).clamp(1, PIECE_MAX);
+        let piece = &send.bytes[send.sent.min(send.bytes.len())..];
+        let piece = &piece[..piece.len().min(piece_max)];
+        (libx11.XChangeProperty)(
+            display,
+            send.requestor,
+            send.property,
+            send.kind,
+            8,
+            PropModeReplace,
+            piece.as_ptr(),
+            piece.len() as libc::c_int,
+        );
+        if piece.is_empty() {
+            // That was the end.
+            let send = self.list.swap_remove(at);
+            self.stop_listening(libx11, display, send.requestor);
+        } else {
+            send.sent += piece.len();
+            send.deadline = Instant::now() + SEND_WAIT;
+        }
+    }
+
+    /// Gives up the transfers whose asker took no piece in time; when the
+    /// next one is due if none is taken meanwhile.
+    pub(crate) unsafe fn expire(
+        &mut self,
+        libx11: &mut LibX11,
+        display: *mut Display,
+        now: Instant,
+    ) -> Option<Instant> {
+        for gone in expired(&mut self.list, now) {
+            self.stop_listening(libx11, display, gone);
+        }
+        self.list.iter().map(|s| s.deadline).min()
+    }
+
+    /// No longer hears `requestor`'s properties, unless another transfer
+    /// to it goes on. (Its window may be gone: the error is ignored.)
+    unsafe fn stop_listening(&mut self, libx11: &mut LibX11, display: *mut Display, requestor: Window) {
+        if !self.list.iter().any(|s| s.requestor == requestor) {
+            (libx11.XSelectInput)(display, requestor, NoEventMask);
+        }
+    }
+}
+
+/// Takes the transfers past their deadline out of `list`: their askers.
+fn expired(list: &mut Vec<Transfer>, now: Instant) -> Vec<Window> {
+    let mut gone = Vec::new();
+    list.retain(|s| {
+        let keep = s.deadline > now;
+        if !keep {
+            gone.push(s.requestor);
+        }
+        keep
+    });
+    gone
 }
 
 /// The text as ICCCM's `STRING`: Latin-1, with `?` for what it lacks.
@@ -237,9 +383,14 @@ fn latin1(text: &str) -> Vec<u8> {
 /// `text/plain;charset=utf-8`, `TEXT` or `STRING`, or the list of those
 /// for `TARGETS`, which every owner must answer (ICCCM 2.6.2) and which
 /// many programs ask first: upstream refused it, and they saw an empty
-/// clipboard. Anything else, and a text too big for one request, is
-/// refused.
-pub(crate) unsafe fn respond_to_clipboard_request(libx11: &mut LibX11, display: *mut Display, event: *const XEvent) {
+/// clipboard. Anything else is refused. A text too big for one request is
+/// sent in pieces (`Sends`; it was refused).
+pub(crate) unsafe fn respond_to_clipboard_request(
+    libx11: &mut LibX11,
+    display: *mut Display,
+    event: *const XEvent,
+    sends: &mut Sends,
+) {
     assert!((*event).type_0 == SelectionRequest); // is it really SelectionRequest
 
     let request = (*event).xselectionrequest;
@@ -266,16 +417,16 @@ pub(crate) unsafe fn respond_to_clipboard_request(libx11: &mut LibX11, display: 
             );
             given = true;
         } else if [utf8, plain, text, XA_STRING].contains(&request.target) {
-            let converted: Vec<u8>;
-            let (kind, bytes) = if request.target == XA_STRING {
-                converted = latin1(message);
-                (XA_STRING, converted.as_slice())
+            let (kind, bytes): (Atom, Arc<[u8]>) = if request.target == XA_STRING {
+                (XA_STRING, Arc::from(latin1(message)))
             } else if request.target == plain {
-                (plain, message.as_bytes())
+                (plain, Arc::from(Arc::clone(message)))
             } else {
-                (utf8, message.as_bytes())
+                (utf8, Arc::from(Arc::clone(message)))
             };
-            if bytes.len() <= one_request_max(libx11, display) {
+            if bytes.len() > one_request_max(libx11, display) {
+                given = sends.start(libx11, display, &request, property, kind, bytes);
+            } else {
                 (libx11.XChangeProperty)(
                     display,
                     request.requestor,
@@ -346,7 +497,7 @@ impl crate::native::Clipboard for X11Clipboard {
     fn set(&mut self, data: &str) {
         // SAFETY: as in `get`.
         unsafe {
-            claim_clipboard_ownership(&mut self.libx11, self.display, self.window, data.to_owned());
+            claim_clipboard_ownership(&mut self.libx11, self.display, self.window, data);
         };
     }
 }
@@ -382,5 +533,27 @@ mod tests {
     #[test]
     fn string_is_latin_1() {
         assert_eq!(latin1("caf\u{e9} \u{20ac}5 \u{4e2d}"), b"caf\xe9 ?5 ?");
+    }
+
+    /// An asker that stops taking pieces holds the text it was being sent
+    /// until its piece's deadline, and no longer; the others go on.
+    #[test]
+    fn a_transfer_whose_asker_stopped_is_given_up() {
+        use super::{Transfer, expired};
+        use std::sync::Arc;
+        use std::time::{Duration, Instant};
+        let now = Instant::now();
+        let text: Arc<[u8]> = Arc::from(vec![b'x'; 1000]);
+        let send =
+            |requestor, deadline| Transfer { requestor, property: 1, kind: 2, bytes: text.clone(), sent: 0, deadline };
+        let mut list =
+            vec![send(10, now + Duration::from_secs(1)), send(11, now), send(12, now + Duration::from_secs(5))];
+        assert_eq!(expired(&mut list, now - Duration::from_millis(1)), Vec::<super::Window>::new());
+        assert_eq!(expired(&mut list, now), vec![11]);
+        assert_eq!(expired(&mut list, now + Duration::from_secs(2)), vec![10]);
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].requestor, 12);
+        drop(list);
+        assert_eq!(Arc::strong_count(&text), 1, "the text is let go with the transfers");
     }
 }

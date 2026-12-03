@@ -17,7 +17,7 @@
 
 use std::ffi::{CStr, c_char, c_int, c_long, c_uchar, c_uint, c_ulong, c_void};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 type Display = c_void;
 type Window = c_ulong;
@@ -27,12 +27,23 @@ type Time = c_ulong;
 const SELECTION_CLEAR: c_int = 29;
 const SELECTION_REQUEST: c_int = 30;
 const SELECTION_NOTIFY: c_int = 31;
+const PROPERTY_NOTIFY: c_int = 28;
+/// A `PropertyNotify`'s states.
+const PROPERTY_NEW_VALUE: c_int = 0;
+#[cfg(test)]
+const PROPERTY_DELETE: c_int = 1;
+const PROPERTY_CHANGE_MASK: c_long = 1 << 22;
 const XA_ATOM: Atom = 4;
 const PROP_MODE_REPLACE: c_int = 0;
 const ANY_PROPERTY_TYPE: Atom = 0;
 const CURRENT_TIME: Time = 0;
-/// How long a read waits for the selection's owner.
+/// How long a read waits for the selection's owner, and then for each
+/// piece of a selection sent in pieces (ICCCM 2.7.2, INCR).
 const READ_TIMEOUT: Duration = Duration::from_millis(300);
+/// How long a read waits in all (it holds up the window).
+const READ_ALL: Duration = Duration::from_secs(5);
+/// The most a read takes; more is nothing.
+const READ_MAX: usize = 64 << 20;
 /// Bigger selections are not offered to other programs (they would need the
 /// INCR protocol, and must fit one request on servers without BIG-REQUESTS:
 /// 256 KiB less the header); patter gives up PRIMARY instead, and pastes them
@@ -68,12 +79,27 @@ struct SelectionNotify {
     time: Time,
 }
 
+/// Xlib's `XPropertyEvent`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct PropertyEvent {
+    kind: c_int,
+    serial: c_ulong,
+    send_event: c_int,
+    display: *mut Display,
+    window: Window,
+    atom: Atom,
+    time: Time,
+    state: c_int,
+}
+
 /// Xlib's `XEvent`: a union padded to 24 longs.
 #[repr(C)]
 union XEvent {
     kind: c_int,
     request: SelectionRequest,
     notify: SelectionNotify,
+    property: PropertyEvent,
     pad: [c_long; 24],
 }
 
@@ -105,6 +131,8 @@ type GetWindowProperty = unsafe extern "C" fn(
     *mut c_ulong,
     *mut *mut c_uchar,
 ) -> c_int;
+type DeleteProperty = unsafe extern "C" fn(*mut Display, Window, Atom) -> c_int;
+type SelectInput = unsafe extern "C" fn(*mut Display, Window, c_long) -> c_int;
 type Free = unsafe extern "C" fn(*mut c_void) -> c_int;
 type Flush = unsafe extern "C" fn(*mut Display) -> c_int;
 type ConnectionNumber = unsafe extern "C" fn(*mut Display) -> c_int;
@@ -126,6 +154,8 @@ struct Xlib {
     send_event: SendEvent,
     change_property: ChangeProperty,
     get_window_property: GetWindowProperty,
+    delete_property: DeleteProperty,
+    select_input: SelectInput,
     free: Free,
     flush: Flush,
     connection_number: ConnectionNumber,
@@ -167,6 +197,8 @@ impl Xlib {
             send_event: sym!("XSendEvent", SendEvent),
             change_property: sym!("XChangeProperty", ChangeProperty),
             get_window_property: sym!("XGetWindowProperty", GetWindowProperty),
+            delete_property: sym!("XDeleteProperty", DeleteProperty),
+            select_input: sym!("XSelectInput", SelectInput),
             free: sym!("XFree", Free),
             flush: sym!("XFlush", Flush),
             connection_number: sym!("XConnectionNumber", ConnectionNumber),
@@ -188,7 +220,14 @@ enum Cmd {
     Own(String),
     /// A selection too big to offer: stop owning PRIMARY.
     Disown,
-    Read(Sender<Primary>),
+    Read(Sender<Step>),
+}
+
+/// What the thread tells a read as it goes.
+enum Step {
+    /// A piece of a selection sent in pieces arrived: more to wait for.
+    Piece,
+    Done(Primary),
 }
 
 /// What reading PRIMARY gave.
@@ -199,8 +238,8 @@ pub(crate) enum Primary {
     /// No program owns PRIMARY.
     NoOwner,
     /// A program owns it and gave nothing usable: no answer in time, not
-    /// text, or too big (sent in pieces). Nothing is pasted then, not an
-    /// older text.
+    /// text, more than `READ_MAX`. Nothing is pasted then, not an older
+    /// text.
     Failed,
 }
 
@@ -270,11 +309,21 @@ impl X11Primary {
     }
 
     /// The PRIMARY selection, from whichever program owns it (waits for it
-    /// briefly).
+    /// briefly: `READ_TIMEOUT` for the answer and for each piece of one
+    /// sent in pieces, `READ_ALL` in all).
     pub fn get(&self) -> Primary {
         let (tx, rx) = channel();
         self.send(Cmd::Read(tx));
-        rx.recv_timeout(READ_TIMEOUT).unwrap_or(Primary::Failed)
+        let end = Instant::now() + READ_ALL;
+        loop {
+            let wait = READ_TIMEOUT.min(end.saturating_duration_since(Instant::now()));
+            match rx.recv_timeout(wait) {
+                Ok(Step::Done(primary)) => return primary,
+                // (Gone with `rx`, the thread stops reading.)
+                Ok(Step::Piece) if Instant::now() < end => continue,
+                _ => return Primary::Failed,
+            }
+        }
     }
 }
 
@@ -300,7 +349,16 @@ struct Conn {
     /// What patter offers while it owns PRIMARY.
     owned: Option<String>,
     /// A read waiting for the owner's answer.
-    reading: Option<Sender<Primary>>,
+    reading: Option<Reading>,
+}
+
+/// A read of PRIMARY under way.
+struct Reading {
+    tx: Sender<Step>,
+    /// What came so far, once the owner sends in pieces (INCR).
+    pieces: Option<Vec<u8>>,
+    /// When it is given up if nothing more comes.
+    deadline: Instant,
 }
 
 // SAFETY: the connection is created on one thread and then used only by
@@ -327,10 +385,14 @@ impl Conn {
         };
         let (primary, utf8, string, text) = (atom(c"PRIMARY"), atom(c"UTF8_STRING"), atom(c"STRING"), atom(c"TEXT"));
         let (targets, property, incr) = (atom(c"TARGETS"), atom(c"PATTER_SELECTION"), atom(c"INCR"));
-        // SAFETY: a 1×1 unmapped child of the root window on a live display.
+        // SAFETY: a 1×1 unmapped child of the root window on a live display,
+        // whose property changes are heard: a selection sent in pieces
+        // comes as new values of its property.
         let win = unsafe {
             let root = (x.default_root_window)(dpy);
-            (x.create_simple_window)(dpy, root, 0, 0, 1, 1, 0, 0, 0)
+            let win = (x.create_simple_window)(dpy, root, 0, 0, 1, 1, 0, 0, 0);
+            (x.select_input)(dpy, win, PROPERTY_CHANGE_MASK);
+            win
         };
         Conn { x, dpy, win, primary, utf8, string, text, targets, property, incr, owned: None, reading: None }
     }
@@ -350,8 +412,17 @@ impl Conn {
                 libc::pollfd { fd: xfd, events: libc::POLLIN, revents: 0 },
                 libc::pollfd { fd: wake, events: libc::POLLIN, revents: 0 },
             ];
+            // A read is given up when its owner stops sending.
+            let now = Instant::now();
+            if self.reading.as_ref().is_some_and(|r| r.deadline <= now) {
+                self.done(Primary::Failed);
+            }
+            let timeout = match &self.reading {
+                Some(r) => (r.deadline.saturating_duration_since(now).as_millis() + 1) as c_int,
+                None => -1,
+            };
             // SAFETY: two valid pollfd entries.
-            if unsafe { libc::poll(fds.as_mut_ptr(), 2, -1) } < 0 {
+            if unsafe { libc::poll(fds.as_mut_ptr(), 2, timeout) } < 0 {
                 continue;
             }
             if fds[1].revents != 0 {
@@ -406,19 +477,20 @@ impl Conn {
                     self.owned = None;
                 }
                 if let Some(text) = &self.owned {
-                    let _ = tx.send(Primary::Text(text.clone()));
+                    let _ = tx.send(Step::Done(Primary::Text(text.clone())));
                     return;
                 }
                 // SAFETY: a live display and an interned atom.
                 if unsafe { (self.x.get_selection_owner)(self.dpy, self.primary) } == 0 {
-                    let _ = tx.send(Primary::NoOwner);
+                    let _ = tx.send(Step::Done(Primary::NoOwner));
                     return;
                 }
-                if let Some(old) = self.reading.replace(tx) {
-                    let _ = old.send(Primary::Failed);
-                }
+                self.done(Primary::Failed);
+                self.reading = Some(Reading { tx, pieces: None, deadline: Instant::now() + READ_TIMEOUT });
                 // SAFETY: a live display, our window, interned atoms.
                 unsafe {
+                    // Nothing of a read given up.
+                    (self.x.delete_property)(self.dpy, self.win, self.property);
                     (self.x.convert_selection)(
                         self.dpy,
                         self.primary,
@@ -451,14 +523,67 @@ impl Conn {
             SELECTION_NOTIFY => {
                 // SAFETY: a selection notify, by its type.
                 let n = unsafe { ev.notify };
-                if n.requestor == self.win
-                    && let Some(tx) = self.reading.take()
-                {
-                    let text = if n.property == 0 { None } else { self.read_property() };
-                    let _ = tx.send(text.map_or(Primary::Failed, Primary::Text));
+                if n.requestor != self.win || self.reading.as_ref().is_none_or(|r| r.pieces.is_some()) {
+                    return;
+                }
+                let Some(Taken { kind, format, bytes }) = (n.property != 0).then(|| self.take_property()).flatten()
+                else {
+                    return self.done(Primary::Failed);
+                };
+                if kind == self.incr {
+                    // In pieces (ICCCM 2.7.2): the property was deleted as
+                    // it was read, which asks for the first. Each comes as
+                    // a new value of the property; an empty one is the end.
+                    self.piece(Vec::new());
+                } else if format == 8 {
+                    self.done(Primary::Text(String::from_utf8_lossy(&bytes).into_owned()));
+                } else {
+                    self.done(Primary::Failed);
                 }
             }
+            PROPERTY_NOTIFY => {
+                // SAFETY: a property notify, by its type.
+                let p = unsafe { ev.property };
+                let in_pieces = self.reading.as_ref().is_some_and(|r| r.pieces.is_some());
+                if p.window != self.win || p.atom != self.property || p.state != PROPERTY_NEW_VALUE || !in_pieces {
+                    return;
+                }
+                let piece = match self.take_property() {
+                    Some(Taken { format: 8, bytes, .. }) => bytes,
+                    // Not text, or not readable.
+                    Some(_) | None => return self.done(Primary::Failed),
+                };
+                let mut all = self.reading.as_mut().and_then(|r| r.pieces.take()).unwrap_or_default();
+                if piece.is_empty() {
+                    return self.done(Primary::Text(String::from_utf8_lossy(&all).into_owned()));
+                }
+                if all.len() + piece.len() > READ_MAX {
+                    // Nothing rather than a part (the owner waits for its
+                    // timeout: there is no way to tell it to stop).
+                    return self.done(Primary::Failed);
+                }
+                all.extend_from_slice(&piece);
+                self.piece(all);
+            }
             _ => {}
+        }
+    }
+
+    /// The read has `pieces` so far, and waits for the next. It is given up
+    /// if whoever asked for it no longer waits.
+    fn piece(&mut self, pieces: Vec<u8>) {
+        let Some(reading) = self.reading.as_mut() else { return };
+        reading.pieces = Some(pieces);
+        reading.deadline = Instant::now() + READ_TIMEOUT;
+        if reading.tx.send(Step::Piece).is_err() {
+            self.reading = None;
+        }
+    }
+
+    /// Ends the read under way, if any, with `primary`.
+    fn done(&mut self, primary: Primary) {
+        if let Some(reading) = self.reading.take() {
+            let _ = reading.tx.send(Step::Done(primary));
         }
     }
 
@@ -527,8 +652,10 @@ impl Conn {
         }
     }
 
-    /// The text the owner put in our property (deleted after reading).
-    fn read_property(&mut self) -> Option<String> {
+    /// What the owner put in our property, which is deleted as it is read:
+    /// its type, its format, and its bytes if it is of format 8. `None` if
+    /// there is none, or more than `READ_MAX` (nothing rather than a part).
+    fn take_property(&mut self) -> Option<Taken> {
         let (mut kind, mut format, mut items, mut after) = (0 as Atom, 0 as c_int, 0 as c_ulong, 0 as c_ulong);
         let mut data: *mut c_uchar = std::ptr::null_mut();
         // SAFETY: a live display and our window; Xlib fills the out
@@ -540,7 +667,7 @@ impl Conn {
                 self.win,
                 self.property,
                 0,
-                (MAX_OWNED as c_long) * 4,
+                (READ_MAX / 4) as c_long,
                 1,
                 ANY_PROPERTY_TYPE,
                 &mut kind,
@@ -552,15 +679,19 @@ impl Conn {
             if status != 0 || data.is_null() {
                 return None;
             }
-            // INCR (a selection too big for one property) is not read, and
-            // neither is a property with more than was asked for (`after`):
-            // nothing rather than a part of the text.
-            let text = (kind != self.incr && format == 8 && after == 0)
-                .then(|| String::from_utf8_lossy(std::slice::from_raw_parts(data, items as usize)).into_owned());
+            let bytes =
+                if format == 8 { std::slice::from_raw_parts(data, items as usize).to_vec() } else { Vec::new() };
             (self.x.free)(data.cast());
-            text
+            (kind != 0 && after == 0).then_some(Taken { kind, format, bytes })
         }
     }
+}
+
+/// A property taken (`Conn::take_property`).
+struct Taken {
+    kind: Atom,
+    format: c_int,
+    bytes: Vec<u8>,
 }
 
 #[cfg(test)]
@@ -575,8 +706,12 @@ mod tests {
     /// one is followed by a `get` on the same connection (handled after it)
     /// before the other connection is asked: the server then has the new
     /// owner, and what the other side answers is not a matter of timing.
+    /// The tests own PRIMARY on one display, and run at once: one at a time.
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn primary_between_two_clients() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
         let (Some(a), Some(b)) = (X11Primary::connect(), X11Primary::connect()) else {
             eprintln!("no X display: skipped");
             return;
@@ -607,5 +742,163 @@ mod tests {
         assert_eq!(a.get(), Primary::NoOwner);
         assert_eq!(b.get(), Primary::NoOwner);
         drop(a);
+    }
+
+    /// Another program's PRIMARY, as it sends a big one: in pieces (ICCCM
+    /// 2.7.2, INCR). Runs on its own thread with a connection of its own;
+    /// gives how many pieces were taken, or what went wrong.
+    fn incr_owner(text: Vec<u8>, piece: usize, ready: Sender<()>) -> Result<usize, String> {
+        let x = Xlib::load().ok_or("no libX11")?;
+        // SAFETY: a null name opens $DISPLAY; the connection is this
+        // thread's, and closed at the end.
+        let dpy = unsafe { (x.open_display)(std::ptr::null()) };
+        if dpy.is_null() {
+            return Err(String::from("no display"));
+        }
+        let atom = |name: &CStr| {
+            // SAFETY: a live display and a NUL-terminated name.
+            unsafe { (x.intern_atom)(dpy, name.as_ptr(), 0) }
+        };
+        let (primary, utf8, incr) = (atom(c"PRIMARY"), atom(c"UTF8_STRING"), atom(c"INCR"));
+        // The next event, waiting up to two seconds.
+        let next = || {
+            let end = std::time::Instant::now() + Duration::from_secs(2);
+            // SAFETY: a live display; an event waits before it is taken.
+            unsafe {
+                while (x.pending)(dpy) == 0 {
+                    if std::time::Instant::now() > end {
+                        return None;
+                    }
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                let mut ev = XEvent { pad: [0; 24] };
+                (x.next_event)(dpy, &mut ev);
+                Some(ev)
+            }
+        };
+        let result = (|| {
+            // SAFETY: a live display; a 1×1 window of this connection that
+            // then owns PRIMARY.
+            unsafe {
+                let w = (x.create_simple_window)(dpy, (x.default_root_window)(dpy), 0, 0, 1, 1, 0, 0, 0);
+                (x.set_selection_owner)(dpy, primary, w, CURRENT_TIME);
+                (x.flush)(dpy);
+            }
+            let _ = ready.send(());
+            let req = loop {
+                let ev = next().ok_or("nobody asked for PRIMARY")?;
+                // SAFETY: the type says which structure Xlib wrote.
+                if unsafe { ev.kind } == SELECTION_REQUEST {
+                    // SAFETY: a selection request, by its type.
+                    break unsafe { ev.request };
+                }
+            };
+            // The requestor's property changes are heard from here on.
+            let length = [text.len() as c_ulong];
+            // SAFETY: a live display; one C long for format 32; the notify
+            // is a full XEvent.
+            unsafe {
+                (x.select_input)(dpy, req.requestor, PROPERTY_CHANGE_MASK);
+                (x.change_property)(
+                    dpy,
+                    req.requestor,
+                    req.property,
+                    incr,
+                    32,
+                    PROP_MODE_REPLACE,
+                    length.as_ptr().cast(),
+                    1,
+                );
+                let mut reply = XEvent {
+                    notify: SelectionNotify {
+                        kind: SELECTION_NOTIFY,
+                        serial: 0,
+                        send_event: 1,
+                        display: dpy,
+                        requestor: req.requestor,
+                        selection: req.selection,
+                        target: req.target,
+                        property: req.property,
+                        time: req.time,
+                    },
+                };
+                (x.send_event)(dpy, req.requestor, 0, 0, &mut reply);
+                (x.flush)(dpy);
+            }
+            // Each deletion asks for the next piece; the last is empty.
+            let mut pieces = text.chunks(piece).chain(std::iter::once(&[][..]));
+            let mut taken = 0;
+            loop {
+                let ev = next().ok_or(format!("the reader stopped after {taken} pieces"))?;
+                // SAFETY: the type says which structure Xlib wrote.
+                if unsafe { ev.kind } != PROPERTY_NOTIFY {
+                    continue;
+                }
+                // SAFETY: as above.
+                let p = unsafe { ev.property };
+                if p.window != req.requestor || p.atom != req.property || p.state != PROPERTY_DELETE {
+                    continue;
+                }
+                let Some(bytes) = pieces.next() else { break };
+                // SAFETY: a live display; `bytes` is live for the call.
+                unsafe {
+                    (x.change_property)(
+                        dpy,
+                        req.requestor,
+                        req.property,
+                        utf8,
+                        8,
+                        PROP_MODE_REPLACE,
+                        bytes.as_ptr(),
+                        bytes.len() as c_int,
+                    );
+                    (x.flush)(dpy);
+                }
+                if bytes.is_empty() {
+                    break;
+                }
+                taken += 1;
+            }
+            Ok(taken)
+        })();
+        // SAFETY: the connection is not used after.
+        unsafe { (x.close_display)(dpy) };
+        result
+    }
+
+    /// A PRIMARY sent in pieces is read whole. It was refused once its
+    /// owner had been told to start (the property of type INCR was read
+    /// and deleted): nothing pasted, and the owner waited for its timeout
+    /// with the first piece.
+    #[test]
+    fn primary_sent_in_pieces_is_read_whole() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(reader) = X11Primary::connect() else {
+            eprintln!("no X display: skipped");
+            return;
+        };
+        let mut text = String::new();
+        for n in 0.. {
+            if text.len() > 600_000 {
+                break;
+            }
+            text.push_str(&format!("line {n}, ünïcödé\n"));
+        }
+        let (ready, is_ready) = channel();
+        let sent = text.clone().into_bytes();
+        let owner = std::thread::spawn(move || incr_owner(sent, 64 * 1024, ready));
+        is_ready.recv_timeout(Duration::from_secs(5)).expect("the owner is ready");
+        let got = reader.get();
+        let pieces = owner.join().unwrap();
+        assert_eq!(pieces, Ok(text.len().div_ceil(64 * 1024)), "the owner's side");
+        assert!(
+            got == Primary::Text(text.clone()),
+            "{} bytes sent in pieces; the read gave {:?}",
+            text.len(),
+            match got {
+                Primary::Text(t) => format!("{} bytes", t.len()),
+                other => format!("{other:?}"),
+            }
+        );
     }
 }

@@ -26,6 +26,8 @@ pub enum X11Error {
     EGLError(String),
     /// Neither GLX nor EGL could be used: what each said.
     NoContext(String),
+    /// The server refused to make the window: the error's name.
+    WindowRefused(String),
 }
 impl std::fmt::Display for X11Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -35,6 +37,7 @@ impl std::fmt::Display for X11Error {
             Self::NoDisplay => write!(f, "no X server to connect to"),
             Self::EGLError(msg) => write!(f, "EGL: {msg}"),
             Self::NoContext(msg) => write!(f, "no OpenGL context ({msg})"),
+            Self::WindowRefused(error) => write!(f, "the X server refused to make the window ({error})"),
         }
     }
 }
@@ -66,6 +69,8 @@ pub struct X11Display {
     cursor_visible: bool,
     update_requested: bool,
     focus: super::Focus,
+    /// The clipboard's texts being sent in pieces.
+    sends: clipboard::Sends,
 }
 
 /// What a `FocusIn` (9) or `FocusOut` (10) event of the given mode says
@@ -240,9 +245,23 @@ impl X11Display {
                 // and patter does nothing with one.)
                 _ => (),
             },
+            // PropertyNotify of the root window: the resources (Xft.dpi)
+            // may say another scale.
+            28 if event.xproperty.window == self.root => {
+                if event.xproperty.atom == self.libx11.extensions.resource_manager {
+                    self.scale_changed(event_handler);
+                }
+            }
+            // PropertyNotify of another program's window: a piece of the
+            // clipboard taken (the window's own are those of a read of
+            // the clipboard, which takes them itself, and the window
+            // manager's).
+            28 if event.xproperty.window != self.window => {
+                self.sends.property_changed(&mut self.libx11, self.display, &event.xproperty);
+            }
             // SelectionRequest: another program asks for the clipboard.
             30 => {
-                clipboard::respond_to_clipboard_request(&mut self.libx11, self.display, event);
+                clipboard::respond_to_clipboard_request(&mut self.libx11, self.display, event, &mut self.sends);
             }
             // SelectionClear: another program has taken it.
             29 if event.xselectionclear.selection == self.libx11.extensions.clipboard => {
@@ -254,6 +273,24 @@ impl X11Display {
         };
 
         self.tell_of_quit(event_handler);
+    }
+
+    /// The root window's resources changed: when `Xft.dpi` now says
+    /// another scale, the application hears of it with a resize (the
+    /// window's size in pixels is the same; what is drawn in it is not),
+    /// with `high_dpi` (without it the scale is told and not followed).
+    /// Upstream read the scale once, when the window opened.
+    unsafe fn scale_changed(&mut self, event_handler: &mut dyn EventHandler) {
+        let scale = self.libx11.update_system_dpi(self.display, self.root);
+        let mut d = crate::native_display().lock().unwrap();
+        if !d.high_dpi || d.dpi_scale == scale {
+            return;
+        }
+        d.dpi_scale = scale;
+        let (width, height) = (d.screen_width, d.screen_height);
+        drop(d);
+        event_handler.resize_event(width as _, height as _);
+        self.update_requested = true;
     }
 
     /// Tells the application of a request to quit (the window's close
@@ -380,23 +417,34 @@ impl X11Display {
         // XNextEvent for an event that is no longer there waits where no
         // wake reaches it. A turn has an end even under a flood of events.
         let mut count = 0;
+        // The events that may change the picture. A property's change
+        // does not (pieces of the clipboard taken, a window manager's
+        // notes): one frame for each piece sent would be wasted, and what
+        // does change it asks for a frame (`update_requested`).
+        let mut drawn_for = 0;
         while count < TURN_EVENTS && (self.libx11.XPending)(self.display) > 0 {
             let mut xevent = _XEvent { type_0: 0 };
             (self.libx11.XNextEvent)(self.display, &mut xevent);
+            if xevent.type_0 != PropertyNotify {
+                drawn_for += 1;
+            }
             self.process_event(&mut xevent, event_handler);
             count += 1;
         }
         // A quit asked for from another thread comes with a wake and no
         // event (upstream looked only after an event).
         self.tell_of_quit(event_handler);
+        // Askers that stopped taking the clipboard's pieces are given up,
+        // and the wait below ends in time for the next one due.
+        let due = self.sends.expire(&mut self.libx11, self.display, std::time::Instant::now());
         // Taken on every turn, so the pipe never fills.
         let asked = super::wake::take_update() | std::mem::take(&mut self.update_requested);
-        if !conf.platform.blocking_event_loop || asked || count > 0 {
+        if !conf.platform.blocking_event_loop || asked || drawn_for > 0 {
             return true;
         }
         // Nothing to do. The quit flags and the requests are looked at by
         // the loop on its next turn, and whoever sets them wakes it.
-        super::wake::wait((*(self.display as _XPrivDisplay)).fd);
+        wait_until((*(self.display as _XPrivDisplay)).fd, due);
         false
     }
 
@@ -431,6 +479,23 @@ impl X11Display {
     }
 }
 
+/// Waits as `wake::wait` does, and no later than `until`.
+fn wait_until(fd: libc::c_int, until: Option<std::time::Instant>) {
+    let Some(until) = until else {
+        super::wake::wait(fd);
+        return;
+    };
+    let (wake, forever) = super::wake::pollfd();
+    // Rounded up: the loop turns once the deadline has passed.
+    let left = (until.saturating_duration_since(std::time::Instant::now()).as_millis() + 1).min(60_000) as libc::c_int;
+    let timeout = if forever < 0 { left } else { left.min(forever) };
+    let mut fds = [libc::pollfd { fd, events: libc::POLLIN, revents: 0 }, wake];
+    // SAFETY: `fds` is a live array of the two entries its length says.
+    unsafe {
+        libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout);
+    }
+}
+
 /// Runs the window on GLX until it closes. An error before a window was
 /// made, when GLX cannot be used here: the caller may try EGL.
 unsafe fn glx_main_loop<F>(
@@ -445,9 +510,18 @@ where
     let mut glx = glx::Glx::init(&mut display.libx11, display.display, screen, conf)?;
     let visual = glx.visual;
     let depth = glx.depth;
-    display.window = display.libx11.create_window(display.root, display.display, visual, depth, conf);
+    display.window = display.libx11.create_window(display.root, display.display, visual, depth, conf)?;
 
-    let (glx_context, glx_window) = glx.create_context(display.display, display.window);
+    let (glx_context, glx_window) = match glx.create_context(&mut display.libx11, display.display, display.window) {
+        Ok(made) => made,
+        Err(e) => {
+            // A window GLX cannot draw in (its visual is GLX's): gone, so
+            // that EGL, if tried next, makes its own (upstream panicked).
+            (display.libx11.XDestroyWindow)(display.display, display.window);
+            display.window = 0;
+            return Err(e);
+        }
+    };
     glx.swap_interval(display.display, glx_window, glx_context, conf.platform.swap_interval.unwrap_or(1));
     gl::load_gl_funcs(|proc| glx.libgl.get_procaddr(proc));
 
@@ -461,7 +535,7 @@ where
     let clipboard = Box::new(clipboard::X11Clipboard::new(display.libx11.clone(), display.display, display.window));
     crate::set_display(NativeDisplayData {
         high_dpi: conf.high_dpi,
-        dpi_scale: display.libx11.update_system_dpi(display.display),
+        dpi_scale: display.libx11.update_system_dpi(display.display, display.root),
         blocking_event_loop: conf.platform.blocking_event_loop,
         ..NativeDisplayData::new(w, h, tx, clipboard)
     });
@@ -509,6 +583,10 @@ where
     F: 'static + FnOnce() -> Box<dyn EventHandler>,
 {
     let mut egl_lib = egl::LibEgl::try_load()?;
+    // libEGL stays loaded for the life of the process, as libGL does
+    // (`Glx::init`): it may leave hooks on the display, which is closed
+    // after this function returns when it gives up.
+    std::mem::forget(egl::LibEgl::try_load());
 
     // The context first: a failure leaves no window behind.
     let (context, config, egl_display) = egl::create_egl_context(
@@ -519,16 +597,33 @@ where
     )
     .map_err(|e| X11Error::EGLError(e.to_string()))?;
 
-    display.window = display.libx11.create_window(display.root, display.display, std::ptr::null_mut(), 0, conf);
+    display.window = match display.libx11.create_window(display.root, display.display, std::ptr::null_mut(), 0, conf) {
+        Ok(window) => window,
+        Err(e) => {
+            (egl_lib.eglDestroyContext)(egl_display, context);
+            return Err(e);
+        }
+    };
 
+    // A surface that cannot be made, or made current, is an error with the
+    // window and the context gone, so that GLX may be tried (upstream
+    // panicked).
     let egl_surface = (egl_lib.eglCreateWindowSurface)(egl_display, config, display.window, std::ptr::null_mut());
-
-    if egl_surface.is_null() {
+    let failed = if egl_surface.is_null() {
         // == EGL_NO_SURFACE
-        panic!("surface creation failed");
-    }
-    if (egl_lib.eglMakeCurrent)(egl_display, egl_surface, egl_surface, context) == 0 {
-        panic!("eglMakeCurrent failed");
+        Some(format!("no surface for the window (error {:#x})", (egl_lib.eglGetError)()))
+    } else if (egl_lib.eglMakeCurrent)(egl_display, egl_surface, egl_surface, context) == 0 {
+        let error = (egl_lib.eglGetError)();
+        (egl_lib.eglDestroySurface)(egl_display, egl_surface);
+        Some(format!("the context cannot be made current (error {error:#x})"))
+    } else {
+        None
+    };
+    if let Some(failed) = failed {
+        (egl_lib.eglDestroyContext)(egl_display, context);
+        (display.libx11.XDestroyWindow)(display.display, display.window);
+        display.window = 0;
+        return Err(X11Error::EGLError(failed));
     }
 
     if (egl_lib.eglSwapInterval)(egl_display, conf.platform.swap_interval.unwrap_or(1)) == 0 {
@@ -547,7 +642,7 @@ where
     let clipboard = Box::new(clipboard::X11Clipboard::new(display.libx11.clone(), display.display, display.window));
     crate::set_display(NativeDisplayData {
         high_dpi: conf.high_dpi,
-        dpi_scale: display.libx11.update_system_dpi(display.display),
+        dpi_scale: display.libx11.update_system_dpi(display.display, display.root),
         blocking_event_loop: conf.platform.blocking_event_loop,
         ..NativeDisplayData::new(w, h, tx, clipboard)
     });
@@ -622,6 +717,9 @@ where
         (libx11.XkbSetDetectableAutoRepeat)(x11_display, true as _, std::ptr::null_mut());
 
         libx11.load_extensions(x11_display);
+        // The root window's property changes: `RESOURCE_MANAGER`, where
+        // `Xft.dpi` is (`scale_changed`).
+        (libx11.XSelectInput)(x11_display, x11_root, PropertyChangeMask);
         let mut display = X11Display {
             empty_cursor: x_cursor::create_empty_cursor(x11_display, x11_root, &mut libx11),
             display: x11_display,
@@ -636,6 +734,7 @@ where
             focus: Default::default(),
             cursor_icon: CursorIcon::Default,
             cursor_visible: true,
+            sends: Default::default(),
         };
 
         // An error of either loop comes before it has made a window, so

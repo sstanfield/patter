@@ -48,8 +48,6 @@ pub fn commit() -> Option<(&'static str, bool)> {
 /// What stays the same about a window while it is open, from `main`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Fixed {
-    /// The window system (`patter_platform::window_system`).
-    pub window_system: String,
     /// The window draws through miniquad (its version is shown).
     pub miniquad: bool,
     /// `TERM` as the child got it.
@@ -63,7 +61,8 @@ pub struct Fixed {
 pub struct State {
     /// The renderer (`WindowRenderer::info`): the graphics API and device.
     pub renderer: String,
-    /// The window system (`patter_platform::window_system`).
+    /// The window system, as the open window says
+    /// (`Platform::window_system`).
     pub window_system: String,
     /// The window draws through miniquad (its version is shown).
     pub miniquad: bool,

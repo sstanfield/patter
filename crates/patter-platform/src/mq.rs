@@ -214,12 +214,22 @@ impl Platform for MqPlatform {
     fn open_path(&mut self, path: &std::path::Path, reveal: bool) {
         crate::open_path(path, reveal);
     }
+
+    fn window_system(&self) -> &'static str {
+        match miniquad::window::window_system() {
+            Some(miniquad::WindowSystem::X11) => "X11",
+            Some(miniquad::WindowSystem::Wayland) => "Wayland",
+            // (Not once a window is open: a backend says when it has
+            // reached its display.)
+            None => "unknown",
+        }
+    }
 }
 
 /// True if miniquad will probably use X11: a guess from the environment,
-/// for what is said before a window is open (`--version`). miniquad picks
-/// the preferred backend if its display is reachable, else the other, and
-/// says which it was in `window::window_system` once the window is open.
+/// for when miniquad does not say. miniquad picks the preferred backend if
+/// its display is reachable, else the other, and says which it was in
+/// `window::window_system` once the window is open.
 pub(crate) fn x11_will_be_used(prefer_wayland: bool) -> bool {
     let set = |k: &str| std::env::var_os(k).is_some_and(|v| !v.is_empty());
     if prefer_wayland { !set("WAYLAND_DISPLAY") } else { set("DISPLAY") || !set("WAYLAND_DISPLAY") }

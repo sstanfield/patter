@@ -194,6 +194,10 @@ pub struct Term {
     /// The configuration file in use (the last one read), for About.
     config_file: Option<std::path::PathBuf>,
     about: crate::about::Fixed,
+    /// The window system the window is on, as it says, for About (it was
+    /// guessed from the environment before the window was open, and a
+    /// display named there may not have been there).
+    window_system: &'static str,
     /// For a configuration reload: `--config`, `-f`, `-s`.
     config_path: Option<std::path::PathBuf>,
     cli_font: Option<String>,
@@ -311,6 +315,7 @@ impl Term {
             menu_status: None,
             config_file: s.config_file,
             about: s.about,
+            window_system: platform.window_system(),
             config_path: s.config_path,
             cli_font: s.cli_font,
             cli_size: s.cli_size,
@@ -471,7 +476,7 @@ impl Term {
         };
         crate::about::State {
             renderer: self.renderer.info(),
-            window_system: self.about.window_system.clone(),
+            window_system: self.window_system.to_string(),
             miniquad: self.about.miniquad,
             grid: self.grid,
             pixels: (self.viewport.w, self.viewport.h),

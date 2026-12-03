@@ -1145,6 +1145,10 @@ impl Platform for MacPlatform {
         let s = self.window.backingScaleFactor().max(0.01);
         self.window.setContentSize(NSSize::new(f64::from(width) / s, f64::from(height) / s));
     }
+
+    fn window_system(&self) -> &'static str {
+        "AppKit"
+    }
 }
 
 #[cfg(test)]
@@ -1195,6 +1199,9 @@ mod tests {
         fn open_url(&mut self, _: &str) {}
         fn open_path(&mut self, _: &std::path::Path, _: bool) {}
         fn set_content_size(&mut self, _: u32, _: u32) {}
+        fn window_system(&self) -> &'static str {
+            "AppKit"
+        }
     }
 
     /// Text from the input system with an unpaired surrogate keeps the

@@ -76,27 +76,6 @@ impl Default for WindowConfig {
     }
 }
 
-/// The window system a window opened with `cfg` uses, for the About
-/// window: `AppKit` on macOS; on Linux what miniquad picks, `X11` or
-/// `Wayland` (the preferred one if its display is reachable, else the
-/// other); `none` where there is no backend.
-pub fn window_system(cfg: &WindowConfig) -> &'static str {
-    #[cfg(target_os = "macos")]
-    {
-        let _ = cfg;
-        "AppKit"
-    }
-    #[cfg(target_os = "linux")]
-    {
-        if mq::x11_will_be_used(cfg.wayland) { "X11" } else { "Wayland" }
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    {
-        let _ = cfg;
-        "none"
-    }
-}
-
 /// Opens the window and runs until it closes. `make` builds the application
 /// once the window and its drawing context exist. macOS: the AppKit
 /// backend; Linux: miniquad. Any other system has no backend: this says so
@@ -304,6 +283,11 @@ pub trait Platform {
     /// Resizes the window so its content is `width` × `height` framebuffer
     /// pixels (best effort; a resize event follows if it changed).
     fn set_content_size(&mut self, width: u32, height: u32);
+    /// The window system the window is on, as the window says, for About:
+    /// `AppKit`, `X11` or `Wayland`. (On Linux only the open window knows:
+    /// a display named in the environment may not be there, and the other
+    /// system is tried.)
+    fn window_system(&self) -> &'static str;
 }
 
 /// The scale factor a new window will most likely have (the main screen's

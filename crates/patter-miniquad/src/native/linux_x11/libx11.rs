@@ -861,6 +861,8 @@ declare_atoms!(
     targets: "TARGETS",
     text: "TEXT",
     text_plain_utf8: "text/plain;charset=utf-8",
+    // Xft.dpi
+    resource_manager: "RESOURCE_MANAGER",
 );
 
 use core::ffi::{c_char, c_int, c_long, c_uchar, c_uint, c_ulong, c_void};
@@ -904,6 +906,7 @@ crate::declare_module!(
     pub fn XGetKeyboardMapping(*mut Display, KeyCode, c_int, *mut c_int) -> *mut KeySym,
     pub fn XGetWindowProperty(*mut Display, Window, Atom, c_long, c_long, c_int, Atom, *mut Atom, *mut c_int, *mut c_ulong, *mut c_ulong, *mut *mut c_uchar) -> c_int,
     pub fn XDeleteProperty(*mut Display, Window, Atom) -> c_int,
+    pub fn XSelectInput(*mut Display, Window, c_long) -> c_int,
     pub fn XFree(*mut c_void) -> c_int,
     pub fn XUnmapWindow(*mut Display, Window) -> c_int,
     pub fn XDestroyWindow(*mut Display, Window) -> c_int,
