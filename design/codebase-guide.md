@@ -769,11 +769,16 @@ panes; P5: patter's selection, copy, find and links in a pane). `#![forbid(unsaf
   `select-window 3`, `rename_window "a b"`), `DEFAULT_BINDINGS` and
   `CMD_BINDINGS` (keys with `leader` for the leader key), `Config`
   (`pitter.conf`: the leader is read first, then the defaults are made
-  with it, then the file's bindings appended), `load`,
+  with it, then the file's bindings appended; `include` reads other files
+  at its place, `from_file_text` knowing the directory), `want_term_color`,
+  `load`,
   `DEFAULT_CONFIG`. patter's `config.rs` has a test holding its default
   keys against these (pitter's direct chords unbound in patter; the shared
   pane actions on the same chords).
-- `compose.rs`: what pitter draws itself into a `Frame`: dividers
+- `compose.rs`: `Colors` (`[colors]`, with the fall-backs: labels and
+  messages to the status row, inactive panes to the panes) and
+  `pane_colors` (a pane's default colors drawn as configured); what
+  pitter draws itself into a `Frame`: dividers
   (junctions from the four neighbours; green next to the active pane),
   the status row (returns where each window's label is, for clicks), the
   find prompt (`draw_prompt`; `MATCH` and `MATCH_CURRENT` colours),

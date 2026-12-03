@@ -727,6 +727,7 @@ another key; the status row shows the leader while it waits.
 | leader `n` / `p` / `tab` | The next / previous / last window |
 | leader `1` to `9` | Window 1 to 9 |
 | leader `&` | Close the window (every pane in it) |
+| leader `<` / `>` | The window changes places (and numbers) with the one before / after it |
 | leader `r` | Read `pitter.conf` again |
 | leader `pageup` | Scroll the pane back a page |
 | leader `/` | Find in the pane (11.6) |
@@ -763,7 +764,8 @@ system, so patter on a Mac reaches a pitter over ssh on Linux.
 `split_right`, `split_down`, `close_pane`, `focus_left`, `focus_right`,
 `focus_up`, `focus_down`, `next_pane`, `previous_pane`, `last_pane`,
 `new_window`, `next_window`, `previous_window`, `last_window`,
-`select_window N`, `kill_window`, `zoom`, `resize_left N`,
+`select_window N`, `kill_window`, `swap_window_left`,
+`swap_window_right`, `zoom`, `resize_left N`,
 `resize_right N`, `resize_up N`, `resize_down N` (cells, default 1),
 `rename_window name` (empty: named by its program again),
 `rename_session name`, `detach`, `kill_session`, `send_leader`,
@@ -792,11 +794,42 @@ reload-config`; the rest of the file still applies.
 | `mouse` | `true` | pitter takes the mouse (11.5); `false`: your terminal keeps it, and the active pane's program gets it if it asks |
 | `copy_on_select` | `false` | A selection made with the mouse also goes to the clipboard, not only to the primary selection |
 | `word_separators` | patter's | What ends a word for a double click |
+| `escape_time` | `20` | Milliseconds a lone ESC may be the start of a key's sequence before it is the Escape key. Terminals that report keys in the kitty protocol (patter, kitty) never send a lone ESC; `0` suits a terminal on this machine |
+| `term` | `""` | `TERM` for programs in panes (`""`: `patter` if its entry is installed, else `xterm-256color`) |
+| `terminal_colors` | `"auto"` | What your terminal can show: `"auto"` (from `TERM`, `COLORTERM` and what the terminal says it is when pitter asks: patter, kitty, WezTerm, foot, ghostty, iTerm2 and xterm get 24-bit colours even over ssh), `"truecolor"`, `"256"` or `"16"` |
+| `renumber_windows` | `false` | After a window closes, the others are numbered again from 1 |
+| `include` | | Another file's settings, read at that point (a theme): a name relative to this file's directory, `~/...`, or a list. `leader` must be in the main file |
 
 `[keybindings]` binds keys to commands: `"leader v" = "split_right"`,
-`"ctrl+shift+d" = "none"`, `"leader m" = "select_window 3"`. `leader`
-stands for the leader key. A new `shell`, `scrollback_lines` or `osc52`
+`"ctrl+shift+d" = "none"`, `"leader m" = "select_window 3"`,
+`"alt+l" = "next_window"`, `"ctrl+t" = "new_window"`. `leader` stands
+for the leader key. On macOS, Alt chords (`alt+l`) need patter's
+`macos_option_as_alt` (else Option types characters). A new `shell`, `scrollback_lines` or `osc52`
 applies to panes made after the reload.
+
+**Colours.** `[colors]` sets what pitter draws and the panes' own
+colours. A colour is `"#rrggbb"`, a palette number `0` to `255` (or
+`"colour136"` as tmux writes it), a name (`"red"`, `"bright_blue"`), or
+`"default"` (your terminal's own). In a terminal with fewer colours,
+pitter draws the nearest.
+
+| Entry (`_foreground`, `_background`) | What | Default |
+|---|---|---|
+| `status` | The status row | `0` on `2` (black on green) |
+| `window` | The windows' names in it | the status row's |
+| `current_window` | The current window's name (bold) | the windows' |
+| `message` | Messages and the find prompt | the status row's |
+| `divider` | Dividers | the terminal's |
+| `active_divider` | Dividers along the active pane | `2` on the terminal's |
+| `selection` | A selection | reverse video |
+| `find`, `find_current` | Matches of the find prompt; the current one | `0` on `3`; `15` on `1` |
+| (none: `foreground`, `background`) | The panes' default colours, and what a program that asks is told (OSC 10, 11: vim picks `background=dark` by it) | the terminal's |
+| `inactive` | The same for the panes but the active one | the panes' |
+
+Themes go well in a file of their own, with `include`: two come with
+pitter, `docs/pitter-themes/solarized-dark.conf` and
+`solarized-mix.conf` (dark panes, a light status row). Copy one next to
+`pitter.conf` and add `include = "solarized-dark.conf"`.
 
 ### 11.5 The mouse
 
@@ -912,3 +945,33 @@ right end.
   the outer pitter's.
 - **A click on another pane** of the outer pitter leaves the inner one:
   keys follow the active pane.
+
+### 11.9 Coming from tmux
+
+pitter's configuration is not tmux's, but most of a tmux file has an
+equivalent. An example, setting by setting:
+
+| tmux | pitter.conf |
+|---|---|
+| `set -g prefix C-a`, `bind C-a send-prefix` | the default (`leader = "ctrl+a"`; leader twice sends it) |
+| `bind r source-file ~/.tmux.conf` | the default (leader `r`) |
+| `set -sg escape-time 0` | `escape_time = 0` |
+| `set -g base-index 1`, `pane-base-index 1` | the default (windows from 1; panes are `%N`) |
+| `set -g renumber-windows on` | `renumber_windows = true` |
+| `setw -g aggressive-resize on` | the default: a session takes the size of the terminal that used it last |
+| `bind-key -n C-t new-window` | `"ctrl+t" = "new_window"` |
+| `bind t new-window`, `bind w kill-window` | `"leader t" = "new_window"`, `"leader w" = "kill_window"` |
+| `bind-key -n M-l next-window`, `M-h previous-window` | `"alt+l" = "next_window"`, `"alt+h" = "previous_window"` |
+| `bind-key -n M-1 select-window -t 1` ... `M-0 ... -t 10` | `"alt+1" = "select_window 1"` ... `"alt+0" = "select_window 10"` |
+| `bind M-Left swap-window -t -1`, `M-Right ... +1` | the default leader `<` / `>`, or `"leader alt+left" = "swap_window_left"` (that replaces resizing by 5) |
+| `bind h select-pane -L` (and `j`, `k`, `l`) | the default |
+| `set -g mouse on` | the default (`mouse = true`) |
+| `set -g default-terminal "tmux-256color"` | `term = "tmux-256color"` (default: `patter`) |
+| `set -ga terminal-overrides ",xterm:Tc"` | `terminal_colors = "truecolor"` (rarely needed: pitter asks the terminal) |
+| `set-option -g set-clipboard off` | `osc52 = "off"` (programs' copies); pitter's own copies always go to the terminal |
+| `set -g default-shell /usr/local/bin/slosh` | `shell = "/usr/local/bin/slosh"` |
+| `source ~/.tmux/solarized.rgb.dark` | `include = "solarized-dark.conf"` |
+| `status-style`, `window-status-style`, `window-status-current-style`, `message-style`, `mode-style`, `pane-border-style`, `pane-active-border-style`, `window-style`, `window-active-style` | `[colors]`: `status_*`, `window_*`, `current_window_*`, `message_*`, `selection_*`, `divider_*`, `active_divider_*`, `inactive_*` and `foreground` / `background` |
+| `set -g status-keys vi`, `setw -g mode-keys vi` | not yet: pitter has no command prompt or keyboard copy mode |
+| `display-panes-colour`, `clock-mode-colour` | no equivalent: pitter has neither |
+

@@ -93,7 +93,25 @@ impl Caps {
         same_widths: false,
     };
 
-    /// A first guess from `TERM` and `COLORTERM` (queries at attach refine it).
+    /// What a terminal that answered XTVERSION (`DCS > | text ST`) with
+    /// `text` can show beyond what `TERM` said: the modern terminals that
+    /// answer have everything but the same widths; xterm has 24-bit
+    /// colors. Others (tmux, unknown names) leave it as it was. `TERM` and
+    /// `COLORTERM` are often lost on the way (ssh, sudo), the answer is not.
+    pub fn refine(self, text: &str) -> Caps {
+        let t = text.trim().to_ascii_lowercase();
+        let modern = ["patter", "pitter", "kitty", "wezterm", "foot", "ghostty", "contour", "iterm2"];
+        if modern.iter().any(|m| t.starts_with(m)) {
+            Caps { depth: Depth::True, same_widths: self.same_widths, ..Caps::PATTER }
+        } else if t.starts_with("xterm") {
+            Caps { depth: Depth::True, ..self }
+        } else {
+            self
+        }
+    }
+
+    /// A first guess from `TERM` and `COLORTERM` (the answer to XTVERSION
+    /// at attach refines it: [`Caps::refine`]).
     pub fn from_env(term: &str, colorterm: &str) -> Caps {
         let modern = ["patter", "xterm-kitty", "wezterm", "foot", "xterm-ghostty", "alacritty", "contour"];
         let is_modern = modern.iter().any(|m| term == *m || term.starts_with(&format!("{m}-")));

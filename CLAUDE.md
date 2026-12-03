@@ -89,8 +89,11 @@ commit locally, never push (give him the command if asked). Run
   `Patter.app` (and on its shells' `PATH`), the desktop entry's "New
   pitter Session", measurements against tmux ("P7 measurements"; they
   found keys waiting out the frame interval, fixed; no poll loop
-  needed). The plan's milestones are all built; its "Later" list is
-  what remains, when Steve says.
+  needed). The plan's milestones are all built. Then Steve's tmux
+  settings (his `tmux_conf/`, untracked): `[colors]`, `include`, themes
+  in `docs/pitter-themes/`, the terminal asked what it is (XTVERSION),
+  `escape_time`, `term`, `terminal_colors`, `renumber_windows`, window
+  swapping (D-93, pitter 0.5.0); manual 11.9 maps tmux to pitter.
 - **Post-M8 review done** (2026-12-01, "Review (2026-12-01, after M8)" in
   `design/decisions.md`): 14 bugs fixed, each with its test.
 - **Post-M9 review done** (2026-12-01, "Review (2026-12-01, after M9)"): 16

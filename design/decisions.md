@@ -2265,6 +2265,58 @@ they asked for.** Steve: "Great, start on P7." pitter 0.4.1, patter
   mostly the synchronized-output brackets, which replace hiding the
   cursor (12 bytes) and keep the update whole.
 
+**D-93 Steve's tmux settings: colors, themes, and the rest.** Steve
+(2026-12-02): "I put my tmux configs in tmux_conf/ for you to look at
+... I do want to be able to set colors and the other settings are
+examples of things I do or have used so we should cover some sort of
+equivalent if possible." pitter 0.5.0. Each of his settings and what
+pitter has for it is the manual's 11.9.
+
+- **`[colors]`** (`compose::Colors`): the status row, the windows'
+  labels, the current window's, messages and the find prompt, dividers,
+  the active divider, the selection (else reverse video), the find
+  matches, and the panes' own default colors (tmux's `window-style`),
+  with `inactive_*` for the panes but the active one. A label, message or
+  inactive pane color not set falls back to the status row's or the
+  panes'. Values: `"#rrggbb"`, 0 to 255, `"colourN"`, the 16 names,
+  `"default"`. The defaults are the old fixed colors, so nothing changes
+  without the section. The panes' colors become their terminals' default
+  colors too, so OSC 10 and 11 answer them (vim picks `background=dark`).
+- **`include`** (tmux's `source`): another file's settings at that point,
+  relative to the including file, nested up to four deep; `leader` only in
+  the main file (the bindings are made with it before the rest is read).
+  His two themes are `docs/pitter-themes/solarized-dark.conf` and
+  `solarized-mix.conf`, tested to read cleanly.
+- **The terminal's colors are asked for**: the attach sequence ends with
+  XTVERSION (`CSI > 0 q`), and the answer (`Caps::refine`) gives 24-bit
+  colors, styled underlines and the rest to patter, pitter, kitty,
+  WezTerm, foot, ghostty, contour and iTerm2, and 24-bit colors to xterm.
+  `TERM` and `COLORTERM` are often lost on the way (ssh does not pass
+  `COLORTERM`; a remote host without patter's terminfo says
+  `xterm-256color`), so his RGB themes would have been rounded to 256
+  colors over ssh. `terminal_colors` ("auto", "truecolor", "256", "16")
+  is tmux's `Tc` override. `Caps::from_env`'s comment had said queries
+  refine it; none were made until now.
+- **Settings**: `escape_time` (milliseconds, default 20; his 0 is fine:
+  patter and kitty never send a lone ESC once pitter turns on the kitty
+  protocol's first flag), `term` (TERM in panes), `renumber_windows`
+  (after a window closes; the model's `renumber`).
+- **Commands `swap_window_left` and `swap_window_right`** (tmux's
+  `swap-window -t -1` / `+1`): the current window changes places and
+  numbers with its neighbour and stays current; no wrap at the ends.
+  Bound to leader `<` and `>` (his leader Alt+arrows are pitter's resize
+  by 5; he can take them, the manual says how).
+- **Already there**: the leader `ctrl+a` with leader twice to send it,
+  leader `r`, `h j k l`, the mouse, windows from 1, the shell; and
+  bindings take any chord, so `ctrl+t`, `alt+h`/`alt+l`, `alt+1` to
+  `alt+0` (window 10) are lines in `[keybindings]` (tested). On macOS
+  Alt chords need patter's `macos_option_as_alt`.
+- **No equivalent**: `set-clipboard off` is `osc52 = "off"` for programs'
+  copies only (pitter's own copies are why it sends OSC 52 at all);
+  `display-panes` and the clock do not exist; `status-keys vi` has no
+  command prompt to apply to; `mode-keys vi` needs keyboard copy mode
+  (D-94).
+
 ### P7 measurements
 
 `cargo test --release -p pitter --test measure -- --ignored --nocapture

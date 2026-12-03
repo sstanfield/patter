@@ -97,6 +97,9 @@ pub struct Model {
     pub sessions: BTreeMap<SessionId, Session>,
     /// Where the status row is.
     pub status: StatusPos,
+    /// After a window closes, the others are numbered again from
+    /// [`FIRST_INDEX`] (`renumber_windows`).
+    pub renumber: bool,
     next_session: SessionId,
     next_window: WindowId,
 }
@@ -153,6 +156,20 @@ impl Model {
         let id = self.next_window;
         self.next_window += 1;
         Window { id, index, name: None, layout: Layout::new(pane), active: pane, last: None, zoomed: false }
+    }
+
+    /// The current window and the one `by` places from it (-1: before, 1:
+    /// after) change places and numbers; the current window stays current.
+    /// False if there is no window there.
+    pub fn swap_window(&mut self, sid: SessionId, by: isize) -> bool {
+        let Some(s) = self.sessions.get_mut(&sid) else { return false };
+        let Some(i) = s.windows.iter().position(|w| w.id == s.current) else { return false };
+        let Some(j) = i.checked_add_signed(by).filter(|j| *j < s.windows.len()) else { return false };
+        let (a, b) = (s.windows[i].index, s.windows[j].index);
+        s.windows[i].index = b;
+        s.windows[j].index = a;
+        s.windows.swap(i, j);
+        true
     }
 
     /// A new window of one pane, at the lowest free number; it becomes
@@ -269,6 +286,11 @@ impl Model {
         if s.windows.is_empty() {
             self.sessions.remove(&sid);
             return Some(Removed::Session(sid));
+        }
+        if self.renumber {
+            for (n, w) in s.windows.iter_mut().enumerate() {
+                w.index = FIRST_INDEX + n as u32;
+            }
         }
         if s.last_window == Some(wid) {
             s.last_window = None;
@@ -485,6 +507,35 @@ mod tests {
         assert_eq!(m.remove_pane(1), Some(Removed::Pane(s)));
         assert_eq!(m.remove_pane(3), Some(Removed::Session(s)));
         assert!(m.sessions.is_empty());
+    }
+
+    /// tmux's `swap-window -t -1` / `+1`, and `renumber-windows on`.
+    #[test]
+    fn swapping_and_renumbering_windows() {
+        let mut m = Model::new(StatusPos::Bottom);
+        let s = m.add_session("0".into(), (80, 24), 1);
+        let w1 = m.sessions[&s].current;
+        let w2 = m.add_window(s, 2).unwrap();
+        let w3 = m.add_window(s, 3).unwrap();
+        let order = |m: &Model| m.sessions[&s].windows.iter().map(|w| (w.index, w.id)).collect::<Vec<_>>();
+        // The current window (3) moves left: it is 2 now, still current.
+        assert!(m.swap_window(s, -1));
+        assert_eq!(order(&m), vec![(1, w1), (2, w3), (3, w2)]);
+        assert_eq!(m.sessions[&s].current, w3);
+        assert!(m.swap_window(s, -1));
+        assert_eq!(order(&m), vec![(1, w3), (2, w1), (3, w2)]);
+        assert!(!m.swap_window(s, -1), "nothing before the first");
+        assert!(m.swap_window(s, 1));
+        assert_eq!(order(&m), vec![(1, w1), (2, w3), (3, w2)]);
+
+        // Without renumbering a gap stays; with it, 1, 2 ...
+        assert_eq!(m.remove_pane(3), Some(Removed::Window(s)));
+        assert_eq!(order(&m), vec![(1, w1), (3, w2)]);
+        let w4 = m.add_window(s, 4).unwrap();
+        assert_eq!(order(&m), vec![(1, w1), (2, w4), (3, w2)]);
+        m.renumber = true;
+        assert_eq!(m.remove_pane(1), Some(Removed::Window(s)));
+        assert_eq!(order(&m), vec![(1, w4), (2, w2)]);
     }
 
     #[test]

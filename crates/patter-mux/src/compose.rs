@@ -7,12 +7,79 @@ use patter_vt::{Attrs, Color};
 
 use crate::layout::{Placed, Rect, Split};
 
-/// A divider next to the active pane.
-pub const ACTIVE: Color = Color::indexed(2);
-/// The status row's colors.
-pub const STATUS_FG: Color = Color::indexed(0);
-/// See [`STATUS_FG`].
-pub const STATUS_BG: Color = Color::indexed(2);
+/// A foreground and a background.
+pub type Pair = (Color, Color);
+
+/// The colors of what pitter draws, and the panes' own default colors
+/// (`[colors]` in `pitter.conf`). `None`: as the entry it falls back to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Colors {
+    /// The status row (and what it falls back to: the windows' labels,
+    /// messages, the find prompt).
+    pub status: Pair,
+    /// The windows' labels in the status row (else the status row's).
+    pub window: (Option<Color>, Option<Color>),
+    /// The current window's label (bold; else the windows').
+    pub current_window: (Option<Color>, Option<Color>),
+    /// Messages, and the find prompt (else the status row's).
+    pub message: (Option<Color>, Option<Color>),
+    /// Dividers.
+    pub divider: Pair,
+    /// Dividers along the active pane.
+    pub active_divider: Pair,
+    /// A selection; both `None`: reverse video.
+    pub selection: (Option<Color>, Option<Color>),
+    /// The find prompt's matches.
+    pub find: Pair,
+    /// Its current match.
+    pub find_current: Pair,
+    /// What a pane's default foreground and background are drawn in
+    /// (`Color::DEFAULT`: the terminal's own).
+    pub pane: Pair,
+    /// The same for panes other than the active one (else `pane`).
+    pub inactive_pane: (Option<Color>, Option<Color>),
+}
+
+impl Default for Colors {
+    fn default() -> Colors {
+        Colors {
+            status: (Color::indexed(0), Color::indexed(2)),
+            window: (None, None),
+            current_window: (None, None),
+            message: (None, None),
+            divider: (Color::DEFAULT, Color::DEFAULT),
+            active_divider: (Color::indexed(2), Color::DEFAULT),
+            selection: (None, None),
+            find: (Color::indexed(0), Color::indexed(3)),
+            find_current: (Color::indexed(15), Color::indexed(1)),
+            pane: (Color::DEFAULT, Color::DEFAULT),
+            inactive_pane: (None, None),
+        }
+    }
+}
+
+fn or(p: (Option<Color>, Option<Color>), base: Pair) -> Pair {
+    (p.0.unwrap_or(base.0), p.1.unwrap_or(base.1))
+}
+
+impl Colors {
+    /// The windows' labels.
+    pub fn window(&self) -> Pair {
+        or(self.window, self.status)
+    }
+    /// The current window's label.
+    pub fn current_window(&self) -> Pair {
+        or(self.current_window, self.window())
+    }
+    /// Messages and the find prompt.
+    pub fn message(&self) -> Pair {
+        or(self.message, self.status)
+    }
+    /// A pane's default colors: `active` or not.
+    pub fn pane(&self, active: bool) -> Pair {
+        if active { self.pane } else { or(self.inactive_pane, self.pane) }
+    }
+}
 
 /// One window in the status row.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,12 +105,9 @@ pub struct Status {
     pub windows: Vec<WindowLabel>,
     /// At the right end: a message, or the keys of a binding begun.
     pub right: String,
+    /// `right` is a message (in the message colors).
+    pub message: bool,
 }
-
-/// A match of the find prompt: foreground and background.
-pub const MATCH: (Color, Color) = (Color::indexed(0), Color::indexed(3));
-/// The current match.
-pub const MATCH_CURRENT: (Color, Color) = (Color::indexed(15), Color::indexed(1));
 
 /// Names are cut to this many columns in the status row.
 const NAME_MAX: usize = 24;
@@ -65,9 +129,13 @@ fn cut(s: &str, max: usize) -> String {
 
 /// Draws the status row on `row`; returns where each window's label is
 /// (first column, end column, window number) for clicks.
-pub fn draw_status(frame: &mut Frame, row: usize, s: &Status) -> Vec<(u16, u16, u32)> {
+pub fn draw_status(frame: &mut Frame, row: usize, s: &Status, colors: &Colors) -> Vec<(u16, u16, u32)> {
     let cols = frame.cols();
-    let style = VCell::styled(' ', STATUS_FG, STATUS_BG, 0);
+    let style = VCell::styled(' ', colors.status.0, colors.status.1, 0);
+    let (wf, wb) = colors.window();
+    let window = VCell::styled(' ', wf, wb, 0);
+    let (cf, cb) = colors.current_window();
+    let current = VCell::styled(' ', cf, cb, Attrs::BOLD);
     frame.fill((0, row), (cols, 1), &style);
     let right = cut(&s.right, cols / 2);
     let right_w: usize = right.chars().map(|c| patter_unicode::width(c).cells(false) as usize).sum();
@@ -82,24 +150,27 @@ pub fn draw_status(frame: &mut Frame, row: usize, s: &Status) -> Vec<(u16, u16, 
         };
         let z = if w.zoomed { "Z" } else { "" };
         let label = format!("{}:{}{flag}{z}", w.index, cut(&w.name, NAME_MAX));
-        let st = if w.current { VCell { attrs: Attrs::BOLD, ..style.clone() } } else { style.clone() };
+        let st = if w.current { &current } else { &window };
         let start = x;
-        x += frame.put_str(x, row, &label, &st, room.saturating_sub(x));
+        x += frame.put_str(x, row, &label, st, room.saturating_sub(x));
         spans.push((start as u16, x as u16, w.index));
         x += frame.put_str(x, row, " ", &style, room.saturating_sub(x));
     }
     if right_w > 0 {
-        frame.put_str(cols - right_w, row, &right, &style, right_w);
+        let (mf, mb) = colors.message();
+        let st = if s.message { VCell::styled(' ', mf, mb, 0) } else { style.clone() };
+        frame.put_str(cols - right_w, row, &right, &st, right_w);
     }
     spans
 }
 
-/// Draws a prompt on `row` in the status row's colors: `label`, then
-/// `text` (its end, if it is too long), `right` at the right end. Returns
-/// the column after the text, for the cursor.
-pub fn draw_prompt(frame: &mut Frame, row: usize, label: &str, text: &str, right: &str) -> usize {
+/// Draws a prompt on `row` in the message colors: `label`, then `text`
+/// (its end, if it is too long), `right` at the right end. Returns the
+/// column after the text, for the cursor.
+pub fn draw_prompt(frame: &mut Frame, row: usize, label: &str, text: &str, right: &str, colors: &Colors) -> usize {
     let cols = frame.cols();
-    let style = VCell::styled(' ', STATUS_FG, STATUS_BG, 0);
+    let (fg, bg) = colors.message();
+    let style = VCell::styled(' ', fg, bg, 0);
     frame.fill((0, row), (cols, 1), &style);
     let right = cut(right, cols / 3);
     let right_w: usize = right.chars().map(|c| patter_unicode::width(c).cells(false) as usize).sum();
@@ -121,8 +192,9 @@ pub fn draw_prompt(frame: &mut Frame, row: usize, label: &str, text: &str, right
 }
 
 /// Draws the dividers of `placed`; those along the active pane's edges in
-/// [`ACTIVE`]. Where dividers meet, the line joins them (`┼`, `├`, `┬` ...).
-pub fn draw_dividers(frame: &mut Frame, placed: &Placed, active: Option<Rect>) {
+/// the active divider's colors. Where dividers meet, the line joins them
+/// (`┼`, `├`, `┬` ...).
+pub fn draw_dividers(frame: &mut Frame, placed: &Placed, active: Option<Rect>, colors: &Colors) {
     let (cols, rows) = (frame.cols(), frame.rows());
     let mut on = vec![false; cols * rows];
     for d in &placed.dividers {
@@ -156,10 +228,27 @@ pub fn draw_dividers(frame: &mut Frame, placed: &Placed, active: Option<Rect>) {
                 (false, false, false, false) if d.split == Split::Right => '│',
                 (false, false, false, false) => '─',
             };
-            let fg = if near(x, y) { ACTIVE } else { Color::DEFAULT };
-            *frame.cell_mut(x, y) = VCell::styled(ch, fg, Color::DEFAULT, 0);
+            let (fg, bg) = if near(x, y) { colors.active_divider } else { colors.divider };
+            *frame.cell_mut(x, y) = VCell::styled(ch, fg, bg, 0);
         });
     }
+}
+
+/// Draws the default colors of the pane at `r` as `fg` and `bg` (the
+/// panes' colors of `[colors]`); nothing to do for the terminal's own.
+pub fn pane_colors(frame: &mut Frame, r: Rect, (fg, bg): Pair) {
+    if fg == Color::DEFAULT && bg == Color::DEFAULT {
+        return;
+    }
+    each(r, frame.cols(), frame.rows(), |x, y| {
+        let c = frame.cell_mut(x, y);
+        if c.fg == Color::DEFAULT {
+            c.fg = fg;
+        }
+        if c.bg == Color::DEFAULT {
+            c.bg = bg;
+        }
+    });
 }
 
 fn each(r: Rect, cols: usize, rows: usize, mut f: impl FnMut(usize, usize)) {
@@ -213,7 +302,7 @@ mod tests {
         l.split(2, Split::Down, 3);
         let mut f = Frame::new(11, 7);
         let p = l.layout(Rect { x: 0, y: 0, w: 11, h: 7 });
-        draw_dividers(&mut f, &p, p.rect(3));
+        draw_dividers(&mut f, &p, p.rect(3), &Colors::default());
         assert_eq!(
             text(&f),
             ["     │     ", "     ├─────", "     │     ", "─────┴─────", "           ", "           ", "           ",]
@@ -221,9 +310,10 @@ mod tests {
         // Pane 3 (right, middle) is active: the dividers around it are
         // colored, the far ones not.
         let fg = |x, y| f.cell(x, y).fg;
-        assert_eq!(fg(5, 2), ACTIVE);
-        assert_eq!(fg(8, 1), ACTIVE);
-        assert_eq!(fg(8, 3), ACTIVE);
+        let active = Colors::default().active_divider.0;
+        assert_eq!(fg(5, 2), active);
+        assert_eq!(fg(8, 1), active);
+        assert_eq!(fg(8, 3), active);
         assert_eq!(fg(5, 0), Color::DEFAULT);
         assert_eq!(fg(1, 3), Color::DEFAULT);
     }
@@ -238,8 +328,9 @@ mod tests {
                 WindowLabel { index: 2, name: "vim".into(), current: true, last: false, zoomed: true },
             ],
             right: "ctrl+a".into(),
+            message: false,
         };
-        let spans = draw_status(&mut f, 3, &s);
+        let spans = draw_status(&mut f, 3, &s, &Colors::default());
         draw_outside(&mut f, Rect { x: 0, y: 0, w: 40, h: 3 }, Rect { x: 0, y: 0, w: 36, h: 2 });
         assert_eq!(
             text(&f),
@@ -252,10 +343,10 @@ mod tests {
         );
         assert_eq!(spans, vec![(7, 13, 1), (14, 21, 2)]);
         assert_eq!(f.cell(14, 3).attrs, Attrs::BOLD, "the current window");
-        assert_eq!(f.cell(0, 3).bg, STATUS_BG);
+        assert_eq!(f.cell(0, 3).bg, Colors::default().status.1);
         // Too narrow: cut, never past the edge.
         let mut f = Frame::new(12, 1);
-        draw_status(&mut f, 0, &Status { session: "a-long-session-name".into(), ..s });
+        draw_status(&mut f, 0, &Status { session: "a-long-session-name".into(), ..s }, &Colors::default());
         assert_eq!(text(&f), ["[a-lo ctrl+a"]);
     }
 }

@@ -386,3 +386,21 @@ fn a_width_disagreement_stays_local() {
     assert_eq!(outer.display_row(0).cell(2).ch.as_char(), Some('b'), "{text:?}");
     assert_eq!(outer.display_row(0).cell(4).ch.as_char(), Some('c'), "{text:?}");
 }
+
+/// The answer to XTVERSION refines what `TERM` said (it gets through ssh
+/// when `COLORTERM` does not): modern terminals have everything but the
+/// same widths, xterm 24-bit colors, others stay as they were.
+#[test]
+fn caps_from_the_version_answer() {
+    use patter_render_vt::{Caps, Depth};
+    let guess = Caps::from_env("xterm-256color", "");
+    assert_eq!(guess.depth, Depth::C256);
+    let p = guess.refine("patter 0.3.1");
+    assert_eq!(p, Caps { same_widths: false, ..Caps::PATTER });
+    assert_eq!(guess.refine("kitty(0.36.4)").depth, Depth::True);
+    assert_eq!(guess.refine(" WezTerm 20240203").depth, Depth::True);
+    let x = guess.refine("XTerm(390)");
+    assert_eq!((x.depth, x.underline_styles), (Depth::True, false));
+    assert_eq!(guess.refine("tmux 3.5a"), guess);
+    assert_eq!(guess.refine(""), guess);
+}

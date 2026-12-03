@@ -660,6 +660,24 @@ later:
       patter has "New pitter Session", which opens patter running pitter.
 - [ ] `man ./docs/pitter.1` reads well.
 
+Your tmux settings (D-93; manual 11.9). pitter 0.5.0 or later:
+
+- [ ] Copy `docs/pitter-themes/solarized-dark.conf` next to
+      `~/.config/pitter/pitter.conf` and put `include =
+      "solarized-dark.conf"` in it (and `shell =
+      "/usr/local/bin/slosh"`, `escape_time = 0`, `renumber_windows =
+      true`). Reload (`ctrl+a r`): the status row, window names,
+      dividers and the panes' background are Solarized; vim in a pane
+      picks the dark background. Then `solarized-mix.conf`.
+- [ ] Over ssh to the Linux machine, pitter there with the same theme:
+      the colors are exact (pitter asks patter what it is), not the
+      nearest of 256.
+- [ ] Your keys in `[keybindings]`: `"ctrl+t" = "new_window"`, `"alt+h"`
+      / `"alt+l"` = `"previous_window"` / `"next_window"`, `"alt+1"` =
+      `"select_window 1"` ... (macOS: patter's `macos_option_as_alt =
+      "left"` or `"both"` for Alt). Leader `<` / `>` swap windows.
+      Anything from your tmux habits missing?
+
 ## What to send back
 
 For each problem: the item, what happened, and the output of

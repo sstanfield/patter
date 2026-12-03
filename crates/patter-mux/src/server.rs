@@ -35,12 +35,10 @@ use patter_vt::{
     Attrs, ClipboardKind, CursorShape, Hyperlink, MouseTracking, Osc52, ScrollDelta, TermOptions, Terminal, osc52_reply,
 };
 
-use crate::command::{Command, Config, clean_name};
-use crate::compose::{
-    MATCH, MATCH_CURRENT, Status, WindowLabel, draw_dividers, draw_outside, draw_prompt, draw_status,
-};
+use crate::command::{Command, Config, TerminalColors, clean_name};
+use crate::compose::{Colors, Status, WindowLabel, draw_dividers, draw_outside, draw_prompt, draw_status, pane_colors};
 use crate::keys::{chord_of, encode_for_pane, key_input};
-use crate::layout::{Divider, Placed, Split};
+use crate::layout::{Divider, Placed, Rect, Split};
 use crate::model::{Model, Removed, SessionId, Window};
 use crate::pane::{Pane, PaneId};
 use crate::proto::{Create, Hello, Kind, MAJOR, Msg, read_msg};
@@ -65,9 +63,6 @@ const FRAME_INTERVAL: Duration = Duration::from_millis(16);
 /// interval when held down). Two: the key itself may draw a frame before
 /// its echo comes (P7 measurements).
 const PROMPT_FRAMES: u8 = 2;
-/// A lone ESC from the outer terminal is the Escape key after this long
-/// (it may be the start of a sequence split across reads).
-const ESC_WAIT: Duration = Duration::from_millis(20);
 /// Output queued for a client, at most, before frames wait for it to
 /// drain: a slow terminal skips frames, it never slows a program.
 const BACKLOG: usize = 1 << 20;
@@ -87,8 +82,9 @@ const MAX_MATCHES: usize = 20_000;
 /// Sent to the outer terminal on attach: save the title, the alternate
 /// screen, bracketed paste, focus reports, a fresh kitty flags entry, key
 /// pass-through (patter then sends its session chords and Cmd: D-91)
-/// (`pitter`'s client undoes all of it on leaving).
-const SETUP: &[u8] = b"\x1b[22;0t\x1b[?1049h\x1b[?2004h\x1b[?1004h\x1b[>0u\x1b[?7288h";
+/// (`pitter`'s client undoes all of it on leaving), and XTVERSION: what the
+/// terminal is ([`Caps::refine`], D-93).
+const SETUP: &[u8] = b"\x1b[22;0t\x1b[?1049h\x1b[?2004h\x1b[?1004h\x1b[>0u\x1b[?7288h\x1b[>0q";
 
 type ClientId = u64;
 
@@ -355,6 +351,7 @@ impl Server {
             had_session: false,
             quit: false,
         };
+        s.model.renumber = s.cfg.renumber_windows;
         s.take_bindings();
         s
     }
@@ -606,7 +603,7 @@ impl Server {
                 Err(e) => return self.refuse(id, e),
             },
         };
-        let caps = Caps::from_env(&h.term, &h.colorterm);
+        let caps = with_colors(Caps::from_env(&h.term, &h.colorterm), self.cfg.terminal_colors);
         let name = self.model.sessions[&sid].name.clone();
         let message = (!self.problems.is_empty()).then(|| self.problems.join("; "));
         let Some(c) = self.clients.get_mut(&id) else { return };
@@ -650,7 +647,7 @@ impl Server {
             (None, None) => PtyConfig::shell(ws),
         };
         cfg.cwd = cwd.or_else(|| std::env::var_os("HOME").map(PathBuf::from));
-        let term = patter_session::terminfo::detect();
+        let term = self.pane_term();
         cfg.env = vec![
             (String::from("TERM"), term.to_string()),
             (String::from("TERM_PROGRAM"), String::from("pitter")),
@@ -658,14 +655,7 @@ impl Server {
             // socket,server,session,pane (tmux's TMUX has the first three).
             (String::from("PITTER"), format!("{},{},{},{}", self.opts.socket.display(), std::process::id(), sid, pid)),
         ];
-        let opts = TermOptions {
-            term_name: term.to_string(),
-            version: self.opts.version.clone(),
-            program: String::from("pitter"),
-            scrollback_lines: self.cfg.scrollback_lines,
-            osc52: if self.cfg.osc52 { Osc52::Copy } else { Osc52::Off },
-            ..TermOptions::default()
-        };
+        let opts = self.pane_options(&term);
         let tx = self.tx.clone();
         let pane = Pane::spawn(pid, &cfg, opts, move || {
             let _ = tx.send(Event::Pane(pid));
@@ -677,6 +667,35 @@ impl Server {
         let gestures = Default::default();
         self.panes.insert(pid, PaneEntry { pane, title: String::new(), program, gestures, keys_outer: false });
         Ok(pid)
+    }
+
+    /// `TERM` for a new pane: the `term` setting, else `patter` if its
+    /// entry is installed, else `xterm-256color`.
+    fn pane_term(&self) -> String {
+        self.cfg.term.clone().unwrap_or_else(|| patter_session::terminfo::detect().to_string())
+    }
+
+    /// A pane terminal's options. The panes' colors of `[colors]` are its
+    /// default colors (OSC 10 and 11 answer them: vim's `background`).
+    fn pane_options(&self, term: &str) -> TermOptions {
+        let mut palette = patter_vt::Palette::default();
+        let rgb = |c: patter_vt::Color| match c.kind() {
+            patter_vt::ColorKind::Rgb(r, g, b) => Some(patter_vt::Rgb { r, g, b }),
+            patter_vt::ColorKind::Indexed(i) => Some(palette.colors[i as usize]),
+            patter_vt::ColorKind::Default => None,
+        };
+        let (fg, bg) = (rgb(self.cfg.colors.pane.0), rgb(self.cfg.colors.pane.1));
+        palette.foreground = fg.unwrap_or(palette.foreground);
+        palette.background = bg.unwrap_or(palette.background);
+        TermOptions {
+            term_name: term.to_string(),
+            version: self.opts.version.clone(),
+            program: String::from("pitter"),
+            scrollback_lines: self.cfg.scrollback_lines,
+            osc52: if self.cfg.osc52 { Osc52::Copy } else { Osc52::Off },
+            palette,
+            ..TermOptions::default()
+        }
     }
 
     /// Starts a session; its id, or an error for the user.
@@ -769,7 +788,7 @@ impl Server {
         c.prompt = PROMPT_FRAMES;
         let mut evs = Vec::new();
         c.decoder.feed(bytes, &mut evs);
-        c.esc_at = c.decoder.pending().then(|| Instant::now() + ESC_WAIT);
+        c.esc_at = c.decoder.pending().then(|| Instant::now() + self.cfg.escape_time);
         self.activate(id);
         for ev in evs {
             self.input_event(id, ev);
@@ -871,8 +890,21 @@ impl Server {
             // Checked again for the pane, bracketed or not (D-79).
             Input::Paste(b) => self.to_pane(pid, |m, out| encode_paste(&String::from_utf8_lossy(&b), m, true, out)),
             Input::Focus(f) => self.to_pane(pid, |m, out| encode_focus(f, m, out)),
-            // pitter asks the outer terminal nothing yet.
-            Input::Reply(_) => {}
+            Input::Reply(r) => {
+                // XTVERSION's answer: what the terminal is.
+                if self.cfg.terminal_colors == TerminalColors::Auto
+                    && let Some(text) = r.strip_prefix(b"\x1bP>|")
+                    && let Some(c) = self.clients.get_mut(&id)
+                {
+                    let text = String::from_utf8_lossy(text);
+                    let text = text.trim_end_matches(['\x1b', '\\', '\x07', '\u{9c}']);
+                    let caps = c.renderer.caps().refine(text);
+                    if caps != c.renderer.caps() {
+                        c.renderer.set_caps(caps);
+                        c.dirty = true;
+                    }
+                }
+            }
         }
     }
 
@@ -1227,6 +1259,12 @@ impl Server {
                 }
                 self.model.select_window(sid, *n);
             }
+            Command::SwapWindowLeft | Command::SwapWindowRight => {
+                let by = if *cmd == Command::SwapWindowLeft { -1 } else { 1 };
+                if !self.model.swap_window(sid, by) {
+                    return Err(String::from("no window there"));
+                }
+            }
             Command::KillWindow => {
                 for p in self.model.panes_beside(pane) {
                     self.close_pane(p);
@@ -1445,6 +1483,13 @@ impl Server {
         let status_moved = cfg.status != self.cfg.status;
         self.cfg = cfg;
         self.problems = problems;
+        self.model.renumber = self.cfg.renumber_windows;
+        // New colors for what the panes answer (OSC 10, 11); the scrollback
+        // size applies to new panes only.
+        let opts = self.pane_options(&self.pane_term());
+        for e in self.panes.values() {
+            e.pane.shared.lock_main().term.set_options(opts.clone());
+        }
         self.take_bindings();
         for c in self.clients.values_mut() {
             c.matcher.reset();
@@ -1517,6 +1562,7 @@ impl Server {
                 })
                 .collect(),
             right: String::new(),
+            message: false,
         });
         let title = self.pane_name(active);
         // Where the keys go when a pitter runs in the active pane.
@@ -1539,9 +1585,10 @@ impl Server {
             let g = e.pane.shared.lock_main();
             let (at, size) = ((r.x as usize, r.y as usize), (r.w as usize, r.h as usize));
             c.frame.put_pane(&g.term, at, size);
+            pane_colors(&mut c.frame, *r, self.cfg.colors.pane(*pid == active));
             let selection = e.gestures.spans(&g.term, &self.cfg.word_separators);
             let search = c.find.as_mut().filter(|f| f.pane == *pid).map(|f| &mut f.search);
-            overlays(&mut c.frame, &g.term, at, size, links, &selection, search);
+            overlays(&mut c.frame, &g.term, *r, links, &selection, search, &self.cfg.colors);
             let modes = g.term.modes();
             any_motion |= modes.mouse == MouseTracking::AnyMotion;
             if *pid == active {
@@ -1551,7 +1598,7 @@ impl Server {
             }
         }
         let active_rect = if placed.panes.len() > 1 { placed.rect(active) } else { None };
-        draw_dividers(&mut c.frame, &placed, active_rect);
+        draw_dividers(&mut c.frame, &placed, active_rect, &self.cfg.colors);
         draw_outside(&mut c.frame, region, area);
         // The cursor only where this client sees the session.
         let seen =
@@ -1567,11 +1614,12 @@ impl Server {
                 (false, Some(i)) => format!("{}/{n}", i + 1),
                 (false, None) => format!("{n}"),
             };
-            let col = draw_prompt(&mut c.frame, row, "find: ", f.search.text(), &right);
+            let col = draw_prompt(&mut c.frame, row, "find: ", f.search.text(), &right, &self.cfg.colors);
             cursor = Some(CursorState { col, row, shape: CursorShape::Bar, blinking: false });
             status = None;
         }
         if let (Some(row), Some(st)) = (status_row, status.as_mut()) {
+            st.message = c.matcher.pending().is_empty() && c.message.is_some();
             st.right = if !c.matcher.pending().is_empty() {
                 Sequence(c.matcher.pending().to_vec()).label(false)
             } else {
@@ -1581,7 +1629,7 @@ impl Server {
                     None => String::new(),
                 })
             };
-            c.status_spans = draw_status(&mut c.frame, row as usize, st);
+            c.status_spans = draw_status(&mut c.frame, row as usize, st, &self.cfg.colors);
         }
         let mut out = std::mem::take(&mut c.pending);
         // The outer terminal reports the mouse as pitter needs it (presses
@@ -1794,12 +1842,13 @@ impl Server {
 fn overlays(
     frame: &mut Frame,
     term: &Terminal,
-    at: (usize, usize),
-    size: (usize, usize),
+    r: Rect,
     links: bool,
     selection: &[(usize, usize, usize)],
     search: Option<&mut Search>,
+    colors: &Colors,
 ) {
+    let (at, size) = ((r.x as usize, r.y as usize), (r.w as usize, r.h as usize));
     let cols = term.size().cols as usize;
     let rows = (term.size().rows as usize).min(size.1);
     let w = size.0.min(cols);
@@ -1825,13 +1874,20 @@ fn overlays(
     }
     for &(vr, c0, c1) in selection {
         let m = Match { start: (top + vr, c0), end: (top + vr, c1) };
-        each(&m, &mut |c| c.attrs ^= Attrs::INVERSE);
+        each(&m, &mut |c| match colors.selection {
+            (None, None) => c.attrs ^= Attrs::INVERSE,
+            (fg, bg) => {
+                c.fg = fg.unwrap_or(c.fg);
+                c.bg = bg.unwrap_or(c.bg);
+                c.attrs &= !Attrs::INVERSE;
+            }
+        });
     }
     if let Some(search) = search {
         search.update(term);
         let current = search.current_match();
         for m in search.visible(top, rows) {
-            let (fg, bg) = if Some(*m) == current { MATCH_CURRENT } else { MATCH };
+            let (fg, bg) = if Some(*m) == current { colors.find_current } else { colors.find };
             each(m, &mut |c| {
                 c.fg = fg;
                 c.bg = bg;
@@ -1872,4 +1928,15 @@ fn key_button(b: MouseButton) -> Option<patter_keys::MouseButton> {
         MouseButton::Right => Some(patter_keys::MouseButton::Right),
         _ => None,
     }
+}
+
+/// `caps` with the colors `terminal_colors` sets (`Auto`: as found).
+fn with_colors(caps: Caps, colors: TerminalColors) -> Caps {
+    let depth = match colors {
+        TerminalColors::Auto => return caps,
+        TerminalColors::True => patter_render_vt::Depth::True,
+        TerminalColors::C256 => patter_render_vt::Depth::C256,
+        TerminalColors::C16 => patter_render_vt::Depth::C16,
+    };
+    Caps { depth, ..caps }
 }

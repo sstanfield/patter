@@ -7,6 +7,9 @@ use std::path::{Path, PathBuf};
 use patter_keys::Sequence;
 use patter_session::conf::{Problem, Report, Value, one_of, want_bool, want_int, want_optional_str, want_str};
 
+use patter_vt::Color;
+
+use crate::compose::Colors;
 use crate::layout::Dir;
 use crate::model::StatusPos;
 
@@ -39,6 +42,11 @@ pub enum Command {
     SelectWindow(u32),
     /// Close every pane of the current window.
     KillWindow,
+    /// The current window changes places (and numbers) with the one before
+    /// it.
+    SwapWindowLeft,
+    /// The same with the one after it.
+    SwapWindowRight,
     /// The active pane fills the window, or no longer.
     Zoom,
     /// Move the active pane's edge in a direction by some cells.
@@ -105,6 +113,8 @@ const SIMPLE: &[(&str, Command)] = &[
     ("previous_window", Command::PreviousWindow),
     ("last_window", Command::LastWindow),
     ("kill_window", Command::KillWindow),
+    ("swap_window_left", Command::SwapWindowLeft),
+    ("swap_window_right", Command::SwapWindowRight),
     ("zoom", Command::Zoom),
     ("detach", Command::Detach),
     ("kill_session", Command::KillSession),
@@ -226,6 +236,8 @@ pub const DEFAULT_BINDINGS: &[(&str, &str)] = &[
     ("leader alt+right", "resize_right 5"),
     ("leader alt+up", "resize_up 5"),
     ("leader alt+down", "resize_down 5"),
+    ("leader <", "swap_window_left"),
+    ("leader >", "swap_window_right"),
     ("leader c", "new_window"),
     ("leader n", "next_window"),
     ("leader p", "previous_window"),
@@ -329,6 +341,31 @@ pub struct Config {
     /// The bindings: keys (with `leader` resolved) and what they do; later
     /// entries win.
     pub bindings: Vec<(Sequence, Command)>,
+    /// How long a lone ESC from the terminal may be the start of a key's
+    /// sequence before it is the Escape key.
+    pub escape_time: std::time::Duration,
+    /// `TERM` for programs in panes (default: `patter` when its terminfo
+    /// entry is installed, else `xterm-256color`).
+    pub term: Option<String>,
+    /// The colors the terminal is drawn in: found out, or as set.
+    pub terminal_colors: TerminalColors,
+    /// After a window closes, the others are numbered again from 1.
+    pub renumber_windows: bool,
+    /// `[colors]`.
+    pub colors: Colors,
+}
+
+/// `terminal_colors`: what pitter's terminal can show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TerminalColors {
+    /// From `TERM`, `COLORTERM` and the terminal's answer to XTVERSION.
+    Auto,
+    /// 24-bit colors.
+    True,
+    /// 256 colors.
+    C256,
+    /// 16 colors.
+    C16,
 }
 
 impl Default for Config {
@@ -343,6 +380,11 @@ impl Default for Config {
             copy_on_select: false,
             word_separators: patter_vt::DEFAULT_WORD_SEPARATORS.to_string(),
             bindings: Vec::new(),
+            escape_time: std::time::Duration::from_millis(20),
+            term: None,
+            terminal_colors: TerminalColors::Auto,
+            renumber_windows: false,
+            colors: Colors::default(),
         };
         c.bindings = c.default_bindings();
         c
@@ -361,8 +403,16 @@ impl Config {
     }
 
     /// The configuration from a file's text; problems are reported with
-    /// their location and leave those keys at their defaults.
+    /// their location and leave those keys at their defaults. `include`
+    /// is not read (no file to be relative to): see [`Config::from_file_text`].
     pub fn from_text(text: &str) -> (Config, Vec<Problem>) {
+        Config::from_file_text(text, None)
+    }
+
+    /// The same for the text of a file in `dir`: `include = "file"`
+    /// (relative to `dir`, `~/` for the home directory) reads another
+    /// file's settings at that point, as tmux's `source` (themes).
+    pub fn from_file_text(text: &str, dir: Option<&Path>) -> (Config, Vec<Problem>) {
         let (entries, mut problems) = patter_session::conf::parse(text);
         let mut cfg = Config::default();
         // The leader first: the bindings are written with it.
@@ -376,12 +426,62 @@ impl Config {
         }
         cfg.bindings = cfg.default_bindings();
         for e in &entries {
-            if let Err(msg) = cfg.apply(&e.section, &e.key, &e.value) {
+            let r = if e.section.is_empty() && e.key == "include" {
+                cfg.include(&e.value, dir, 0)
+            } else {
+                cfg.apply(&e.section, &e.key, &e.value)
+            };
+            if let Err(msg) = r {
                 problems.push(Problem { line: e.line, col: e.col, msg });
             }
         }
         problems.sort_by_key(|p| (p.line, p.col));
         (cfg, problems)
+    }
+
+    /// Applies the files `v` names (a string or a list), relative to `dir`;
+    /// their problems come back as one message.
+    fn include(&mut self, v: &Value, dir: Option<&Path>, depth: usize) -> Result<(), String> {
+        let names: Vec<String> = match v {
+            Value::List(items) => items.iter().map(|i| want_str(i).map(str::to_string)).collect::<Result<_, _>>()?,
+            v => vec![want_str(v)?.to_string()],
+        };
+        if depth >= 4 {
+            return Err(String::from("include: files include each other too deep"));
+        }
+        let mut msgs = Vec::new();
+        for name in names {
+            let path = match (name.strip_prefix("~/"), dir) {
+                (Some(rest), _) => {
+                    std::env::var_os("HOME").map_or_else(|| PathBuf::from(&name), |h| PathBuf::from(h).join(rest))
+                }
+                (None, Some(d)) => d.join(&name),
+                (None, None) => PathBuf::from(&name),
+            };
+            let text = match patter_session::conf::read(&path) {
+                Ok(t) => t,
+                Err(e) => {
+                    msgs.push(format!("include: {e}"));
+                    continue;
+                }
+            };
+            let (entries, problems) = patter_session::conf::parse(&text);
+            let mut bad: Vec<String> = problems.iter().map(|p| format!("{}:{}: {}", p.line, p.col, p.msg)).collect();
+            for e in &entries {
+                let r = match (e.section.as_str(), e.key.as_str()) {
+                    ("", "include") => self.include(&e.value, path.parent(), depth + 1),
+                    ("", "leader") => Err(String::from("`leader` must be in the main file")),
+                    (s, k) => self.apply(s, k, &e.value),
+                };
+                if let Err(m) = r {
+                    bad.push(format!("{}:{}: {m}", e.line, e.col));
+                }
+            }
+            if !bad.is_empty() {
+                msgs.push(format!("in {}: {}", path.display(), bad.join("; ")));
+            }
+        }
+        if msgs.is_empty() { Ok(()) } else { Err(msgs.join("; ")) }
     }
 
     fn apply(&mut self, section: &str, key: &str, v: &Value) -> Result<(), String> {
@@ -397,6 +497,56 @@ impl Config {
             ("", "mouse") => self.mouse = want_bool(v)?,
             ("", "copy_on_select") => self.copy_on_select = want_bool(v)?,
             ("", "word_separators") => self.word_separators = want_str(v)?.to_string(),
+            ("", "escape_time") => self.escape_time = std::time::Duration::from_millis(want_int(v, 0, 2000)? as u64),
+            ("", "term") => self.term = want_optional_str(v)?,
+            ("", "terminal_colors") => {
+                self.terminal_colors = one_of(
+                    v,
+                    &[
+                        ("auto", TerminalColors::Auto),
+                        ("truecolor", TerminalColors::True),
+                        ("256", TerminalColors::C256),
+                        ("16", TerminalColors::C16),
+                    ],
+                )?
+            }
+            ("", "renumber_windows") => self.renumber_windows = want_bool(v)?,
+            ("colors", k) => {
+                let c = want_term_color(v)?;
+                let o = &mut self.colors;
+                let slot: &mut Color = match k {
+                    "status_foreground" => &mut o.status.0,
+                    "status_background" => &mut o.status.1,
+                    "divider_foreground" => &mut o.divider.0,
+                    "divider_background" => &mut o.divider.1,
+                    "active_divider_foreground" => &mut o.active_divider.0,
+                    "active_divider_background" => &mut o.active_divider.1,
+                    "find_foreground" => &mut o.find.0,
+                    "find_background" => &mut o.find.1,
+                    "find_current_foreground" => &mut o.find_current.0,
+                    "find_current_background" => &mut o.find_current.1,
+                    "foreground" => &mut o.pane.0,
+                    "background" => &mut o.pane.1,
+                    _ => {
+                        let opt = match k {
+                            "window_foreground" => &mut o.window.0,
+                            "window_background" => &mut o.window.1,
+                            "current_window_foreground" => &mut o.current_window.0,
+                            "current_window_background" => &mut o.current_window.1,
+                            "message_foreground" => &mut o.message.0,
+                            "message_background" => &mut o.message.1,
+                            "selection_foreground" => &mut o.selection.0,
+                            "selection_background" => &mut o.selection.1,
+                            "inactive_foreground" => &mut o.inactive_pane.0,
+                            "inactive_background" => &mut o.inactive_pane.1,
+                            _ => return Err(format!("unknown color `{k}`")),
+                        };
+                        *opt = Some(c);
+                        return Ok(());
+                    }
+                };
+                *slot = c;
+            }
             ("keybindings", keys) => {
                 let seq = sequence(keys, &self.leader).ok_or_else(|| format!("cannot read the keys `{keys}`"))?;
                 let cmd = Command::parse(want_str(v)?)?;
@@ -406,6 +556,40 @@ impl Config {
             (s, _) => return Err(format!("unknown section `[{s}]`")),
         }
         Ok(())
+    }
+}
+
+/// A color in `[colors]`: `"#rrggbb"`, a palette number 0 to 255 (or
+/// `"colour136"`, as tmux writes it), one of the 16 names (`"red"`,
+/// `"bright_blue"`), or `"default"` (the terminal's own).
+pub fn want_term_color(v: &Value) -> Result<Color, String> {
+    const NAMES: [&str; 8] = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"];
+    if let Value::Int(n) = v {
+        return u8::try_from(*n).map(Color::indexed).map_err(|_| format!("a palette number is 0 to 255, not {n}"));
+    }
+    let s = want_str(v)?;
+    let l = s.to_ascii_lowercase();
+    if l == "default" {
+        return Ok(Color::DEFAULT);
+    }
+    if l.starts_with('#') {
+        let rgb = patter_session::conf::want_color(v)?;
+        return Ok(Color::rgb(rgb.r, rgb.g, rgb.b));
+    }
+    if let Some(n) = l.strip_prefix("colour").or_else(|| l.strip_prefix("color"))
+        && let Ok(i) = n.parse::<u8>()
+    {
+        return Ok(Color::indexed(i));
+    }
+    let (bright, base) = match l.strip_prefix("bright_").or_else(|| l.strip_prefix("bright")) {
+        Some(b) => (8, b),
+        None => (0, l.as_str()),
+    };
+    match NAMES.iter().position(|n| *n == base) {
+        Some(i) => Ok(Color::indexed(i as u8 + bright)),
+        None => {
+            Err(format!("expected a color (\"#rrggbb\", 0 to 255, a name such as \"red\", \"default\"), found \"{s}\""))
+        }
     }
 }
 
@@ -422,7 +606,7 @@ pub fn load(explicit: Option<&Path>) -> (Config, Option<PathBuf>, Vec<String>) {
         Ok(t) => t,
         Err(e) => return (Config::default(), Some(path), vec![e]),
     };
-    let (cfg, problems) = Config::from_text(&text);
+    let (cfg, problems) = Config::from_file_text(&text, path.parent());
     let report = Report { path: &path, problems: &problems }.to_string();
     (cfg, Some(path), report.lines().map(str::to_string).collect())
 }
@@ -464,6 +648,48 @@ pub const DEFAULT_CONFIG: &str = r##"# pitter configuration. Location: $XDG_CONF
 # What ends a word for double-click selection.
 # word_separators = " \t`'\"()[]{}<>|,;│"
 
+# Milliseconds a lone ESC from the terminal may be the start of a key's
+# sequence before it is the Escape key (tmux's escape-time). Terminals that
+# report keys in the kitty protocol (patter, kitty) never send a lone ESC.
+# escape_time = 20
+
+# TERM for programs in panes ("": "patter" if its terminfo entry is
+# installed, else "xterm-256color").
+# term = ""
+
+# What the terminal can show: "auto" (from TERM, COLORTERM and what the
+# terminal says it is when asked), "truecolor", "256" or "16".
+# terminal_colors = "auto"
+
+# After a window closes, the others are numbered again from 1.
+# renumber_windows = false
+
+# Other files' settings, read at this point (a theme): a name relative to
+# this file's directory, "~/" for your home, or a list of names.
+# include = "solarized-dark.conf"
+
+# [colors]: "#rrggbb", a palette number 0 to 255 (or "colour136"), a name
+# ("red", "bright_blue"), or "default" (the terminal's own). Each has a
+# _foreground and a _background: status (the status row), window (the
+# windows' labels; else the status row's), current_window (bold; else
+# window's), message (messages and the find prompt; else the status
+# row's), divider, active_divider (along the active pane), selection
+# (else reverse video), find and find_current (matches). foreground and
+# background are the panes' own default colors (and what programs asking
+# are told); inactive_foreground and inactive_background the same for the
+# panes but the active one.
+# [colors]
+# status_foreground = 0
+# status_background = 2
+# divider_foreground = "default"
+# active_divider_foreground = 2
+# find_foreground = 0
+# find_background = 3
+# find_current_foreground = 15
+# find_current_background = 1
+# foreground = "default"
+# background = "default"
+
 # [keybindings]: keys = "command". `leader` is the leader key; "none"
 # removes a default binding. Commands with an argument: "select_window 3",
 # "resize_left 5", "rename_window name".
@@ -471,6 +697,8 @@ pub const DEFAULT_CONFIG: &str = r##"# pitter configuration. Location: $XDG_CONF
 # "leader d" = "detach"
 # "leader %" = "split_right"
 # "ctrl+shift+d" = "split_right"
+# "alt+l" = "next_window"
+# "ctrl+t" = "new_window"
 # A pitter running in a pane that asked for the keys gets the chords bound
 # here by themselves; toggle_inner keeps them here (leader keys stay here).
 # "ctrl+shift+o" = "toggle_inner"
@@ -531,6 +759,136 @@ mod tests {
         let (c, p) = Config::from_text(DEFAULT_CONFIG);
         assert!(p.is_empty(), "{p:?}");
         assert_eq!(c, Config::default());
+    }
+
+    /// `[colors]` (D-93): every entry, in each form a color takes; the
+    /// labels and messages fall back to the status row's colors.
+    #[test]
+    fn colors_read() {
+        let (c, p) = Config::from_text(
+            "[colors]\nstatus_foreground = \"#b58900\"\nstatus_background = \"#073642\"\n\
+             window_foreground = 244\ncurrent_window_foreground = \"colour166\"\n\
+             divider_foreground = \"bright_black\"\nactive_divider_foreground = \"brightblue\"\n\
+             divider_background = \"default\"\nselection_background = \"blue\"\n\
+             background = \"#002b36\"\ninactive_background = \"#073642\"\n\
+             message_foreground = \"Red\"\nfind_background = \"color3\"\n\
+             nothing = \"#000000\"\nforeground = \"#12345\"\nfind_foreground = 300\n",
+        );
+        let k = &c.colors;
+        let rgb = |r, g, b| Color::rgb(r, g, b);
+        assert_eq!(k.status, (rgb(0xb5, 0x89, 0), rgb(7, 0x36, 0x42)));
+        assert_eq!(k.window(), (Color::indexed(244), rgb(7, 0x36, 0x42)), "the background from the status row");
+        assert_eq!(k.current_window(), (Color::indexed(166), rgb(7, 0x36, 0x42)));
+        assert_eq!(k.divider, (Color::indexed(8), Color::DEFAULT));
+        assert_eq!(k.active_divider.0, Color::indexed(12));
+        assert_eq!(k.selection, (None, Some(Color::indexed(4))));
+        assert_eq!(k.pane(true), (Color::DEFAULT, rgb(0, 0x2b, 0x36)));
+        assert_eq!(k.pane(false), (Color::DEFAULT, rgb(7, 0x36, 0x42)));
+        assert_eq!(k.message(), (Color::indexed(1), rgb(7, 0x36, 0x42)));
+        assert_eq!(k.find.1, Color::indexed(3));
+        let msgs: Vec<_> = p.iter().map(|p| (p.line, p.msg.as_str())).collect();
+        assert_eq!(msgs.len(), 3, "{msgs:?}");
+        assert!(msgs[0].1.contains("unknown color `nothing`"), "{msgs:?}");
+        assert!(msgs[1].1.contains("#rrggbb"), "{msgs:?}");
+        assert!(msgs[2].1.contains("0 to 255"), "{msgs:?}");
+    }
+
+    /// The settings for tmux's `escape-time`, `default-terminal`, `Tc` and
+    /// `renumber-windows`.
+    #[test]
+    fn tmux_like_settings_read() {
+        let (c, p) = Config::from_text(
+            "escape_time = 0\nterm = \"tmux-256color\"\nterminal_colors = \"truecolor\"\nrenumber_windows = true\n",
+        );
+        assert!(p.is_empty(), "{p:?}");
+        assert_eq!(c.escape_time, std::time::Duration::ZERO);
+        assert_eq!(c.term.as_deref(), Some("tmux-256color"));
+        assert_eq!(c.terminal_colors, TerminalColors::True);
+        assert!(c.renumber_windows);
+        let d = Config::default();
+        assert_eq!((d.escape_time.as_millis(), d.term, d.terminal_colors), (20, None, TerminalColors::Auto));
+        let (_, p) = Config::from_text("escape_time = 5000\nterminal_colors = \"lots\"\n");
+        assert_eq!(p.len(), 2, "{p:?}");
+    }
+
+    /// `include` (tmux's `source`): relative to the including file, nested,
+    /// applied where it stands (later lines win); a missing file, a
+    /// mistake inside one and `leader` there are reported.
+    #[test]
+    fn include_reads_other_files() {
+        let dir = std::env::temp_dir().join(format!("pitter-include-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("themes")).unwrap();
+        std::fs::write(
+            dir.join("themes/dark.conf"),
+            "include = \"more.conf\"\n[colors]\nstatus_background = \"#073642\"\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("themes/more.conf"), "renumber_windows = true\n").unwrap();
+        std::fs::write(dir.join("bad.conf"), "leader = \"ctrl+b\"\nmouse = 3\n").unwrap();
+        let text = "include = \"themes/dark.conf\"\n[colors]\nstatus_foreground = \"#b58900\"\n";
+        let (c, p) = Config::from_file_text(text, Some(&dir));
+        assert!(p.is_empty(), "{p:?}");
+        assert_eq!(c.colors.status, (Color::rgb(0xb5, 0x89, 0), Color::rgb(7, 0x36, 0x42)));
+        assert!(c.renumber_windows, "nested");
+        // Later lines win over the included file.
+        let (c, _) = Config::from_file_text("renumber_windows = false\ninclude = \"themes/more.conf\"\n", Some(&dir));
+        assert!(c.renumber_windows);
+        let (c, _) = Config::from_file_text("include = \"themes/more.conf\"\nrenumber_windows = false\n", Some(&dir));
+        assert!(!c.renumber_windows);
+        let (c, p) = Config::from_file_text("include = [\"bad.conf\", \"none.conf\"]\n", Some(&dir));
+        assert_eq!(c.leader, DEFAULT_LEADER);
+        assert_eq!(p.len(), 1, "{p:?}");
+        assert!(p[0].msg.contains("bad.conf: 1:10: `leader` must be in the main file"), "{}", p[0].msg);
+        assert!(p[0].msg.contains("2:9:"), "{}", p[0].msg);
+        assert!(p[0].msg.contains("none.conf"), "{}", p[0].msg);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Every setting of the default file, and every color, is in the
+    /// manual's tables (section 11.4).
+    #[test]
+    fn every_setting_is_documented() {
+        let manual = include_str!("../../../docs/manual.md");
+        let keys: Vec<&str> = DEFAULT_CONFIG
+            .lines()
+            .take_while(|l| !l.starts_with("# [colors]"))
+            .filter_map(|l| l.strip_prefix("# ")?.split_once(" = ").map(|(k, _)| k))
+            .filter(|k| k.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'))
+            .collect();
+        assert!(keys.len() >= 13, "{keys:?}");
+        for k in keys {
+            assert!(manual.contains(&format!("| `{k}` |")), "{k} is missing from the manual's table");
+        }
+        for k in [
+            "status",
+            "window",
+            "current_window",
+            "message",
+            "divider",
+            "active_divider",
+            "selection",
+            "find",
+            "find_current",
+            "inactive",
+        ] {
+            assert!(manual.contains(&format!("`{k}`")), "[colors] {k} is missing from the manual");
+            let (_, p) = Config::from_text(&format!("[colors]\n{k}_foreground = 1\n{k}_background = 2\n"));
+            assert!(p.is_empty(), "{k}: {p:?}");
+        }
+    }
+
+    /// The themes in `docs/pitter-themes` read with no problem.
+    #[test]
+    fn the_themes_read() {
+        for (name, text) in [
+            ("solarized-dark", include_str!("../../../docs/pitter-themes/solarized-dark.conf")),
+            ("solarized-mix", include_str!("../../../docs/pitter-themes/solarized-mix.conf")),
+        ] {
+            let (c, p) = Config::from_text(text);
+            assert!(p.is_empty(), "{name}: {p:?}");
+            assert_eq!(c.colors.pane, (Color::rgb(0x83, 0x94, 0x96), Color::rgb(0, 0x2b, 0x36)), "{name}");
+        }
     }
 
     #[test]
