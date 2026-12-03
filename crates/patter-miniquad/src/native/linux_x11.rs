@@ -238,30 +238,22 @@ impl X11Display {
         }
     }
 
-    // TODO: right now it just exits early if fullscreen is false.
-    // should be able to able to go back from fullscreen to windowed instead
+    /// Makes the window fullscreen, or a window again (upstream: only the
+    /// first, and for the second it interned an atom with an empty name
+    /// and hid and showed the window around it).
     unsafe fn set_fullscreen(&mut self, window: Window, fullscreen: bool) {
         let wm_state =
             (self.libx11.XInternAtom)(self.display, b"_NET_WM_STATE\x00" as *const u8 as *const _, false as _);
         let wm_fullscreen = (self.libx11.XInternAtom)(
             self.display,
-            if fullscreen {
-                b"_NET_WM_STATE_FULLSCREEN\x00" as *const u8 as *const _
-            } else {
-                b"\x00" as *const u8 as *const _
-            },
+            b"_NET_WM_STATE_FULLSCREEN\x00" as *const u8 as *const _,
             false as _,
         );
 
-        // this is the first method to make window fullscreen
-        // hide it, change _NET_WM_STATE_FULLSCREEN property and than show it back
-        // someone on stackoverflow mentioned that this is not working on ubuntu/unity though
-        {
-            (self.libx11.XLowerWindow)(self.display, window);
-            (self.libx11.XUnmapWindow)(self.display, window);
-            (self.libx11.XSync)(self.display, false as _);
-
-            let mut atoms: [Atom; 2] = [wm_fullscreen, 0 as _];
+        // Before the window is shown the property is read by the window
+        // manager when it maps the window.
+        if fullscreen {
+            let atoms: [Atom; 1] = [wm_fullscreen];
             (self.libx11.XChangeProperty)(
                 self.display,
                 window,
@@ -269,41 +261,34 @@ impl X11Display {
                 4 as _,
                 32,
                 PropModeReplace,
-                atoms.as_mut_ptr() as *mut _ as *mut _,
+                atoms.as_ptr() as *const _,
                 1,
             );
-            (self.libx11.XMapWindow)(self.display, window);
-            (self.libx11.XRaiseWindow)(self.display, window);
-            (self.libx11.XFlush)(self.display);
         }
-
-        // however, this is X, so just in case - the second method
-        // send ClientMessage to the window with request to change property to fullscreen
-        {
-            let mut data = [0isize; 5];
-
-            data[0] = 1;
-            data[1] = wm_fullscreen as isize;
-            data[2] = 0;
-
-            let mut ev = XClientMessageEvent {
-                type_0: 33,
-                serial: 0,
-                send_event: true as _,
-                message_type: wm_state,
-                window,
-                display: self.display,
-                format: 32,
-                data: ClientMessageData { l: std::mem::transmute(data) },
-            };
-            (self.libx11.XSendEvent)(
-                self.display as _,
-                self.root,
-                false as _,
-                (1048576 | 131072) as _,
-                &mut ev as *mut XClientMessageEvent as *mut _,
-            );
-        }
+        // A window that is shown asks the window manager with a message to
+        // the root window (EWMH): 1 adds the state, 0 removes it.
+        let mut data = [0 as libc::c_long; 5];
+        data[0] = fullscreen as libc::c_long;
+        data[1] = wm_fullscreen as libc::c_long;
+        let mut ev = XClientMessageEvent {
+            type_0: 33,
+            serial: 0,
+            send_event: true as _,
+            message_type: wm_state,
+            window,
+            display: self.display,
+            format: 32,
+            data: ClientMessageData { l: data },
+        };
+        // SubstructureRedirectMask | SubstructureNotifyMask.
+        (self.libx11.XSendEvent)(
+            self.display as _,
+            self.root,
+            false as _,
+            (1048576 | 131072) as _,
+            &mut ev as *mut XClientMessageEvent as *mut _,
+        );
+        (self.libx11.XFlush)(self.display);
     }
 
     unsafe fn set_window_size(&mut self, window: Window, new_width: i32, new_height: i32) {
@@ -495,13 +480,16 @@ where
 
     display.window = display.libx11.create_window(display.root, display.display, std::ptr::null_mut(), 0, conf);
 
-    let (context, config, egl_display) = egl::create_egl_context(
+    let made = egl::create_egl_context(
         &mut egl_lib,
         display.display as *mut _,
         conf.platform.framebuffer_alpha,
         conf.sample_count,
-    )
-    .unwrap();
+    );
+    let (context, config, egl_display) = match made {
+        Ok(made) => made,
+        Err(_) => return Err(display),
+    };
 
     let egl_surface = (egl_lib.eglCreateWindowSurface)(egl_display, config, display.window, std::ptr::null_mut());
 

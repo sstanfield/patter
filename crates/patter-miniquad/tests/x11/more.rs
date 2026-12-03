@@ -146,6 +146,19 @@ impl X {
         unsafe { std::mem::transmute_copy::<*mut c_void, F>(&p) }
     }
 
+    /// Asks for what a window manager is sent: the requests clients make
+    /// of the root window's children, and the messages sent to the root
+    /// window for it (EWMH). One client at a time may; under Xvfb there
+    /// is no window manager, so this connection can.
+    pub fn be_window_manager(&self) {
+        type SelectInput = unsafe extern "C" fn(*mut c_void, Window, c_long) -> c_int;
+        let select: SelectInput = self.function("XSelectInput");
+        // SAFETY: the open connection and its root window;
+        // SubstructureNotifyMask | SubstructureRedirectMask.
+        unsafe { select(self.display, self.root, (1 << 19) | (1 << 20)) };
+        self.sync();
+    }
+
     /// Flushes, and waits until the server has done all that was asked.
     pub fn sync(&self) {
         // SAFETY: the open connection.

@@ -247,9 +247,11 @@ impl Texture {
                         assert!(array.len() == 6, "Cubemaps require TextureSource::Array of 6 textures.");
                     }
                     for (cubemap_face, mipmaps) in array.iter().enumerate() {
-                        if mipmaps.len() != 1 {
-                            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
-                            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, array.len() as _);
+                        if mipmaps.len() > 1 {
+                            // The last level given (upstream: the number of
+                            // faces, on the 2D target whatever the kind).
+                            glTexParameteri(params.kind.into(), GL_TEXTURE_BASE_LEVEL, 0);
+                            glTexParameteri(params.kind.into(), GL_TEXTURE_MAX_LEVEL, mipmaps.len() as i32 - 1);
                         }
                         for (mipmap_level, bytes) in mipmaps.iter().enumerate() {
                             let target = match params.kind {
@@ -467,14 +469,45 @@ pub(crate) struct RenderPassInternal {
     depth_texture: Option<TextureId>,
 }
 
-struct Textures(Vec<Texture>);
+/// The context's textures by id. A deleted texture's place is given to the
+/// next one made (upstream's table only grew: a place for every texture
+/// there ever was, and patter makes new ones for as long as it runs).
+#[derive(Default)]
+struct Textures {
+    all: Vec<Texture>,
+    free: Vec<usize>,
+}
 impl Textures {
     fn get(&self, texture: TextureId) -> Texture {
         match texture.0 {
             TextureIdInner::Raw(RawId::OpenGl(texture)) => {
                 Texture { raw: TextureOrRenderbuffer::Texture(texture), params: Default::default() }
             }
-            TextureIdInner::Managed(texture) => self.0[texture],
+            TextureIdInner::Managed(texture) => self.all[texture],
+        }
+    }
+
+    fn add(&mut self, texture: Texture) -> TextureId {
+        let place = match self.free.pop() {
+            Some(place) => {
+                self.all[place] = texture;
+                place
+            }
+            None => {
+                self.all.push(texture);
+                self.all.len() - 1
+            }
+        };
+        TextureId(TextureIdInner::Managed(place))
+    }
+
+    /// The texture was deleted: its place is free. (An id that is not the
+    /// table's, or was freed already, is left alone.)
+    fn remove(&mut self, texture: TextureId) {
+        if let TextureIdInner::Managed(place) = texture.0 {
+            if place < self.all.len() && !self.free.contains(&place) {
+                self.free.push(place);
+            }
         }
     }
 }
@@ -511,7 +544,7 @@ impl GlContext {
                 pipelines: ResourceManager::default(),
                 passes: ResourceManager::default(),
                 buffers: ResourceManager::default(),
-                textures: Textures(vec![]),
+                textures: Textures::default(),
                 info,
                 cache: GlCache {
                     stored_index_buffer: 0,
@@ -845,8 +878,7 @@ impl RenderingBackend for GlContext {
 
     fn new_texture(&mut self, access: TextureAccess, source: TextureSource, params: TextureParams) -> TextureId {
         let texture = Texture::new(self, access, source, params);
-        self.textures.0.push(texture);
-        TextureId(TextureIdInner::Managed(self.textures.0.len() - 1))
+        self.textures.add(texture)
     }
 
     fn delete_texture(&mut self, texture: TextureId) {
@@ -862,6 +894,7 @@ impl RenderingBackend for GlContext {
                 glDeleteRenderbuffers(1, raw as *const _);
             },
         }
+        self.textures.remove(texture);
     }
 
     fn delete_shader(&mut self, program: ShaderId) {
@@ -921,8 +954,7 @@ impl RenderingBackend for GlContext {
     }
     fn texture_set_mag_filter(&mut self, texture: TextureId, filter: FilterMode) {
         let t = self.textures.get(texture);
-        let raw =
-            t.raw.texture().expect("texture_set_wrap not yet implemented for RenderBuffer(multisampled) textures");
+        let raw = t.raw.texture().expect("texture_set_mag_filter: not for RenderBuffer (multisampled) textures");
 
         self.cache.store_texture_binding(0);
         self.cache.bind_texture(0, t.params.kind.into(), raw);
@@ -940,7 +972,7 @@ impl RenderingBackend for GlContext {
         let mut t = self.textures.get(texture);
         t.resize(self, width, height, source);
         if let TextureIdInner::Managed(tex_id) = texture.0 {
-            self.textures.0[tex_id].params = t.params;
+            self.textures.all[tex_id].params = t.params;
         };
     }
     fn texture_read_pixels(&mut self, texture: TextureId, source: &mut [u8]) {
@@ -1602,7 +1634,8 @@ impl RenderingBackend for GlContext {
 
 #[cfg(test)]
 mod context_tests {
-    use super::{features_of, gl_version, info_log};
+    use super::{features_of, gl_version, info_log, Texture, TextureOrRenderbuffer, Textures};
+    use crate::graphics::TextureId;
 
     #[test]
     fn the_version_is_read_from_the_strings_drivers_give() {
@@ -1655,5 +1688,33 @@ mod context_tests {
         // A count past the buffer or below zero reads nothing outside it.
         assert_eq!(info_log(b"ab\0", 40), "ab");
         assert_eq!(info_log(b"ab\0", -1), "");
+    }
+
+    #[test]
+    fn a_deleted_textures_place_is_used_again() {
+        let texture = |name| Texture { raw: TextureOrRenderbuffer::Texture(name), params: Default::default() };
+        let name = |textures: &Textures, id: TextureId| textures.get(id).raw.texture();
+        let mut textures = Textures::default();
+        let (a, b, c) = (textures.add(texture(11)), textures.add(texture(12)), textures.add(texture(13)));
+        assert_eq!(textures.all.len(), 3);
+        textures.remove(b);
+        // Freed twice: once counts.
+        textures.remove(b);
+        let d = textures.add(texture(14));
+        assert_eq!(d, b, "the freed place");
+        assert_eq!(textures.all.len(), 3, "the table did not grow");
+        let e = textures.add(texture(15));
+        assert_eq!(textures.all.len(), 4, "no second place was free");
+        assert_eq!(
+            [a, d, c, e].map(|id| name(&textures, id)),
+            [Some(11), Some(14), Some(13), Some(15)],
+            "every texture is its own"
+        );
+        // A thousand made and deleted, as atlas pages are: one place.
+        for n in 100..1100 {
+            let t = textures.add(texture(n));
+            textures.remove(t);
+        }
+        assert_eq!(textures.all.len(), 5);
     }
 }

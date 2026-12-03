@@ -138,6 +138,8 @@ pub enum EglError {
     NoDisplay,
     InitializeFailed,
     CreateContextFailed,
+    /// No framebuffer configuration has what was asked for.
+    NoConfig,
 }
 
 impl Display for EglError {
@@ -145,7 +147,8 @@ impl Display for EglError {
         match self {
             Self::NoDisplay => write!(f, "No display"),
             Self::InitializeFailed => write!(f, "Failed to initialize context"),
-            Self::CreateContextFailed => write!(f, "Faild to create context"),
+            Self::CreateContextFailed => write!(f, "Failed to create context"),
+            Self::NoConfig => write!(f, "No framebuffer configuration fits"),
         }
     }
 }
@@ -188,17 +191,23 @@ pub unsafe fn create_egl_context(
         EGL_NONE,
     ];
     let mut available_cfgs: Vec<EGLConfig> = vec![null_mut(); 32];
-    let mut cfg_count = 0;
+    let mut cfg_count: EGLint = 0;
 
-    (egl.eglChooseConfig)(
+    // (Upstream wrote the configurations through a pointer made from a
+    // shared borrow, did not look at the result and asserted that there
+    // was a configuration: a driver without one was a panic where the
+    // caller could have tried the other way to a context.)
+    let chosen = (egl.eglChooseConfig)(
         display,
         cfg_attributes.as_ptr() as _,
-        available_cfgs.as_ptr() as _,
-        32,
-        &mut cfg_count as *mut _ as *mut _,
+        available_cfgs.as_mut_ptr(),
+        available_cfgs.len() as EGLint,
+        &mut cfg_count,
     );
-    assert!(cfg_count > 0);
-    assert!(cfg_count <= 32);
+    if chosen == 0 || cfg_count <= 0 {
+        return Err(EglError::NoConfig);
+    }
+    let cfg_count = (cfg_count as usize).min(available_cfgs.len());
 
     // find config with 8-bit rgb buffer if available, ndk sample does not trust egl spec
     let mut config: EGLConfig = null_mut();

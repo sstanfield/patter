@@ -209,8 +209,14 @@ impl Glx {
             return Err(X11Error::GLXError("GLX version 1.3 is required".to_string()));
         }
 
+        // What follows gives an error where GLX cannot make a window, so
+        // that EGL is tried (upstream read a null string and panicked on
+        // the rest: its fallback only covered a missing library).
         let exts = (libgl.glxQueryExtensionsString.unwrap())(display, screen);
-        let extensions = std::ffi::CStr::from_ptr(exts).to_str().unwrap().to_owned();
+        if exts.is_null() {
+            return Err(X11Error::GLXError("no GLX extensions string".to_string()));
+        }
+        let extensions = std::ffi::CStr::from_ptr(exts).to_string_lossy().into_owned();
 
         let multisample = extensions.contains("GLX_ARB_multisample");
         // let glx_ARB_framebuffer_sRGB =
@@ -226,10 +232,14 @@ impl Glx {
         //     _sapp_glx_extsupported(b"GLX_ARB_create_context_profile\x00", exts);
 
         let fbconfig = choose_fbconfig(&mut libgl, libx11, display, screen, multisample, conf.sample_count);
-        assert!(!fbconfig.is_null(), "GLX: Failed to find a suitable GLXFBConfig");
+        if fbconfig.is_null() {
+            return Err(X11Error::GLXError("no suitable GLXFBConfig".to_string()));
+        }
 
         let result = libgl.glxGetVisualFromFBConfig.unwrap()(display, fbconfig);
-        assert!(!result.is_null(), "GLX: Failed to retrieve Visual for GLXFBConfig");
+        if result.is_null() {
+            return Err(X11Error::GLXError("no visual for the GLXFBConfig".to_string()));
+        }
 
         let visual = (*result).visual;
         let depth = (*result).depth;
@@ -256,6 +266,11 @@ impl Glx {
             extensions.glxCreateContextAttribsARB =
                 std::mem::transmute_copy(&libgl.get_procaddr("glXCreateContextAttribsARB"))
         };
+
+        // `create_context` calls it.
+        if extensions.glxCreateContextAttribsARB.is_none() {
+            return Err(X11Error::GLXError("GLX_ARB_create_context is required".to_string()));
+        }
 
         Ok(Glx { libgl, multisample, visual, depth, extensions, fbconfig })
     }
@@ -338,7 +353,8 @@ unsafe fn choose_fbconfig(
     let native_configs: *mut GLXFBConfig = (libgl.glxGetFBConfigs.unwrap())(display, screen, &mut native_count);
 
     if native_configs.is_null() || native_count == 0 {
-        panic!("GLX: No GLXFBConfigs returned");
+        // None to choose from: the caller's error.
+        return std::ptr::null_mut();
     }
 
     let mut usable_configs: Vec<GLFBConfig> = Vec::new();
