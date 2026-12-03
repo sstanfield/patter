@@ -772,7 +772,8 @@ ignored; Wayland: none from miniquad). The app draws the block cursor
 hollow when unfocused (the frame builder already could) and sends focus
 reports when the program asked for them (mode 1004, `encode_focus`).
 Changing the font size keeps the focus state (it once reset the frame
-options).
+options). (Since D-108 the copy of miniquad has a focus event of its own,
+on X11 and Wayland.)
 
 **D-55 macOS frame pacing and live resize** (2026-11-30). Draws are paced
 by a display link (`NSView::displayLinkWithTarget:selector:`, macOS 14+;
@@ -2548,7 +2549,8 @@ from xterm** (amends D-69's placement).
   with text. patter gives the keypad's text on macOS, where the keypad
   always types (the key is left to its text event). On Linux the key event
   cannot tell whether text follows (Num Lock), so the keypad's escape code
-  stays there: tf-updates.md M-10.
+  stays there: tf-updates.md M-10. (Since D-109 it can, and Linux does as
+  macOS.)
 - **What a cell and a link may hold.** OSC 8 kept DEL and C1 controls in a
   link's address and id (the parser drops only C0 from a string): written
   out again by pitter, U+009C ended the sequence in the outer terminal and
@@ -2713,7 +2715,7 @@ The application, packaging, CI:
   empty names answered with six times its bytes (bounded by the reply
   cap).
 - The keypad under the kitty protocol on Linux (above; tf-updates.md
-  M-10).
+  M-10). Done: D-109.
 
 ## miniquad in the tree (2026-12-03, at Steve's request)
 
@@ -2898,6 +2900,66 @@ copy's review: a dropped file is read whole into memory on the event
 thread whether or not the application wants it; `Module::try_load`
 panics on a missing symbol where the fallbacks expect an error; an empty
 shader log panics; `eglChooseConfig` on zero configs panics. patter 0.4.3.
+
+**D-108 The window's focus is told as focus, on X11 and Wayland, and not
+for keyboard grabs** (closes tf-updates.md M-3; replaces D-54's reading of
+two misnamed events). miniquad had no focus event. On X11 it called
+`window_restored_event` and `window_minimized_event` for `FocusIn` and
+`FocusOut`, which patter took as focus (D-54); on Wayland it called them
+when the keyboard entered and left, which patter ignored, so the window
+always looked focused there and DEC mode 1004 reported nothing.
+
+- The copy has `EventHandler::window_focus_event(focused)` and no
+  "minimized" or "restored" (nothing in it ever told of minimizing). It
+  is called when the focus changes, never twice with the same value.
+- **X11 leaves out the `FocusOut` and `FocusIn` of a keyboard grab**
+  (modes `NotifyGrab`, `NotifyUngrab`), as GLFW and SDL do. A window
+  manager grabs the keyboard around a key chord, for its menus and
+  while it moves a window; patter went hollow and back, and sent `CSI O`
+  and `CSI I` to a program that asked for focus reports, at every chord.
+- Wayland sends `Focus` now. Its side is written and not run (no
+  compositor on the test machine yet).
+- Tests: `only_changes_of_focus_are_passed_on`,
+  `a_keyboard_grab_is_no_change_of_focus`, `mq.rs`
+  `focus_reaches_the_application_on_x11_and_wayland`, and
+  `crates/patter-miniquad/tests/input.rs`: a window under Xvfb, and a
+  second connection to the server that gives it the focus, grabs and
+  releases the keyboard, takes the focus and gives it back. The handler
+  hears true, false, true; with the grab rule off, five events.
+  patter 0.4.4.
+
+**D-109 A keypad key is named by what it does: digits type, and with Num
+Lock off the keypad is Home and the arrows** (closes tf-updates.md M-10
+and the fourth review's "Later" item). miniquad looks a key up without
+modifiers, so the keypad's 7 was `Kp7` whether it typed a 7 or was Home.
+Two things followed on X11 and Wayland:
+
+- with Num Lock off patter still typed digits from the keypad (it sends
+  the keypad's text from the key event), where xterm, kitty and the rest
+  send Home, End, the arrows, the page keys, Insert and Delete;
+- under the kitty keyboard protocol patter could not know whether text
+  followed, and sent the keypad's escape code, Num Lock on or off: no
+  digits from the keypad in fish (D-101 fixed that for macOS only).
+
+Now both backends also look at what the key gives with the modifiers and
+locks as they are (X11: `XLookupString`; Wayland:
+`xkb_state_key_get_one_sym`), and `keypad_now` names the key: `Kp0` to
+`Kp9` and `KpDecimal` while the keysym is the digit's, the navigation key
+when it is `KP_Home` to `KP_Delete`. What Shift does to the keypad is the
+keyboard map's choice and is followed. The middle key without Num Lock
+(`KP_Begin`; xterm sends `CSI E`) has no key code and sends nothing: not
+done. In `patter-session` a keypad digit is then a key that types on
+every system, so under the kitty protocol it is left to its text event
+(flag 8, a chord or its release still make the escape code).
+
+Tests: `a_keypad_key_is_what_it_does_now` (every keypad keysym);
+`tests/input.rs` sends the window key events for the keypad's 7 and
+decimal key with and without Num Lock and reads what the handler is
+told (Home and Delete with no character; `Kp7` and `KpDecimal` with
+theirs); `keys.rs` `kitty_keypad_types` (Linux as macOS). Wayland's side
+is written and not run. patter 0.4.5, pitter 0.6.2 (`patter-session` is
+in both; pitter's own keys come from the outer terminal and do not
+change).
 
 ## Review (2026-12-01, after M8)
 

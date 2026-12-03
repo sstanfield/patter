@@ -109,7 +109,7 @@ patter [options] [-e command [args...]]
 | `--print-default-config` | Print a configuration file with every setting at its default |
 | `--list-fonts` | List the fonts patter can find |
 | `-c class` (also `--class`) | The window class on X11, the app id on Wayland (default `patter`, which the desktop entry expects); ignored on macOS |
-| `-v`, `--version` | The version and what it was built from: `patter 0.4.3 (main e401bf9, release, aarch64-apple-darwin, 2026-12-03 18:05 UTC, rustc 1.100.1)`. A `+` after the commit means the sources had changes that were not committed. The branch and commit are left out when the sources were not a git repository of their own (unpacked from an archive, or inside some other repository) |
+| `-v`, `--version` | The version and what it was built from: `patter 0.4.5 (main e401bf9, release, aarch64-apple-darwin, 2026-12-03 18:05 UTC, rustc 1.100.1)`. A `+` after the commit means the sources had changes that were not committed. The branch and commit are left out when the sources were not a git repository of their own (unpacked from an archive, or inside some other repository) |
 | `-h`, `--help` | Help |
 
 The command runs in a pseudo-terminal with these in its environment:
@@ -291,12 +291,13 @@ does:
 - **Ctrl chords:** Ctrl+letter, Ctrl+Space, Ctrl+[ and the rest.
 - **Special keys:** arrows, Home/End, PageUp/PageDown, Insert/Delete,
   F1–F12, with modifiers in the standard `CSI 1;m` form.
-- **Keypad:** in both numeric and application mode. With the kitty
+- **Keypad:** in both numeric and application mode. On X11 and Wayland
+  it follows Num Lock: on, the keys type digits; off, they are Home,
+  End, the arrows, PageUp and PageDown, Insert and Delete (the middle
+  key, 5, sends nothing). A Mac's keypad always types. With the kitty
   keyboard protocol on (fish, neovim and helix turn it on), a keypad key
-  that types a character still sends that character on macOS, unless the
-  program asked for every key as an escape code. On X11 and Wayland the
-  keypad's keys are sent as the protocol's keypad codes for now, with Num
-  Lock on or off.
+  that types a character still sends that character, unless the program
+  asked for every key as an escape code.
 - **Cursor keys:** in application cursor mode.
 
 On Linux, Alt+key sends ESC followed by the key.
@@ -656,7 +657,7 @@ on. The complete list, each sequence with its test, is
   Clipboard and PRIMARY selection are as in section 5.
 - **Linux, Wayland:** set `backend = "wayland"` (or
   `PATTER_BACKEND=wayland`). It runs, but has had less testing. There's no
-  primary selection between programs, and no focus events.
+  primary selection between programs.
 
 On Wayland patter still redraws at the display's rate even when idle, so
 it uses a little CPU. The event loop that sleeps is there too, but it has

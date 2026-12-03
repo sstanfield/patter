@@ -24,9 +24,7 @@ patter draws Turbo Ferret's popups with its own renderers.
 window and Metal renderer since D-52 (2026-11-30), and the miniquad
 fallback there (`PATTER_BACKEND=miniquad`) was removed on 2026-12-03
 (D-104). M-8 and the macOS half of M-5 no longer concern
-patter; their text is kept for upstream. On X11, patter takes miniquad's
-"minimized"/"restored" events as focus out/in (D-54), which covers M-3
-there until the copy has real focus events.
+patter; their text is kept for upstream.
 
 ## At a glance (2026-12-03)
 
@@ -35,10 +33,8 @@ Open, most important first:
 | Item | What | Blocks |
 |---|---|---|
 | T-7 | Fonts over shared or mapped bytes | memory: 295 MB resident once an Apple emoji is shown (85 MB without); index scans peak at 440 MB |
-| M-3 | Focus in/out events | focus reporting, hollow cursor on X11/Wayland (D-54 approximates) |
 | M-8 | macOS activation and the "minimized" events | not patter's any more: the macOS fallback is gone (D-104). Upstream only |
 | M-7 | `delete_texture` leaves a stale binding | nothing (patter never deletes textures) |
-| M-10 | Whether a key event types text (Num Lock) | keypad digits as text under the kitty keyboard protocol on X11/Wayland |
 | M-4 | Scale-factor change event | nothing (patter checks on resize) |
 | M-5, M-6 | PRIMARY / clipboard, IME preedit | nothing in patter now; Turbo Ferret's own use |
 | T-6 | Small font items (UI face in a `.ttc`, name language, copies) | nothing |
@@ -46,7 +42,7 @@ Open, most important first:
 | U-1 to U-5, U-8, U-9 | Turbo Ferret UI papercuts (U-1 now also: shortcuts in menu items; U-8: a message window to read; U-9: a menu opened low loses its top) | nothing (workarounds in `popups.rs`) |
 
 Done (kept here as one line each; the details are in Turbo Ferret's
-`design/decisions-and-status.md` and patter's D-65, D-105 and D-106):
+`design/decisions-and-status.md` and patter's D-65 and D-105 to D-109):
 
 - **T-2** OS/2, post and name tables, **T-3** faces of a `.ttc`, **T-4** CFF
   outlines, **T-5** color glyphs (sbix, CBDT, COLR v0), **U-7** UI fallback
@@ -66,6 +62,16 @@ Done (kept here as one line each; the details are in Turbo Ferret's
   `xdg_toplevel.set_title` or libdecor's), with the title cleaned of
   control characters and cut to 1024 characters. Upstream still takes a
   title only from `Conf::window_title`, and panics on a NUL in it.
+- **M-3** Focus in and out: in patter's copy,
+  `EventHandler::window_focus_event(focused)` (D-108, 2026-12-03; X11
+  `FocusIn`/`FocusOut` without those of a keyboard grab, Wayland the
+  keyboard entering and leaving), told on changes only. Upstream calls
+  `window_restored_event` and `window_minimized_event` for these, grabs
+  included.
+- **M-10** Whether a keypad key types: in patter's copy the key is named
+  by what it does now (D-109, 2026-12-03; `keypad_now` in `native.rs`):
+  `Kp7` while it types a 7, `Home` with Num Lock off, on X11 and Wayland.
+  Upstream says `Kp7` either way.
 
 ## Show stoppers
 
@@ -79,17 +85,6 @@ Upstream's macOS loop, which the copy does not have, needs a wake of its
 own (an application-defined `NSEvent` posted to `NSApp`).
 
 ## Needed for M4 behaviour (not blocking acceptance)
-
-### M-3 Focus in/out events (miniquad)
-
-**Need.** Focus reporting (DEC mode 1004, vim and tmux use it), the hollow
-cursor when unfocused, stopping the blink timer when unfocused. miniquad
-0.4.11's `EventHandler` has no focus callback. **Now.** X11: miniquad's
-"minimized" / "restored" events are taken as focus out / in (D-54, see
-M-8). Wayland: the window is always treated as focused; mode 1004 sends
-nothing. **Change.** `window_focus_event(
-focused: bool)` (X11 `FocusIn`/`FocusOut`, Wayland `wl_keyboard.enter/leave`,
-macOS `windowDidBecomeKey`/`windowDidResignKey`).
 
 ### M-4 Scale-factor changes (miniquad)
 
@@ -121,8 +116,8 @@ the miniquad bug itself is still there.
 
 **Not patter's any more** (2026-12-03, D-104): the macOS fallback that
 needed this is gone, so the macOS part below describes upstream miniquad
-and what patter did while it had the fallback; on X11 the two events are
-still taken as focus (M-3).
+and what patter did while it had the fallback; patter's copy has a focus
+event now and neither of the two (M-3, done).
 
 **Bugs.** (1) The window started behind the terminal that launched it:
 miniquad activates with `NSRunningApplication activateWithOptions:
@@ -134,27 +129,11 @@ stopped drawing while "minimized", so after a move (macOS) or in any
 unfocused window (X11) typed text seemed not to arrive. **Then.** patter's
 fallback called `[NSApp activateIgnoringOtherApps:YES]` (deprecated, still
 effective on macOS 15.8, unlike the cooperative `activate`), ordered its
-window front on the first frame and ignored both events. **Now.** On X11
-the two events are focus (M-3). **Change.** Activate with
+window front on the first frame and ignored both events. **Change.** Activate with
 `activateIgnoringOtherApps:` (or launch through LaunchServices); remove the
 `window_minimized_event` call from `windowDidMove:`; report focus as focus
 (M-3) and minimizing only from `windowDidMiniaturize:` / X11 `UnmapNotify`
 / the Wayland toplevel state.
-
-### M-10 Whether a key types (miniquad: X11, Wayland)
-
-**Missing** (the fourth review, 2026-12-02). Under the kitty keyboard
-protocol a key that types text sends the text unless the program asked for
-every key as an escape code (flag 8); only keys that type nothing get the
-protocol's codes. For the keypad that depends on Num Lock, and miniquad's
-key event does not say: the key code is the keypad's either way, and the
-text, if any, comes as a separate event afterwards. **Now.** patter sends
-the keypad's code on X11 and Wayland (`CSI 57404 u` for `5`), Num Lock on
-or off, so a program that pushed flag 1 and does not know those codes gets
-no digits from the keypad; on macOS, where the keypad always types, the
-key is left to its text event (`patter-session` `keys.rs`, D-101).
-**Change.** Either the Num Lock state in the key event's modifiers, or the
-key's text with the key event.
 
 ## turbo-ferret-ttf
 

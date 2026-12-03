@@ -507,6 +507,18 @@ to check here.
         `printf '\033]2;hello\007'; sleep 3` shows "hello" in the title
         bar, the task list and `xprop WM_NAME _NET_WM_NAME`; vim shows
         the file's name.
+      - Focus (new, D-108): click another window and back: the cursor
+        goes hollow and solid again; in vim with `:set autoread` a file
+        changed elsewhere reloads when patter gets the focus (DEC mode
+        1004). Press a window-manager key chord (switch workspace and
+        back, open its menu): the cursor does not flicker hollow while
+        patter stays the window in use.
+      - The keypad (new, D-109): with Num Lock on it types digits, in
+        the shell and in fish or another program that uses the kitty
+        keyboard protocol (there it sent codes the program did not
+        know). With Num Lock off, 7 is Home, 1 is End, 9 and 3 page,
+        the arrows move, 0 is Insert and the decimal key Delete; 5
+        does nothing.
       - The window starts without libXi and shows no miniquad logo
         (new, D-107): where the window manager shows a window's own
         icon there is now none, or the launcher's if
@@ -829,9 +841,8 @@ pitter:
 - [ ] Linux, by hand (the tests, clippy and the PRIMARY test under Xvfb
       were run on the X11 machine during the review and pass): pitter
       in patter there, attach, `kill -TERM` the client as above; and
-      the keypad in fish with Num Lock on: digits are still sent as
-      keypad codes there (tf-updates.md M-10), say how much that
-      matters.
+      the keypad in fish with Num Lock on types digits (fixed since,
+      D-109: section 11).
 
 ## What to send back
 

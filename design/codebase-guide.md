@@ -484,8 +484,11 @@ miniquad fallback there was removed, D-104):
   keysyms); text events drop control characters (`is_function_key_char`,
   shared with `macos.rs`, which needs its private-use range);
   X11's text is held back until its key event
-  (D-47), and the text of a key the app used is dropped (D-53); X11's
-  "minimized"/"restored" are focus out/in (D-54); quit requests are
+  (D-47), and the text of a key the app used is dropped (D-53); the
+  copy's focus event is passed on, on X11 and Wayland (D-108; it resets
+  the tracked modifiers); a keypad key arrives named by what it does now
+  (`KpDigit` while it types, Home and the arrows with Num Lock off,
+  D-109); quit requests are
   cancelled and passed to the app. Mouse events get the
   modifiers tracked from key events (`held`). The loop waits for events
   and wakes on X11 and draws every vsync on Wayland (`waits_by_default`;
@@ -551,8 +554,17 @@ loop (`request` in `lib.rs`) and the quit flags wake it too.
 `window::set_window_title` changes the title while the window is open
 (D-106; upstream had no such call), cleaned by `title_text` (no control
 characters, 1024 characters at most); `tests/title.rs` looks for the
-window by its name with `xwininfo`. The open items (focus, whether a key
-types, `delete_texture`, the scale event: tf-updates.md M-3, M-10, M-7,
+window by its name with `xwininfo`. `EventHandler::window_focus_event`
+tells of the keyboard focus when it changes (D-108; `Focus` in
+`native.rs` keeps the last word, `x11_focus` leaves out a keyboard
+grab's `FocusOut` and `FocusIn`); upstream's "minimized" and "restored"
+events, which were these, are gone. A keypad key is named by what it does
+now (`keypad_now` in `native.rs`, D-109: both backends look the key up
+without modifiers for its place and with them for its keysym).
+`tests/input.rs` checks both on X11 over a second connection to the
+server (`tests/x11/mod.rs` loads libX11 by name: it gives and takes the
+focus, grabs the keyboard, sends key events with and without Num Lock).
+The open items (`delete_texture`, the scale event: tf-updates.md M-7,
 M-4) are to be fixed here, each with its test. From macOS the crate is type-checked and linted with
 
 ```sh

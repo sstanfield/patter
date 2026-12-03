@@ -35,8 +35,8 @@ see what he has not pushed yet.
   fourth review changed). His reports come back as bug fixes; record each
   in `design/decisions.md` next to the decision it touches. He uses patter
   and pitter daily on the Mac.
-- **Versions:** patter 0.4.3, pitter 0.6.1 (each has its own; see "Rules").
-- **miniquad is patter's own now** (2026-12-03, D-102 to D-107, "miniquad
+- **Versions:** patter 0.4.5, pitter 0.6.2 (each has its own; see "Rules").
+- **miniquad is patter's own now** (2026-12-03, D-102 to D-109, "miniquad
   in the tree" in `design/decisions.md`): `crates/patter-miniquad` is
   miniquad 0.4.11 cut down to X11 and Wayland (Android, iOS, wasm, Windows
   and macOS removed; the macOS fallback `PATTER_BACKEND=miniquad` is gone
@@ -49,9 +49,12 @@ see what he has not pushed yet.
   follows the program on X11 and Wayland (D-106, M-2 closed). A second
   trim took out what a terminal does not use (D-107: no libXi, no
   miniquad logo as the X11 icon; patter's own icon there is offered,
-  not done). Still open
-  in the copy: focus events (M-3), whether a key types (M-10), texture
-  deletion (M-7); then its review (`unsafe` blocks
+  not done). Focus is told as focus on X11 and Wayland, without the
+  keyboard grabs of a window manager's chords (D-108, M-3 closed), and
+  a keypad key is named by what it does: digits type under the kitty
+  protocol, and with Num Lock off the keypad is Home and the arrows
+  (D-109, M-10 closed). Still open in the copy: texture deletion (M-7),
+  the scale event (M-4); then its review (`unsafe` blocks
   without `// SAFETY:`, the lints allowed by name in its `lib.rs`,
   edition 2018).
   Wayland can be tested on the Linux machine once Steve installs a
@@ -68,8 +71,8 @@ see what he has not pushed yet.
   mode under output, link targets (Finder aliases), the clipboard question,
   the bundle; in the core (D-101) where the grid is after a resize (a
   cleared screen stays cleared), HT keeping a pending wrap, mouse-mode
-  resets as xterm, keypad text under the kitty protocol (macOS only:
-  tf-updates.md M-10). Decisions D-95 to D-101; the next is D-102. Its
+  resets as xterm, keypad text under the kitty protocol (Linux followed
+  in D-109). Decisions D-95 to D-101. Its
   "Later" list holds what was seen and not done. CI had never passed (the
   toolchain step); fixed, to be confirmed by Steve's next push.
 - **Linux:** Steve's X11 machine can be used over ssh (see the memory note
@@ -192,6 +195,7 @@ cargo check -p patter-unicode -p patter-vt -p patter-pty -p patter-font -p patte
 xvfb-run -a cargo test -p patter-platform primary -- --nocapture   # Linux: the PRIMARY selection between two clients (skips without a display)
 xvfb-run -a cargo test -p patter-miniquad --test wake         # Linux: a waiting event loop woken from another thread, idle in between (opens a window: skips without a display)
 xvfb-run -a cargo test -p patter-miniquad --test title        # Linux: the title changed while the window is open (needs xwininfo)
+xvfb-run -a cargo test -p patter-miniquad --test input        # Linux: focus and the keypad, driven over a second X connection (needs xwininfo)
 cargo +nightly fuzz run advance -- -max_len=4096             # in crates/patter-vt/fuzz; seed corpus/advance from tests/corpus
 ```
 
