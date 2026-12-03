@@ -2643,6 +2643,16 @@ The application, packaging, CI:
   says. Also: `permissions: contents: read`, the man pages linted, MSRV
   checked on macOS too. The Windows check was run locally for the first
   time and passes. To be confirmed by the next push.
+  **The first run after the push (2026-12-03):** the toolchain, fmt, clippy
+  and MSRV steps pass on both systems; the tests step failed on one test
+  on each, both the tests' own doing. On Ubuntu `a_programs_name_is_no_sequence`
+  ran `cat` through a symbolic link of another name, and Ubuntu's tools are
+  one program that looks at its name (it exited at once): the test runs the
+  shell on a command now. On macOS `the_find_prompt` wrote ESC and the next
+  key without waiting between, and on the slow runner they came in one
+  read, which is Alt and that key (D-96): it waits for the prompt to close.
+  CI now runs every test binary (`--no-fail-fast`), so the next run shows
+  whatever was behind those two.
 
 ### Checked and found sound
 

@@ -13,11 +13,14 @@ use common::*;
 #[test]
 fn a_programs_name_is_no_sequence() {
     let srv = Server::new("progname");
-    // A program under a name that holds a title sequence of its own (cat:
-    // it sets no title itself, as a shell with the user's settings may).
+    // A program under a name that holds a title sequence of its own: the
+    // shell, run on a command, so that it reads no settings and sets no
+    // title itself. (Not `cat` under that name: where the system's tools
+    // are one program that looks at its name, as on Ubuntu, a `cat` called
+    // anything else exits at once.)
     let odd = srv.dir.join("p\x1b]2;evil\x07x");
-    std::os::unix::fs::symlink("/bin/cat", &odd).unwrap();
-    let mut t = srv.tty(&["new", "--", odd.to_str().unwrap()], (60, 6));
+    std::os::unix::fs::symlink("/bin/sh", &odd).unwrap();
+    let mut t = srv.tty(&["new", "--", odd.to_str().unwrap(), "-c", "read a; read b"], (60, 6));
     t.wait_for_row(5, "[0] 1:p]2;evilx*");
     t.send(b"ready\r");
     t.wait_for("ready");

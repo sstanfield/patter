@@ -36,7 +36,8 @@ jobs:
           libx11-6 libxi6 libxkbcommon0 libgl1 libglx-mesa0 libgl1-mesa-dri
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
+      # Every test binary runs, so one push shows every failure.
+      - run: cargo test --workspace --no-fail-fast
       - name: X11 PRIMARY selection (under Xvfb)
         if: runner.os == 'Linux'
         run: xvfb-run -a cargo test -p patter-platform primary -- --nocapture

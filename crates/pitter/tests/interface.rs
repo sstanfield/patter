@@ -152,8 +152,11 @@ fn the_find_prompt() {
     t.wait_for_row(7, &format!("{:<27}1/1", "find: 17"));
     t.wait_screen(&["15", "16", "17", "18", "19", "20", "21", &format!("{:<27}1/1", "find: 17")]);
     t.send(b"\x1b");
-    t.send(b"\x03"); // typing returns to the live screen
+    // Wait for the prompt to close before the next key: an ESC and a key
+    // that arrive in one read are Alt and that key, typed into the prompt
+    // (on a slow machine the two writes were one read).
     t.wait_for_row(7, "[f] 1:sh*");
+    t.send(b"\x03"); // typing returns to the live screen
     t.wait_for_row(6, "$");
 }
 
