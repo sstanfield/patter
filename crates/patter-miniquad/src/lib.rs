@@ -289,18 +289,6 @@ pub mod window {
             _ => None,
         }
     }
-    pub fn dropped_file_count() -> usize {
-        let d = native_display().lock().unwrap();
-        d.dropped_files.bytes.len()
-    }
-    pub fn dropped_file_bytes(index: usize) -> Option<Vec<u8>> {
-        let d = native_display().lock().unwrap();
-        d.dropped_files.bytes.get(index).cloned()
-    }
-    pub fn dropped_file_path(index: usize) -> Option<std::path::PathBuf> {
-        let d = native_display().lock().unwrap();
-        d.dropped_files.paths.get(index).cloned()
-    }
 
     /// Set the position of the IME candidate window.
     /// The position is in window client coordinates (pixels).

@@ -4,11 +4,6 @@ use std::sync::mpsc;
 
 use crate::event::KeyCode;
 
-#[derive(Default)]
-pub(crate) struct DroppedFiles {
-    pub paths: Vec<std::path::PathBuf>,
-    pub bytes: Vec<Vec<u8>>,
-}
 pub(crate) struct NativeDisplayData {
     pub screen_width: i32,
     pub screen_height: i32,
@@ -22,7 +17,6 @@ pub(crate) struct NativeDisplayData {
     /// lock: a read of the clipboard waits for another program, and must
     /// not hold this structure's lock while it does.
     pub clipboard: Option<Box<dyn Clipboard>>,
-    pub dropped_files: DroppedFiles,
     pub blocking_event_loop: bool,
 }
 
@@ -43,7 +37,6 @@ impl NativeDisplayData {
             quit_ordered: false,
             native_requests,
             clipboard: Some(clipboard),
-            dropped_files: Default::default(),
             blocking_event_loop: false,
         }
     }
@@ -74,7 +67,7 @@ pub mod linux_wayland;
 
 pub mod egl;
 
-pub mod compose;
+pub(crate) mod compose;
 
 pub(crate) mod wake;
 

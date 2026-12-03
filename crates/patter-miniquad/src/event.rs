@@ -213,11 +213,4 @@ pub trait EventHandler {
     /// ctx.cancel_quit() to cancel the quit.
     /// If the event is ignored, the application will quit as usual.
     fn quit_requested_event(&mut self) {}
-
-    /// A file has been dropped over the application.
-    /// Applications can request the number of dropped files with
-    /// `ctx.dropped_file_count()`, path of an individual file with
-    /// `ctx.dropped_file_path()`, and the file bytes
-    /// can be requested with `ctx.dropped_file_bytes()`.
-    fn files_dropped_event(&mut self) {}
 }
