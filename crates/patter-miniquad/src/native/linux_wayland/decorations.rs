@@ -256,13 +256,27 @@ unsafe fn handle_configure(data: *mut std::ffi::c_void, width: i32, height: i32)
     }
 }
 
+// The toplevel's size, and its states: whether the size is the
+// compositor's to keep (`WaylandPayload::set_window_size`).
 unsafe extern "C" fn xdg_toplevel_handle_configure(
     data: *mut std::ffi::c_void,
     _toplevel: *mut extensions::xdg_shell::xdg_toplevel,
     width: i32,
     height: i32,
-    _states: *mut wl_array,
+    states: *mut wl_array,
 ) {
+    if data.is_null() {
+        return;
+    }
+    let payload: &mut WaylandPayload = &mut *(data as *mut _);
+    let states: &[u32] = match states.as_ref() {
+        // An array of u32 (wayland.xml), aligned as libwayland's arrays are.
+        Some(array) if !array.data.is_null() && array.size >= 4 => {
+            std::slice::from_raw_parts(array.data as *const u32, array.size / 4)
+        }
+        _ => &[],
+    };
+    payload.size_is_compositors = size_is_compositors(states);
     handle_configure(data, width, height);
 }
 
@@ -286,6 +300,10 @@ unsafe extern "C" fn libdecor_frame_handle_configure(
     if (libdecor.libdecor_configuration_get_content_size)(configuration, frame, &mut width, &mut height) == 0 {
         width = display.size.0;
         height = display.size.1;
+    }
+    let mut state: libdecor_window_state = 0;
+    if (libdecor.libdecor_configuration_get_window_state)(configuration, &mut state) {
+        display.size_is_compositors = state & LIBDECOR_WINDOW_STATE_SIZE_IS_COMPOSITORS != 0;
     }
     let state = (libdecor.libdecor_state_new)(width, height);
     (libdecor.libdecor_frame_commit)(frame, state, configuration);

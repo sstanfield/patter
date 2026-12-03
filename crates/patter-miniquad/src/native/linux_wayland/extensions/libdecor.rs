@@ -63,6 +63,24 @@ use core::ffi::{c_char, c_int, c_void};
 
 pub const LIBDECOR_ACTION_RESIZE: c_int = 1 << 1;
 
+/// `enum libdecor_window_state` (libdecor.h), a set of flags.
+pub type libdecor_window_state = c_int;
+pub const LIBDECOR_WINDOW_STATE_MAXIMIZED: libdecor_window_state = 1 << 1;
+pub const LIBDECOR_WINDOW_STATE_FULLSCREEN: libdecor_window_state = 1 << 2;
+pub const LIBDECOR_WINDOW_STATE_TILED_LEFT: libdecor_window_state = 1 << 3;
+pub const LIBDECOR_WINDOW_STATE_TILED_RIGHT: libdecor_window_state = 1 << 4;
+pub const LIBDECOR_WINDOW_STATE_TILED_TOP: libdecor_window_state = 1 << 5;
+pub const LIBDECOR_WINDOW_STATE_TILED_BOTTOM: libdecor_window_state = 1 << 6;
+
+/// What `size_is_compositors` is for an `xdg_toplevel`'s states, for
+/// libdecor's: the window's size is the compositor's to keep.
+pub const LIBDECOR_WINDOW_STATE_SIZE_IS_COMPOSITORS: libdecor_window_state = LIBDECOR_WINDOW_STATE_MAXIMIZED
+    | LIBDECOR_WINDOW_STATE_FULLSCREEN
+    | LIBDECOR_WINDOW_STATE_TILED_LEFT
+    | LIBDECOR_WINDOW_STATE_TILED_RIGHT
+    | LIBDECOR_WINDOW_STATE_TILED_TOP
+    | LIBDECOR_WINDOW_STATE_TILED_BOTTOM;
+
 declare_module! {
     LibDecor,
     "libdecor-0.so",
@@ -96,6 +114,10 @@ declare_module! {
         *mut c_int,
         *mut c_int,
     ) -> c_int,
+    pub fn libdecor_configuration_get_window_state(
+        *mut libdecor_configuration,
+        *mut libdecor_window_state,
+    ) -> bool,
     pub fn libdecor_frame_get_xdg_surface(*mut libdecor_frame) -> *mut xdg_surface,
     pub fn libdecor_frame_get_xdg_toplevel(*mut libdecor_frame) -> *mut xdg_toplevel,
     ...

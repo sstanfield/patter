@@ -39,6 +39,9 @@ const WL_COMPOSITOR_WANTED: u32 = 3;
 const WL_OUTPUT_WANTED: u32 = 3;
 const WL_SEAT_WANTED: u32 = 4;
 const WL_DATA_DEVICE_MANAGER_WANTED: u32 = 3;
+// 2 for the toplevel's tiled states, which say that its size is the
+// compositor's (`set_window_size`); 1 has no word for tiled.
+const XDG_WM_BASE_WANTED: u32 = 2;
 
 /// `wl_surface.set_buffer_scale` and the devices' `release` came with
 /// version 3 of their interfaces.
@@ -159,6 +162,9 @@ struct WaylandPayload {
     scale: i32,
     /// The scale the surface was last told; the protocol starts at 1.
     buffer_scale_sent: i32,
+    /// The compositor holds the window to the size it gave (maximized,
+    /// fullscreen, tiled, resized by hand), as its last configure said.
+    size_is_compositors: bool,
 
     /// Whether frames wait for the compositor to ask for them (`plan`):
     /// all but a swap interval of 0.
@@ -238,6 +244,7 @@ impl WaylandPayload {
             size: (width.clamp(1, SIDE_MOST), height.clamp(1, SIDE_MOST)),
             scale: 1,
             buffer_scale_sent: 1,
+            size_is_compositors: false,
             paced: true,
             frame_callback: std::ptr::null_mut(),
             frame_waited_since: None,
@@ -658,6 +665,39 @@ impl WaylandPayload {
         } else {
             self.events.push(WaylandEvent::Resize(screen_width as _, screen_height as _));
         }
+    }
+
+    /// The application asks for the window to be `width` by `height` of
+    /// the pixels it draws (`window::screen_size`'s, which on X11 are the
+    /// window's own: patter asks in those). The compositor counts in those
+    /// divided by the scale, rounded up so that the buffer is a whole
+    /// number of its units. Taken as a configure's size is (`resize`)
+    /// where the window's size is its own to choose; ignored while the
+    /// compositor holds the window to the size it gave (maximized,
+    /// fullscreen, tiled, resized by hand: `size_is_compositors`), whose
+    /// size stands. libdecor is told too: it draws the frame around the
+    /// size, and tells the compositor the window's geometry. (Upstream
+    /// ignored the request on Wayland.)
+    unsafe fn set_window_size(&mut self, width: u32, height: u32) {
+        if self.size_is_compositors {
+            return;
+        }
+        let scale = self.scale.clamp(1, SCALE_MOST) as u32;
+        let units = |pixels: u32| pixels.div_ceil(scale).clamp(1, SIDE_MOST as u32) as i32;
+        let (width, height) = (units(width), units(height));
+        if (width, height) == self.size {
+            return;
+        }
+        if let decorations::Decorations::LibDecor { libdecor, frame, .. } = &self.decorations {
+            let state = (libdecor.libdecor_state_new)(width, height);
+            if !state.is_null() {
+                // No configuration: a commit of the window's own, which
+                // acknowledges nothing.
+                (libdecor.libdecor_frame_commit)(*frame, state, std::ptr::null_mut());
+                (libdecor.libdecor_state_free)(state);
+            }
+        }
+        self.resize(width, height, self.scale);
     }
 
     /// Between the application's drawing and the swap that hands the
@@ -1322,8 +1362,12 @@ unsafe extern "C" fn registry_add_object(
                 display.client.wl_registry_bind(registry, name, display.client.wl_subcompositor_interface, 1) as _;
         }
         b"xdg_wm_base" if display.xdg_wm_base.is_null() => {
-            display.xdg_wm_base =
-                display.client.wl_registry_bind(registry, name, &extensions::xdg_shell::xdg_wm_base_interface, 1) as _;
+            display.xdg_wm_base = display.client.wl_registry_bind(
+                registry,
+                name,
+                &extensions::xdg_shell::xdg_wm_base_interface,
+                XDG_WM_BASE_WANTED.min(version),
+            ) as _;
             if !display.xdg_wm_base.is_null() {
                 (display.client.wl_proxy_add_listener)(
                     display.xdg_wm_base as _,
@@ -1570,6 +1614,9 @@ where
                 match request {
                     Request::SetFullscreen(full) => {
                         display.set_fullscreen(full);
+                    }
+                    Request::SetWindowSize { new_width, new_height } => {
+                        display.set_window_size(new_width, new_height);
                     }
                     Request::SetWindowTitle(title) => {
                         display.decorations.set_title(&mut display.client, display.xdg_toplevel, &title);
@@ -1919,6 +1966,14 @@ mod tests {
         })
     }
 
+    /// The version a `wl_registry.bind` in `requests` asked for `interface`.
+    fn bound_version(requests: &[Request], registry: u32, interface: &str) -> Option<u32> {
+        requests.iter().filter(|r| r.object == registry && r.opcode == 0).find_map(|r| {
+            let (name, next) = r.string(1);
+            if name == interface { Some(r.word(next)) } else { None }
+        })
+    }
+
     /// The client: the backend's state on a display that is the socket.
     struct Client {
         p: Box<WaylandPayload>,
@@ -1980,6 +2035,8 @@ mod tests {
                     WaylandEvent::PointerButton(_, down, ..) => format!("button {}", down),
                     WaylandEvent::Resize(w, h) => format!("resize {} {}", w, h),
                     WaylandEvent::Focus(f) => format!("focus {}", f),
+                    WaylandEvent::PointerAxis(x, y) => format!("wheel {} {}", x, y),
+                    WaylandEvent::Touch(phase, id, x, y) => format!("touch {:?} {} {} {}", phase, id, x, y),
                     _ => "other".to_string(),
                 })
                 .collect();
@@ -2832,9 +2889,166 @@ mod tests {
         assert_eq!(plan(true, false, true, ms(5000)), (Frame::Not, None), "an unseen frame waits to be shown");
     }
 
+    /// A toplevel's states in a configure's array.
+    fn states(states: &[u32]) -> Vec<u8> {
+        states.iter().flat_map(|s| s.to_ne_bytes()).collect()
+    }
+
+    /// `window::set_window_size` was ignored on Wayland: patter asks it
+    /// once, to bring a window that opened before its scale was known to
+    /// the grid asked for. A window whose size is its own (floating) takes
+    /// the size, in the pixels the application draws (as on X11), told as
+    /// a configure's would be; one the compositor holds to its size
+    /// (maximized, fullscreen, tiled, resized by hand) keeps it. The tiled
+    /// states need `xdg_wm_base` at version 2.
+    #[test]
+    fn a_size_asked_for_is_taken_unless_the_compositor_holds_the_window_to_its_own() {
+        use extensions::xdg_shell::*;
+        alone("a_size_asked_for_is_taken_unless_the_compositor_holds_the_window_to_its_own", || {
+            let (mut c, mut comp) =
+                connect(&[("wl_compositor", 4), ("xdg_wm_base", 6), ("zxdg_decoration_manager_v1", 1)]);
+            c.p.decorations = decorations::Decorations::new(&mut c.p, &crate::conf::Conf::default());
+            c.flush();
+            let registry = c.id(c.p.registry);
+            assert_eq!(bound_version(&comp.requests(100), registry, "xdg_wm_base"), Some(2));
+            let toplevel = c.id(c.p.xdg_toplevel);
+            let configure = |c: &mut Client, width: i32, height: i32, held: &[u32]| {
+                comp.event(toplevel, 0, &[I(width), I(height), Array(&states(held))]);
+                c.turn();
+                c.told()
+            };
+            let ask = |c: &mut Client, width: u32, height: u32| {
+                // SAFETY: the payload is set up as `run` sets it up.
+                unsafe { c.p.set_window_size(width, height) };
+                c.told()
+            };
+
+            assert_eq!(configure(&mut c, 800, 600, &[XDG_TOPLEVEL_STATE_ACTIVATED]), ["resize 800 600"]);
+            assert_eq!(ask(&mut c, 1000, 700), ["resize 1000 700"]);
+            assert_eq!(crate::window::screen_size(), (1000.0, 700.0));
+            assert_eq!(ask(&mut c, 1000, 700), Vec::<String>::new(), "the size it has");
+
+            for held in [
+                XDG_TOPLEVEL_STATE_MAXIMIZED,
+                XDG_TOPLEVEL_STATE_FULLSCREEN,
+                XDG_TOPLEVEL_STATE_RESIZING,
+                XDG_TOPLEVEL_STATE_TILED_LEFT,
+                XDG_TOPLEVEL_STATE_TILED_RIGHT,
+                XDG_TOPLEVEL_STATE_TILED_TOP,
+                XDG_TOPLEVEL_STATE_TILED_BOTTOM,
+            ] {
+                assert_eq!(configure(&mut c, 1280, 800, &[XDG_TOPLEVEL_STATE_ACTIVATED, held]), ["resize 1280 800"]);
+                assert_eq!(ask(&mut c, 640, 480), Vec::<String>::new(), "state {}", held);
+                assert_eq!(c.p.size, (1280, 800));
+            }
+
+            // Floating again: "the size is yours".
+            assert_eq!(configure(&mut c, 0, 0, &[]), Vec::<String>::new());
+            assert_eq!(ask(&mut c, 640, 480), ["resize 640 480"]);
+
+            // At scale 2 the compositor's units are two pixels: 1001 by
+            // 701 is 501 by 351 of them, a buffer of 1002 by 702.
+            // SAFETY: as above.
+            unsafe { c.p.resize(640, 480, 2) };
+            c.told();
+            assert_eq!(ask(&mut c, 1001, 701), ["resize 1002 702"]);
+            assert_eq!(c.p.size, (501, 351));
+            assert_eq!(c.error(), 0);
+        });
+    }
+
+    /// The same where libdecor makes the toplevel (GNOME): the states come
+    /// through libdecor's configuration, and libdecor is told the size
+    /// asked for, so that the window's geometry it gives the compositor
+    /// (and its frame, where it draws one) follows. libdecor without its
+    /// plugins here, which still does both.
+    #[test]
+    fn a_size_asked_for_with_libdecor_is_libdecors_too() {
+        use extensions::xdg_shell::*;
+        alone("a_size_asked_for_with_libdecor_is_libdecors_too", || {
+            let empty = std::env::temp_dir().join(format!("patter-wayland-test-no-plugins-{}", std::process::id()));
+            std::fs::create_dir_all(&empty).unwrap();
+            // SAFETY: `alone` runs this test by itself in a process of its
+            // own, and no other thread is running yet that could read the
+            // environment.
+            unsafe { std::env::set_var("LIBDECOR_PLUGIN_DIR", &empty) };
+            let (mut c, comp) = connect(GNOME);
+            // Events from this thread, on the connection the thread below
+            // reads: the geometries libdecor sets, by object.
+            let sender = Compositor { fd: comp.fd, unread: Vec::new(), fds: VecDeque::new() };
+            type Geometries = std::sync::Mutex<Vec<(u32, [u32; 4])>>;
+            let geometries: Arc<Geometries> = Arc::default();
+            let seen = geometries.clone();
+            comp.serve(move |comp, r| {
+                if r.object == 1 && r.opcode == 1 {
+                    for (name, (interface, version)) in GNOME.iter().enumerate() {
+                        comp.event(r.word(0), 0, &[U(name as u32 + 1), Str(interface), U(*version)]);
+                    }
+                } else if r.is_sync() {
+                    comp.done(r);
+                } else if r.opcode == 3 && r.body.len() == 16 {
+                    // Perhaps xdg_surface.set_window_geometry (x, y, w, h).
+                    seen.lock().unwrap().push((r.object, [r.word(0), r.word(1), r.word(2), r.word(3)]));
+                }
+            });
+            c.p.decorations = decorations::Decorations::new(&mut c.p, &crate::conf::Conf::default());
+            let _ = std::fs::remove_dir(&empty);
+            let (libdecor, frame) = match &c.p.decorations {
+                decorations::Decorations::LibDecor { libdecor, frame, .. } => (libdecor.clone(), *frame),
+                _ => {
+                    eprintln!("libdecor is not installed: nothing to check");
+                    return;
+                }
+            };
+            // SAFETY: libdecor's frame, live.
+            let xdg_surface = c.id(unsafe { (libdecor.libdecor_frame_get_xdg_surface)(frame) });
+            let toplevel = c.id(c.p.xdg_toplevel);
+            let mut serial = 10;
+            let mut configure = |c: &mut Client, width: i32, height: i32, held: &[u32]| {
+                sender.event(toplevel, 0, &[I(width), I(height), Array(&states(held))]);
+                serial += 1;
+                sender.event(xdg_surface, 0, &[U(serial)]);
+                c.turn();
+                c.told()
+            };
+            let ask = |c: &mut Client, width: u32, height: u32| {
+                // SAFETY: the payload is set up as `run` sets it up.
+                unsafe { c.p.set_window_size(width, height) };
+                c.told()
+            };
+
+            let maximized = [XDG_TOPLEVEL_STATE_ACTIVATED, XDG_TOPLEVEL_STATE_MAXIMIZED];
+            assert_eq!(configure(&mut c, 900, 700, &maximized), ["resize 900 700"]);
+            assert_eq!(ask(&mut c, 500, 350), Vec::<String>::new(), "maximized");
+            let tiled = [XDG_TOPLEVEL_STATE_TILED_LEFT, XDG_TOPLEVEL_STATE_TILED_TOP];
+            assert_eq!(configure(&mut c, 900, 700, &tiled), ["resize 900 700"]);
+            assert_eq!(ask(&mut c, 500, 350), Vec::<String>::new(), "tiled");
+
+            assert_eq!(configure(&mut c, 900, 700, &[XDG_TOPLEVEL_STATE_ACTIVATED]), ["resize 900 700"]);
+            assert_eq!(ask(&mut c, 500, 350), ["resize 500 350"], "floating");
+            c.flush();
+            let told_libdecor = until(|| geometries.lock().unwrap().contains(&(xdg_surface, [0, 0, 500, 350])));
+            assert!(told_libdecor, "the window's geometries: {:?}", geometries.lock().unwrap());
+            assert_eq!(c.error(), 0);
+        });
+    }
+
+    /// Waits up to a second for `done`.
+    fn until(mut done: impl FnMut() -> bool) -> bool {
+        let end = Instant::now() + Duration::from_secs(1);
+        while Instant::now() < end {
+            if done() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        done()
+    }
+
     /// Sound, and pinned: the hand-written interface tables of the
     /// extensions say what the protocols' XML says, for the requests and
-    /// events the versions bound here (all 1) can carry. Written by hand
+    /// events the versions bound here can carry (1, and `xdg_wm_base` at
+    /// 2, whose interfaces have the same messages at 2). Written by hand
     /// from xdg-shell.xml, xdg-decoration-unstable-v1.xml, viewporter.xml
     /// and cursor-shape-v1.xml (wayland-protocols).
     #[test]

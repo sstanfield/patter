@@ -9,7 +9,9 @@
 //! key (F9: none on Wayland before); a paste of another program's text and
 //! a copy another program reads (F3, F4, F7); a scale changed under the
 //! window and an odd size at scale 2 (F10: a protocol error that ended the
-//! connection); and, last, the window hidden on another workspace, asked
+//! connection); a size asked for (`window::set_window_size`), not taken
+//! while the window is tiled and taken once it floats; and, last, the
+//! window hidden on another workspace, asked
 //! for a frame and then closed (F12: the loop waited in `eglSwapBuffers`
 //! for a frame the compositor never asks of a window it does not show, and
 //! the close was not heard until the window was shown again).
@@ -93,6 +95,21 @@ fn swaymsg(command: &str) -> Result<(), String> {
     run("swaymsg", &[command]).map(|_| ())
 }
 
+/// The size sway gives the window whose app id is `app_id` (its `rect`
+/// in `get_tree`), read without a JSON parser: the window's object has its
+/// rectangles before its app id, and nothing else in between that has a
+/// `rect`.
+fn sway_rect(app_id: &str) -> Option<(i64, i64)> {
+    let tree: String = run("swaymsg", &["-t", "get_tree", "-r"]).ok()?.split_whitespace().collect();
+    let before = &tree[..tree.find(&format!("\"app_id\":\"{}\"", app_id))?];
+    let rect = &before[before.rfind("\"rect\":{")?..];
+    let number = |key: &str| -> Option<i64> {
+        let from = &rect[rect.find(&format!("\"{}\":", key))? + key.len() + 3..];
+        from[..from.find([',', '}'])?].parse().ok()
+    };
+    Some((number("width")?, number("height")?))
+}
+
 fn typed() -> String {
     TYPED.lock().unwrap().clone()
 }
@@ -112,6 +129,20 @@ fn control() -> Result<(), String> {
     };
     if !until(5 * second, || DRAWS.load(Ordering::SeqCst) > 0) {
         return Err(String::from("the window drew no first frame"));
+    }
+
+    // Tiled, the window's size is the compositor's: a size asked for is
+    // not taken. The whole output (no borders), once sway has tiled it: a
+    // loop that draws every frame draws its first before that configure.
+    let tiled = (1280.0, 800.0);
+    if !until(2 * second, || window::screen_size() == tiled) {
+        return Err(format!("not tiled to the output: {:?}", window::screen_size()));
+    }
+    window::set_window_size(640, 480);
+    std::thread::sleep(Duration::from_millis(300));
+    frame_after("after a size was asked for while tiled")?;
+    if window::screen_size() != tiled {
+        return Err(format!("tiled at {:?}, asked for 640 by 480: now {:?}", tiled, window::screen_size()));
     }
 
     run("wtype", &["abc"])?;
@@ -159,6 +190,25 @@ fn control() -> Result<(), String> {
     frame_after("at an odd size")?;
     std::thread::sleep(Duration::from_millis(200));
     frame_after("with the connection still there after the odd size")?;
+
+    // Floating, the window takes the size it asks for, in the pixels
+    // `screen_size` counts: at scale 2, 1001 by 701 is 501 by 351 of the
+    // compositor's (rounded up: the buffer is a whole number of them), and
+    // the compositor shows it at that size.
+    window::set_window_size(1001, 701);
+    if !until(2 * second, || window::screen_size() == (1002.0, 702.0)) {
+        return Err(format!("asked for 1001 by 701 at scale 2, the window is {:?}", window::screen_size()));
+    }
+    frame_after("at the size asked for")?;
+    let mut shown = None;
+    if !until(2 * second, || {
+        shown = sway_rect(APP_ID);
+        shown == Some((501, 351))
+    }) {
+        return Err(format!("asked for 501 by 351, sway shows the window at {:?}", shown));
+    }
+    std::thread::sleep(Duration::from_millis(200));
+    frame_after("with the connection still there after the size asked for")?;
 
     swaymsg("workspace 2")?;
     std::thread::sleep(Duration::from_millis(300));

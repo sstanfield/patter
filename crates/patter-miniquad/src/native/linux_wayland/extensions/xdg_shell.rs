@@ -108,3 +108,33 @@ crate::wl_listener!(
     ),
     fn close(),
 );
+
+/// `xdg_toplevel.state`: what a configure's `states` array holds. The four
+/// tiled states came with version 2.
+pub const XDG_TOPLEVEL_STATE_MAXIMIZED: u32 = 1;
+pub const XDG_TOPLEVEL_STATE_FULLSCREEN: u32 = 2;
+pub const XDG_TOPLEVEL_STATE_RESIZING: u32 = 3;
+pub const XDG_TOPLEVEL_STATE_ACTIVATED: u32 = 4;
+pub const XDG_TOPLEVEL_STATE_TILED_LEFT: u32 = 5;
+pub const XDG_TOPLEVEL_STATE_TILED_RIGHT: u32 = 6;
+pub const XDG_TOPLEVEL_STATE_TILED_TOP: u32 = 7;
+pub const XDG_TOPLEVEL_STATE_TILED_BOTTOM: u32 = 8;
+
+/// Whether a toplevel in `states` has its size from the compositor, to
+/// keep: maximized, fullscreen, tiled, or being resized by hand. Otherwise
+/// the size a configure gives is a suggestion, and the window may choose
+/// its own.
+pub fn size_is_compositors(states: &[u32]) -> bool {
+    states.iter().any(|state| {
+        matches!(
+            *state,
+            XDG_TOPLEVEL_STATE_MAXIMIZED
+                | XDG_TOPLEVEL_STATE_FULLSCREEN
+                | XDG_TOPLEVEL_STATE_RESIZING
+                | XDG_TOPLEVEL_STATE_TILED_LEFT
+                | XDG_TOPLEVEL_STATE_TILED_RIGHT
+                | XDG_TOPLEVEL_STATE_TILED_TOP
+                | XDG_TOPLEVEL_STATE_TILED_BOTTOM
+        )
+    })
+}
