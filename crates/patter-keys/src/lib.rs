@@ -178,6 +178,15 @@ impl Chord {
                 if chars.next().is_some() {
                     return None;
                 }
+                // A capital letter by itself (`D`, as tmux's `bind D`) is
+                // Shift and the letter: it was read as the small letter,
+                // could not be typed, and took the small letter's binding.
+                // With Ctrl, Alt or Cmd the case says nothing (`Ctrl+C`).
+                let written = s.chars().next_back().unwrap_or(c);
+                let (key, m) = capital(K::Char(written), mods);
+                if m != mods {
+                    return Some(Chord { key, mods: m });
+                }
                 K::Char(c)
             }
         };
@@ -217,6 +226,25 @@ impl Chord {
     pub fn matches(&self, key: KeyCode, mods: Mods) -> bool {
         self.key == key && self.mods == mods.sideless()
     }
+}
+
+/// A key as the bindings know it: a capital letter without Ctrl, Alt or
+/// Cmd is Shift and the small letter (a terminal sends `D`; with the kitty
+/// protocol, `d` with Shift: both are the key written `D` or `shift+d`).
+/// Everything else is unchanged.
+pub fn capital(key: KeyCode, mods: Mods) -> (KeyCode, Mods) {
+    if let KeyCode::Char(c) = key
+        && !(mods.ctrl || mods.alt || mods.logo)
+        && c.is_uppercase()
+    {
+        let mut lower = c.to_lowercase();
+        if let (Some(l), None) = (lower.next(), lower.next())
+            && l != c
+        {
+            return (KeyCode::Char(l), Mods { shift: true, ..mods });
+        }
+    }
+    (key, mods)
 }
 
 /// The character Shift gives on a US layout (letters: upper case).
@@ -336,6 +364,7 @@ impl SequenceMatcher {
     /// forgotten; the caller has them from [`SequenceMatcher::pending`]
     /// before the call if it wants to replay them.
     pub fn key<A: Copy>(&mut self, bindings: &[(Sequence, A)], key: KeyCode, mods: Mods) -> Step<A> {
+        let (key, mods) = capital(key, mods);
         let n = self.pending.len();
         // Later bindings win, as for single chords.
         let mut started = false;
@@ -443,6 +472,46 @@ mod tests {
         assert_eq!(s.label(false), "Ctrl+A D");
         assert!(Sequence::parse("").is_none());
         assert!(Sequence::parse("ctrl+a hyper+d").is_none());
+    }
+
+    /// Review (2026-12-02). A capital letter after the leader (`"ctrl+a D"`,
+    /// tmux's `bind D`) is Shift and the letter, not the small letter: it
+    /// was parsed as `d`, so it could never be typed (a terminal sends `D`,
+    /// or `d` with Shift under the kitty protocol's flag 8) and it took
+    /// the place of the binding of `d` written before it.
+    #[test]
+    fn a_capital_letter_in_a_sequence_is_the_shifted_key() {
+        let b = |s: &str, a: u8| (Sequence::parse(s).unwrap(), a);
+        let table = [b("ctrl+a d", 1), b("ctrl+a D", 2)];
+        let mut sm = SequenceMatcher::default();
+        assert_eq!(sm.key(&table, K::Char('a'), m("c")), Step::Pending);
+        assert_eq!(sm.key(&table, K::Char('d'), m("")), Step::Action(1), "the small letter keeps its binding");
+        // As a terminal types it.
+        assert_eq!(sm.key(&table, K::Char('a'), m("c")), Step::Pending);
+        assert_eq!(sm.key(&table, K::Char('D'), m("")), Step::Action(2));
+        // As the kitty protocol reports it with all keys as escape codes.
+        assert_eq!(sm.key(&table, K::Char('a'), m("c")), Step::Pending);
+        assert_eq!(sm.key(&table, K::Char('d'), m("s")), Step::Action(2));
+        // With Ctrl, Alt or Cmd the letter's case says nothing, as before.
+        assert_eq!(Chord::parse("Ctrl+Shift+C"), Chord::parse("ctrl+shift+c"));
+        assert_eq!(Chord::parse("Ctrl+C"), Chord::parse("ctrl+c"));
+    }
+
+    /// Review (2026-12-02). What the matcher does with keys it has no use
+    /// for: a key bound to nothing ends the wait and is not remembered; the
+    /// leader twice is its own sequence.
+    #[test]
+    fn sequences_and_keys_out_of_turn() {
+        let b = |s: &str, a: u8| (Sequence::parse(s).unwrap(), a);
+        let table = [b("ctrl+a d", 1), b("ctrl+a ctrl+a", 2), b("ctrl+a x y", 3)];
+        let mut sm = SequenceMatcher::default();
+        assert_eq!(sm.key(&table, K::Char('a'), m("c")), Step::Pending);
+        assert_eq!(sm.key(&table, K::Char('a'), m("c")), Step::Action(2));
+        assert_eq!(sm.key(&table, K::Char('a'), m("c")), Step::Pending);
+        assert_eq!(sm.key(&table, K::Char('x'), m("")), Step::Pending);
+        assert_eq!(sm.key(&table, K::Char('q'), m("")), Step::NoMatch);
+        assert_eq!(sm.key(&table, K::Char('y'), m("")), Step::NoMatch, "the wait ended");
+        assert!(sm.pending().is_empty());
     }
 
     /// A leader, then a key: pending, then the action; a key no sequence

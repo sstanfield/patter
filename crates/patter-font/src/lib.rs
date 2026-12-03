@@ -584,18 +584,12 @@ impl Fonts {
         self.evictions
     }
 
-    /// One screen needed more glyphs than the atlas holds: allow more pages
-    /// (up to [`MAX_GROWN_PAGES`]). While `evict` is false the atlas keeps
-    /// growing as needed and, at the limit, glyphs that do not fit are left
-    /// out instead of emptying the atlas again (which made the frame use
-    /// stale slots and every later frame rebuild everything).
-    pub fn atlas_overflowed(&mut self) {
-        self.atlas.grow(MAX_GROWN_PAGES);
-        self.color_atlas.grow(MAX_GROWN_PAGES);
-    }
-
-    /// Whether a full atlas may be emptied to make room (see
-    /// [`atlas_overflowed`](Self::atlas_overflowed)).
+    /// Whether a full atlas may be emptied to make room. While it is false
+    /// (a frame being rebuilt after the atlas was emptied under it) a full
+    /// atlas grows instead, page by page as far as that one screen needs
+    /// and up to [`MAX_GROWN_PAGES`]; at the limit, glyphs that do not fit
+    /// are left out. Emptying it again would make the frame use stale
+    /// slots and every later frame rebuild everything.
     pub fn set_evict(&mut self, evict: bool) {
         self.evict = evict;
     }

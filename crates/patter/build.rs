@@ -3,7 +3,8 @@
 //!
 //! - `PATTER_COMMIT`, as `main 9056171+`: the branch and the commit, `+` if
 //!   what patter is built from differs from it (git's word, when the
-//!   sources are in a repository and git is there; else empty).
+//!   workspace is a repository's top level and git is there; else empty:
+//!   sources unpacked inside some other repository are not at its commit).
 //! - `PATTER_BUILD`, as `release, aarch64-apple-darwin, 2026-12-01 18:05
 //!   UTC, rustc 1.100.0`: the profile, the target, when (UTC;
 //!   `SOURCE_DATE_EPOCH` if it is set, for a build to be made again the
@@ -72,8 +73,18 @@ fn build() -> String {
 /// patter is built from has changes not committed (the files git does not
 /// track count for nothing); None without git or a repository. The script
 /// runs again when the commit does.
+///
+/// The repository must be the workspace's own: its top level is `root`.
+/// Git answers from any directory inside a repository, and sources
+/// unpacked in one (a distribution's packaging repository, a home
+/// directory kept in git) were stamped with that repository's branch and
+/// commit, and no `+`, since nothing of them is tracked there.
 fn commit(root: &Path, sources: &[String]) -> Option<String> {
     let git = |args: &[&str]| output(Command::new("git").current_dir(root).args(args));
+    let top = git(&["rev-parse", "--show-toplevel"])?;
+    if std::fs::canonicalize(top).ok()? != std::fs::canonicalize(root).ok()? {
+        return None;
+    }
     let hash = git(&["rev-parse", "--short", "HEAD"])?;
     let branch = git(&["rev-parse", "--abbrev-ref", "HEAD"]).filter(|b| b != "HEAD");
     // (Without the optional locks git does not write its index here, which
@@ -81,13 +92,18 @@ fn commit(root: &Path, sources: &[String]) -> Option<String> {
     let mut status = vec!["--no-optional-locks", "status", "--porcelain", "--untracked-files=no", "--"];
     status.extend(sources.iter().map(String::as_str));
     let changed = git(&status).is_some_and(|s| !s.is_empty());
-    if let Some(dir) = git(&["rev-parse", "--absolute-git-dir"]) {
-        for file in ["HEAD", "index", "refs", "packed-refs"] {
-            let path = Path::new(&dir).join(file);
-            if path.exists() {
-                println!("cargo:rerun-if-changed={}", path.display());
-            }
-        }
+    // What changes when the commit does: `HEAD` and the index, and the
+    // branch `HEAD` names, which in a worktree made by `git worktree` is in
+    // the repository's common directory, not in the worktree's own.
+    let real = |p: PathBuf| std::fs::canonicalize(p).ok();
+    let dir = git(&["rev-parse", "--absolute-git-dir"]).map(PathBuf::from).and_then(real);
+    // (Relative to where git ran, when it is the repository's own `.git`.)
+    let common = git(&["rev-parse", "--git-common-dir"]).map(|d| root.join(d)).and_then(real);
+    let common = common.filter(|c| Some(c) != dir.as_ref());
+    let own = dir.iter().flat_map(|d| ["HEAD", "index", "refs", "packed-refs"].map(|f| d.join(f)));
+    let shared = common.iter().flat_map(|d| ["refs", "packed-refs"].map(|f| d.join(f)));
+    for path in own.chain(shared).filter(|p| p.exists()) {
+        println!("cargo:rerun-if-changed={}", path.display());
     }
     let plus = if changed { "+" } else { "" };
     Some(match branch {

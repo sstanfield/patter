@@ -346,3 +346,171 @@ fn reflow_with_a_mark_on_every_row_of_a_long_line_is_not_quadratic() {
     let has = |l: usize| t.line(l).unwrap().marks().0 != 0;
     assert!(has(78) && has(80) && !has(79), "row 79 holds cells 6241..6320: no old row starts there");
 }
+
+/// Review (fourth): after `clear` (the prompt on the top row, nothing below
+/// it, history in the scrollback) a resize that does not make the window
+/// taller must leave the screen as it is. D-69 says growing brings rows
+/// back from scrollback; but placement always showed "the last rows", so
+/// narrowing by one column, or losing rows, filled the cleared screen
+/// with the old output again and put the prompt on the bottom row
+/// (Alacritty keeps the prompt where it is in both cases).
+#[test]
+fn a_cleared_screen_stays_cleared_when_the_window_narrows_or_shrinks() {
+    let cleared = || {
+        let mut t = term(10, 5);
+        for i in 0..20 {
+            t.advance(format!("line{i}\r\n").as_bytes(), &mut NoHost);
+        }
+        t.advance(b"\x1b[H\x1b[2J$ ", &mut NoHost);
+        t
+    };
+    // One column narrower, the same height: nothing rewraps.
+    let mut t = cleared();
+    let history = t.screen().scrollback().len();
+    t.resize(GridSize::new(9, 5));
+    check(
+        patter_vt::debug::snapshot(&t),
+        "
+        |$ ·······|
+        |·········|
+        |·········|
+        |·········|
+        |·········|
+        cursor 2,0 visible block
+        ",
+    );
+    assert_eq!(t.screen().scrollback().len(), history, "no row came back from the scrollback");
+    // Two rows shorter: the blank rows below the prompt go, nothing else.
+    let mut t = cleared();
+    t.resize(GridSize::new(10, 3));
+    check(
+        patter_vt::debug::snapshot(&t),
+        "
+        |$ ········|
+        |··········|
+        |··········|
+        cursor 2,0 visible block
+        ",
+    );
+    assert_eq!(t.screen().scrollback().len(), history, "no row came back from the scrollback");
+}
+
+/// A terminal of 10 columns and 5 rows after 20 lines (`line0` to `line15`
+/// in the scrollback) and a `clear`.
+fn cleared() -> Terminal {
+    let mut t = term(10, 5);
+    for i in 0..20 {
+        t.advance(format!("line{i}\r\n").as_bytes(), &mut NoHost);
+    }
+    t.advance(b"\x1b[H\x1b[2J", &mut NoHost);
+    t
+}
+
+/// The same when the window gets wider and a wrapped line above the prompt
+/// joins again: the grid starts where it did, the prompt moves up a row,
+/// and nothing comes back from the scrollback.
+#[test]
+fn a_cleared_screen_stays_cleared_when_the_window_widens() {
+    let mut t = cleared();
+    t.advance(b"0123456789abcde\r\n$ ", &mut NoHost);
+    let history = t.screen().scrollback().len();
+    t.resize(GridSize::new(20, 5));
+    check(
+        patter_vt::debug::snapshot(&t),
+        "
+        |0123456789abcde·····|
+        |$ ··················|
+        |····················|
+        |····················|
+        |····················|
+        cursor 2,1 visible block
+        ",
+    );
+    assert_eq!(t.screen().scrollback().len(), history, "no row came back from the scrollback");
+}
+
+/// A taller window brings back as many rows as it gained (D-69), also on a
+/// cleared screen: what was on the grid moves down by them.
+#[test]
+fn a_taller_window_brings_back_the_rows_it_gained() {
+    let mut t = cleared();
+    t.advance(b"$ ", &mut NoHost);
+    t.resize(GridSize::new(10, 7));
+    check(
+        patter_vt::debug::snapshot(&t),
+        "
+        |line14····|
+        |line15····|
+        |$ ········|
+        |··········|
+        |··········|
+        |··········|
+        |··········|
+        cursor 2,2 visible block
+        ",
+    );
+    assert_eq!(t.screen().scrollback().len(), 14);
+}
+
+/// A cursor on the bottom row stays there: narrowing a full screen pushes
+/// rows into the scrollback to keep it on the grid, and widening again
+/// brings them back (the screen is as it was, the M8 property).
+#[test]
+fn a_full_screen_narrowed_and_widened_is_as_it_was() {
+    let mut t = term(10, 3);
+    t.advance(b"aaaaaaaa\r\nbbbbbbbb\r\ncccccccc\r\ndddddddd", &mut NoHost);
+    let full = "|bbbbbbbb··|\n|cccccccc··|\n|dddddddd··|\ncursor 8,2 visible block";
+    check(patter_vt::debug::snapshot(&t), full);
+    assert_eq!(patter_vt::debug::scrollback_text(&t), "aaaaaaaa\n");
+    // Every line is two rows at five columns; the last three are shown.
+    t.resize(GridSize::new(5, 3));
+    check(patter_vt::debug::snapshot(&t), "|ccc··|\n|ddddd|\\\n|ddd··|\ncursor 3,2 visible block");
+    assert_eq!(patter_vt::debug::scrollback_text(&t), "aaaaa\\\naaa\nbbbbb\\\nbbb\nccccc\\\n");
+    t.resize(GridSize::new(10, 3));
+    check(patter_vt::debug::snapshot(&t), full);
+    assert_eq!(patter_vt::debug::scrollback_text(&t), "aaaaaaaa\n");
+}
+
+/// The grid moves down only as far as the cursor needs: with the cursor in
+/// the second row, a row lost at the bottom is the last one's, not the
+/// first one's (as st and xterm; the program redraws on the size change).
+#[test]
+fn a_shorter_window_moves_the_grid_only_as_far_as_the_cursor_needs() {
+    let mut t = term(3, 4);
+    t.advance(b"1\r\n2\r\n3\r\n4\x1b[2;1H", &mut NoHost);
+    t.resize(GridSize::new(3, 3));
+    check(patter_vt::debug::snapshot(&t), "|1··|\n|2··|\n|3··|\ncursor 0,1 visible block");
+    assert_eq!(patter_vt::debug::scrollback_text(&t), "");
+    t.resize(GridSize::new(3, 1));
+    check(patter_vt::debug::snapshot(&t), "|2··|\ncursor 0,0 visible block");
+    assert_eq!(patter_vt::debug::scrollback_text(&t), "1\n");
+}
+
+/// Behind the alternate screen the primary screen is placed by the same
+/// rule: a cleared one stays cleared, and one whose text reached the
+/// bottom row keeps its end on the grid (nothing of it is dropped).
+#[test]
+fn the_primary_screen_behind_the_alternate_one_is_placed_alike() {
+    let mut t = cleared();
+    t.advance(b"$ \x1b[?1049h", &mut NoHost);
+    let history = t.primary_screen().scrollback().len();
+    t.resize(GridSize::new(9, 4));
+    t.advance(b"\x1b[?1049l", &mut NoHost);
+    check(
+        patter_vt::debug::snapshot(&t),
+        "
+        |$ ·······|
+        |·········|
+        |·········|
+        |·········|
+        cursor 2,0 visible block
+        ",
+    );
+    assert_eq!(t.screen().scrollback().len(), history, "no row came back from the scrollback");
+    // Text to the bottom row, no cursor saved (mode 47): its end stays.
+    let mut t = term(3, 4);
+    t.advance(b"1\r\n2\r\n3\r\n4\x1b[H\x1b[?47h", &mut NoHost);
+    t.resize(GridSize::new(3, 2));
+    t.advance(b"\x1b[?47l", &mut NoHost);
+    assert_eq!(rows_text(&t), ["1", "2", "3", "4"]);
+}

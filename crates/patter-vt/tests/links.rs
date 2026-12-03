@@ -144,3 +144,85 @@ fn text_links_over_lines() {
     assert_eq!(from_second, ["https://example.org/long/path"]);
     assert!(text_links(&t, 3, 4).is_empty());
 }
+
+/// What one pass over a run of URL characters finds, by hand: of schemes
+/// one right after the other the last starts the URL, a bracket around a
+/// URL and the sentence's punctuation are not its, and a scheme at the
+/// end is nothing.
+#[test]
+fn text_links_in_one_row() {
+    use patter_vt::links::text_links;
+    let mut t = term(80, 2);
+    // Columns: 0 "http://", 7 "http://a.b/c", 19 ",", 21 "(", 22
+    // "https://x.y/z", 35 ")", 37 "file:///etc/hosts", 54 ".", 56 "http://".
+    t.advance(b"http://http://a.b/c, (https://x.y/z) file:///etc/hosts. http://", &mut patter_vt::NoHost);
+    let all = text_links(&t, 0, 1);
+    let found: Vec<(&str, Match)> = all.iter().map(|l| (l.uri.as_str(), l.range)).collect();
+    assert_eq!(
+        found,
+        [
+            ("http://a.b/c", Match { start: (0, 7), end: (0, 19) }),
+            ("https://x.y/z", Match { start: (0, 22), end: (0, 35) }),
+            ("file:///etc/hosts", Match { start: (0, 37), end: (0, 54) }),
+        ]
+    );
+    // A scheme inside a URL does not start another one.
+    let mut t = term(80, 2);
+    t.advance(b"https://web.archive.org/web/http://example.com/ x", &mut patter_vt::NoHost);
+    let all = text_links(&t, 0, 1);
+    let found: Vec<(&str, Match)> = all.iter().map(|l| (l.uri.as_str(), l.range)).collect();
+    assert_eq!(found, [("https://web.archive.org/web/http://example.com/", Match { start: (0, 0), end: (0, 47) })]);
+}
+
+/// A URL in text is at most 4096 characters: a longer run is cut there,
+/// for the list and under the pointer alike (what is handed on as a link,
+/// and what one lookup costs, stay bounded).
+#[test]
+fn a_url_in_text_is_cut_at_4096_characters() {
+    use patter_vt::links::text_links;
+    let mut t = term(300, 20);
+    // 8 + 4200 characters: 14 rows of 300 and 8 more.
+    let text = format!("https://{}", "a".repeat(4200));
+    t.advance(text.as_bytes(), &mut patter_vt::NoHost);
+    // 4096 = 13 * 300 + 196: the last one is in row 13, column 195.
+    let range = Match { start: (0, 0), end: (13, 196) };
+    let all = text_links(&t, 0, 0);
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].range, range);
+    assert_eq!(all[0].uri, text[..4096]);
+    assert_eq!(link_at(&t, 13, 195).map(|l| (l.uri.len(), l.range)), Some((4096, range)));
+    assert_eq!(link_at(&t, 0, 3).map(|l| (l.uri.len(), l.range)), Some((4096, range)));
+    assert_eq!(link_at(&t, 13, 196), None, "past the cut");
+    assert_eq!(link_at(&t, 14, 7), None, "past the cut");
+}
+
+/// Review (fourth): `text_links` (pitter calls it for every pane on every
+/// frame it composes) looked at the whole run of URL characters again for
+/// every scheme in it: a screen of `http://http://http://...` (no blanks)
+/// cost 195 ms per call at 300x80 in a release build (1 ms at 80x24), so a
+/// `cat` of such a file stalls pitter for as long as it is on screen.
+/// The same number of schemes with a blank after each costs a fraction of
+/// a millisecond; the two must be of the same order.
+#[test]
+fn text_links_with_a_scheme_in_every_word_is_not_quadratic() {
+    use patter_vt::links::text_links;
+    let (cols, rows) = (300u16, 80u16);
+    let cells = cols as usize * rows as usize - 1;
+    let time = |text: &str| {
+        let mut t = term(cols, rows);
+        t.advance(text.as_bytes(), &mut patter_vt::NoHost);
+        let start = std::time::Instant::now();
+        let n = text_links(&t, 0, rows as usize - 1).len();
+        (start.elapsed(), n)
+    };
+    // One run of URL characters over the whole screen, a scheme every 7.
+    let run: String = "http://".chars().cycle().take(cells).collect();
+    // About as many schemes, a blank after each.
+    let spaced: String = "http:// ".chars().cycle().take(cells).collect();
+    let (spaced_time, _) = time(&spaced);
+    let (run_time, _) = time(&run);
+    assert!(
+        run_time < spaced_time * 20 + std::time::Duration::from_millis(20),
+        "{run_time:?} for one run of schemes, {spaced_time:?} with blanks between"
+    );
+}

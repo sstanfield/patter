@@ -81,6 +81,14 @@ pub enum Action {
     None,
 }
 
+/// Is key pass-through in force? When the program asked for it (`mode`)
+/// and is still there: once the child has ended (the window held open by
+/// `--hold`) nobody reads the keys, and patter's chords act again (D-85:
+/// reset and the child's exit end the mode).
+pub fn passthrough_in_force(mode: bool, child_ended: bool) -> bool {
+    mode && !child_ended
+}
+
 /// Under key pass-through: does a chord go to the program? Yes if it is
 /// bound to a session action (copy only with nothing `selected` here), or
 /// bound to nothing and held with Cmd (`logo`).
@@ -928,6 +936,18 @@ mod tests {
         assert_eq!(patter_session::keys::passthrough(k.key, k.mods), b"\x1b[99;6u");
         let k = chord("cmd+shift+d");
         assert_eq!(patter_session::keys::passthrough(k.key, k.mods), b"\x1b[100;10u");
+    }
+
+    /// The child's exit ends key pass-through (D-85): in a window held open
+    /// (`--hold`) after a program that set the mode, the chords were still
+    /// encoded for a program that was gone, and Shift+PageUp or Find did
+    /// nothing. Once the child has ended, patter's chords are patter's.
+    #[test]
+    fn passthrough_ends_with_the_child() {
+        assert!(passthrough_in_force(true, false), "the program asked and is there");
+        assert!(!passthrough_in_force(true, true), "the program asked and has ended");
+        assert!(!passthrough_in_force(false, false));
+        assert!(!passthrough_in_force(false, true));
     }
 
     /// README's and the manual's tables (M9 acceptance: the README documents

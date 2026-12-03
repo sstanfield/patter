@@ -95,55 +95,70 @@ pub fn text_links(term: &Terminal, first: usize, last: usize) -> Vec<Link> {
     while line <= last {
         let Some(l) = logical_line(term, line) else { break };
         let covered = l.cells.last().map_or(line, |c| c.0);
+        let n = l.chars.len();
         let mut i = 0;
-        while i < l.chars.len() {
-            let scheme = TEXT_SCHEMES.iter().find(|p| l.chars[i..].iter().take(p.len()).copied().eq(p.chars()));
-            let Some(p) = scheme else {
+        while i < n {
+            if !url_char(l.chars[i]) {
                 i += 1;
                 continue;
-            };
-            let at = (i + p.len()).min(l.chars.len() - 1);
-            match url_around(&l.chars, at) {
-                Some((a, b)) if a == i && l.links[a..b].iter().all(Option::is_none) => {
-                    let (l0, c0, _) = l.cells[a];
-                    let (l1, c1, w1) = l.cells[b - 1];
-                    let range = Match { start: (l0, c0), end: (l1, c1 + w1) };
-                    if range.end.0 >= first && range.start.0 <= last && !out.iter().any(|o| o.range == range) {
-                        out.push(Link { uri: l.chars[a..b].iter().collect(), range });
-                    }
-                    i = b;
-                }
-                _ => i += p.len(),
             }
+            // One run of URL characters, looked at once: every scheme in
+            // it is a step, not another pass over the run (a screen of
+            // `http://http://...` once cost 195 ms a call at 300x80).
+            let end = i + l.chars[i..].iter().position(|&c| !url_char(c)).unwrap_or(n - i);
+            let mut s = i;
+            while s < end {
+                let Some(scheme) = scheme_at(&l.chars, s) else {
+                    s += 1;
+                    continue;
+                };
+                // Of schemes one right after the other the last one starts
+                // the URL, as under the pointer (`url_around`).
+                if scheme_at(&l.chars, s + scheme).is_some() {
+                    s += scheme;
+                    continue;
+                }
+                match url_from(&l.chars, s, scheme, end) {
+                    Some(b) if l.links[s..b].iter().all(Option::is_none) => {
+                        let (l0, c0, _) = l.cells[s];
+                        let (l1, c1, w1) = l.cells[b - 1];
+                        let range = Match { start: (l0, c0), end: (l1, c1 + w1) };
+                        if range.end.0 >= first && range.start.0 <= last && !out.iter().any(|o| o.range == range) {
+                            out.push(Link { uri: l.chars[s..b].iter().collect(), range });
+                        }
+                        s = b;
+                    }
+                    _ => s += scheme,
+                }
+            }
+            i = end;
         }
         line = covered.max(line) + 1;
     }
     out
 }
 
+/// A URL found in text is at most this many characters; a longer one is cut
+/// there (none is: what browsers and servers take ends far below). It
+/// bounds what one lookup costs and what is handed on as a link.
+const URL_MAX: usize = 4096;
+
 /// A character that can be part of a URL found in text.
 fn url_char(c: char) -> bool {
     !c.is_whitespace() && !c.is_control() && !matches!(c, '<' | '>' | '"' | '`' | '{' | '}' | '|' | '\\' | '^')
 }
 
-/// The URL in `chars` covering index `i`, as a range.
-fn url_around(chars: &[char], i: usize) -> Option<(usize, usize)> {
-    if !url_char(chars[i]) {
-        return None;
-    }
-    // The run of URL characters around `i`, then a scheme inside it at or
-    // before `i`.
-    let mut a = i;
-    while a > 0 && url_char(chars[a - 1]) {
-        a -= 1;
-    }
-    let mut b = i + 1;
-    while b < chars.len() && url_char(chars[b]) {
-        b += 1;
-    }
-    let start = (a..=i).rev().find(|&s| {
-        TEXT_SCHEMES.iter().any(|p| chars.len() >= s + p.len() && chars[s..s + p.len()].iter().copied().eq(p.chars()))
-    })?;
+/// The length of the scheme that starts at `chars[s]`, if one does.
+fn scheme_at(chars: &[char], s: usize) -> Option<usize> {
+    let rest = chars.get(s..)?;
+    TEXT_SCHEMES.iter().find(|p| rest.iter().take(p.len()).copied().eq(p.chars())).map(|p| p.len())
+}
+
+/// Where the URL that starts at `chars[start]` with a scheme of `scheme`
+/// characters ends, inside the run of URL characters that ends at `end`;
+/// `None` when nothing is left after the scheme.
+fn url_from(chars: &[char], start: usize, scheme: usize, end: usize) -> Option<usize> {
+    let mut b = end.min(start + URL_MAX);
     // Trailing punctuation is the sentence's, and a closing bracket without
     // its opening one inside the URL is the text around it: `(see https://x)`.
     // The brackets are counted once (counting again for each one cut made
@@ -151,19 +166,42 @@ fn url_around(chars: &[char], i: usize) -> Option<(usize, usize)> {
     let count = |ch: char| chars[start..b].iter().filter(|&&c| c == ch).count();
     let (round, mut round_closed) = (count('('), count(')'));
     let (square, mut square_closed) = (count('['), count(']'));
-    loop {
-        let &last = chars[start..b].last()?;
-        match last {
+    while b > start + scheme {
+        match chars[b - 1] {
             '.' | ',' | ':' | ';' | '!' | '?' | '\'' => {}
             ')' if round_closed > round => round_closed -= 1,
             ']' if square_closed > square => square_closed -= 1,
-            _ => break,
+            _ => return Some(b),
         }
         b -= 1;
     }
-    let scheme_len = TEXT_SCHEMES.iter().find(|p| chars[start..].iter().take(p.len()).copied().eq(p.chars()))?.len();
-    // A scheme alone is not a link, and `i` must be inside what is left.
-    (b > start + scheme_len && i < b).then_some((start, b))
+    None // a scheme alone is not a link
+}
+
+/// The URL in `chars` covering index `i`, as a range.
+fn url_around(chars: &[char], i: usize) -> Option<(usize, usize)> {
+    if !url_char(chars[i]) {
+        return None;
+    }
+    // The last scheme at or before `i` in the run of URL characters around
+    // it, no further back than a URL is long.
+    let mut start = i;
+    let scheme = loop {
+        if let Some(len) = scheme_at(chars, start) {
+            break len;
+        }
+        if start == 0 || i - start + 1 >= URL_MAX || !url_char(chars[start - 1]) {
+            return None;
+        }
+        start -= 1;
+    };
+    let limit = chars.len().min(start + URL_MAX);
+    let mut end = i + 1;
+    while end < limit && url_char(chars[end]) {
+        end += 1;
+    }
+    // `i` must be inside what is left when the punctuation is cut.
+    url_from(chars, start, scheme, end).filter(|&b| i < b).map(|b| (start, b))
 }
 
 #[cfg(test)]

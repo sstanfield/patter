@@ -263,9 +263,9 @@ impl Layout {
         }
     }
 
-    /// Moves the edge of `pane` that faces `dir` by `n` cells that way:
-    /// the nearest split of the right kind with the pane on the matching
-    /// side. False if there is none.
+    /// Moves a divider of `pane` by `n` cells toward `dir`: that of the
+    /// nearest split of the right kind around the pane, whichever side of
+    /// it the pane is on (as tmux's `resize-pane`). False if there is none.
     pub fn resize(&mut self, area: Rect, pane: PaneId, dir: Dir, n: u16) -> bool {
         let placed = self.layout(area);
         let want = match dir {
@@ -354,16 +354,22 @@ impl Placed {
     /// (then the nearest to `from`'s top or left).
     pub fn neighbour(&self, from: PaneId, dir: Dir) -> Option<PaneId> {
         let r = self.rect(from)?;
-        let overlap = |a0: u16, a1: u16, b0: u16, b1: u16| a1.min(b1) as i32 - a0.max(b0) as i32;
+        // In wider numbers: a rectangle's end may be 65535 or more.
+        let overlap = |a: (u16, u16), b: (u16, u16)| {
+            let end = |(start, len): (u16, u16)| i64::from(start) + i64::from(len);
+            end(a).min(end(b)) - i64::from(a.0.max(b.0))
+        };
+        let after = |start: u16, len: u16| u32::from(start) + u32::from(len) + 1;
         self.panes
             .iter()
             .filter(|(p, _)| *p != from)
             .filter_map(|(p, o)| {
+                let (rows, cols) = (overlap((r.y, r.h), (o.y, o.h)), overlap((r.x, r.w), (o.x, o.w)));
                 let (touch, ov, dist) = match dir {
-                    Dir::Right => (o.x == r.x + r.w + 1, overlap(r.y, r.y + r.h, o.y, o.y + o.h), o.y.abs_diff(r.y)),
-                    Dir::Left => (o.x + o.w + 1 == r.x, overlap(r.y, r.y + r.h, o.y, o.y + o.h), o.y.abs_diff(r.y)),
-                    Dir::Down => (o.y == r.y + r.h + 1, overlap(r.x, r.x + r.w, o.x, o.x + o.w), o.x.abs_diff(r.x)),
-                    Dir::Up => (o.y + o.h + 1 == r.y, overlap(r.x, r.x + r.w, o.x, o.x + o.w), o.x.abs_diff(r.x)),
+                    Dir::Right => (u32::from(o.x) == after(r.x, r.w), rows, o.y.abs_diff(r.y)),
+                    Dir::Left => (after(o.x, o.w) == u32::from(r.x), rows, o.y.abs_diff(r.y)),
+                    Dir::Down => (u32::from(o.y) == after(r.y, r.h), cols, o.x.abs_diff(r.x)),
+                    Dir::Up => (after(o.y, o.h) == u32::from(r.y), cols, o.x.abs_diff(r.x)),
                 };
                 (touch && ov > 0).then_some((*p, ov, dist))
             })
@@ -501,6 +507,140 @@ mod tests {
             let big = area(a.w * 2, a.h * 2);
             check_tiles(&l, big);
             assert_eq!(l.layout(a), before, "resized and back");
+        }
+    }
+
+    /// Review, exploratory: layouts built in a big area, laid out and
+    /// changed in tiny and odd ones: nothing panics, the panes and dividers
+    /// tile the area, and the big layout comes back.
+    #[test]
+    fn explore_tiny_areas() {
+        fn tiles(l: &Layout, a: Rect) {
+            let p = l.layout(a);
+            let mut seen = vec![0u8; a.w as usize * a.h as usize];
+            let mut mark = |r: &Rect| {
+                for y in r.y..r.y + r.h {
+                    for x in r.x..r.x + r.w {
+                        assert!(a.contains(x, y), "{r:?} outside {a:?}");
+                        seen[(y - a.y) as usize * a.w as usize + (x - a.x) as usize] += 1;
+                    }
+                }
+            };
+            for (_, r) in &p.panes {
+                mark(r);
+            }
+            for d in &p.dividers {
+                mark(&d.rect);
+            }
+            assert!(seen.iter().all(|n| *n == 1), "{a:?}: {p:#?}");
+            assert_eq!(p.panes.len(), l.panes().len());
+        }
+        let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+        for round in 0..2000 {
+            let big = Rect { x: 0, y: (round % 2) as u16, w: 20 + rng.below(100) as u16, h: 6 + rng.below(40) as u16 };
+            let mut l = Layout::new(0);
+            let mut next = 1;
+            for _ in 0..rng.below(14) {
+                let panes = l.panes();
+                let p = panes[rng.below(panes.len() as u64) as usize];
+                let s = if rng.below(2) == 0 { Split::Right } else { Split::Down };
+                if l.can_split(big, p, s) {
+                    l.split(p, s, next);
+                    next += 1;
+                }
+            }
+            let before = l.layout(big);
+            let mut moved = false;
+            for _ in 0..rng.below(10) {
+                let a = Rect { x: 0, y: big.y, w: rng.below(8) as u16, h: rng.below(5) as u16 };
+                tiles(&l, a);
+                let placed = l.layout(a);
+                let panes = l.panes();
+                let p = panes[rng.below(panes.len() as u64) as usize];
+                for d in [Dir::Left, Dir::Right, Dir::Up, Dir::Down] {
+                    let _ = placed.neighbour(p, d);
+                }
+                let _ = placed.pane_at(rng.below(10) as u16, rng.below(10) as u16);
+                let _ = l.can_split(a, p, Split::Right);
+                match rng.below(4) {
+                    0 => {
+                        let d = [Dir::Left, Dir::Right, Dir::Up, Dir::Down][rng.below(4) as usize];
+                        let n = [0u16, 1, 5, 65535][rng.below(4) as usize];
+                        moved |= l.resize(a, p, d, n);
+                    }
+                    1 => {
+                        if let Some(d) = placed.dividers.get(rng.below(placed.dividers.len() as u64) as usize) {
+                            l.place_divider(&d.path, d.area, [0u16, 1, 3, 65535][rng.below(4) as usize]);
+                            moved = true;
+                        }
+                    }
+                    2 => {
+                        // A stale divider: a path and an area from elsewhere.
+                        let path: Vec<bool> = (0..rng.below(4)).map(|_| rng.below(2) == 0).collect();
+                        let area = Rect {
+                            x: rng.below(60000) as u16,
+                            y: 0,
+                            w: rng.below(5000) as u16,
+                            h: rng.below(9) as u16,
+                        };
+                        l.place_divider(&path, area, rng.below(65536) as u16);
+                        moved = true;
+                    }
+                    _ => {}
+                }
+                tiles(&l, a);
+            }
+            tiles(&l, big);
+            if !moved {
+                assert_eq!(l.layout(big), before, "small and back");
+            }
+        }
+    }
+
+    /// Review R8: in a window 65535 cells wide or high (the most a client
+    /// can report) `neighbour` adds 1 to a pane's far edge in `u16`: a
+    /// panic with overflow checks (debug builds: the server ends), and
+    /// without them the sum wraps to 0, so the pane at the far edge is
+    /// "left of" the pane at column 0.
+    #[test]
+    fn neighbours_at_the_top_of_u16() {
+        let mut l = Layout::new(1);
+        l.split(1, Split::Right, 2);
+        let p = l.layout(area(65535, 3));
+        assert_eq!(p.rect(2).map(|r| r.x as u32 + r.w as u32), Some(65535));
+        // Wrapping, as a release build computes it: no pane is left of pane 1.
+        let wrapped = p.panes.iter().any(|(q, o)| *q != 1 && o.x.wrapping_add(o.w).wrapping_add(1) == 0);
+        assert!(wrapped, "the test's premise");
+        assert_eq!(std::panic::catch_unwind(|| p.neighbour(1, Dir::Left)).ok(), Some(None));
+        assert_eq!(std::panic::catch_unwind(|| p.neighbour(1, Dir::Right)).ok(), Some(Some(2)));
+        assert_eq!(std::panic::catch_unwind(|| p.neighbour(2, Dir::Right)).ok(), Some(None));
+        let mut l = Layout::new(1);
+        l.split(1, Split::Down, 2);
+        let p = l.layout(area(3, 65535));
+        assert_eq!(std::panic::catch_unwind(|| p.neighbour(1, Dir::Up)).ok(), Some(None));
+        assert_eq!(std::panic::catch_unwind(|| p.neighbour(2, Dir::Down)).ok(), Some(None));
+    }
+
+    /// Review, exploratory: sizes near the top of `u16`.
+    #[test]
+    fn explore_huge_areas() {
+        let mut l = Layout::new(0);
+        l.split(0, Split::Right, 1);
+        l.split(1, Split::Down, 2);
+        l.split(2, Split::Right, 3);
+        for a in [Rect { x: 0, y: 0, w: 65535, h: 65535 }, Rect { x: 0, y: 1, w: 65535, h: 65534 }] {
+            let p = l.layout(a);
+            for (_, r) in &p.panes {
+                assert!(r.x as u32 + r.w as u32 <= 65535 && r.y as u32 + r.h as u32 <= 65535);
+                let _ = r.contains(65535, 65535);
+            }
+            for d in [Dir::Left, Dir::Right, Dir::Up, Dir::Down] {
+                for pane in 0..4 {
+                    l.resize(a, pane, d, 65535);
+                    l.resize(a, pane, d, 1);
+                }
+            }
+            let _ = p.divider_at(65535, 65535);
         }
     }
 }

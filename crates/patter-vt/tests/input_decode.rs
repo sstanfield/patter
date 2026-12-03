@@ -436,3 +436,297 @@ fn fuzz_decoder() {
     let secs = std::env::var("FUZZ_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(60);
     fuzz(secs, usize::MAX);
 }
+
+// ---- Review (2026-12-02) ----
+
+fn key(key: Key, mods: Mods) -> KeyInput {
+    KeyInput { key, mods, action: KeyAction::Press, shifted: None, text: String::new() }
+}
+
+/// The characters typed by a list of events (keys with no modifier but
+/// Shift): what a shell in the pane would see as text.
+fn typed(events: &[Input]) -> String {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            Input::Key(k) if k.mods.0 & !Mods::SHIFT.0 == 0 => match k.key {
+                Key::Char(c) => Some(c),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
+/// A read can end anywhere, and pitter flushes the decoder `escape_time`
+/// after bytes that leave something pending (0 in Steve's settings: at
+/// once). A flush decides what an ESC is; it must not turn the rest of a
+/// sequence that was cut by a read into typed text. Each of these, cut at
+/// each byte with a flush in between, types nothing.
+#[test]
+fn a_flush_between_two_reads_types_none_of_a_sequence() {
+    let sequences: [&[u8]; 8] = [
+        b"\x1b[1;5A",                        // Ctrl+Up
+        b"\x1b[97;5u",                       // Ctrl+a, kitty
+        b"\x1b[<35;120;40M",                 // mouse motion, SGR
+        b"\x1b[15;2~",                       // Shift+F5
+        b"\x1b[?62;22c",                     // device attributes
+        b"\x1bP>|patter 0.3.1\x1b\\",        // XTVERSION's answer (pitter asks at attach)
+        b"\x1b]11;rgb:1e1e/1e1e/1e1e\x1b\\", // a color
+        b"\x1b[I",                           // focus in
+    ];
+    for seq in sequences {
+        // Cut after the introducer at the earliest: ESC alone and ESC with
+        // one byte are what the wait is for.
+        for cut in 3..seq.len() {
+            let mut d = Decoder::new();
+            let mut out = Vec::new();
+            d.feed(&seq[..cut], &mut out);
+            d.flush(&mut out);
+            d.feed(&seq[cut..], &mut out);
+            d.flush(&mut out);
+            assert_eq!(typed(&out), "", "{} cut at {cut}: {out:?}", show(seq));
+        }
+    }
+}
+
+/// A character cut by a read is still that character after a flush: an
+/// incomplete character is not an ESC to decide about (with `escape_time
+/// = 0` every character split across two reads became two U+FFFD).
+#[test]
+fn a_flush_between_two_reads_keeps_a_character_whole() {
+    for text in ["é", "中", "😀"] {
+        let b = text.as_bytes();
+        for cut in 1..b.len() {
+            let mut d = Decoder::new();
+            let mut out = Vec::new();
+            d.feed(&b[..cut], &mut out);
+            d.flush(&mut out);
+            d.feed(&b[cut..], &mut out);
+            d.flush(&mut out);
+            assert_eq!(typed(&out), text, "{text} cut at {cut}: {out:?}");
+        }
+    }
+    // Alt and a character, cut inside the character (the flush made it
+    // Alt and the first byte read as Latin-1, then U+FFFD).
+    let mut d = Decoder::new();
+    let mut out = Vec::new();
+    d.feed(b"\x1b\xc3", &mut out);
+    d.flush(&mut out);
+    d.feed(b"\xa9", &mut out);
+    d.flush(&mut out);
+    assert_eq!(out, [Input::Key(key(Key::Char('é'), Mods::ALT))]);
+}
+
+/// A control sequence longer than the decoder keeps is dropped whole: its
+/// tail is not typed.
+#[test]
+fn an_over_long_control_sequence_types_nothing() {
+    let mut seq = b"\x1b[".to_vec();
+    for _ in 0..200 {
+        seq.extend_from_slice(b"1;");
+    }
+    seq.extend_from_slice(b"5A");
+    let whole = decode_all(&seq, false);
+    assert_eq!(typed(&whole), "", "{whole:?}");
+    // And in two reads.
+    let mut d = Decoder::new();
+    let mut out = Vec::new();
+    d.feed(&seq[..300], &mut out);
+    d.feed(&seq[300..], &mut out);
+    d.feed(b"x", &mut out);
+    assert_eq!(typed(&out), "x");
+}
+
+/// Everything the decoder knows, in one stream (no ESC that stands alone),
+/// cut in two at every byte, and fed byte by byte: the same events as fed
+/// whole.
+#[test]
+fn every_cut_decodes_alike() {
+    for pixels in [false, true] {
+        let mut stream = Vec::new();
+        let parts: [&[u8]; 30] = [
+            b"a",
+            "é中😀".as_bytes(),
+            b"\x1b[A",
+            b"\x1bOA",
+            b"\x1bOP",
+            b"\x1bOM",
+            b"\x1b[1;5p",
+            b"\x1b[1;3D",
+            b"\x1b[3;5~",
+            b"\x1b[24~",
+            b"\x1b[Z",
+            b"\x1b[97:65;6:3;65u",
+            b"\x1b[57414;9u",
+            b"\x1b[57441;2u",
+            b"\x1b[13~",
+            b"\x1b[M !!",
+            b"\x1b[M#\xff\xff",
+            b"\x1b[<0;10;5M",
+            b"\x1b[<64;1;1M",
+            b"\x1b[<3;300;200m",
+            b"\x1b[I\x1b[O",
+            b"\x1b[200~paste \x1b[20 \x1b[A\r\n\x1b[201~",
+            b"\x1b[200~\x1b[201~",
+            b"\x1b]11;rgb:0000/0000/0000\x07",
+            b"\x1bP>|kitty(0.40)\x1b\\",
+            b"\x1b[?2026;2$y",
+            b"\x1b[5;10R",
+            b"\x1b\x1b[A",
+            b"\x1bx\x1b\x7f\x1b\r",
+            b"\x00\x03\x09\x0d\x7f\x1f\xff\xc3(",
+        ];
+        for p in parts {
+            stream.extend_from_slice(p);
+        }
+        stream.push(b'z');
+        let whole = decode_all(&stream, pixels);
+        assert!(whole.len() > 40, "{whole:?}");
+        for cut in 1..stream.len() {
+            let mut d = Decoder::new();
+            d.set_mouse_pixels(pixels);
+            let mut out = Vec::new();
+            d.feed(&stream[..cut], &mut out);
+            d.feed(&stream[cut..], &mut out);
+            d.flush(&mut out);
+            assert_eq!(out, whole, "cut at {cut}: {}", show(&stream[..cut]));
+        }
+        let mut d = Decoder::new();
+        d.set_mouse_pixels(pixels);
+        let mut out = Vec::new();
+        for b in &stream {
+            d.feed(&[*b], &mut out);
+        }
+        d.flush(&mut out);
+        assert_eq!(out, whole, "byte by byte");
+    }
+}
+
+/// Every key with every modifier, written by the encoders in the forms
+/// that say everything (the kitty protocol with all keys as escape codes;
+/// the pass-through form), decodes to that key with those modifiers.
+#[test]
+fn keys_that_say_everything_decode_exactly() {
+    let modes = Modes::default();
+    let mut keys: Vec<Key> = legacy_keys().into_iter().filter(|k| !matches!(k, Key::Char(_))).collect();
+    keys.extend((13..=35).map(Key::F));
+    for c in ('a'..='z').chain("0123456789 `-=[]\\;',./éß中".chars()) {
+        keys.push(Key::Char(c));
+    }
+    let mut checked = 0;
+    for &k in &keys {
+        for m in 0..16u8 {
+            let mods = Mods(m);
+            // Pass-through: Super too.
+            let mut bytes = Vec::new();
+            encode_passthrough(k, mods, &mut bytes);
+            assert!(!bytes.is_empty(), "{k:?}");
+            assert_eq!(decode_all(&bytes, false), [Input::Key(key(k, mods))], "{k:?} {mods:?} {}", show(&bytes));
+            checked += 1;
+            if mods.has(Mods::SUPER) {
+                continue; // the kitty encoder sends nothing with Super
+            }
+            for flags in [8u8, 9, 10, 11, 12, 15] {
+                for action in [KeyAction::Press, KeyAction::Repeat, KeyAction::Release] {
+                    let ev = KeyEvent { key: k, mods, action, shifted: None, text: None };
+                    let mut bytes = Vec::new();
+                    encode_kitty_key(&ev, flags, &modes, &mut bytes);
+                    if bytes.is_empty() {
+                        assert!(action == KeyAction::Release && flags & 2 == 0, "{ev:?} flags {flags}");
+                        continue;
+                    }
+                    let want_action = if flags & 2 != 0 { action } else { KeyAction::Press };
+                    let want = KeyInput { action: want_action, ..key(k, mods) };
+                    assert_eq!(decode_all(&bytes, false), [Input::Key(want)], "{ev:?} flags {flags} {}", show(&bytes));
+                    checked += 1;
+                }
+            }
+        }
+    }
+    assert!(checked > 15_000, "{checked}");
+}
+
+/// The legacy forms that are not ambiguous by their bytes (every key but
+/// the characters, Tab, Enter, Escape and Backspace; F3 with modifiers is
+/// a cursor position report) decode to the key and modifiers pressed, in
+/// every mode.
+#[test]
+fn legacy_special_keys_decode_exactly() {
+    let mut checked = 0;
+    for app_cursor in [false, true] {
+        for app_keypad in [false, true] {
+            let modes = Modes { app_cursor, app_keypad, ..Modes::default() };
+            for k in legacy_keys() {
+                let keypad = matches!(
+                    k,
+                    Key::KpDigit(_)
+                        | Key::KpDecimal
+                        | Key::KpDivide
+                        | Key::KpMultiply
+                        | Key::KpSubtract
+                        | Key::KpAdd
+                        | Key::KpEnter
+                        | Key::KpEqual
+                );
+                let by_its_bytes = matches!(k, Key::Char(_) | Key::Tab | Key::Enter | Key::Escape | Key::Backspace);
+                if by_its_bytes || (keypad && !app_keypad) {
+                    continue;
+                }
+                for mods in all_mods() {
+                    if k == Key::F(3) && mods.0 != 0 {
+                        continue;
+                    }
+                    let mut bytes = Vec::new();
+                    encode_key(k, mods, &modes, &mut bytes);
+                    assert_eq!(
+                        decode_all(&bytes, false),
+                        [Input::Key(key(k, mods))],
+                        "{k:?} {mods:?} {}",
+                        show(&bytes)
+                    );
+                    checked += 1;
+                }
+            }
+        }
+    }
+    assert!(checked > 700, "{checked}");
+}
+
+/// A megabyte of a paste, of a string that never ends, of sequences: the
+/// time to decode grows with the bytes, not with their square. Fed in
+/// reads of 1 KiB (a macOS terminal's).
+#[test]
+fn a_megabyte_decodes_in_linear_time() {
+    let run = |data: &[u8]| {
+        let mut d = Decoder::new();
+        let mut out = Vec::new();
+        let start = std::time::Instant::now();
+        for chunk in data.chunks(1024) {
+            d.feed(chunk, &mut out);
+            out.clear();
+        }
+        start.elapsed()
+    };
+    let base = run(&vec![b'a'; 1 << 20]);
+    let limit = (base * 40).max(std::time::Duration::from_millis(400));
+    // A paste.
+    let mut paste = b"\x1b[200~".to_vec();
+    paste.extend(std::iter::repeat_n(b"\x1b[20", 1 << 18).flatten());
+    let t = run(&paste);
+    assert!(t < limit, "paste: {t:?} against {base:?} for plain text");
+    // A string that does not end (below the limit: the decoder waits).
+    let mut osc = b"\x1b]52;c;".to_vec();
+    osc.extend(std::iter::repeat_n(b'A', (1 << 20) - 100));
+    let t = run(&osc);
+    assert!(t < limit, "an OSC that does not end: {t:?} against {base:?} for plain text");
+    // Alt and an arrow as some terminals send it, 256 KiB of them in one
+    // read.
+    let alt_up: Vec<u8> = std::iter::repeat_n(b"\x1b\x1b[A", (1 << 18) / 4).flatten().copied().collect();
+    let mut d = Decoder::new();
+    let mut out = Vec::new();
+    let start = std::time::Instant::now();
+    d.feed(&alt_up, &mut out);
+    let t = start.elapsed();
+    assert!(t < limit, "256 KiB of ESC ESC [ A in one read: {t:?} against {base:?} for a megabyte of text");
+}

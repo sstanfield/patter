@@ -24,7 +24,7 @@ use patter_keys::{Chord, KeyCode, Sequence, SequenceMatcher, Step};
 use patter_pty::{PtyConfig, WinSize};
 use patter_render_vt::{Caps, CursorState, Frame, VCell, VtRenderer, pane_cursor};
 use patter_session::gestures::{AUTOSCROLL, Outcome as GestureOutcome, Pointer};
-use patter_vt::input::decode::{Decoder, Input};
+use patter_vt::input::decode::{Decoder, Input, KeyInput};
 use patter_vt::input::{
     Key, KeyAction, Mods as VtMods, MouseButton, MouseEvent, MouseEventKind, encode_focus, encode_key, encode_mouse,
     encode_paste,
@@ -35,7 +35,7 @@ use patter_vt::{
     Attrs, ClipboardKind, CursorShape, Hyperlink, MouseTracking, Osc52, ScrollDelta, TermOptions, Terminal, osc52_reply,
 };
 
-use crate::command::{Command, Config, TerminalColors, clean_name};
+use crate::command::{Command, Config, TerminalColors, clean_session_name};
 use crate::compose::{Colors, Status, WindowLabel, draw_dividers, draw_outside, draw_prompt, draw_status, pane_colors};
 use crate::copy::{CopyMode, Outcome as CopyOutcome};
 use crate::keys::{chord_of, encode_for_pane, key_input};
@@ -69,6 +69,8 @@ const PROMPT_FRAMES: u8 = 2;
 const BACKLOG: usize = 1 << 20;
 /// With no session ever made, the server leaves after this long.
 const STARTUP_GRACE: Duration = Duration::from_secs(10);
+/// The most bytes in one `Output` message (well under `proto::MAX_FRAME`).
+const OUTPUT_PIECE: usize = 1 << 20;
 /// Sessions at most (a bound on what a peer can make the server allocate).
 const MAX_SESSIONS: usize = 1000;
 /// Panes at most, all sessions together.
@@ -77,8 +79,25 @@ const MAX_PANES: usize = 2000;
 const MESSAGE_TIME: Duration = Duration::from_secs(4);
 /// Lines the wheel scrolls per notch (patter's).
 const WHEEL_LINES: usize = 3;
+/// Characters of a pane's title or program name kept (the outer
+/// terminal's title and the window's label).
+const TITLE_MAX: usize = 256;
 /// Most matches a search keeps (patter's).
 const MAX_MATCHES: usize = 20_000;
+/// The largest terminal a client is believed to have. Every cell of a
+/// client's frame and of each pane's screen is allocated, so a size a
+/// terminal reports wrongly (or a peer makes up: 65535 by 65535) must not
+/// be taken as it is: that was the end of the server and all its sessions.
+/// An 8K display in a 4 pixel font is 1920 columns.
+pub const MAX_COLS: u16 = 2000;
+/// See [`MAX_COLS`].
+pub const MAX_ROWS: u16 = 1000;
+
+/// A client's size as the server takes it: at least one cell, at most
+/// [`MAX_COLS`] by [`MAX_ROWS`].
+fn client_size(cols: u16, rows: u16) -> (u16, u16) {
+    (cols.clamp(1, MAX_COLS), rows.clamp(1, MAX_ROWS))
+}
 
 /// Sent to the outer terminal on attach: save the title, the alternate
 /// screen, bracketed paste, focus reports, a fresh kitty flags entry, key
@@ -100,7 +119,10 @@ enum Event {
 
 /// Runs a server on `opts.socket` until its last session ends.
 pub fn run(opts: ServerOptions) -> io::Result<()> {
-    let listener = bind(&opts.socket)?;
+    let (listener, _lock) = bind(&opts.socket)?;
+    // A pane takes several descriptors and a login shell's limit is small
+    // (256 on macOS: some 35 panes); the panes' programs keep the old one.
+    let _ = patter_pty::raise_fd_limit();
     // Up: what would go to standard error now has nowhere to go (it was a
     // pipe to the client that started the server, which stops reading once
     // it answers; a print there panicked the server: test
@@ -111,7 +133,11 @@ pub fn run(opts: ServerOptions) -> io::Result<()> {
     std::thread::Builder::new().name("pitter-accept".into()).spawn(move || {
         let me = patter_pty::uid();
         for stream in listener.incoming() {
-            let Ok(stream) = stream else { continue };
+            // Out of descriptors, most likely: wait, do not spin.
+            let Ok(stream) = stream else {
+                std::thread::sleep(Duration::from_millis(50));
+                continue;
+            };
             // The directory is the user's alone, and the peer must be too.
             if patter_pty::peer_uid(&stream).ok() != Some(me) {
                 continue;
@@ -135,26 +161,60 @@ pub fn run(opts: ServerOptions) -> io::Result<()> {
     Ok(())
 }
 
+/// Runs `f`; a panic in it is returned as its message instead of ending
+/// the thread.
+fn caught<R>(f: impl FnOnce() -> R) -> Result<R, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).map_err(|e| {
+        let text = e.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| e.downcast_ref::<String>().cloned());
+        text.unwrap_or_else(|| String::from("a fault"))
+    })
+}
+
 fn file_id(p: &Path) -> Option<(u64, u64)> {
     use std::os::unix::fs::MetadataExt;
     std::fs::symlink_metadata(p).ok().map(|m| (m.dev(), m.ino()))
 }
 
-/// Listens on `path`: refused if a server answers there; a socket left by
-/// one that died is replaced.
-fn bind(path: &Path) -> io::Result<UnixListener> {
+/// Listens on `path`: refused if a server is running there; a socket left
+/// by one that died is replaced, and nothing else is (a file that is not a
+/// socket stays: `-S` given a configuration file by mistake deleted it).
+///
+/// A server holds a lock on `<path>.lock` for as long as it lives (the
+/// file returned; tmux locks around its start in the same way). So of
+/// several servers started at once for one socket, one binds and the
+/// others find it there; and a socket is known to be a dead server's by
+/// the lock being free, not by a connection refused, which a living server
+/// with a full queue also answers. Without the lock a second server removed
+/// the socket the first had just bound, and the first ran on with its
+/// session where nobody could reach it.
+fn bind(path: &Path) -> io::Result<(UnixListener, std::fs::File)> {
+    use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
     if let Some(dir) = path.parent() {
         crate::paths::check_private_dir(dir)?;
     }
-    if UnixStream::connect(path).is_ok() {
-        return Err(io::Error::new(io::ErrorKind::AddrInUse, "pitter: a server is already running there"));
-    }
-    match std::fs::remove_file(path) {
+    let running = || io::Error::new(io::ErrorKind::AddrInUse, "pitter: a server is already running there");
+    let mut lock = path.as_os_str().to_owned();
+    lock.push(".lock");
+    let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).open(&lock)?;
+    match lock.try_lock() {
         Ok(()) => {}
+        Err(std::fs::TryLockError::WouldBlock) => return Err(running()),
+        Err(std::fs::TryLockError::Error(e)) => return Err(e),
+    }
+    match std::fs::symlink_metadata(path) {
+        Ok(m) if !m.file_type().is_socket() => {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!("pitter: {} is not a socket (the server's socket is -S, its configuration -f)", path.display()),
+            ));
+        }
+        // A server from before the lock may still answer.
+        Ok(_) if UnixStream::connect(path).is_ok() => return Err(running()),
+        Ok(_) => std::fs::remove_file(path)?,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Err(e),
     }
-    UnixListener::bind(path)
+    Ok((UnixListener::bind(path)?, lock))
 }
 
 /// The writing half of a client: a thread and its queue.
@@ -240,10 +300,19 @@ struct Client {
     /// Frames left to draw at once ([`PROMPT_FRAMES`]).
     prompt: u8,
     outer: Outer,
-    /// Bytes to send before the next frame (setup, bell, OSC 52).
+    /// Bytes to send before the next frame (the setup sequence).
     pending: Vec<u8>,
+    /// A bell to ring with the next frame (one, however many were rung).
+    bell: bool,
+    /// Clipboard stores to send with the next frame (OSC 52): the last of
+    /// each kind only. Frames wait while a client is behind, and a program
+    /// storing again and again meanwhile must not fill the server's
+    /// memory; a clipboard holds one thing anyway.
+    clips: Vec<(ClipboardKind, Vec<u8>)>,
+    /// Keys held down that pitter took: their releases are dropped.
+    taken: Vec<Key>,
     /// A divider being dragged.
-    drag: Option<Divider>,
+    drag: Option<(crate::model::WindowId, Divider)>,
     /// The pane a button went down in: it gets the motion and the release.
     mouse_pane: Option<PaneId>,
     /// Where each window's label is in the status row.
@@ -258,6 +327,24 @@ struct Client {
 }
 
 impl Client {
+    /// Pitter took this key's press (see `taken`). Bounded: a terminal
+    /// that reports no releases never empties it.
+    fn took(&mut self, key: Key) {
+        if !self.taken.contains(&key) {
+            if self.taken.len() == 16 {
+                self.taken.remove(0);
+            }
+            self.taken.push(key);
+        }
+    }
+
+    /// `data` for the terminal's clipboard `kind`, with the next frame.
+    fn store(&mut self, kind: ClipboardKind, data: &[u8]) {
+        self.clips.retain(|(k, _)| *k != kind);
+        self.clips.push((kind, data.to_vec()));
+        self.dirty = true;
+    }
+
     /// When its next frame may be drawn: at once (`now`) after a quiet
     /// spell or input, else an interval after the last.
     fn frame_due(&self, now: Instant) -> Instant {
@@ -363,7 +450,17 @@ impl Server {
 
     fn take_bindings(&mut self) {
         self.commands = self.cfg.bindings.iter().map(|(_, c)| c.clone()).collect();
-        self.bindings = self.cfg.bindings.iter().enumerate().map(|(i, (k, _))| (k.clone(), i)).collect();
+        // A single key bound to `none` is not bound: it goes to the program
+        // (what removing a default is for). A sequence bound to `none`
+        // stays, so its keys are still taken after the leader.
+        self.bindings.clear();
+        for (i, (k, c)) in self.cfg.bindings.iter().enumerate() {
+            if *c == Command::None && k.0.len() == 1 {
+                self.bindings.retain(|(s, _)| s != k);
+            } else {
+                self.bindings.push((k.clone(), i));
+            }
+        }
     }
 
     fn run(&mut self, rx: &mpsc::Receiver<Event>) {
@@ -458,7 +555,13 @@ impl Server {
             }
             let Some(c) = self.clients.get(&id) else { continue };
             if c.dirty && now >= c.frame_due(now) {
-                self.render(id);
+                // The server is one thread holding every session: a fault
+                // in drawing one terminal (the review found one: a client
+                // smaller than its session) ends that client, with the
+                // reason, and nothing else.
+                if let Err(why) = caught(|| self.render(id)) {
+                    self.close(id, Some(&format!("pitter could not draw this terminal: {why}; its session runs on")));
+                }
             }
         }
     }
@@ -514,6 +617,9 @@ impl Server {
             prompt: 0,
             outer: Outer::default(),
             pending: Vec::new(),
+            bell: false,
+            clips: Vec::new(),
+            taken: Vec::new(),
             drag: None,
             mouse_pane: None,
             status_spans: Vec::new(),
@@ -565,8 +671,7 @@ impl Server {
             }
             (State::Attached(_), Msg::Input(bytes)) => self.input(id, &bytes),
             (State::Attached(sid), Msg::Resize { cols, rows }) => {
-                c.cols = cols.max(1);
-                c.rows = rows.max(1);
+                (c.cols, c.rows) = client_size(cols, rows);
                 c.frame = Frame::new(c.cols as usize, c.rows as usize);
                 // The terminal rewrapped or cleared what it showed.
                 c.renderer.invalidate();
@@ -613,8 +718,7 @@ impl Server {
         let message = (!self.problems.is_empty()).then(|| self.problems.join("; "));
         let Some(c) = self.clients.get_mut(&id) else { return };
         c.state = State::Attached(sid);
-        c.cols = h.cols.max(1);
-        c.rows = h.rows.max(1);
+        (c.cols, c.rows) = client_size(h.cols, h.rows);
         c.frame = Frame::new(c.cols as usize, c.rows as usize);
         c.renderer = VtRenderer::new(caps);
         c.pending.extend_from_slice(SETUP);
@@ -668,7 +772,9 @@ impl Server {
         .map_err(|e| format!("{}: {e}", cfg.program))?;
         let name = Path::new(&cfg.program).file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         self.next_pane += 1;
-        let program = name.trim_start_matches('-').into();
+        // A file may be called anything; this name becomes the outer
+        // terminal's title.
+        let program = name.trim_start_matches('-').chars().filter(|c| !c.is_control()).take(TITLE_MAX).collect();
         let gestures = Default::default();
         self.panes
             .insert(pid, PaneEntry { pane, title: String::new(), program, gestures, keys_outer: false, copy: None });
@@ -715,14 +821,14 @@ impl Server {
         if self.model.sessions.len() >= MAX_SESSIONS {
             return Err(String::from("too many sessions"));
         }
-        let name = clean_name(name).map_err(|_| format!("bad session name: {name:?}"))?;
+        let name = clean_session_name(name).map_err(|_| format!("bad session name: {name:?}"))?;
         let name = if name.is_empty() {
             // The lowest free number, as tmux names them.
             (0..).map(|n: u32| n.to_string()).find(|n| self.session_named(n).is_none()).unwrap_or_default()
         } else {
             name
         };
-        let size = if size.0 == 0 || size.1 == 0 { (80, 24) } else { size };
+        let size = if size.0 == 0 || size.1 == 0 { (80, 24) } else { client_size(size.0, size.1) };
         let area = self.model.area_for(size);
         let cwd = if cwd.is_empty() { None } else { Some(PathBuf::from(cwd)) };
         let sid = self.model.next_session_id();
@@ -794,6 +900,8 @@ impl Server {
         c.prompt = PROMPT_FRAMES;
         let mut evs = Vec::new();
         c.decoder.feed(bytes, &mut evs);
+        // A lone ESC waits `escape_time` to be the Escape key; a sequence
+        // under way waits for its end (`Decoder::pending`).
         c.esc_at = c.decoder.pending().then(|| Instant::now() + self.cfg.escape_time);
         self.activate(id);
         for ev in evs {
@@ -804,9 +912,23 @@ impl Server {
     fn input_event(&mut self, id: ClientId, ev: Input) {
         let Some(c) = self.clients.get_mut(&id) else { return };
         let State::Attached(sid) = c.state else { return };
+        // The release of a key pitter took (a binding's, the leader's, one
+        // typed at the find prompt or in copy mode) is pitter's too: a
+        // program that asked for releases saw keys let go that it never
+        // saw pressed.
+        if let Input::Key(k) = &ev
+            && k.action == KeyAction::Release
+            && let Some(i) = c.taken.iter().position(|t| *t == k.key)
+        {
+            c.taken.swap_remove(i);
+            return;
+        }
         if c.find.is_some() {
             match &ev {
-                Input::Key(k) if k.action != KeyAction::Release => return self.find_key(id, k),
+                Input::Key(k) if k.action != KeyAction::Release => {
+                    c.took(k.key);
+                    return self.find_key(id, k);
+                }
                 Input::Key(_) => return,
                 Input::Paste(b) => {
                     let text = String::from_utf8_lossy(b);
@@ -816,57 +938,18 @@ impl Server {
                 _ => {}
             }
         }
-        if let Input::Key(k) = &ev
-            && k.action != KeyAction::Release
-        {
-            let (code, mods) = chord_of(k);
-            let was_pending = !c.matcher.pending().is_empty();
-            // A pitter inside the active pane asked for the keys (9.3): a
-            // chord bound here by itself goes to it, but for toggle_inner;
-            // the leader's sequences stay here (the leader twice sends it in).
-            if !was_pending
-                && let Some(pid) = self.model.active(sid)
-                && self.keys_inward(pid)
-                && let Some(cmd) = self.direct_binding(code, mods)
-                && *cmd != Command::ToggleInner
-                && !(*cmd == Command::Copy && self.panes.get(&pid).is_some_and(|e| e.gestures.selection().is_some()))
-            {
-                let out = patter_session::keys::passthrough(code, mods);
-                if let Some(e) = self.panes.get(&pid) {
-                    e.pane.send(out);
-                }
-                return;
-            }
-            let Some(c) = self.clients.get_mut(&id) else { return };
-            match c.matcher.key(&self.bindings, code, mods) {
-                Step::Action(i) => {
-                    c.dirty |= was_pending;
-                    let cmd = self.commands[i].clone();
-                    if let Some(pane) = self.model.active(sid)
-                        && let Err(e) = self.run_command(Some(id), Target { sid, pane }, &cmd)
-                        && let Some(c) = self.clients.get_mut(&id)
-                    {
-                        c.message = Some((e, Instant::now() + MESSAGE_TIME));
-                        c.dirty = true;
+        if let Input::Key(k) = &ev {
+            if k.action != KeyAction::Release {
+                if self.key_press(id, sid, k) {
+                    if let Some(c) = self.clients.get_mut(&id) {
+                        c.took(k.key);
                     }
                     return;
                 }
-                Step::Pending => {
-                    c.dirty = true; // the status row shows the keys so far
-                    return;
-                }
-                // The leader, then a key bound to nothing: both are dropped
-                // (as tmux does), not typed.
-                Step::NoMatch if was_pending => {
-                    c.dirty = true;
-                    return;
-                }
-                Step::NoMatch => {}
-            }
-            if let Some(pid) = self.model.active(sid)
+            } else if let Some(pid) = self.model.active(sid)
                 && self.panes.get(&pid).is_some_and(|e| e.copy.is_some())
             {
-                return self.copy_key(id, sid, pid, code, mods);
+                return; // copy mode's keys are not the program's
             }
         }
         let Some(pid) = self.model.active(sid) else { return };
@@ -919,15 +1002,81 @@ impl Server {
         }
     }
 
+    /// A key pressed: true if pitter took it (a binding, part of a
+    /// sequence, a key in copy mode), false if it is the program's.
+    fn key_press(&mut self, id: ClientId, sid: SessionId, k: &KeyInput) -> bool {
+        let Some(c) = self.clients.get_mut(&id) else { return true };
+        {
+            let (code, mods) = chord_of(k);
+            let was_pending = !c.matcher.pending().is_empty();
+            // A pitter inside the active pane asked for the keys (9.3): a
+            // chord bound here by itself goes to it, but for toggle_inner;
+            // the leader's sequences stay here (the leader twice sends it in).
+            if !was_pending
+                && let Some(pid) = self.model.active(sid)
+                && self.keys_inward(pid)
+                && let Some(cmd) = self.direct_binding(code, mods)
+                && *cmd != Command::ToggleInner
+                && !(*cmd == Command::Copy && self.panes.get(&pid).is_some_and(|e| e.gestures.selection().is_some()))
+            {
+                let out = patter_session::keys::passthrough(code, mods);
+                if let Some(e) = self.panes.get(&pid) {
+                    e.pane.send(out);
+                }
+                return true;
+            }
+            let Some(c) = self.clients.get_mut(&id) else { return true };
+            match c.matcher.key(&self.bindings, code, mods) {
+                Step::Action(i) => {
+                    c.dirty |= was_pending;
+                    let cmd = self.commands[i].clone();
+                    if let Some(pane) = self.model.active(sid)
+                        && let Err(e) = self.run_command(Some(id), Target { sid, pane }, &cmd)
+                        && let Some(c) = self.clients.get_mut(&id)
+                    {
+                        c.message = Some((e, Instant::now() + MESSAGE_TIME));
+                        c.dirty = true;
+                    }
+                    return true;
+                }
+                Step::Pending => {
+                    c.dirty = true; // the status row shows the keys so far
+                    return true;
+                }
+                // The leader, then a key bound to nothing: both are dropped
+                // (as tmux does), not typed.
+                Step::NoMatch if was_pending => {
+                    c.dirty = true;
+                    return true;
+                }
+                Step::NoMatch => {}
+            }
+            if let Some(pid) = self.model.active(sid)
+                && self.panes.get(&pid).is_some_and(|e| e.copy.is_some())
+            {
+                self.copy_key(id, sid, pid, code, mods);
+                return true;
+            }
+        }
+        false
+    }
+
     /// The outer terminal's mouse (the plan's section 8): the status row
     /// chooses windows; with `mouse` on, a press focuses the pane under it,
     /// a drag on a divider moves it, the wheel scrolls; a program that asked
     /// for the mouse gets it in its own cells. With `mouse` off the active
     /// pane alone gets it.
     fn mouse(&mut self, id: ClientId, sid: SessionId, m: MouseEvent) {
-        let Some(c) = self.clients.get(&id) else { return };
-        if self.model.status_row(c.rows) == Some(m.row) {
-            if m.kind == MouseEventKind::Press && m.button == MouseButton::Left {
+        let Some(c) = self.clients.get_mut(&id) else { return };
+        // The status row takes presses only. A button let go there (or a
+        // drag passing over it) belongs to what was pressed: dropped, the
+        // drag never ended (a selection not copied, a divider that moved
+        // with the next drag, a program never told of the release).
+        let held = c.drag.is_some() || c.mouse_pane.is_some();
+        if self.model.status_row(c.rows) == Some(m.row) && (m.kind == MouseEventKind::Press || !held) {
+            // Not while the find prompt covers the row: the windows' places
+            // are not shown.
+            if m.kind == MouseEventKind::Press && m.button == MouseButton::Left && c.find.is_none() {
                 let hit = c.status_spans.iter().find(|(a, b, _)| (*a..*b).contains(&m.col)).map(|s| s.2);
                 let before = self.model.active(sid);
                 if let Some(index) = hit
@@ -940,13 +1089,24 @@ impl Server {
         }
         let placed = self.model.placed(sid);
         if !self.cfg.mouse {
-            if let Some(a) = self.model.active(sid) {
-                self.mouse_to(&placed, a, m, false);
+            // The active pane's program alone gets the mouse; what follows
+            // a press in it (a drag, the release) is reported at the pane's
+            // edge when the pointer left it, as a terminal does for its
+            // window: the program is not left with a button held.
+            let Some(a) = self.model.active(sid) else { return };
+            let inside = placed.rect(a).is_some_and(|r| r.contains(m.col, m.row));
+            let wheel = matches!(m.button, MouseButton::WheelUp | MouseButton::WheelDown);
+            let follows = c.mouse_pane == Some(a);
+            match m.kind {
+                MouseEventKind::Press if inside && !wheel => c.mouse_pane = Some(a),
+                MouseEventKind::Release => c.mouse_pane = None,
+                _ => {}
             }
+            self.mouse_to(&placed, a, m, follows && m.kind != MouseEventKind::Press);
             return;
         }
         let wheel = matches!(m.button, MouseButton::WheelUp | MouseButton::WheelDown);
-        let Some(c) = self.clients.get_mut(&id) else { return };
+        let window = self.model.active(sid).and_then(|a| self.model.find_pane(a)).map(|(_, w)| w);
         match m.kind {
             MouseEventKind::Press if wheel => {
                 if let Some(p) = placed.pane_at(m.col, m.row) {
@@ -954,10 +1114,12 @@ impl Server {
                 }
             }
             MouseEventKind::Press => {
+                // (A drag whose release never came is over.)
+                c.drag = None;
                 if m.button == MouseButton::Left
-                    && let Some(d) = placed.divider_at(m.col, m.row)
+                    && let (Some(d), Some(w)) = (placed.divider_at(m.col, m.row), window)
                 {
-                    c.drag = Some(d.clone());
+                    c.drag = Some((w, d.clone()));
                     return;
                 }
                 let Some(p) = placed.pane_at(m.col, m.row) else { return };
@@ -969,7 +1131,16 @@ impl Server {
                 self.pane_mouse(id, &placed, p, m);
             }
             MouseEventKind::Motion => {
-                if let Some(d) = &c.drag {
+                if let Some((w, d)) = &c.drag {
+                    // The divider that was pressed, if it is still there:
+                    // the window may have changed under the button (a key,
+                    // another terminal, a program ending), and the path
+                    // then named another window's split.
+                    let same = placed.dividers.iter().find(|n| n.path == d.path && n.split == d.split);
+                    let Some(d) = same.filter(|_| window == Some(*w)) else {
+                        c.drag = None;
+                        return;
+                    };
                     let pos = if d.split == Split::Right { m.col } else { m.row };
                     let (path, area) = (d.path.clone(), d.area);
                     self.model.place_divider(sid, &path, area, pos);
@@ -1110,11 +1281,10 @@ impl Server {
             return;
         }
         let Some(c) = self.clients.get_mut(&id) else { return };
-        c.pending.extend_from_slice(&osc52_reply(ClipboardKind::Primary, text.as_bytes()));
+        c.store(ClipboardKind::Primary, text.as_bytes());
         if self.cfg.copy_on_select {
-            c.pending.extend_from_slice(&osc52_reply(ClipboardKind::Clipboard, text.as_bytes()));
+            c.store(ClipboardKind::Clipboard, text.as_bytes());
         }
-        c.dirty = true;
         self.primary = text;
     }
 
@@ -1142,7 +1312,7 @@ impl Server {
                     if !text.is_empty() {
                         self.selected(id, pid);
                         if let Some(c) = self.clients.get_mut(&id) {
-                            c.pending.extend_from_slice(&osc52_reply(ClipboardKind::Clipboard, text.as_bytes()));
+                            c.store(ClipboardKind::Clipboard, text.as_bytes());
                         }
                     }
                 }
@@ -1451,8 +1621,7 @@ impl Server {
                 let Some(c) = to.and_then(|id| self.clients.get_mut(&id)) else {
                     return Err(String::from("no terminal to copy to"));
                 };
-                c.pending.extend_from_slice(&osc52_reply(ClipboardKind::Clipboard, text.as_bytes()));
-                c.dirty = true;
+                c.store(ClipboardKind::Clipboard, text.as_bytes());
                 return Ok(String::new());
             }
             Command::SelectAll => {
@@ -1524,7 +1693,9 @@ impl Server {
         let removed = self.model.remove_pane(pid);
         self.panes.remove(&pid); // hangs the program up if it is still there
         match removed {
-            Some(Removed::Pane(sid) | Removed::Window(sid)) => self.changed(sid, before.filter(|b| *b != pid)),
+            // (`before` may be the pane just closed: the one active now
+            // is still told it has the focus.)
+            Some(Removed::Pane(sid) | Removed::Window(sid)) => self.changed(sid, before),
             Some(Removed::Session(sid)) => self.end_session(sid, "exited"),
             None => {}
         }
@@ -1536,13 +1707,16 @@ impl Server {
         e.pane.queued.store(false, Ordering::Release);
         let (title, bell, clips, eof) = {
             let mut g = e.pane.shared.lock_main();
+            if let Some(m) = e.copy.as_mut() {
+                m.hold(&mut g.term);
+            }
             let h = &mut g.host;
             let r = (h.title.take(), std::mem::take(&mut h.bell), std::mem::take(&mut h.clipboard), g.eof);
             g.host.clipboard_queries.clear(); // reads stay off
             r
         };
         if let Some(t) = title {
-            e.title = t.chars().filter(|c| !c.is_control()).collect();
+            e.title = t.chars().filter(|c| !c.is_control()).take(TITLE_MAX).collect();
         }
         if eof {
             return self.close_pane(pid);
@@ -1553,11 +1727,9 @@ impl Server {
                 continue;
             }
             c.dirty = true;
-            if bell {
-                c.pending.push(0x07);
-            }
+            c.bell |= bell;
             for (kind, data) in &clips {
-                c.pending.extend_from_slice(&osc52_reply(*kind, data));
+                c.store(*kind, data);
             }
         }
     }
@@ -1680,7 +1852,12 @@ impl Server {
         c.frame.clear();
         for (pid, r) in &placed.panes {
             let Some(e) = self.panes.get_mut(pid) else { continue };
-            let g = e.pane.shared.lock_main();
+            let mut g = e.pane.shared.lock_main();
+            // Copy mode reads what was on the screen: output does not
+            // scroll it away.
+            if let Some(m) = e.copy.as_mut() {
+                m.hold(&mut g.term);
+            }
             let (at, size) = ((r.x as usize, r.y as usize), (r.w as usize, r.h as usize));
             c.frame.put_pane(&g.term, at, size);
             pane_colors(&mut c.frame, *r, self.cfg.colors.pane(*pid == active));
@@ -1752,6 +1929,12 @@ impl Server {
             c.status_spans = draw_status(&mut c.frame, row as usize, st, &self.cfg.colors);
         }
         let mut out = std::mem::take(&mut c.pending);
+        if std::mem::take(&mut c.bell) {
+            out.push(0x07);
+        }
+        for (kind, data) in c.clips.drain(..) {
+            out.extend_from_slice(&osc52_reply(kind, &data));
+        }
         // The outer terminal reports the mouse as pitter needs it (presses
         // and drags; all motion while a program shown wants it), or as the
         // active pane wants it when pitter leaves the mouse alone.
@@ -1787,8 +1970,9 @@ impl Server {
             c.outer.shift_escape = shift_escape;
         }
         if c.outer.title.as_deref() != Some(title.as_str()) {
+            // Never a control inside the string, wherever the name is from.
             out.extend_from_slice(b"\x1b]2;");
-            out.extend_from_slice(title.as_bytes());
+            out.extend(title.chars().filter(|c| !c.is_control()).collect::<String>().bytes());
             out.extend_from_slice(b"\x1b\\");
             c.outer.title = Some(title);
         }
@@ -1796,8 +1980,10 @@ impl Server {
         c.dirty = false;
         c.prompt = c.prompt.saturating_sub(1);
         c.last_frame = Some(Instant::now());
-        if !out.is_empty() {
-            c.out.send(&Msg::Output(out));
+        // In pieces a client accepts: a frame over `MAX_FRAME` (a copy of a
+        // long scrollback is megabytes of OSC 52) is a broken server to it.
+        for piece in out.chunks(OUTPUT_PIECE) {
+            c.out.send(&Msg::Output(piece.to_vec()));
         }
     }
 
@@ -1970,8 +2156,12 @@ fn overlays(
 ) {
     let (at, size) = ((r.x as usize, r.y as usize), (r.w as usize, r.h as usize));
     let cols = term.size().cols as usize;
-    let rows = (term.size().rows as usize).min(size.1);
-    let w = size.0.min(cols);
+    // Clipped to the client's frame as the pane itself is (`put_pane`): a
+    // client smaller than the session shows its top-left part, and a link
+    // or a selection outside it was written past the frame's end (a panic
+    // that ended every session) or into the next row.
+    let rows = (term.size().rows as usize).min(size.1).min(frame.rows().saturating_sub(at.1));
+    let w = size.0.min(cols).min(frame.cols().saturating_sub(at.0));
     let top = term.view_top();
     let mut each = |m: &Match, f: &mut dyn FnMut(&mut patter_render_vt::VCell)| {
         for vr in 0..rows {
@@ -2074,5 +2264,111 @@ fn copy_selection(
             gestures.clear();
         }
         None => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use patter_vt::GridSize;
+
+    struct NoHost;
+    impl patter_vt::Host for NoHost {}
+
+    fn term(cols: u16, rows: u16, text: &[u8]) -> Terminal {
+        let mut t = Terminal::new(GridSize::new(cols, rows), TermOptions::default());
+        t.advance(text, &mut NoHost);
+        t
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let d = PathBuf::from(format!("/tmp/pitter-srv-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        crate::paths::ensure_private_dir(&d).unwrap();
+        d
+    }
+
+    /// Review (2026-12-02): `-S` naming a file that is not a socket (a
+    /// slip for `-f pitter.conf`, say): the server must refuse, not delete
+    /// the file and put its socket there. Only a socket nobody answers on
+    /// is a server's leftover.
+    #[test]
+    fn bind_does_not_delete_a_file_that_is_not_a_socket() {
+        let d = scratch("notsock");
+        let file = d.join("pitter.conf");
+        std::fs::write(&file, "leader = \"ctrl+b\"\n").unwrap();
+        let r = bind(&file);
+        let kept = std::fs::read_to_string(&file).ok();
+        let _ = std::fs::remove_dir_all(&d);
+        assert_eq!(kept.as_deref(), Some("leader = \"ctrl+b\"\n"), "the file was replaced by a socket");
+        assert!(r.is_err(), "bound over a file");
+    }
+
+    /// Review (2026-12-02): several servers started at once for one socket
+    /// (two terminals opened together, each running `pitter`): exactly one
+    /// may win. "Nobody answers, so remove the socket and bind" is not
+    /// atomic: a second server removed the socket the first had just bound
+    /// and bound its own, leaving the first (and its client's session)
+    /// running where nobody can reach it. tmux takes a lock file around
+    /// this.
+    #[test]
+    fn only_one_of_several_servers_started_at_once_binds() {
+        let d = scratch("race");
+        let path = d.join("s");
+        let mut worst = 1;
+        for _ in 0..300 {
+            let _ = std::fs::remove_file(&path);
+            let start = Arc::new(std::sync::Barrier::new(6));
+            let threads: Vec<_> = (0..6)
+                .map(|_| {
+                    let (p, s) = (path.clone(), start.clone());
+                    std::thread::spawn(move || {
+                        s.wait();
+                        bind(&p).ok()
+                    })
+                })
+                .collect();
+            // The listeners live until all have tried.
+            let bound: Vec<_> = threads.into_iter().filter_map(|t| t.join().unwrap()).collect();
+            worst = worst.max(bound.len());
+        }
+        let _ = std::fs::remove_dir_all(&d);
+        assert_eq!(worst, 1, "servers listening at once for one socket path");
+    }
+
+    /// Review (2026-12-02): a client smaller than the session sees the
+    /// top-left part of it (model.rs). What is drawn over a pane (links,
+    /// the selection, search matches) must be clipped to the client's
+    /// frame like the pane itself (`Frame::put_pane` clips): a link on a
+    /// row or column the frame does not have was written past the frame's
+    /// end (a panic in the server's only thread: every session lost) or
+    /// into the next row.
+    #[test]
+    fn overlays_are_clipped_to_a_smaller_clients_frame() {
+        // A pane of 40x10 with a link that lies in its last columns and
+        // one on its last row; the client's terminal is 20x5.
+        let mut text = b"\x1b[1;25Hhttps://e.com/a".to_vec();
+        text.extend_from_slice(b"\x1b[10;1Hhttps://example.com/b");
+        let t = term(40, 10, &text);
+        let r = Rect { x: 0, y: 0, w: 40, h: 10 };
+        let mut frame = Frame::new(20, 5);
+        frame.put_pane(&t, (0, 0), (40, 10));
+        overlays(&mut frame, &t, r, true, &[], None, &Colors::default());
+        // Nothing of either link is in the frame's 20x5 cells, and the
+        // first must not show up on the next row.
+        for row in 0..5 {
+            for col in 0..20 {
+                assert!(frame.cell(col, row).link.is_none(), "a link at {col},{row}");
+            }
+        }
+        // The selection: the same clipping.
+        let mut frame = Frame::new(20, 5);
+        frame.put_pane(&t, (0, 0), (40, 10));
+        overlays(&mut frame, &t, r, false, &[(0, 24, 40), (9, 0, 40)], None, &Colors::default());
+        for row in 0..5 {
+            for col in 0..20 {
+                assert_eq!(frame.cell(col, row).attrs & Attrs::INVERSE, 0, "selected at {col},{row}");
+            }
+        }
     }
 }

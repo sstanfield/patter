@@ -334,7 +334,14 @@ fn small_frames_send_little() {
     f.put_str(0, 0, "hi", &red, 10);
     let mut out = Vec::new();
     r.render(&f, None, &mut out);
-    assert_eq!(String::from_utf8_lossy(&out), "\x1b[?2026h\x1b[0m\x1b[H\x1b[2J\x1b[31mhi\x1b[?25l\x1b[?2026l");
+    // The first frame: the modes that would misplace or change what is
+    // written are put right (G0 and ASCII, no insert mode, no origin mode,
+    // no scroll region, no wrapping), an open link is closed, then the
+    // pen, the cursor home, the screen cleared.
+    assert_eq!(
+        String::from_utf8_lossy(&out),
+        "\x1b[?2026h\x0f\x1b(B\x1b[4l\x1b[?6l\x1b[r\x1b[?7l\x1b]8;;\x1b\\\x1b[0m\x1b[H\x1b[2J\x1b[31mhi\x1b[?25l\x1b[?2026l"
+    );
     out.clear();
     r.render(&f, None, &mut out);
     assert!(out.is_empty(), "{:?}", String::from_utf8_lossy(&out));
@@ -403,4 +410,25 @@ fn caps_from_the_version_answer() {
     assert_eq!((x.depth, x.underline_styles), (Depth::True, false));
     assert_eq!(guess.refine("tmux 3.5a"), guess);
     assert_eq!(guess.refine(""), guess);
+}
+
+/// Nothing of a link reaches the outer terminal as a control: not from its
+/// target, and not from its id. The id was filtered by bytes, so a C1
+/// control (U+009C, the string's end where C1 is honoured in UTF-8, as in
+/// xterm; U+009B, the start of a sequence) went out as its two UTF-8
+/// bytes: a pane's program closing the link's string and sending the
+/// terminal a sequence of its own.
+#[test]
+fn a_links_id_carries_no_control() {
+    let id = "a\u{9c}\u{9b}?1049l\u{1b}[2J\u{7}b\u{85}c\u{7f}d\u{90}e;f:g h";
+    let link =
+        Arc::new(Hyperlink { id: Some(String::from(id)), uri: String::from("https://a.example/\u{9c}\u{9b}5n") });
+    let mut frame = Frame::new(10, 1);
+    *frame.cell_mut(0, 0) = VCell { link: Some(link), ..VCell::styled('x', Color::DEFAULT, Color::DEFAULT, 0) };
+    let mut out = Vec::new();
+    VtRenderer::new(Caps::PATTER).render(&frame, None, &mut out);
+    let text = String::from_utf8(out).expect("UTF-8");
+    assert!(!text.chars().any(|c| ('\u{80}'..='\u{9f}').contains(&c) || c == '\u{7f}' || c == '\u{7}'), "{text:?}");
+    // The link is still there, its id without what was dropped.
+    assert!(text.contains("\x1b]8;id=a?1049l[2Jbcdefgh;https://a.example/5n\x1b\\x"), "{text:?}");
 }

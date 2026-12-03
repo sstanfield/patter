@@ -134,3 +134,49 @@ fn every_key_encodes_as_kitty_does() {
         serious.iter().take(25).map(|s| s.as_str()).collect::<Vec<_>>().join("\n")
     );
 }
+
+/// Review (fourth): a keypad key that types text. kitty sends a key's
+/// text as it is unless flag 8 asks for every key as an escape code
+/// (`encode_glfw_key_event`: text is sent standalone without "report all
+/// keys"; the spec's flag 1 covers "all non text keypad keys"), so with
+/// Num Lock keypad 5 types `5` under flag 1 (what fish, neovim and helix
+/// push). The table from kitty has the keypad without text only, and the
+/// encoder ignored `text` for every key but `Key::Char`: `CSI 57404 u`.
+/// (`patter-session`'s `Keyboard::kitty` passes no text for these keys and
+/// reports them used, so the platform's text is dropped too.)
+#[test]
+fn a_keypad_key_that_types_text_sends_it_without_flag_8() {
+    let modes = Modes::default();
+    let enc = |key: Key, text: &str, flags: u8| {
+        let ev = KeyEvent { key, mods: Mods::NONE, action: KeyAction::Press, shifted: None, text: Some(text) };
+        let mut out = Vec::new();
+        encode_kitty_key(&ev, flags, &modes, &mut out);
+        String::from_utf8(out).unwrap()
+    };
+    for flags in [1, 3, 5, 7] {
+        assert_eq!(enc(Key::KpDigit(5), "5", flags), "5", "flags {flags}");
+        assert_eq!(enc(Key::KpAdd, "+", flags), "+", "flags {flags}");
+        assert_eq!(enc(Key::KpDecimal, ".", flags), ".", "flags {flags}");
+    }
+    // With flag 8 it is the keypad's own number; with 16 too, its text.
+    assert_eq!(enc(Key::KpDigit(5), "5", 8), "\x1b[57404u");
+    assert_eq!(enc(Key::KpDigit(5), "5", 24), "\x1b[57404;;53u");
+    // What stays an escape code under flag 1: the key's release (flag 2),
+    // a chord with Ctrl or Alt, a key whose "text" is a control character
+    // (keypad Enter), and a key with no text (Num Lock off).
+    let full = |key: Key, mods: Mods, action: KeyAction, text: Option<&str>, flags: u8| {
+        let ev = KeyEvent { key, mods, action, shifted: None, text };
+        let mut out = Vec::new();
+        encode_kitty_key(&ev, flags, &modes, &mut out);
+        String::from_utf8(out).unwrap()
+    };
+    assert_eq!(full(Key::KpDigit(5), Mods::NONE, KeyAction::Repeat, Some("5"), 3), "5");
+    assert_eq!(full(Key::KpDigit(5), Mods::NONE, KeyAction::Release, Some("5"), 3), "\x1b[57404;1:3u");
+    assert_eq!(full(Key::KpDigit(5), Mods::NONE, KeyAction::Release, Some("5"), 1), "");
+    assert_eq!(full(Key::KpDigit(5), Mods::CTRL, KeyAction::Press, Some("5"), 1), "\x1b[57404;5u");
+    assert_eq!(full(Key::KpDigit(5), Mods::ALT, KeyAction::Press, Some("5"), 1), "\x1b[57404;3u");
+    assert_eq!(full(Key::KpDigit(5), Mods::SHIFT, KeyAction::Press, Some("5"), 1), "5");
+    assert_eq!(full(Key::KpEnter, Mods::NONE, KeyAction::Press, Some("\r"), 1), "\x1b[57414u");
+    assert_eq!(full(Key::KpDigit(5), Mods::NONE, KeyAction::Press, None, 1), "\x1b[57404u");
+    assert_eq!(full(Key::KpDigit(5), Mods::NONE, KeyAction::Press, Some(""), 1), "\x1b[57404u");
+}

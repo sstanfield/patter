@@ -48,15 +48,29 @@ const URL_SCHEMES: [&str; 3] = ["http://", "https://", "mailto:"];
 /// (lower case). Executable files and, on macOS, directories with an
 /// extension (bundles) are covered without this list.
 const LAUNCHERS: &[&str] = &[
-    // macOS: scripts for Terminal, location files (a URL of any scheme),
-    // installers and disk images, Automator and Shortcuts, plug-ins.
+    // macOS: scripts and saved sessions for Terminal, location files (a
+    // URL of any scheme: every type of `com.apple.internet-location`),
+    // installers and disk images, Automator and Shortcuts, plug-ins,
+    // configuration profiles, saved pages (Safari runs their scripts),
+    // remote-desktop connections.
     "command",
     "tool",
     "terminal",
+    "term",
     "inetloc",
     "fileloc",
     "webloc",
+    "afploc",
+    "ftploc",
+    "mailloc",
+    "vncloc",
+    "newsloc",
     "url",
+    "wflow",
+    "configprofile",
+    "webarchive",
+    "rdp",
+    "vnc",
     "app",
     "pkg",
     "mpkg",
@@ -118,6 +132,9 @@ pub fn describe(uri: &str, local_host: Option<&str>) -> String {
     let text = match target(uri, local_host) {
         Some(Target::Url(url)) => url,
         Some(Target::File { path, reveal: false }) => path.display().to_string(),
+        Some(Target::File { path, reveal: true }) if stands_for_another(&path) => {
+            format!("{} (an alias: shown, not opened)", path.display())
+        }
         Some(Target::File { path, reveal: true }) => format!("{} (a program: shown, not opened)", path.display()),
         Some(Target::Elsewhere { host, path }) => format!("{host}: {path} (another computer: not opened)"),
         None => format!("{uri} (not opened)"),
@@ -193,7 +210,9 @@ fn path_from_bytes(bytes: Vec<u8>) -> Option<PathBuf> {
 
 /// The target for a local path: `None` if nothing is there. Symbolic links
 /// are resolved first, so a link to a program is judged as the program and
-/// the opener gets what was looked at.
+/// the opener gets what was looked at. A file the system would resolve to
+/// another one itself (a Finder alias: [`stands_for_another`]) is only
+/// shown: what it stands for was not looked at, and may be a program.
 pub fn file_target(path: &Path, macos: bool) -> Option<Target> {
     if !path.is_absolute() {
         return None;
@@ -210,8 +229,17 @@ pub fn file_target(path: &Path, macos: bool) -> Option<Target> {
     };
     #[cfg(not(unix))]
     let executable = false;
-    let reveal = runs_when_opened(&path, meta.is_dir(), executable, macos);
+    let reveal = runs_when_opened(&path, meta.is_dir(), executable, macos) || stands_for_another(&path);
     Some(Target::File { path, reveal })
+}
+
+/// True if `path` (symbolic links resolved) is a file that the system's
+/// opener replaces by another: a Finder alias on macOS, a regular file of
+/// any name and permissions (`notes.txt`) that opens as its target (a
+/// `.command` script, say), which neither `canonicalize` nor the name
+/// shows. Never elsewhere.
+fn stands_for_another(path: &Path) -> bool {
+    patter_platform::resolves_elsewhere(path)
 }
 
 /// True if opening `path` with the system's opener could run something:
@@ -376,5 +404,74 @@ mod tests {
         assert!(matches!(target(&remote, Some("box")), Some(Target::Elsewhere { .. })));
         assert_eq!(target("file:///dev/null", None), None, "a device");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Every type macOS opens as the listed ones is listed too: the
+    /// internet-location files (`.afploc`, `.ftploc`, `.mailloc`,
+    /// `.vncloc` and `.newsloc` conform to `com.apple.internet-location`
+    /// exactly as `.inetloc`, `.fileloc` and `.webloc` do, and opening one
+    /// goes wherever the file says: it mounts a server, starts Screen
+    /// Sharing) and Terminal's `.term` next to `.terminal`. And what else
+    /// starts something rather than shows a document: an Automator
+    /// workflow, a configuration profile, a saved page with its scripts, a
+    /// remote-desktop connection.
+    #[test]
+    fn location_files_sessions_and_connections_are_launchers() {
+        let names = [
+            "x.afploc",
+            "x.ftploc",
+            "x.mailloc",
+            "x.vncloc",
+            "x.newsloc",
+            "x.term",
+            "x.wflow",
+            "x.configprofile",
+            "x.webarchive",
+            "x.rdp",
+            "x.vnc",
+            "x.VNCLOC",
+        ];
+        for name in names {
+            for mac in [true, false] {
+                assert!(runs_when_opened(Path::new(name), false, false, mac), "{name} is shown, not opened");
+            }
+        }
+        // A script that is not executable opens in an editor, as before.
+        assert!(!runs_when_opened(Path::new("x.py"), false, false, true));
+    }
+
+    /// A Finder alias is a regular file of any name, not executable, which
+    /// the system resolves to its target when it is opened, as it would a
+    /// symbolic link; but `canonicalize` does not follow it. A `notes.txt`
+    /// that is an alias of `run.command` was judged as a text file and
+    /// opened, which runs the script in Terminal. (An archive keeps it an
+    /// alias: macOS's tar and zip store extended attributes.) It is shown
+    /// in the Finder instead, and the status line says why. What makes a
+    /// file an alias to the system is the flag in its `com.apple.FinderInfo`
+    /// attribute (type `alis`, creator `MACS`, flag 0x8000), whatever the
+    /// file holds.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_finder_alias_is_shown_not_opened_as_the_file_it_is_named_as() {
+        let dir = std::env::temp_dir().join(format!("patter-links-finder-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = std::fs::canonicalize(&dir).unwrap();
+        let (notes, plain) = (dir.join("notes.txt"), dir.join("plain.txt"));
+        std::fs::write(&notes, "book").unwrap();
+        std::fs::write(&plain, "text").unwrap();
+        // FinderInfo: type 'alis', creator 'MACS', flags 0x8000, 22 zero bytes.
+        let finder_info = format!("616C69734D4143538000{}", "00".repeat(22));
+        let set = std::process::Command::new("/usr/bin/xattr")
+            .args(["-wx", "com.apple.FinderInfo", &finder_info])
+            .arg(&notes)
+            .status()
+            .unwrap();
+        assert!(set.success());
+        let targets = (file_target(&notes, true), file_target(&plain, true));
+        let said = describe(&format!("file://{}", notes.display()), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(targets.0, Some(Target::File { path: notes.clone(), reveal: true }), "the alias");
+        assert_eq!(targets.1, Some(Target::File { path: plain, reveal: false }), "a text file beside it");
+        assert_eq!(said, format!("{} (an alias: shown, not opened)", notes.display()));
     }
 }

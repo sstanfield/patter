@@ -28,5 +28,44 @@
 	<true/>
 	<key>NSSupportsAutomaticGraphicsSwitching</key>
 	<true/>
+	<!-- What macOS guards, for the programs patter runs: they ask as
+	     patter, and without the text for its prompt the system refuses
+	     them (or ends them) without asking the user. -->
+	<key>NSAppleEventsUsageDescription</key>
+	<string>A program running in patter would like to control other applications.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>A program running in patter would like to use the camera.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>A program running in patter would like to use the microphone.</string>
+	<key>NSContactsUsageDescription</key>
+	<string>A program running in patter would like to access your contacts.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>A program running in patter would like to access your calendars.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>A program running in patter would like to access your calendars.</string>
+	<key>NSRemindersUsageDescription</key>
+	<string>A program running in patter would like to access your reminders.</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>A program running in patter would like to access your reminders.</string>
+	<key>NSLocationUsageDescription</key>
+	<string>A program running in patter would like to know your location.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>A program running in patter would like to know your location.</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>A program running in patter would like to use Bluetooth.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>A program running in patter would like to find and connect to devices on your local network.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>A program running in patter would like to use speech recognition.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>A program running in patter would like to access files in your Desktop folder.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>A program running in patter would like to access files in your Documents folder.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>A program running in patter would like to access files in your Downloads folder.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>A program running in patter would like to access files on a removable volume.</string>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>A program running in patter would like to access files on a network volume.</string>
 </dict>
 </plist>

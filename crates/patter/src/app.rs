@@ -323,9 +323,9 @@ impl Term {
         }
         // Debugging aid, with `PATTER_SCREENSHOT`: the About or the Help
         // window open from the start (they need a real window's state).
-        match std::env::var("PATTER_SHOW").as_deref() {
-            Ok("about") => term.show_about(),
-            Ok("help") => term.show_help(),
+        match crate::debug_var("PATTER_SHOW").as_deref().and_then(std::ffi::OsStr::to_str) {
+            Some("about") => term.show_about(),
+            Some("help") => term.show_help(),
             _ => {}
         }
         let _ = RELOAD_WAKER.set(term.waker.clone());
@@ -764,21 +764,16 @@ impl Term {
     /// Starts another patter in the shell's directory (`PLAN.md` 11.1).
     fn new_window(&mut self) {
         let Ok(exe) = std::env::current_exe() else { return };
-        let mut cmd = std::process::Command::new(exe);
         let dir = self.pty.foreground_cwd().or_else(|| self.osc7_dir());
-        cmd.args(new_window_args(
+        let args = new_window_args(
             self.config_path.as_deref(),
             self.cli_font.as_deref(),
             self.cli_size,
             self.cli_class.as_deref(),
             self.cli_geometry,
             dir.as_deref(),
-        ));
-        let child = cmd
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn();
+        );
+        let child = new_window_command(&exe, args).spawn();
         // Reaped when it exits (no zombie while this window lives on).
         if let Ok(mut child) = child {
             let _ = std::thread::Builder::new().name("patter-new-window".into()).spawn(move || child.wait());
@@ -874,7 +869,7 @@ impl Term {
         self.clipboard_queries(queries, platform);
         if eof && !self.eof_seen {
             self.eof_seen = true;
-            if let Some(path) = std::env::var_os("PATTER_SCREENSHOT") {
+            if let Some(path) = crate::debug_var("PATTER_SCREENSHOT") {
                 self.screenshot(std::path::Path::new(&path), platform);
             }
             if !self.hold {
@@ -1089,6 +1084,20 @@ fn new_window_args(
     a
 }
 
+/// The command that starts a new window: patter itself (`exe`) with
+/// `args`, nothing of this window's input or output, and without the
+/// debugging variables, which are this window's (the new one would write
+/// the same screenshot file, or open About too).
+fn new_window_command(exe: &std::path::Path, args: Vec<std::ffi::OsString>) -> std::process::Command {
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(args);
+    for name in crate::DEBUG_VARS {
+        cmd.env_remove(name);
+    }
+    cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    cmd
+}
+
 /// True if `program` (as given with `-e`) is a shell: by its name, or
 /// because it is the user's own (`$SHELL`). A shell at its prompt is
 /// closed without asking; any other program is running.
@@ -1156,7 +1165,8 @@ impl App for Term {
                 }
                 let modes = *self.shared.lock_main().term.modes();
                 let bound = self.cfg.bound(key, mods);
-                if modes.key_passthrough && self.passes(bound, mods) {
+                let passing = crate::config::passthrough_in_force(modes.key_passthrough, self.eof_seen);
+                if passing && self.passes(bound, mods) {
                     let out = patter_session::keys::passthrough(key, mods);
                     if !out.is_empty() {
                         self.send_input(out);
@@ -1423,6 +1433,22 @@ mod tests {
         // What it writes is what the command line reads.
         let cli = crate::cli::parse(a.iter().map(std::ffi::OsString::from)).unwrap();
         assert_eq!((cli.class.as_deref(), cli.geometry), (Some("work"), Some((120, 40))));
+    }
+
+    /// A new window is patter with the arguments, and without this
+    /// window's debugging variables: started from a patter run with
+    /// `PATTER_SCREENSHOT`, the new window wrote the same file when its
+    /// shell ended, and with `PATTER_SHOW=about` it opened About too.
+    #[test]
+    fn a_new_window_does_not_get_the_debugging_variables() {
+        use std::ffi::OsStr;
+        let cmd = new_window_command(std::path::Path::new("/opt/patter"), vec!["-d".into(), "/src".into()]);
+        assert_eq!(cmd.get_program(), "/opt/patter");
+        assert_eq!(cmd.get_args().collect::<Vec<_>>(), ["-d", "/src"]);
+        // (A variable with no value is one the command removes.)
+        let removed: Vec<&OsStr> = cmd.get_envs().filter(|(_, v)| v.is_none()).map(|(k, _)| k).collect();
+        assert_eq!(removed, ["PATTER_SCREENSHOT", "PATTER_SHOW"]);
+        assert_eq!(cmd.get_envs().filter(|(_, v)| v.is_some()).count(), 0, "nothing else is changed");
     }
 
     /// `-e program`: a shell is closed without asking, as the default

@@ -537,3 +537,12 @@ fn rep_equals_printing_in_every_mode() {
         );
     }
 }
+
+/// Review (fourth): CHT at a pending wrap, as HT (`c0_esc.rs`
+/// `tab_keeps_a_pending_wrap`): xterm runs the same `TabToNextStop`, which
+/// leaves the wrap flag alone. The character in the last column was
+/// overwritten.
+#[test]
+fn cht_keeps_a_pending_wrap() {
+    check(snap(b"abcd\x1b[IX", 4, 2), "|abcd|\\\n|X···|\ncursor 1,1 visible block");
+}

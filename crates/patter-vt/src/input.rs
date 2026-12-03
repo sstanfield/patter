@@ -382,6 +382,17 @@ pub fn encode_kitty_key(ev: &KeyEvent<'_>, flags: u8, modes: &Modes, out: &mut V
             }
             return;
         }
+        // Any other key that types text (the keypad with Num Lock on: `5`,
+        // `+`) sends its text, as kitty does without flag 8 (flag 1 is for
+        // keys that type nothing; a shell that pushes it must still get
+        // digits from the keypad). Its release is an escape code, below.
+        let typed = ev.text.filter(|t| plain && !t.is_empty() && !t.chars().any(char::is_control));
+        if let Some(t) = typed
+            && ev.action != KeyAction::Release
+        {
+            out.extend_from_slice(t.as_bytes());
+            return;
+        }
     }
     let Some((code, form)) = kitty_code(ev.key) else { return };
     let m = 1 + (mods.0 & 15) as u32;

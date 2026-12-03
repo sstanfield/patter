@@ -138,9 +138,9 @@ impl Keyboard {
     }
 
     /// A key with the kitty keyboard protocol on (D-71). Text keys alone or
-    /// with Shift type through their text event (so input methods keep
-    /// working), unless all keys are to be escape codes (flag 8); anything
-    /// else is encoded here.
+    /// with Shift (on macOS the keypad's too) type through their text
+    /// event (so input methods keep working), unless all keys are to be
+    /// escape codes (flag 8); anything else is encoded here.
     fn kitty(&mut self, key: KeyCode, mods: Mods, action: KeyAction, modes: &Modes) -> Option<Vec<u8>> {
         let flags = modes.kitty_keyboard;
         // macOS: an Option key that composes characters (on a character key,
@@ -162,7 +162,27 @@ impl Keyboard {
             // it, whatever the flags; the key itself is never reported.
             return None;
         }
-        if text_key && flags & 8 == 0 && action != KeyAction::Release {
+        // macOS has no Num Lock: the keypad always types, so there its keys
+        // are text keys too (kitty sends a key's text unless flag 8 asks
+        // for every key as an escape code; keypad 5 was `CSI 57404 u` to a
+        // shell that pushed flag 1). Elsewhere the key event cannot tell
+        // whether text follows (Num Lock off: none does), and the key stays
+        // an escape code.
+        let keypad_types = self.option_as_alt.is_some()
+            && matches!(
+                key,
+                KeyCode::KpDigit(_)
+                    | KeyCode::KpDecimal
+                    | KeyCode::KpDivide
+                    | KeyCode::KpMultiply
+                    | KeyCode::KpSubtract
+                    | KeyCode::KpAdd
+                    | KeyCode::KpEqual
+            )
+            && !effective.ctrl
+            && !effective.alt
+            && !effective.logo;
+        if (text_key || keypad_types) && flags & 8 == 0 && action != KeyAction::Release {
             self.pressed(key); // typed through its text event
             return None;
         }
@@ -436,6 +456,43 @@ mod tests {
         assert_eq!(mac_alt.key(KeyCode::Char('e'), m("L"), false, NO, &one), send(b"\x1b[101;3u"));
         // Cmd stays the application's.
         assert_eq!(k.key(KeyCode::Char('c'), m("l"), false, NO, &one), Outcome::Nothing);
+    }
+
+    /// Kitty protocol without flag 8: a key that types sends what it types
+    /// (kitty: text goes as it is unless every key is to be an escape
+    /// code). On macOS the keypad always types (no Num Lock): its keys are
+    /// left to their text events, as letters are (the layout decides what
+    /// the decimal key is), and only their release, a chord, or flag 8
+    /// makes an escape code. On Linux the key event cannot tell whether
+    /// text follows (Num Lock off: none), so the escape code stays.
+    #[test]
+    fn kitty_keypad_types_on_macos() {
+        let one = Modes { kitty_keyboard: 1, ..Modes::default() };
+        let mut mac = kb(MAC);
+        let out = mac.key(KeyCode::KpDigit(5), m(""), false, NO, &one);
+        assert_eq!(out, Outcome::Nothing);
+        assert!(!out.used(), "the platform must not drop its text");
+        assert_eq!(mac.text('5', m(""), &one), b"5");
+        assert_eq!(mac.key(KeyCode::KpDecimal, m(""), false, NO, &one), Outcome::Nothing);
+        assert_eq!(mac.text(',', m(""), &one), b",");
+        assert_eq!(mac.key(KeyCode::KpAdd, m("s"), false, NO, &one), Outcome::Nothing);
+        // Keypad Enter types nothing, and a chord is not text.
+        assert_eq!(mac.key(KeyCode::KpEnter, m(""), false, NO, &one), send(b"\x1b[57414u"));
+        assert_eq!(mac.key(KeyCode::KpDigit(5), m("c"), false, NO, &one), send(b"\x1b[57404;5u"));
+        assert_eq!(mac.key(KeyCode::KpDigit(5), m("L"), false, NO, &one), send(b"\x1b[57404;3u"));
+        // Its release is reported when releases are (flag 2), once.
+        let three = Modes { kitty_keyboard: 3, ..Modes::default() };
+        assert_eq!(mac.key(KeyCode::KpDigit(7), m(""), false, NO, &three), Outcome::Nothing);
+        assert_eq!(mac.key_up(KeyCode::KpDigit(7), m(""), &three), b"\x1b[57406;1:3u");
+        assert_eq!(mac.key_up(KeyCode::KpDigit(7), m(""), &three), b"");
+        // Every key as an escape code (flag 8): the keypad's own number.
+        let eight = Modes { kitty_keyboard: 8, ..Modes::default() };
+        assert_eq!(mac.key(KeyCode::KpDigit(5), m(""), false, NO, &eight), send(b"\x1b[57404u"));
+        // Linux, Num Lock on or off: the key, used (its text is dropped).
+        let mut linux = kb(LINUX);
+        let out = linux.key(KeyCode::KpDigit(5), m(""), false, NO, &one);
+        assert_eq!(out, send(b"\x1b[57404u"));
+        assert!(out.used());
     }
 
     /// macOS: Option on keys that type no character stays Alt with the

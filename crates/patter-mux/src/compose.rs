@@ -127,6 +127,9 @@ fn cut(s: &str, max: usize) -> String {
     out
 }
 
+/// The shortest a window's name is cut to in a crowded status row.
+const NAME_MIN: usize = 4;
+
 /// Draws the status row on `row`; returns where each window's label is
 /// (first column, end column, window number) for clicks.
 pub fn draw_status(frame: &mut Frame, row: usize, s: &Status, colors: &Colors) -> Vec<(u16, u16, u32)> {
@@ -137,24 +140,75 @@ pub fn draw_status(frame: &mut Frame, row: usize, s: &Status, colors: &Colors) -
     let (cf, cb) = colors.current_window();
     let current = VCell::styled(' ', cf, cb, Attrs::BOLD);
     frame.fill((0, row), (cols, 1), &style);
-    let right = cut(&s.right, cols / 2);
-    let right_w: usize = right.chars().map(|c| patter_unicode::width(c).cells(false) as usize).sum();
-    let room = cols.saturating_sub(if right_w > 0 { right_w + 1 } else { 0 });
-    let mut x = frame.put_str(0, row, &format!("[{}] ", cut(&s.session, NAME_MAX)), &style, room);
-    let mut spans = Vec::new();
-    for w in &s.windows {
-        let flag = match (w.current, w.last) {
-            (true, _) => "*",
-            (false, true) => "-",
-            _ => "",
+    let width = |t: &str| t.chars().map(|c| patter_unicode::width(c).cells(false) as usize).sum::<usize>();
+    let labels = |cap: usize| -> Vec<String> {
+        let label = |w: &WindowLabel| {
+            let flag = match (w.current, w.last) {
+                (true, _) => "*",
+                (false, true) => "-",
+                _ => "",
+            };
+            let z = if w.zoomed { "Z" } else { "" };
+            format!("{}:{}{flag}{z}", w.index, cut(&w.name, cap))
         };
-        let z = if w.zoomed { "Z" } else { "" };
-        let label = format!("{}:{}{flag}{z}", w.index, cut(&w.name, NAME_MAX));
+        s.windows.iter().map(label).collect()
+    };
+    // The labels' cells with a blank between them.
+    let span = |l: &[String]| l.iter().map(|t| width(t)).sum::<usize>() + l.len().saturating_sub(1);
+    let session = format!("[{}] ", cut(&s.session, NAME_MAX));
+    // The right end (a message, the keys of a sequence so far) gets the
+    // room the windows leave, and half the row at least: a mistake in the
+    // configuration is `file:line:col: what`, and cut to half a row with
+    // room to spare it showed the file's name only.
+    let left = width(&session) + span(&labels(NAME_MAX));
+    let right = cut(&s.right, (cols / 2).max(cols.saturating_sub(left + 1)));
+    let right_w = width(&right);
+    let room = cols.saturating_sub(if right_w > 0 { right_w + 1 } else { 0 });
+    let mut x = frame.put_str(0, row, &session, &style, room);
+    // The windows: with shorter names if they do not fit, and if they
+    // still do not, those around the current one (`<` and `>` where more
+    // are). The current window is always there to be seen and clicked.
+    let avail = room.saturating_sub(x);
+    let mut cap = NAME_MAX;
+    let mut shown = labels(cap);
+    while span(&shown) > avail && cap > NAME_MIN {
+        cap -= 1;
+        shown = labels(cap);
+    }
+    let n = shown.len();
+    let (mut lo, mut hi) = (0, n);
+    if span(&shown) > avail {
+        let fits = |lo: usize, hi: usize| {
+            span(&shown[lo..hi]) + if lo > 0 { 2 } else { 0 } + if hi < n { 2 } else { 0 } <= avail
+        };
+        lo = s.windows.iter().position(|w| w.current).unwrap_or(0);
+        hi = lo + 1;
+        loop {
+            let before = (lo, hi);
+            if hi < n && fits(lo, hi + 1) {
+                hi += 1;
+            }
+            if lo > 0 && fits(lo - 1, hi) {
+                lo -= 1;
+            }
+            if (lo, hi) == before {
+                break;
+            }
+        }
+    }
+    let mut spans = Vec::new();
+    if lo > 0 {
+        x += frame.put_str(x, row, "< ", &style, room.saturating_sub(x));
+    }
+    for (w, label) in s.windows.iter().zip(&shown).take(hi).skip(lo) {
         let st = if w.current { &current } else { &window };
         let start = x;
-        x += frame.put_str(x, row, &label, st, room.saturating_sub(x));
+        x += frame.put_str(x, row, label, st, room.saturating_sub(x));
         spans.push((start as u16, x as u16, w.index));
         x += frame.put_str(x, row, " ", &style, room.saturating_sub(x));
+    }
+    if hi < n {
+        frame.put_str(x, row, ">", &style, room.saturating_sub(x));
     }
     if right_w > 0 {
         let (mf, mb) = colors.message();
@@ -348,5 +402,116 @@ mod tests {
         let mut f = Frame::new(12, 1);
         draw_status(&mut f, 0, &Status { session: "a-long-session-name".into(), ..s }, &Colors::default());
         assert_eq!(text(&f), ["[a-lo ctrl+a"]);
+    }
+
+    fn label(index: u32, name: &str, current: bool) -> WindowLabel {
+        WindowLabel { index, name: name.into(), current, last: false, zoomed: false }
+    }
+
+    /// Review R7: more windows than the row holds (four with a shell's
+    /// usual title are enough at 80 columns): the current window's label
+    /// must still be on the row, and a click on it must find it.
+    #[test]
+    fn the_current_window_is_always_shown() {
+        let title = "steve@host: ~/work/patter"; // 25 columns: cut to 24 and an ellipsis
+        let s = Status {
+            session: "0".into(),
+            windows: (1..=5).map(|i| label(i, title, i == 5)).collect(),
+            right: String::new(),
+            message: false,
+        };
+        let mut f = Frame::new(80, 1);
+        let spans = draw_status(&mut f, 0, &s, &Colors::default());
+        let row = &text(&f)[0];
+        assert!(row.contains("5:"), "the current window is not in the row: {row:?}");
+        assert!(row.contains('*'), "nothing marks the current window: {row:?}");
+        let (a, b, _) = spans.iter().find(|s| s.2 == 5).copied().unwrap();
+        assert!(b > a, "the current window's label has no cells to click: {spans:?}");
+        let bold = (a..b).all(|x| f.cell(x as usize, 0).attrs == Attrs::BOLD);
+        assert!(bold, "its cells are the current window's");
+    }
+
+    /// Review R16: a mistake in `pitter.conf` is shown in the status row
+    /// (the manual's 11.4) as `file:line:col: message`. A message is cut to
+    /// half the row whatever room there is, so at 80 columns the file's
+    /// path is all that shows and the mistake itself never does.
+    #[test]
+    fn a_message_takes_the_room_there_is() {
+        let msg = "/Users/steve/.config/pitter/pitter.conf:2:10: unknown key `bogus`"; // 65 columns
+        let s = Status { session: "0".into(), windows: vec![label(1, "sh", true)], right: msg.into(), message: true };
+        let mut f = Frame::new(80, 1);
+        draw_status(&mut f, 0, &s, &Colors::default());
+        // "[0] 1:sh* " takes 10 columns: 70 are left for the 65.
+        assert_eq!(text(&f)[0], format!("[0] 1:sh*{:>71}", msg));
+    }
+
+    /// Review, exploratory: every width from 0 to 6, long, wide and
+    /// combining names, a message: nothing panics, nothing past the edge,
+    /// wide pairs whole, the spans inside the row and in order.
+    #[test]
+    fn explore_narrow_rows() {
+        let names = [
+            "",
+            "a",
+            "日本語のなまえ",
+            "e\u{301}e\u{301}e\u{301}",
+            "👨\u{200d}👩\u{200d}👧",
+            "a\tb\x1b[31m",
+            "❤\u{fe0f}x",
+        ];
+        for cols in 0..=7usize {
+            for rows in 0..=2usize {
+                for name in names {
+                    for right in ["", "m", "ctrl+a", "日本語", "\u{301}"] {
+                        let s = Status {
+                            session: name.into(),
+                            windows: (1..=3).map(|i| label(i * 1000, name, i == 2)).collect(),
+                            right: right.into(),
+                            message: !right.is_empty(),
+                        };
+                        let mut f = Frame::new(cols, rows);
+                        for row in 0..=rows {
+                            if cols == 0 && !right.is_empty() {
+                                continue; // the server never makes a frame without columns
+                            }
+                            let spans = draw_status(&mut f, row, &s, &Colors::default());
+                            let mut end = 0;
+                            for (a, b, _) in spans {
+                                assert!(a <= b && b as usize <= cols && a >= end, "{cols}: {a} {b}");
+                                end = b;
+                            }
+                            let x = draw_prompt(&mut f, row, "find: ", name, right, &Colors::default());
+                            assert!(x < cols.max(1));
+                        }
+                        for r in 0..rows {
+                            let cells = f.row(r);
+                            for (i, c) in cells.iter().enumerate() {
+                                if c.wide {
+                                    assert!(
+                                        i + 1 < cols && cells[i + 1].spacer,
+                                        "half a wide character at {i} of {cols}"
+                                    );
+                                }
+                                if c.spacer {
+                                    assert!(i > 0 && cells[i - 1].wide);
+                                }
+                            }
+                        }
+                    }
+                }
+                // Dividers of a layout too big for the frame.
+                let mut l = Layout::new(1);
+                l.split(1, Split::Down, 4);
+                l.split(1, Split::Right, 2);
+                l.split(2, Split::Down, 3);
+                let mut f = Frame::new(cols, rows);
+                for a in [Rect { x: 0, y: 0, w: 11, h: 7 }, Rect { x: 0, y: 1, w: cols as u16, h: rows as u16 }] {
+                    let p = l.layout(a);
+                    draw_dividers(&mut f, &p, p.rect(3), &Colors::default());
+                    pane_colors(&mut f, a, (Color::indexed(1), Color::indexed(2)));
+                    draw_outside(&mut f, Rect { x: 0, y: 0, w: 20, h: 20 }, a);
+                }
+            }
+        }
     }
 }

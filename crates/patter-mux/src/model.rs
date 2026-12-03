@@ -600,4 +600,161 @@ mod tests {
         assert_eq!(m.sizes(s), vec![(1, (80, 24))]);
         assert_eq!(m.status_row(24), None);
     }
+
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+        fn below(&mut self, n: u64) -> u64 {
+            self.next() % n.max(1)
+        }
+    }
+
+    /// Review, exploratory: random commands, sizes and closes; the model
+    /// stays whole.
+    #[test]
+    fn explore_random_models() {
+        fn check(m: &Model) {
+            for (sid, s) in &m.sessions {
+                assert!(!s.windows.is_empty());
+                assert!(s.windows.iter().any(|w| w.id == s.current), "current");
+                if let Some(l) = s.last_window {
+                    assert!(s.windows.iter().any(|w| w.id == l), "last window is gone");
+                    assert_ne!(l, s.current, "last window is the current one");
+                }
+                let idx: Vec<u32> = s.windows.iter().map(|w| w.index).collect();
+                assert!(idx.windows(2).all(|p| p[0] < p[1]), "{idx:?}");
+                assert!(idx[0] >= FIRST_INDEX);
+                for w in &s.windows {
+                    let panes = w.layout.panes();
+                    assert!(panes.contains(&w.active), "active");
+                    if let Some(l) = w.last {
+                        assert!(panes.contains(&l), "last pane is gone");
+                        assert_ne!(l, w.active);
+                    }
+                    assert!(!w.zoomed || panes.len() > 1, "zoomed alone");
+                }
+                // What is shown and what is sized.
+                let placed = m.placed(*sid);
+                let active = m.active(*sid).unwrap();
+                assert!(placed.rect(active).is_some(), "the active pane is shown");
+                let sizes = m.sizes(*sid);
+                let mut ids: Vec<PaneId> = sizes.iter().map(|(p, _)| *p).collect();
+                ids.sort_unstable();
+                ids.dedup();
+                assert_eq!(ids.len(), sizes.len());
+                for (p, r) in &placed.panes {
+                    assert_eq!(sizes.iter().find(|(q, _)| q == p).map(|(_, s)| *s), Some((r.w, r.h)));
+                }
+            }
+        }
+        let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+        for round in 0..400 {
+            let status = [StatusPos::Bottom, StatusPos::Top, StatusPos::Off][round % 3];
+            let mut m = Model::new(status);
+            m.renumber = round % 2 == 0;
+            let mut next: PaneId = 0;
+            let mut live: Vec<PaneId> = Vec::new();
+            for _ in 0..200 {
+                if m.sessions.is_empty() || rng.below(40) == 0 {
+                    let s = m.add_session(format!("{next}"), (rng.below(120) as u16, rng.below(40) as u16), next);
+                    assert!(m.sessions.contains_key(&s));
+                    live.push(next);
+                    next += 1;
+                }
+                let sids: Vec<SessionId> = m.sessions.keys().copied().collect();
+                let sid = sids[rng.below(sids.len() as u64) as usize];
+                let pane = live[rng.below(live.len() as u64) as usize];
+                let dir = [Dir::Left, Dir::Right, Dir::Up, Dir::Down][rng.below(4) as usize];
+                match rng.below(22) {
+                    0..=2 => {
+                        let s = if rng.below(2) == 0 { Split::Right } else { Split::Down };
+                        if m.split_size(pane, s).is_some() {
+                            assert!(m.split(pane, s, next));
+                            live.push(next);
+                            next += 1;
+                        }
+                    }
+                    3 | 4 => {
+                        assert!(m.remove_pane(pane).is_some());
+                        live.retain(|p| *p != pane);
+                        assert!(m.find_pane(pane).is_none());
+                    }
+                    5 => {
+                        m.add_window(sid, next).unwrap();
+                        live.push(next);
+                        next += 1;
+                    }
+                    6 => {
+                        m.focus(sid, dir);
+                    }
+                    7 => {
+                        m.focus_pane(pane);
+                    }
+                    8 => {
+                        m.cycle_pane(sid, rng.below(2) == 0);
+                    }
+                    9 => {
+                        m.last_pane(sid);
+                    }
+                    10 => {
+                        m.select_window(sid, rng.below(6) as u32);
+                    }
+                    11 => {
+                        m.cycle_window(sid, rng.below(2) == 0);
+                    }
+                    12 => {
+                        m.last_window(sid);
+                    }
+                    13 => {
+                        m.toggle_zoom(sid);
+                    }
+                    14 => {
+                        m.resize(sid, dir, [1u16, 5, 65535][rng.below(3) as usize]);
+                    }
+                    15 => {
+                        m.set_size(sid, (rng.below(6) as u16, rng.below(4) as u16));
+                    }
+                    16 => {
+                        m.set_size(sid, (rng.below(200) as u16, rng.below(60) as u16));
+                    }
+                    17 => {
+                        m.swap_window(sid, if rng.below(2) == 0 { -1 } else { 1 });
+                    }
+                    18 => {
+                        let placed = m.placed(sid);
+                        if let Some(d) = placed.dividers.get(rng.below(placed.dividers.len() as u64) as usize) {
+                            m.place_divider(sid, &d.path, d.area, rng.below(200) as u16);
+                        }
+                    }
+                    19 => {
+                        m.rename_window(pane, if rng.below(2) == 0 { "" } else { "name" });
+                    }
+                    20 if rng.below(8) == 0 => {
+                        for p in m.remove_session(sid) {
+                            live.retain(|q| *q != p);
+                        }
+                    }
+                    _ => {
+                        let _ =
+                            (m.window_panes(sid), m.panes_beside(pane), m.area(sid), m.status_row(rng.below(4) as u16));
+                    }
+                }
+                check(&m);
+                let mut all: Vec<PaneId> =
+                    m.sessions.values().flat_map(|s| s.windows.iter().flat_map(|w| w.layout.panes())).collect();
+                all.sort_unstable();
+                let mut l = live.clone();
+                l.sort_unstable();
+                assert_eq!(all, l, "panes lost or kept");
+                if live.is_empty() {
+                    assert!(m.sessions.is_empty());
+                }
+            }
+        }
+    }
 }

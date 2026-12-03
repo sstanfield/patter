@@ -188,6 +188,7 @@ impl Gestures {
     /// No selection; true if there was one.
     pub fn clear(&mut self) -> bool {
         self.selecting = false;
+        self.pressed = None;
         self.selection.take().is_some()
     }
 
@@ -195,6 +196,9 @@ impl Gestures {
     pub fn set_selection(&mut self, s: Selection) {
         self.selection = Some(s);
         self.selecting = false;
+        // Not the mouse's: a Shift+click extends it from its own start,
+        // not from the cell of a press before it.
+        self.pressed = None;
     }
 
     /// Selects every line, scrollback included; false if there are none.
@@ -205,6 +209,7 @@ impl Gestures {
         s.extend(Anchor { row: end.id(), col: term.size().cols as usize });
         self.selection = Some(s);
         self.selecting = false;
+        self.pressed = None;
         true
     }
 
@@ -238,8 +243,15 @@ impl Gestures {
             // are both in, whichever way the drag goes.
             let Some(line) = term.find_row(pressed.row) else { return false };
             let here = (term.view_top() + p.row, p.col);
-            let (from, to) =
-                if here >= (line, pressed.col) { (pressed.col, p.col + 1) } else { (pressed.col + 1, p.col) };
+            // (A rectangle's columns do not follow its rows: the smaller
+            // column to the larger, whichever corner was pressed.)
+            let (from, to) = if kind == SelectionKind::Block {
+                (pressed.col.min(p.col), pressed.col.max(p.col) + 1)
+            } else if here >= (line, pressed.col) {
+                (pressed.col, p.col + 1)
+            } else {
+                (pressed.col + 1, p.col)
+            };
             let Some(end) = anchor(term, p, kind, to) else { return false };
             if s.start().col == from && s.end() == end {
                 return false;
@@ -249,7 +261,12 @@ impl Gestures {
             self.selection = Some(s);
             return true;
         }
-        let at = p.boundary.unwrap_or(p.col);
+        // Known by the cell only, and no press to go from (a selection made
+        // with keys, extended with Shift+click): the cell under the pointer
+        // is in when it is at or after the selection's start.
+        let after = by_cells
+            && term.find_row(s.start().row).is_some_and(|l| (term.view_top() + p.row, p.col) >= (l, s.start().col));
+        let at = p.boundary.unwrap_or(p.col + usize::from(after));
         match (anchor(term, p, kind, at), &mut self.selection) {
             (Some(a), Some(s)) => s.extend(a),
             _ => false,
@@ -413,6 +430,90 @@ mod tests {
         let _ = g.release(&t, left, below, NONE);
         assert!(g.text(&t, SEP).starts_with("line 4\nline 5\nline 6\nline 7\nline"), "{:?}", g.text(&t, SEP));
         assert_eq!(g.autoscroll(&mut t, below), Outcome::default(), "the drag ended");
+    }
+
+    /// Review (2026-12-02). A rectangle dragged by cells (Alt+drag in
+    /// pitter) has the columns of the cell pressed and of the cell under
+    /// the pointer, both included, whichever way it goes: down and to the
+    /// left it lost both (the row order decided which end got the "+1",
+    /// but a rectangle's columns do not follow its rows).
+    #[test]
+    fn rectangles_by_cells_include_both_corner_cells() {
+        let t = term("0123456789\r\nabcdefghij\r\nABCDEFGHIJ");
+        let alt = Mods { alt: true, ..NONE };
+        let left = MouseButton::Left;
+        let now = Instant::now();
+        let drag = |from: (usize, usize), to: (usize, usize)| {
+            let mut g = Gestures::default();
+            let _ = g.press(&t, left, Pointer::cell(from.0, from.1), alt, now);
+            let _ = g.motion(&t, Pointer::cell(to.0, to.1), alt);
+            let _ = g.release(&t, left, Pointer::cell(to.0, to.1), alt);
+            g.text(&t, SEP)
+        };
+        // Down and right, then the same rectangle from its other corners.
+        assert_eq!(drag((0, 2), (2, 5)), "2345\ncdef\nCDEF");
+        assert_eq!(drag((2, 5), (0, 2)), "2345\ncdef\nCDEF");
+        assert_eq!(drag((0, 5), (2, 2)), "2345\ncdef\nCDEF", "down and left");
+        assert_eq!(drag((2, 2), (0, 5)), "2345\ncdef\nCDEF", "up and right");
+        // One column wide, dragged straight down.
+        assert_eq!(drag((0, 4), (2, 4)), "4\ne\nE");
+    }
+
+    /// Review (2026-12-02). Shift+click extends the selection there is: one
+    /// made by select all (or by copy mode's keys, `set_selection`) is not
+    /// replaced by one that starts at the cell some earlier drag began on.
+    #[test]
+    fn shift_click_extends_the_selection_made_without_the_mouse() {
+        let t = term("one\r\ntwo\r\nthree\r\nfour");
+        let mut g = Gestures::default();
+        let left = MouseButton::Left;
+        let now = Instant::now();
+        // An earlier drag on the last row: "ou".
+        let _ = g.press(&t, left, Pointer::cell(3, 1), NONE, now);
+        let _ = g.motion(&t, Pointer::cell(3, 2), NONE);
+        let _ = g.release(&t, left, Pointer::cell(3, 2), NONE);
+        assert_eq!(g.text(&t, SEP), "ou");
+        // Copy mode selects the first row's "ne" with its keys.
+        let row0 = t.line(0).unwrap().id();
+        let mut s = Selection::new(SelectionKind::Cells, Anchor { row: row0, col: 1 });
+        s.extend(Anchor { row: row0, col: 3 });
+        g.set_selection(s);
+        assert_eq!(g.text(&t, SEP), "ne");
+        // Shift+click on the second row's 'w' moves its end there.
+        let shift = Mods { shift: true, ..NONE };
+        let _ = g.press(&t, left, Pointer::cell(1, 1), shift, now + Duration::from_secs(2));
+        let _ = g.release(&t, left, Pointer::cell(1, 1), shift);
+        assert_eq!(g.text(&t, SEP), "ne\ntw");
+    }
+
+    /// Review (2026-12-02). Events in orders a terminal can produce:
+    /// releases without presses, presses on rows the grid no longer has,
+    /// motion far outside. Nothing panics, nothing is reported that the
+    /// program did not see go down.
+    #[test]
+    fn odd_orders_and_positions_are_harmless() {
+        let mut t = term("\x1b[?1003h\x1b[?1006hx");
+        let mut g = Gestures::default();
+        let now = Instant::now();
+        for b in [MouseButton::Left, MouseButton::Middle, MouseButton::Right, MouseButton::Other] {
+            assert_eq!(g.release(&t, b, Pointer::cell(0, 0), NONE), Outcome::default(), "{b:?}");
+        }
+        // A press reported, the grid shrinks, the release still reaches
+        // the program (once), at a cell of the new grid or not at all.
+        assert_eq!(g.press(&t, MouseButton::Left, Pointer::cell(3, 19), NONE, now).to_program, b"\x1b[<0;20;4M");
+        t.resize(GridSize::new(5, 2));
+        let out = g.release(&t, MouseButton::Left, Pointer::cell(1, 4), NONE);
+        assert_eq!(out.to_program, b"\x1b[<0;5;2m");
+        assert_eq!(g.release(&t, MouseButton::Left, Pointer::cell(1, 4), NONE), Outcome::default());
+        // Not reporting: a press beyond the grid selects nothing and does
+        // not panic; nor does dragging or scrolling from there.
+        let mut t = term("hello");
+        let _ = g.press(&t, MouseButton::Left, Pointer::cell(900, 900), NONE, now + Duration::from_secs(1));
+        let _ = g.motion(&t, Pointer { outside: i32::MAX, ..Pointer::cell(901, 0) }, NONE);
+        let _ = g.autoscroll(&mut t, Pointer { outside: i32::MAX, ..Pointer::cell(3, 0) });
+        let _ = g.release(&t, MouseButton::Left, Pointer::cell(900, 900), NONE);
+        assert_eq!(g.text(&t, SEP), "");
+        assert_eq!(g.spans(&t, SEP), []);
     }
 
     /// Select all takes the scrollback too; a selection whose row changes

@@ -191,7 +191,7 @@ impl Command {
             "resize_down" => Command::Resize(Dir::Down, cells()?),
             "rename_window" => Command::RenameWindow(clean_name(unquoted)?),
             "rename_session" if unquoted.is_empty() => return Err(String::from("rename_session: a name is needed")),
-            "rename_session" => Command::RenameSession(clean_name(unquoted)?),
+            "rename_session" => Command::RenameSession(clean_session_name(unquoted)?),
             _ => {
                 let names: Vec<_> = Command::names().map(|(n, _)| n).collect();
                 return Err(format!("unknown command \"{name}\" ({})", names.join(", ")));
@@ -207,6 +207,17 @@ pub fn clean_name(s: &str) -> Result<String, String> {
         return Err(format!("bad name: {s:?}"));
     }
     Ok(s.to_string())
+}
+
+/// A session's name: a [`clean_name`] that cannot be read as another
+/// target (`name:window`, `%pane`). A session called `a:1` could not be
+/// told from window 1 of session `a`: `kill -t a:1` ended `a`.
+pub fn clean_session_name(s: &str) -> Result<String, String> {
+    let name = clean_name(s)?;
+    if name.contains(':') || name.starts_with('%') {
+        return Err(format!("bad session name: {s:?} (`:` and a leading `%` name windows and panes)"));
+    }
+    Ok(name)
 }
 
 /// The default bindings: `leader` stands for the leader key. The direct
@@ -401,15 +412,16 @@ impl Config {
         DEFAULT_BINDINGS
             .iter()
             .chain(CMD_BINDINGS)
-            .map(|(k, c)| {
-                (sequence(k, &self.leader).expect("default binding"), Command::parse(c).expect("default command"))
-            })
+            // Never a panic for what a file says: the server reads it again
+            // while it holds every session (a test reads every default).
+            .filter_map(|(k, c)| Some((sequence(k, &self.leader)?, Command::parse(c).ok()?)))
             .collect()
     }
 
     /// The configuration from a file's text; problems are reported with
-    /// their location and leave those keys at their defaults. `include`
-    /// is not read (no file to be relative to): see [`Config::from_file_text`].
+    /// their location and leave those keys at their defaults. An `include`
+    /// is read relative to the working directory (there is no file to be
+    /// relative to): see [`Config::from_file_text`].
     pub fn from_text(text: &str) -> (Config, Vec<Problem>) {
         Config::from_file_text(text, None)
     }
@@ -422,8 +434,16 @@ impl Config {
         let mut cfg = Config::default();
         // The leader first: the bindings are written with it.
         for e in entries.iter().filter(|e| e.section.is_empty() && e.key == "leader") {
+            // One chord in one word: the bindings are written `leader x`,
+            // split at blanks (`"ctrl+ "` read as a chord, the bindings
+            // with it did not, and the server ended there).
             match want_str(&e.value).map(str::to_string).and_then(|l| {
-                patter_keys::Chord::parse(&l).map(|_| l.clone()).ok_or_else(|| format!("cannot read the key `{l}`"))
+                let one = !l.chars().any(char::is_whitespace) && patter_keys::Chord::parse(&l).is_some();
+                if one {
+                    Ok(l)
+                } else {
+                    Err(format!("cannot read the key `{l}` (one key, as `ctrl+a` or `ctrl+space`)"))
+                }
             }) {
                 Ok(l) => cfg.leader = l,
                 Err(msg) => problems.push(Problem { line: e.line, col: e.col, msg }),
@@ -903,5 +923,136 @@ mod tests {
             assert!(Command::parse(c).is_ok(), "{c}");
         }
         assert_eq!(sequence("leader %", "ctrl+a").unwrap().0[1], Chord::parse("%").unwrap());
+    }
+
+    /// Review (2026-12-02): a leader written with a space in it (`"ctrl+ "`
+    /// for Ctrl+Space, `" "`) is one chord to `Chord::parse` but not one
+    /// word in a binding's keys, so the default bindings did not read and
+    /// `expect("default binding")` panicked: in the server's only thread
+    /// when the file is read again (`reload-config`, SIGUSR1), which ends
+    /// every session. A mistake in the file is a problem reported, never a
+    /// panic; whatever leader is kept, the default bindings read with it.
+    #[test]
+    fn a_leader_with_a_space_is_a_problem_not_a_panic() {
+        for text in ["leader = \"ctrl+ \"\n", "leader = \" \"\n", "leader = \"ctrl+a \"\n", "leader = \"alt+\t\"\n"] {
+            let read = std::panic::catch_unwind(|| Config::from_text(text));
+            let Ok((cfg, problems)) = read else { panic!("{text:?} panicked") };
+            for (k, _) in DEFAULT_BINDINGS {
+                let seq = sequence(k, &cfg.leader);
+                let words = k.split_whitespace().count();
+                assert_eq!(seq.map(|s| s.0.len()), Some(words), "{text:?}: binding {k:?} with leader {:?}", cfg.leader);
+            }
+            assert_eq!(problems.len(), 1, "{text:?}: {problems:?}");
+            assert_eq!(cfg.leader, "ctrl+a", "the default stays");
+        }
+        // The space key has a name.
+        let (cfg, problems) = Config::from_text("leader = \"ctrl+space\"\n");
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(cfg.bindings.len(), Config::default().bindings.len());
+        // Every default reads (none is silently left out).
+        assert_eq!(Config::default().bindings.len(), DEFAULT_BINDINGS.len() + CMD_BINDINGS.len());
+    }
+
+    /// Review R1 (crash). A leader that is, or ends in, a blank passes
+    /// `Chord::parse` (the key is the space) but the default bindings are
+    /// written by joining it with spaces: `"leader leader"` becomes blank,
+    /// `sequence` gives `None` and `default_bindings` panics on its
+    /// `expect`. On a reload that ends the server and every session. As
+    /// any other key that cannot be read: a problem, and the default.
+    #[test]
+    fn a_blank_leader_is_a_problem_not_a_panic() {
+        for leader in ["\" \"", "\"ctrl+ \"", "\"\\t\"", "\"\u{a0}\""] {
+            let text = format!("leader = {leader}\nstatus = \"top\"\n");
+            let r = std::panic::catch_unwind(|| Config::from_text(&text));
+            let (c, p) = r.unwrap_or_else(|_| panic!("leader = {leader} panicked"));
+            assert_eq!(c.leader, DEFAULT_LEADER, "leader = {leader}");
+            assert_eq!(p.len(), 1, "leader = {leader}: {p:?}");
+            assert_eq!(c.status, StatusPos::Top, "the rest of the file still applies");
+            // Every default binding is there, with the default leader.
+            assert_eq!(c.bindings.len(), DEFAULT_BINDINGS.len() + CMD_BINDINGS.len());
+        }
+    }
+
+    /// Review, exploratory: every commented default of the default file,
+    /// uncommented, is the default.
+    #[test]
+    fn explore_commented_defaults_are_the_defaults() {
+        let mut text = String::new();
+        for l in DEFAULT_CONFIG.lines() {
+            if let Some(rest) = l.strip_prefix("# ") {
+                let is_setting = rest.split_once(" = ").is_some_and(|(k, _)| {
+                    !k.is_empty() && k.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+                });
+                let is_binding = rest.starts_with('"') && rest.contains("\" = \"");
+                if rest == "[colors]"
+                    || rest == "[keybindings]"
+                    || ((is_setting || is_binding) && !rest.starts_with("include"))
+                {
+                    text.push_str(rest);
+                    text.push('\n');
+                }
+            }
+        }
+        let (c, p) = Config::from_text(&text);
+        assert!(p.is_empty(), "{p:?}\n{text}");
+        let d = Config::default();
+        assert_eq!(c.colors, d.colors);
+        assert_eq!(
+            Config { bindings: Vec::new(), ..c.clone() },
+            Config { bindings: Vec::new(), ..d.clone() },
+            "{text}"
+        );
+        // The example bindings that are defaults resolve to the same commands.
+        let find = |c: &Config, s: &str| {
+            let seq = Sequence::parse(s).unwrap();
+            c.bindings.iter().rev().find(|(k, _)| *k == seq).map(|(_, c)| c.clone())
+        };
+        for k in ["ctrl+a d", "ctrl+a %", "ctrl+shift+d", "ctrl+shift+o"] {
+            assert_eq!(find(&c, k), find(&d, k), "{k}");
+        }
+    }
+
+    /// Review, exploratory: odd commands and arguments.
+    #[test]
+    fn explore_command_edges() {
+        for t in [
+            "",
+            " ",
+            "\"",
+            "select_window",
+            "select_window -1",
+            "select_window 99999999999",
+            "resize_left -1",
+            "resize_left 70000",
+            "resize_left 1 2",
+            "rename_window \"",
+            "rename_session \"\"",
+            "none 1",
+            "select_window 1 2",
+            "rename_window \"a\" \"b\"",
+            "split_right\tx",
+        ] {
+            let _ = Command::parse(t);
+        }
+        assert_eq!(Command::parse("rename_window \"\""), Ok(Command::RenameWindow(String::new())));
+        assert_eq!(Command::parse("select_window 0"), Ok(Command::SelectWindow(0)));
+        assert!(Command::parse("rename_window ").is_ok());
+        assert!(Command::parse(&format!("rename_window {}", "é".repeat(33))).is_err(), "66 bytes");
+        // include: itself, a directory, depth.
+        let dir = std::env::temp_dir().join(format!("pitter-review-inc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("d")).unwrap();
+        std::fs::write(dir.join("self.conf"), "include = \"self.conf\"\nmouse = false\n").unwrap();
+        let (c, p) = Config::from_file_text("include = \"self.conf\"\n", Some(&dir));
+        assert!(!c.mouse);
+        assert_eq!(p.len(), 1, "{p:?}");
+        assert!(p[0].msg.contains("too deep"), "{p:?}");
+        let (_, p) = Config::from_file_text("include = \"d\"\n", Some(&dir));
+        assert_eq!(p.len(), 1, "{p:?}");
+        let (_, p) = Config::from_file_text("include = 3\n", Some(&dir));
+        assert_eq!(p.len(), 1, "{p:?}");
+        let (_, p) = Config::from_file_text("include = []\n", Some(&dir));
+        assert!(p.is_empty(), "{p:?}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

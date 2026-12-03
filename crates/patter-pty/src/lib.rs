@@ -51,6 +51,32 @@ pub fn on_sigwinch(f: impl Fn() + Send + 'static) -> io::Result<()> {
     imp::on_sigwinch(Box::new(f))
 }
 
+/// Calls `f`, on a thread of its own, when the process is asked to end
+/// (SIGTERM) or its terminal goes away (SIGHUP), instead of dying where it
+/// stands: a program that changed its terminal (pitter's client) can put
+/// it back first. Once per process. Unsupported off Unix.
+pub fn on_end(f: impl Fn() + Send + 'static) -> io::Result<()> {
+    imp::on_end(Box::new(f))
+}
+
+/// Raises this process's soft limit on open descriptors towards the hard
+/// one (a server with many panes: each takes several) and returns the new
+/// limit. Children started with [`Pty::spawn`] afterwards get the limit of
+/// before, not the raised one.
+#[cfg(unix)]
+pub fn raise_fd_limit() -> io::Result<u64> {
+    unix::raise_fd_limit()
+}
+
+/// Closes every descriptor above standard error: for a process that keeps
+/// running after the one that started it (a server), so that it holds
+/// nothing of its starter's open (a lock file, a pipe somebody waits on).
+/// Call it first thing, before the process opens anything of its own.
+#[cfg(unix)]
+pub fn close_inherited_fds() {
+    unix::close_inherited_fds();
+}
+
 /// Standard input's terminal in raw mode (no echo, no line editing, no
 /// signals from keys, bytes as typed) until this is dropped: what a program
 /// that passes the terminal on needs (pitter's client).

@@ -216,3 +216,20 @@ fn word_selection_in_one_column_does_not_underflow() {
         Err(_) => panic!("resolve did not return in 5 s"),
     }
 }
+
+/// Review (fourth, hardening): tag characters (U+E0020 to U+E007F) draw
+/// nothing and are Grapheme_Cluster_Break=Extend, so they attach to any
+/// character (up to fifteen in a cell) and came out again in the copied
+/// text: ASCII nobody saw, carried by what looked like plain text ("ASCII
+/// smuggling"; D-81 already shows them as U+FFFD in a link's address).
+/// They mean something only in an emoji tag sequence, after U+1F3F4
+/// (UTS #51): there they stay.
+#[test]
+fn copy_carries_no_hidden_tag_characters() {
+    let t = term(20, 1, "ls\u{E0072}\u{E006D}\u{E0020}\u{E002D}\u{E0072}\u{E0066} x");
+    assert_eq!(copy(&t, SelectionKind::Cells, (0, 0), (0, 20)), "ls x");
+    // The flag of England: a black flag, five tags and the cancel tag.
+    let england = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}";
+    let t = term(20, 1, england);
+    assert_eq!(copy(&t, SelectionKind::Cells, (0, 0), (0, 20)), england);
+}

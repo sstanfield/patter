@@ -101,10 +101,13 @@ fn mouse_modes() {
     t.advance(b"\x1b[?1003h\x1b[?1006h", &mut Rec::default());
     assert_eq!(t.modes().mouse, MouseTracking::AnyMotion);
     assert_eq!(t.modes().mouse_encoding, MouseEncoding::Sgr);
-    // Resetting a mode that is not active changes nothing.
+    // Tracking is one value (xterm: `IsSM() ? mode : MOUSE_OFF`): resetting
+    // any of the three turns it off, also one that was not the one set.
+    // The encoding is its own value and stays.
     t.advance(b"\x1b[?1000l", &mut Rec::default());
-    assert_eq!(t.modes().mouse, MouseTracking::AnyMotion);
-    t.advance(b"\x1b[?1003l\x1b[?1016h", &mut Rec::default());
+    assert_eq!(t.modes().mouse, MouseTracking::None);
+    assert_eq!(t.modes().mouse_encoding, MouseEncoding::Sgr);
+    t.advance(b"\x1b[?1003h\x1b[?1003l\x1b[?1016h", &mut Rec::default());
     assert_eq!(t.modes().mouse, MouseTracking::None);
     assert_eq!(t.modes().mouse_encoding, MouseEncoding::SgrPixels);
     t.advance(b"\x1b[?1016l", &mut Rec::default());
@@ -216,4 +219,22 @@ fn xtshiftescape() {
     t.advance(b"\x1b[>1s\x1bc", &mut Rec::default());
     assert!(!t.modes().shift_escape, "RIS");
     check(snap(b"\x1b[2;3H\x1b[>1s\x1b[1;1H\x1b[sab\x1b[ux", 4, 2), "|xb··|\n|····|\ncursor 1,0 visible block");
+}
+
+/// Review (fourth): in xterm the mouse tracking mode is one value, and
+/// resetting any of 1000, 1002, 1003 turns tracking off whatever was set
+/// (`set_mousemode`: `IsSM() ? mode : MOUSE_OFF`); kitty does the same. A
+/// program that sets 1000 and 1002 and resets only 1000 when it leaves
+/// (enough for xterm) left patter reporting the mouse to the shell. The
+/// same for the encoding: `?1006l` ends SGR-pixels too (xterm's
+/// `extend_coords = 0`).
+#[test]
+fn resetting_any_mouse_mode_turns_tracking_off_as_in_xterm() {
+    let mut t = term(2, 1);
+    t.advance(b"\x1b[?1000h\x1b[?1002h\x1b[?1000l", &mut Rec::default());
+    assert_eq!(t.modes().mouse, MouseTracking::None);
+    t.advance(b"\x1b[?1003h\x1b[?1002l", &mut Rec::default());
+    assert_eq!(t.modes().mouse, MouseTracking::None);
+    t.advance(b"\x1b[?1006h\x1b[?1016h\x1b[?1006l", &mut Rec::default());
+    assert_eq!(t.modes().mouse_encoding, MouseEncoding::X10);
 }

@@ -302,6 +302,23 @@ pub fn system_locale() -> Option<String> {
     None
 }
 
+/// True if the system, asked to open the file at `path`, would open
+/// another one in its place without the name saying so: on macOS a Finder
+/// alias, a regular file of any name and permissions that stands for its
+/// target as a symbolic link does, but which the file system does not
+/// resolve. False elsewhere, and where the system cannot say. Give it a
+/// path with its symbolic links resolved: a link counts as an alias too.
+/// Needs no window.
+pub fn resolves_elsewhere(path: &std::path::Path) -> bool {
+    #[cfg(target_os = "macos")]
+    return macos::is_alias_file(path);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+        false
+    }
+}
+
 /// The application, driven by the platform.
 pub trait App {
     /// An event. For [`PlatformEvent::Key`], true if the application used
@@ -419,5 +436,36 @@ mod tests {
             assert_eq!(args(mac, "-R", false), None);
             assert_eq!(args(mac, "relative/file", true), None);
         }
+    }
+
+    /// A Finder alias is told from the file its name says it is: a regular
+    /// file with the alias flag in its `com.apple.FinderInfo` attribute
+    /// (type `alis`, creator `MACS`, flag 0x8000) resolves elsewhere, a
+    /// plain file and a missing one do not. No window is needed.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_finder_alias_resolves_elsewhere() {
+        let dir = std::env::temp_dir().join(format!("patter-platform-finder-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (alias, plain) = (dir.join("notes.txt"), dir.join("plain.txt"));
+        std::fs::write(&alias, "book").unwrap();
+        std::fs::write(&plain, "text").unwrap();
+        let finder_info = format!("616C69734D4143538000{}", "00".repeat(22));
+        let set = std::process::Command::new("/usr/bin/xattr")
+            .args(["-wx", "com.apple.FinderInfo", &finder_info])
+            .arg(&alias)
+            .status()
+            .unwrap();
+        assert!(set.success());
+        let got = [&alias, &plain, &dir, &dir.join("missing")].map(|p| resolves_elsewhere(p));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(got, [true, false, false, false], "the alias, a text file, a folder, nothing");
+    }
+
+    /// Only macOS has such files.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn nothing_resolves_elsewhere_without_the_finder() {
+        assert!(!resolves_elsewhere(Path::new("/etc/hosts")));
     }
 }

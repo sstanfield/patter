@@ -314,6 +314,7 @@ impl Frame {
                 break;
             }
             let base = row * self.cols;
+            self.split_pairs(row, x, x + w);
             self.cells[base + x] = VCell { text: Text::Char(ch), wide: w == 2, spacer: false, ..style.clone() };
             if w == 2 {
                 self.cells[base + x + 1] = VCell { text: Text::Empty, wide: false, spacer: true, ..style.clone() };
@@ -325,10 +326,27 @@ impl Frame {
 
     /// Fills a rectangle with copies of `cell` (narrow).
     pub fn fill(&mut self, at: (usize, usize), size: (usize, usize), cell: &VCell) {
+        let end = (at.0 + size.0).min(self.cols);
         for r in at.1..(at.1 + size.1).min(self.rows) {
-            for c in at.0..(at.0 + size.0).min(self.cols) {
+            self.split_pairs(r, at.0, end);
+            for c in at.0..end {
                 self.cells[r * self.cols + c] = cell.clone();
             }
+        }
+    }
+
+    /// Before cells `[a, b)` of `row` are overwritten: a wide character
+    /// with one half inside and one outside loses the outside half too (a
+    /// blank in its colors), as in a terminal. Half a pair left behind was
+    /// drawn as the whole character over what was written, or never drawn.
+    fn split_pairs(&mut self, row: usize, a: usize, b: usize) {
+        let base = row * self.cols;
+        let blank = |v: &VCell| VCell { bg: v.bg, attrs: v.attrs & Attrs::INVERSE, ..VCell::BLANK };
+        if a < b && a > 0 && a < self.cols && self.cells[base + a].spacer {
+            self.cells[base + a - 1] = blank(&self.cells[base + a - 1]);
+        }
+        if a < b && b < self.cols && self.cells[base + b].spacer {
+            self.cells[base + b] = blank(&self.cells[base + b]);
         }
     }
 }
@@ -395,7 +413,20 @@ pub struct VtRenderer {
     at: Option<(usize, usize)>,
     /// The cursor as last shown (`None`: hidden); unknown at first.
     cursor: Option<Option<CursorState>>,
+    /// Bytes of link addresses written in this frame.
+    link_bytes: usize,
+    /// Cells of this frame drawn without their link.
+    unlinked: Vec<(usize, usize)>,
 }
+
+/// The longest link address passed on to the outer terminal (VTE's limit;
+/// longer ones are not links there either).
+const LINK_MAX: usize = 2083;
+/// Bytes of link addresses one frame writes at most; cells past it are
+/// drawn without their link, and get it in a later frame.
+const LINK_BUDGET: usize = 256 * 1024;
+/// Characters of a link's id passed on.
+const ID_MAX: usize = 250;
 
 /// Unchanged cells between two changed ones that are rewritten anyway
 /// rather than jumped over (a cursor move costs about this much).
@@ -404,7 +435,16 @@ const GAP: usize = 8;
 impl VtRenderer {
     /// A renderer for a terminal with `caps` that shows nothing known yet.
     pub fn new(caps: Caps) -> VtRenderer {
-        VtRenderer { caps, shown: None, pen: None, link: None, at: None, cursor: None }
+        VtRenderer {
+            caps,
+            shown: None,
+            pen: None,
+            link: None,
+            at: None,
+            cursor: None,
+            link_bytes: 0,
+            unlinked: Vec::new(),
+        }
     }
 
     /// The capabilities.
@@ -440,13 +480,29 @@ impl VtRenderer {
             None => true,
         };
         if full {
+            // What the screen's last user may have left on, and what would
+            // make the cells written here land elsewhere: the line-drawing
+            // character set, insert mode, origin mode, a scroll region, a
+            // link left open. And no wrapping at the right edge: every cell
+            // is placed, and a character this terminal draws wider than
+            // the frame has it (an ambiguous-width one in a terminal set
+            // for East Asian text) would wrap into the next row from the
+            // last column, or scroll the screen from the last cell.
+            // (pitter's client turns wrapping on again when it leaves.)
+            body.extend_from_slice(b"\x0f\x1b(B\x1b[4l\x1b[?6l\x1b[r\x1b[?7l");
+            if self.caps.hyperlinks {
+                body.extend_from_slice(b"\x1b]8;;\x1b\\");
+            }
             // Reset the pen first: erasing uses the current background.
             body.extend_from_slice(b"\x1b[0m\x1b[H\x1b[2J");
             self.pen = Some(Pen::DEFAULT);
+            self.link = None;
             self.at = Some((0, 0));
             self.shown = Some(Frame::new(frame.cols, frame.rows));
         }
         let shown = self.shown.take().expect("set above");
+        self.link_bytes = 0;
+        self.unlinked.clear();
         for r in 0..frame.rows {
             let (old, new) = (shown.row(r), frame.row(r));
             if old != new {
@@ -454,7 +510,13 @@ impl VtRenderer {
             }
         }
         self.close_link(&mut body);
-        self.shown = Some(frame.clone());
+        let mut now = frame.clone();
+        // Cells drawn without their link: remembered so, and drawn with it
+        // by a later frame.
+        for (x, r) in self.unlinked.drain(..) {
+            now.cell_mut(x, r).link = None;
+        }
+        self.shown = Some(now);
         let cursor_changed = self.cursor != Some(cursor);
         if body.is_empty() && !cursor_changed {
             return;
@@ -556,7 +618,9 @@ impl VtRenderer {
                 if self.at != Some((x, r)) {
                     cup(x, r, out);
                 }
-                self.set_link(cell.link.as_ref(), out);
+                if !self.set_link(cell.link.as_ref(), out) {
+                    self.unlinked.push((x, r));
+                }
                 self.set_pen(cell, out);
                 push_text(cell, out);
                 let w = if cell.wide { 2 } else { 1 };
@@ -587,15 +651,32 @@ impl VtRenderer {
         self.set_link(None, out);
     }
 
-    fn set_link(&mut self, link: Option<&Arc<Hyperlink>>, out: &mut Vec<u8>) {
+    /// Opens `link` (or closes the open one) for the cells that follow;
+    /// false if the link was left out: its address is longer than a
+    /// terminal takes ([`LINK_MAX`]), or this frame has written
+    /// [`LINK_BUDGET`] bytes of links already. A link is written whole
+    /// wherever it starts again, so a pane that alternates two long links
+    /// cell by cell made one frame of tens of megabytes.
+    fn set_link(&mut self, link: Option<&Arc<Hyperlink>>, out: &mut Vec<u8>) -> bool {
         if !self.caps.hyperlinks || self.link.as_ref() == link {
-            return;
+            return true;
+        }
+        let fits = link.is_none_or(|l| l.uri.len() <= LINK_MAX && self.link_bytes + l.uri.len() <= LINK_BUDGET);
+        let link = link.filter(|_| fits);
+        if self.link.as_ref() == link {
+            return fits;
         }
         out.extend_from_slice(b"\x1b]8;");
         if let Some(l) = link {
+            self.link_bytes += l.uri.len();
             if let Some(id) = &l.id {
                 out.extend_from_slice(b"id=");
-                out.extend(id.bytes().filter(|&b| b > b' ' && b != 0x7f && b != b':' && b != b';'));
+                // By characters: a C1 control is two bytes above 0x80.
+                let mut buf = [0u8; 4];
+                let id = id.chars().filter(|&c| !is_control(c) && !matches!(c, ' ' | ':' | ';')).take(ID_MAX);
+                for c in id {
+                    out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
+                }
             }
             out.push(b';');
             push_clean(&l.uri, out);
@@ -604,6 +685,7 @@ impl VtRenderer {
         }
         out.extend_from_slice(b"\x1b\\");
         self.link = link.cloned();
+        fits
     }
 
     /// Sets the SGR state for `cell`, with as little as it takes.

@@ -138,3 +138,75 @@ fn the_current_match_follows_its_row() {
     assert_eq!(s.current(), None);
     assert!(s.matches().is_empty());
 }
+
+/// Review (2026-12-02): the edges. The very first and the very last cell,
+/// a needle longer than a row and one as long as the whole logical line,
+/// letters outside ASCII folded, a needle of blanks at a row's end.
+#[test]
+fn edges() {
+    let t = term(4, 3, "abcdefghijkl");
+    assert_eq!(find_all(&t, "a", 10), [m(0, 0, 0, 1)]);
+    assert_eq!(find_all(&t, "l", 10), [m(2, 3, 2, 4)]);
+    assert_eq!(find_all(&t, "bcdefghijk", 10), [m(0, 1, 2, 3)], "longer than a row");
+    assert_eq!(find_all(&t, "abcdefghijkl", 10), [m(0, 0, 2, 4)], "the whole line");
+    assert!(find_all(&t, "abcdefghijklm", 10).is_empty(), "longer than the line");
+    let t = term(12, 2, "ÉCOLE Ärger\r\nx");
+    assert_eq!(find_all(&t, "école", 10), [m(0, 0, 0, 5)]);
+    assert_eq!(find_all(&t, "ärger", 10), [m(0, 6, 0, 11)]);
+    assert!(find_all(&t, "École", 10).is_empty(), "a capital: case counts");
+    // The blank cells after the text are spaces; the next row is another line.
+    assert_eq!(find_all(&t, "r ", 10), [m(0, 10, 0, 12)]);
+    assert!(find_all(&t, "r x", 10).is_empty(), "not across a hard line end");
+}
+
+/// Review (2026-12-02): a kept search against one made new, through
+/// output that scrolls rows out of a small scrollback, resizes that
+/// reflow, wide characters at the wrap, erasing and the alternate screen.
+#[test]
+fn a_kept_search_is_a_fresh_one_through_everything() {
+    use patter_vt::search::Search;
+    let mut rng = 0x2545_f491_4f6c_dd1du64;
+    let mut next = move |n: u64| {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        rng % n
+    };
+    let opts = TermOptions { scrollback_lines: 12, ..TermOptions::default() };
+    let mut t = Terminal::new(GridSize::new(9, 4), opts);
+    let mut s = Search::new(7);
+    let words = [
+        "ab",
+        "abab",
+        "中ab",
+        "b a",
+        "É",
+        "é",
+        "\r\n",
+        "\r\n",
+        "\x1b[2J",
+        "\x1b[H",
+        "\x1b[K",
+        "\x1b[?1049h",
+        "\x1b[?1049l",
+        "aba\u{301}b",
+    ];
+    for step in 0..3000 {
+        match next(12) {
+            0 => t.resize(GridSize::new(2 + next(12) as u16, 1 + next(5) as u16)),
+            1 => s.set_text(["ab", "a", "b a", "é", "É", "ba", ""][next(7) as usize]),
+            2 => s.step(next(2) == 0),
+            _ => t.advance(words[next(words.len() as u64) as usize].as_bytes(), &mut NoHost),
+        }
+        s.update(&t);
+        assert_eq!(s.matches(), find_all(&t, s.text(), 7), "step {step}: {:?}", s.text());
+        if let Some(c) = s.current_match() {
+            assert!(s.matches().contains(&c), "step {step}");
+        }
+        let top = t.view_top();
+        let rows = t.size().rows as usize;
+        let want: Vec<Match> =
+            s.matches().iter().copied().filter(|m| m.end.0 >= top && m.start.0 < top + rows).collect();
+        assert_eq!(s.visible(top, rows), want, "step {step}");
+    }
+}

@@ -424,6 +424,12 @@ pub struct Popups {
     queued: VecDeque<Question>,
     scale: f32,
     start: Instant,
+    /// When the open question was shown (milliseconds since `start`).
+    shown_ms: u64,
+    /// The main button's press is not the open question's: it began before
+    /// the question appeared or too soon after ([`too_soon`]). Its release
+    /// is not the question's either.
+    press_ignored: bool,
     /// The last paint drew something (one more frame erases it).
     drawn: bool,
     /// Open popups without animation (tests, golden images).
@@ -433,6 +439,22 @@ pub struct Popups {
     fallback: Rc<Vec<Fallback>>,
     /// Which fallbacks were added to the UI.
     added: Vec<bool>,
+}
+
+/// How long after it appears a question that a program caused takes no
+/// click (what browsers and macOS do for their permission prompts).
+const CLICK_GRACE_MS: u64 = 500;
+
+/// True if a press at `now_ms` comes too soon to answer question `d`, shown
+/// at `shown_ms`. Only the question a program causes (reading the clipboard
+/// with OSC 52): its window appears in the middle of the terminal whenever
+/// the program likes, "Allow" always at the same place, and a click that
+/// was on its way to the program (the second of a double click, with mouse
+/// reporting telling the program where the pointer is) would allow it
+/// before the user has seen a question. The user's own questions (closing,
+/// pasting) follow what they just did and are answered at once.
+fn too_soon(d: Dialog, shown_ms: u64, now_ms: u64) -> bool {
+    d == Dialog::ClipboardRead && now_ms.saturating_sub(shown_ms) < CLICK_GRACE_MS
 }
 
 /// The text field of message window `id`.
@@ -597,6 +619,8 @@ impl Popups {
             queued: VecDeque::new(),
             scale: 0.0,
             start: Instant::now(),
+            shown_ms: 0,
+            press_ignored: false,
             drawn: false,
             animate: true,
             main: font,
@@ -775,6 +799,9 @@ impl Popups {
             self.widen_message(w, d, title, message);
         }
         self.dialog = w.map(|w| (w, d));
+        // A press under way now is not an answer to this (see `too_soon`).
+        self.shown_ms = self.now_ms();
+        self.press_ignored = d == Dialog::ClipboardRead;
     }
 
     /// Turbo Ferret sizes a message window from its text field's default
@@ -966,11 +993,26 @@ impl Popups {
     /// A press of the main button at `at`; true if the UI took it (a press
     /// outside a menu closes it and is taken too).
     pub fn pointer_down(&mut self, at: (f32, f32), clicks: u8, m: Mods) -> bool {
+        let now = self.now_ms();
+        self.pointer_down_at(at, clicks, m, now)
+    }
+
+    /// [`pointer_down`](Self::pointer_down) at a given time (milliseconds
+    /// since start).
+    pub fn pointer_down_at(&mut self, at: (f32, f32), clicks: u8, m: Mods, now_ms: u64) -> bool {
         if !self.is_open() {
             return false;
         }
+        if let Some((_, d)) = self.dialog
+            && too_soon(d, self.shown_ms, now_ms)
+        {
+            // The question's all the same (it is modal), not the terminal's.
+            self.press_ignored = true;
+            return true;
+        }
+        self.press_ignored = false;
         let was_modal = self.is_modal();
-        self.ui.set_time(self.now_ms());
+        self.ui.set_time(now_ms);
         let hit = self.ui.pointer_down(Point::new(at.0 as i32, at.1 as i32), u32::from(clicks.max(1)), mods(m));
         self.after_input();
         hit || was_modal
@@ -978,10 +1020,20 @@ impl Popups {
 
     /// The main button went up; true if the UI had the press.
     pub fn pointer_up(&mut self, at: (f32, f32), m: Mods) -> bool {
+        let now = self.now_ms();
+        self.pointer_up_at(at, m, now)
+    }
+
+    /// [`pointer_up`](Self::pointer_up) at a given time (milliseconds since
+    /// start).
+    pub fn pointer_up_at(&mut self, at: (f32, f32), m: Mods, now_ms: u64) -> bool {
         if !self.is_open() && self.ui.captured().is_none() {
             return false;
         }
-        self.ui.set_time(self.now_ms());
+        if self.press_ignored && self.dialog.is_some() {
+            return true;
+        }
+        self.ui.set_time(now_ms);
         let used = self.ui.pointer_up(Point::new(at.0 as i32, at.1 as i32), mods(m));
         self.after_input();
         used || self.is_modal()
@@ -1593,6 +1645,74 @@ mod tests {
         p.paint_at(0);
         p.key(KeyCode::Enter, none, None);
         p.paint_at(5);
+        assert_eq!(p.take_events(), [UiEvent::Answer(Dialog::CloseRunning, true)]);
+    }
+
+    /// The question a program causes (OSC 52 reading with `osc52 =
+    /// copy-paste`) is not answered by typing (third review), and not by a
+    /// click that was already under way either: the window appears in the
+    /// middle of the terminal, "Allow" always at the same place, and took
+    /// a press the instant it was there. A program with mouse reporting on
+    /// sees the pointer rest there and the first click of a double click,
+    /// sends the query, and the second click (the user's own, meant for the
+    /// program) landed on "Allow": the clipboard was sent. As browsers and
+    /// macOS do for their permission prompts, clicks are ignored for half a
+    /// second after the question appears; then a click answers.
+    #[test]
+    fn a_click_under_way_does_not_allow_clipboard_reading() {
+        let none = Mods::default();
+        let asked = || {
+            let mut p = popups();
+            p.ask(Dialog::ClipboardRead, "Allow clipboard reading?", "A program asks.", "Allow", Some("Deny"));
+            let t0 = p.shown_ms;
+            p.paint_at(t0);
+            let (win, _) = p.dialog.unwrap();
+            let allow = p.ui.find(win, tbid!("TBMessageWindow.ok")).unwrap();
+            let (at, size) = (p.ui.to_root(allow, Point::ZERO), p.ui.rect(allow).size());
+            (p, t0, ((at.x + size.w / 2) as f32, (at.y + size.h / 2) as f32))
+        };
+        // The second click of a double click: as the question appears, and
+        // just before the half second is over.
+        for after in [0, 499] {
+            let (mut p, t0, allow) = asked();
+            assert!(p.pointer_down_at(allow, 2, none, t0 + after), "modal: the press is not the terminal's");
+            assert!(p.pointer_up_at(allow, none, t0 + after + 5));
+            p.paint_at(t0 + after + 10);
+            assert_eq!(p.take_events(), [], "a click {after} ms after the question appeared");
+            assert_eq!(p.dialog(), Some(Dialog::ClipboardRead), "still asking");
+        }
+        // A press that began too soon and is let go later is no answer, and
+        // neither is the release of a button held since before the question.
+        let (mut p, t0, allow) = asked();
+        p.pointer_down_at(allow, 1, none, t0 + 400);
+        assert!(p.pointer_up_at(allow, none, t0 + 900));
+        p.paint_at(t0 + 910);
+        assert_eq!(p.take_events(), [], "pressed too soon, released late");
+        let (mut p, t0, allow) = asked();
+        assert!(p.pointer_up_at(allow, none, t0 + 900));
+        p.paint_at(t0 + 910);
+        assert_eq!(p.take_events(), [], "held since before the question");
+        // Half a second on, a click is the user's answer; and after an
+        // ignored click the next one counts.
+        let (mut p, t0, allow) = asked();
+        p.pointer_down_at(allow, 1, none, t0 + 100);
+        p.pointer_up_at(allow, none, t0 + 150);
+        p.pointer_down_at(allow, 1, none, t0 + 500);
+        p.pointer_up_at(allow, none, t0 + 560);
+        p.paint_at(t0 + 570);
+        assert_eq!(p.take_events(), [UiEvent::Answer(Dialog::ClipboardRead, true)]);
+        // The user's own questions are answered at once, as before.
+        let mut p = popups();
+        p.ask(Dialog::CloseRunning, "Close?", "A program is running.", "Close", Some("Cancel"));
+        let t0 = p.shown_ms;
+        p.paint_at(t0);
+        let (win, _) = p.dialog.unwrap();
+        let close = p.ui.find(win, tbid!("TBMessageWindow.ok")).unwrap();
+        let (at, size) = (p.ui.to_root(close, Point::ZERO), p.ui.rect(close).size());
+        let close = ((at.x + size.w / 2) as f32, (at.y + size.h / 2) as f32);
+        p.pointer_down_at(close, 1, none, t0);
+        p.pointer_up_at(close, none, t0 + 5);
+        p.paint_at(t0 + 10);
         assert_eq!(p.take_events(), [UiEvent::Answer(Dialog::CloseRunning, true)]);
     }
 

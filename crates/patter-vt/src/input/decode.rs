@@ -100,6 +100,9 @@ pub struct Decoder {
     /// Inside a string (OSC, DCS, APC...) longer than the limit: its bytes
     /// are dropped up to its terminator.
     discarding: bool,
+    /// Inside a control sequence longer than the limit: its bytes are
+    /// dropped up to its final byte.
+    skipping: bool,
     /// SGR mouse reports carry pixels (mode 1016), not cells.
     pixels: bool,
 }
@@ -125,10 +128,16 @@ impl Decoder {
     }
 
     /// True while bytes are held that a short wait decides ([`Decoder::flush`]):
-    /// an ESC that may be a key or the start of a sequence. Not during a
-    /// paste or a long string: those wait for their end.
+    /// an ESC that may be the Escape key or the start of a sequence, alone
+    /// or with one character after it (Alt and that key, or an introducer).
+    /// Not the rest: an incomplete sequence, character, string or paste
+    /// waits for its end however long that takes (a read can end anywhere,
+    /// and the next one brings it).
     pub fn pending(&self) -> bool {
-        self.paste.is_none() && !self.discarding && !self.buf.is_empty()
+        self.paste.is_none()
+            && !self.discarding
+            && !self.skipping
+            && matches!(self.buf.as_slice(), [0x1b] | [0x1b, 0..=0x7f])
     }
 
     /// True inside a bracketed paste (its end has not arrived yet).
@@ -145,6 +154,22 @@ impl Decoder {
                 at = self.paste_bytes(at, out);
                 if self.paste.is_some() {
                     break;
+                }
+                continue;
+            }
+            if self.skipping {
+                // Parameter and intermediate bytes, then the final byte;
+                // anything else ends it where it stands.
+                let rest = &self.buf[at..];
+                match rest.iter().position(|b| !(0x20..=0x3f).contains(b)) {
+                    Some(n) => {
+                        at += n + usize::from((0x40..=0x7e).contains(&rest[n]));
+                        self.skipping = false;
+                    }
+                    None => {
+                        at = self.buf.len();
+                        break;
+                    }
                 }
                 continue;
             }
@@ -174,9 +199,11 @@ impl Decoder {
     }
 
     /// Decides what is pending (after a short wait with no more bytes): a
-    /// lone ESC is the Escape key, ESC and one byte is Alt and that key,
-    /// an incomplete sequence is dropped, an incomplete UTF-8 character is
-    /// U+FFFD.
+    /// lone ESC is the Escape key, ESC and one character is Alt and that
+    /// key. Nothing else is decided here: a sequence or a character that a
+    /// read cut in two is completed by the next read. (Dropping the first
+    /// part made the rest typed text: `;5A` for Ctrl+Up, the terminal's
+    /// name from its answer to XTVERSION, two U+FFFD for an `é`.)
     pub fn flush(&mut self, out: &mut Vec<Input>) {
         if !self.pending() {
             return;
@@ -190,8 +217,7 @@ impl Decoder {
                 k.text.clear();
                 out.push(Input::Key(k));
             }
-            [0x1b, ..] => {}
-            _ => out.push(Input::Key(KeyInput::new(Key::Char('\u{fffd}'), Mods::NONE))),
+            _ => {}
         }
     }
 
@@ -344,6 +370,9 @@ impl Decoder {
         }
         let Some(&fin) = b.get(i) else {
             if b.len() > CSI_LIMIT {
+                // Dropped whole: what follows up to its final byte is not
+                // typing.
+                self.skipping = true;
                 return Step::Used(b.len());
             }
             return Step::More;
@@ -701,6 +730,37 @@ mod tests {
             ]
         );
         assert_eq!(decode(b"\xff"), [k(Key::Char('\u{fffd}'), Mods::NONE)]);
+    }
+
+    /// Only an ESC waits to be decided: alone, or with one character.
+    /// A sequence or a character under way waits for its end.
+    #[test]
+    fn only_an_escape_is_decided_by_waiting() {
+        for (bytes, pending) in [
+            (&b"\x1b"[..], true),
+            (b"\x1b[", true),
+            (b"\x1b\xc3", false),
+            (b"\x1b[<35;10;", false),
+            (b"\x1bP>|pat", false),
+            (b"\x1b]11;rgb:", false),
+            (b"\xe4\xb8", false),
+            (b"a", false),
+        ] {
+            let mut d = Decoder::new();
+            let mut out = Vec::new();
+            d.feed(bytes, &mut out);
+            assert_eq!(d.pending(), pending, "{bytes:?}");
+            let before = out.len();
+            d.flush(&mut out);
+            assert_eq!(out.len() > before, pending, "{bytes:?}: a flush decides only what is pending");
+        }
+        // The rest, when it comes, completes it: nothing is typed.
+        let mut d = Decoder::new();
+        let mut out = Vec::new();
+        d.feed(b"\x1bP>|pat", &mut out);
+        d.flush(&mut out);
+        d.feed(b"ter 0.3.1\x1b\\", &mut out);
+        assert_eq!(out, [Input::Reply(b"\x1bP>|patter 0.3.1\x1b\\".to_vec())]);
     }
 
     #[test]

@@ -86,3 +86,7 @@ pub(crate) fn on_sigusr1(_f: Box<dyn Fn() + Send>) -> io::Result<()> {
 pub(crate) fn on_sigwinch(_f: Box<dyn Fn() + Send>) -> io::Result<()> {
     Err(unsupported())
 }
+
+pub(crate) fn on_end(_f: Box<dyn Fn() + Send>) -> io::Result<()> {
+    Err(unsupported())
+}

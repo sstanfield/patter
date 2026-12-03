@@ -180,7 +180,9 @@ impl Cursor<'_> {
                     "true" => Value::Bool(true),
                     "false" => Value::Bool(false),
                     w => {
-                        let w = w.replace('_', "");
+                        // TOML's numbers only (the files stay TOML): Rust
+                        // also reads `1.`, `.5` and `01`.
+                        let w = if toml_number(w) { w.replace('_', "") } else { String::new() };
                         if let Ok(n) = w.parse::<i64>() {
                             Value::Int(n)
                         } else if let Ok(f) = w.parse::<f64>()
@@ -367,6 +369,30 @@ pub fn read(path: &Path) -> Result<String, String> {
     })
 }
 
+/// Whether `w` is a decimal number as TOML writes one: an optional sign,
+/// digits (no leading zero), a fraction with digits on both sides of the
+/// point, an exponent; `_` only between two digits.
+fn toml_number(w: &str) -> bool {
+    fn digits(s: &str) -> bool {
+        let b = s.as_bytes();
+        !b.is_empty()
+            && b[0].is_ascii_digit()
+            && b[b.len() - 1].is_ascii_digit()
+            && b.iter().all(|c| c.is_ascii_digit() || *c == b'_')
+            && !s.contains("__")
+    }
+    let w = w.strip_prefix(['+', '-']).unwrap_or(w);
+    let (mantissa, exp) = match w.split_once(['e', 'E']) {
+        Some((m, e)) => (m, Some(e.strip_prefix(['+', '-']).unwrap_or(e))),
+        None => (w, None),
+    };
+    let (int, frac) = match mantissa.split_once('.') {
+        Some((i, f)) => (i, Some(f)),
+        None => (mantissa, None),
+    };
+    digits(int) && (int == "0" || !int.starts_with('0')) && frac.is_none_or(digits) && exp.is_none_or(digits)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -411,6 +437,67 @@ mod tests {
         assert_eq!((p[0].line, p[0].col), (1, 19));
         assert!(p[0].msg.contains("lists cannot contain lists"), "{}", p[0].msg);
         assert_eq!(parse("a = [[1]]").1[0].col, 6);
+    }
+
+    /// Review (2026-12-02). "Every file this accepts is also valid TOML":
+    /// these numbers are not TOML (a digit is needed on both sides of the
+    /// point and of an underscore, and no leading zero), so a later switch
+    /// to a TOML parser would reject files that work today.
+    #[test]
+    fn numbers_toml_does_not_have_are_problems() {
+        for bad in ["1.", ".5", "01", "1__0", "_1", "1_", "1_.5", "-.5", "1e"] {
+            let (e, p) = parse(&format!("a = {bad}"));
+            assert!(e.is_empty() && p.len() == 1, "`a = {bad}` gave {e:?}");
+        }
+        // And these are.
+        for (good, v) in [("1_000", Value::Int(1000)), ("+7", Value::Int(7)), ("1e3", Value::Float(1000.0))] {
+            let (e, p) = parse(&format!("a = {good}"));
+            assert!(p.is_empty(), "{good}: {p:?}");
+            assert_eq!(e[0].value, v, "{good}");
+        }
+    }
+
+    /// Review (2026-12-02). The forms a file comes in: a byte-order mark,
+    /// CRLF line ends, a key twice in one section and once each in two,
+    /// quotes inside quotes, `#` inside a string; and any bytes at all give
+    /// problems with a line and a column inside the text, never a panic.
+    #[test]
+    fn files_as_they_come() {
+        let (e, p) = parse("\u{feff}a = 1\r\n[s]\r\na = \"x # y\" # z\r\nb = 'it''s'\r\n\"k \\\" k\" = '\\'\r\n");
+        let v: Vec<_> = e.iter().map(|e| (e.section.as_str(), e.key.as_str(), e.value.clone(), e.line)).collect();
+        assert_eq!(
+            v,
+            [
+                ("", "a", Value::Int(1), 1),
+                ("s", "a", Value::Str("x # y".into()), 3),
+                ("s", "k \" k", Value::Str("\\".into()), 5),
+            ]
+        );
+        assert_eq!(p.iter().map(|p| (p.line, p.col)).collect::<Vec<_>>(), [(4, 9)], "{p:?}");
+        // Random text.
+        let mut rng = 0x9e37_79b9_7f4a_7c15u64;
+        let pieces = [
+            "a", " = ", "\"", "'", "\\", "\\u00e9", "\\u12", "[", "]", ",", "#", "\n", "\r\n", "1", "-", ".", "_", "é",
+            "\u{feff}", "\0", "true",
+        ];
+        for _ in 0..3000 {
+            let mut text = String::new();
+            for _ in 0..40 {
+                rng ^= rng << 13;
+                rng ^= rng >> 7;
+                rng ^= rng << 17;
+                text.push_str(pieces[(rng % pieces.len() as u64) as usize]);
+            }
+            let (entries, problems) = parse(&text);
+            let lines: Vec<&str> = text.lines().collect();
+            for pr in &problems {
+                assert!(pr.line >= 1 && pr.line <= lines.len(), "{text:?}: {pr:?}");
+                assert!(pr.col >= 1 && pr.col <= lines[pr.line - 1].len() + 1, "{text:?}: {pr:?}");
+            }
+            for en in &entries {
+                assert!(en.line >= 1 && en.line <= lines.len() && !en.key.is_empty(), "{text:?}: {en:?}");
+            }
+        }
     }
 
     #[test]

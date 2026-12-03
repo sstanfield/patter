@@ -402,11 +402,15 @@ impl FrameBuilder {
                 break;
             }
             // The atlas was cleared while building: slots used earlier in this
-            // frame are stale. Rebuild everything once, with more room and
-            // without emptying the atlas again (a glyph that still does not
-            // fit is left out: clearing again would leave stale slots in this
-            // frame and make every later one rebuild).
-            fonts.atlas_overflowed();
+            // frame are stale. Rebuild everything once, into the atlas just
+            // emptied and without emptying it again: if this screen alone
+            // does not fit, the atlas grows as far as that needs (`Fonts`'
+            // `store_in`), and a glyph that still does not fit is left out
+            // (clearing again would leave stale slots in this frame and
+            // make every later one rebuild). Not grown here: every clear
+            // happens during some build, mostly for glyphs long scrolled
+            // away, and growing at each took the atlas to four times its
+            // limit for good.
             fonts.set_evict(false);
         }
         fonts.set_evict(true);

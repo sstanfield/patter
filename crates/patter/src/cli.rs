@@ -42,12 +42,13 @@ pub const USAGE: &str = "\
 usage: patter [options] [-e command [args...]]
 
   -e command [args...]   run command instead of the shell (must be last)
-  -t title               window title
-  -c class               window class (X11) or app id (Wayland)
-  -d dir                 working directory
-  -f font                font family or file
-  -s size                font size in points
-  -g COLSxROWS           initial size in cells (default 80x24)
+  -t, --title title      window title (also -T)
+  -c, --class class      window class (X11) or app id (Wayland)
+  -d, --dir dir          working directory
+  -f, --font font        font family or file
+  -s, --font-size size   font size in points
+  -g, --geometry COLSxROWS
+                         initial size in cells (default 80x24)
       --config path      configuration file
       --hold             keep the window open after the command exits
       --stats            print frame timings to stderr every second

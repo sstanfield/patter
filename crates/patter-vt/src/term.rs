@@ -212,6 +212,8 @@ const DEC_GRAPHICS: [char; 32] = [
 
 const TITLE_STACK_MAX: usize = 10;
 const IGNORED_KINDS_MAX: usize = 64;
+/// An OSC 8 `id` is kept to this many bytes (cut at a character boundary).
+const LINK_ID_MAX: usize = 256;
 
 /// The terminal emulator core.
 ///
@@ -682,6 +684,11 @@ impl State {
         self.cur.wrap_pending = false;
     }
 
+    /// HT and CHT. A pending wrap stays, as in xterm (`TabToNextStop` does
+    /// not touch the wrap flag): the cursor is in the last column then, so
+    /// the tab moves nothing and the next character still wraps. (`ls`
+    /// pads its columns with tabs; a name that ends in the last column
+    /// must not have the next one written over its last letter.)
     fn tab_forward(&mut self, n: usize) {
         for _ in 0..n {
             let next = (self.cur.col + 1..self.cols).find(|&c| self.tabs[c]).unwrap_or(self.cols - 1);
@@ -690,7 +697,6 @@ impl State {
             }
             self.cur.col = next;
         }
-        self.cur.wrap_pending = false;
     }
 
     fn tab_backward(&mut self, n: usize) {
@@ -1067,11 +1073,18 @@ impl State {
     fn attach(&mut self, c: char, p: Props) -> bool {
         let Some((r, col)) = self.last else { return false };
         let row = self.screen().grid.row(r);
-        let base = match row.text(col) {
-            CellText::Char(b) => patter_unicode::props(b),
-            CellText::Cluster(s) => patter_unicode::props(s.chars().next().unwrap_or(' ')),
+        let base_char = match row.text(col) {
+            CellText::Char(b) => b,
+            CellText::Cluster(s) => s.chars().next().unwrap_or(' '),
             CellText::Empty => return false,
         };
+        // Tag characters spell a subdivision flag after U+1F3F4 and mean
+        // nothing anywhere else. They draw nothing, so text hidden in them
+        // (a command after `ls`) would be copied and pasted unseen: dropped.
+        if ('\u{E0020}'..='\u{E007F}').contains(&c) && base_char != '\u{1F3F4}' {
+            return true;
+        }
+        let base = patter_unicode::props(base_char);
         let cell = row.cell(col);
         let cur_w = if cell.is_wide() { 2 } else { 1 };
         let vs16 = c == '\u{FE0F}' && base.is_emoji();
@@ -1441,15 +1454,27 @@ impl State {
 
 impl State {
     /// Reflows the primary screen and its scrollback to `cols` columns and
-    /// places the result in `lines` rows (`reflow.rs` has the rules): the
-    /// grid shows the last rows, the primary screen's cursor kept on it
-    /// (the cursor if the primary screen is active, else its saved cursor);
-    /// rows above go to scrollback (within its limit), rows below a cursor
-    /// at the top are dropped. Growing (wider or taller) brings rows back
-    /// from scrollback, as kitty, alacritty and macOS Terminal do. The
+    /// places the result in `lines` rows (`reflow.rs` has the rules). The
     /// cursor and saved cursor keep their place in the text.
+    ///
+    /// Placement: the grid starts where it did, at the text its first row
+    /// began with (so a screen cleared with the prompt at the top stays
+    /// that: nothing comes back from the scrollback because the window got
+    /// narrower, wider or shorter). From there:
+    /// - a cursor on the bottom row stays on the bottom row: when lines
+    ///   above it join again (wider), the rows that narrowing pushed into
+    ///   the scrollback come back (shrink then grow gives back the screen);
+    /// - a taller window brings back as many rows as it gained;
+    /// - the grid moves down as far as the cursor needs to be on it; rows
+    ///   above go to scrollback (within its limit), rows below a grid the
+    ///   cursor holds up are dropped (as st's height shrink).
+    ///
+    /// Behind the alternate screen the primary screen has no cursor of its
+    /// own (a saved one can be old: mode 47 does not save on entry, and it
+    /// would drop newer rows); the end of its text is held in its place.
     fn reflow_primary(&mut self, cols: usize, lines: usize) {
         let active = !self.modes.alt_screen;
+        let old_lines = self.lines;
         let screen = &mut self.primary;
         let mut rows = screen.scrollback.take_rows();
         let above = rows.len();
@@ -1465,12 +1490,34 @@ impl State {
         let content = rows.iter().rposition(|r| r.wrapped() || r.cells().iter().any(|c| *c != Cell::DEFAULT));
         let keep = points.iter().map(|p| p.row + 1).chain(content.map(|i| i + 1)).max().unwrap_or(0);
         rows.truncate(keep);
+        // The grid's first row, to find again (when anything of the grid
+        // is left), and the grid row of what is held on it: the cursor, or
+        // the end of the text behind the alternate screen.
+        let on_screen = keep > above;
+        let held = if active { Some(self.cur.row) } else { keep.checked_sub(above + 1) };
+        if on_screen {
+            points.push(Point { row: above, col: 0, pending: false });
+        }
         let mut new = reflow::reflow(rows, cols, &mut points, &mut self.ids);
-        let mut top = new.len().saturating_sub(lines);
-        // Only the active cursor holds the grid down: a saved cursor can be
-        // old (mode 47 does not save on entry) and would drop newer rows.
-        if let Some(p) = points.first().filter(|_| active) {
-            top = top.min(p.row);
+        let anchor = if on_screen { points.pop().map_or(new.len(), |p| p.row) } else { new.len() };
+        let held =
+            held.map(|was| (if active { points[0].row } else { new.len().saturating_sub(1) }, was.min(old_lines - 1)));
+        // Where the grid starts in `new`: where it did...
+        let mut top = anchor;
+        // ...earlier when what was on the bottom row would leave it (lines
+        // above it joined)...
+        if let Some((now, was)) = held
+            && was + 1 == old_lines
+        {
+            top = top.min(now.saturating_sub(was));
+        }
+        // ...earlier by the rows a taller window gained...
+        if lines > old_lines {
+            top = top.saturating_sub(lines - old_lines);
+        }
+        // ...and later as far as needed to hold the cursor on it.
+        if let Some((now, _)) = held {
+            top = top.max((now + 1).saturating_sub(lines)).min(now);
         }
         let mut grid: Vec<Row> = new.drain(top..).take(lines).collect();
         while grid.len() < lines {
@@ -1784,8 +1831,11 @@ impl Perform for Handler<'_> {
             111 => self.reset_dynamic(11),
             112 => self.reset_dynamic(12),
             7 => {
-                if let Ok(s) = core::str::from_utf8(rest) {
-                    self.host.set_cwd(s);
+                // Not with a control character (DEL, C1: the parser drops
+                // C0): the value goes into titles and new shells' paths.
+                match core::str::from_utf8(rest) {
+                    Ok(s) if !s.chars().any(char::is_control) => self.host.set_cwd(s),
+                    _ => self.st.ignored(|| String::from("OSC 7 malformed")),
                 }
             }
             133 => {
@@ -1967,20 +2017,17 @@ impl Handler<'_> {
                         1002 => MouseTracking::ButtonMotion,
                         _ => MouseTracking::AnyMotion,
                     };
-                    if on {
-                        st.modes.mouse = mode;
-                    } else if st.modes.mouse == mode {
-                        st.modes.mouse = MouseTracking::None;
-                    }
+                    // One value, as in xterm and kitty: resetting any of
+                    // the three turns tracking off, whichever was set (a
+                    // program that sets 1000 and 1002 and resets only 1000
+                    // when it leaves must not leave the mouse on).
+                    st.modes.mouse = if on { mode } else { MouseTracking::None };
                     self.host.mouse_mode_changed();
                 }
                 m @ (1006 | 1016) => {
+                    // The same for the encoding: resetting either gives X10.
                     let enc = if m == 1006 { MouseEncoding::Sgr } else { MouseEncoding::SgrPixels };
-                    if on {
-                        st.modes.mouse_encoding = enc;
-                    } else if st.modes.mouse_encoding == enc {
-                        st.modes.mouse_encoding = MouseEncoding::X10;
-                    }
+                    st.modes.mouse_encoding = if on { enc } else { MouseEncoding::X10 };
                     self.host.mouse_mode_changed();
                 }
                 1004 => st.modes.focus_reporting = on,
@@ -2265,12 +2312,28 @@ impl Handler<'_> {
             self.st.cur.pen.extra.link = None;
             return;
         }
-        let id = params
-            .split(|&b| b == b':')
-            .find_map(|kv| kv.strip_prefix(b"id="))
-            .map(|v| String::from_utf8_lossy(v).into_owned());
-        let uri = String::from_utf8_lossy(uri).into_owned();
-        self.st.cur.pen.extra.link = Some(Arc::new(Hyperlink { id, uri }));
+        // The parser drops C0 from an OSC string, but DEL and the C1
+        // controls (as UTF-8) reach here. A link's URI is shown to the
+        // user, handed to the system and (pitter) written to another
+        // terminal, where U+009C would end the sequence and the rest
+        // would be read as the program's own: such a URI is no link. An
+        // id is only compared, so it is cleaned and kept short.
+        let uri = String::from_utf8_lossy(uri);
+        if uri.chars().any(char::is_control) {
+            self.st.ignored(|| String::from("OSC 8 control character in the URI"));
+            self.st.cur.pen.extra.link = None;
+            return;
+        }
+        let id = params.split(|&b| b == b':').find_map(|kv| kv.strip_prefix(b"id=")).map(|v| {
+            let mut id: String = String::from_utf8_lossy(v).chars().filter(|c| !c.is_control()).collect();
+            let mut end = id.len().min(LINK_ID_MAX);
+            while !id.is_char_boundary(end) {
+                end -= 1;
+            }
+            id.truncate(end);
+            id
+        });
+        self.st.cur.pen.extra.link = Some(Arc::new(Hyperlink { id, uri: uri.into_owned() }));
     }
 
     fn osc_clipboard(&mut self, rest: &[u8], term: &[u8]) {
@@ -2281,12 +2344,25 @@ impl Handler<'_> {
         }
         let Some(i) = rest.iter().position(|&b| b == b';') else { return };
         let (sel, data) = (&rest[..i], &rest[i + 1..]);
-        let kind = match sel.iter().find(|b| matches!(b, b'c' | b'p' | b's')) {
-            Some(b'c') => ClipboardKind::Clipboard,
-            Some(_) => ClipboardKind::Primary,
-            None if sel.is_empty() => ClipboardKind::Clipboard,
-            None => return,
-        };
+        // The selection parameter is a set (xterm): `pc` names both. Each
+        // kind once, in the order given; `s` (SELECT) is PRIMARY here.
+        let mut kinds: [Option<ClipboardKind>; 2] = [None, None];
+        for b in sel {
+            let k = match b {
+                b'c' => ClipboardKind::Clipboard,
+                b'p' | b's' => ClipboardKind::Primary,
+                _ => continue,
+            };
+            if !kinds.contains(&Some(k)) {
+                let free = if kinds[0].is_none() { 0 } else { 1 };
+                kinds[free] = Some(k);
+            }
+        }
+        if sel.is_empty() {
+            kinds[0] = Some(ClipboardKind::Clipboard);
+        }
+        // A query is answered from the first one named.
+        let Some(kind) = kinds[0] else { return };
         if data == b"?" {
             if policy != Osc52::CopyPaste {
                 self.st.ignored(|| String::from("OSC 52 query (disabled)"));
@@ -2302,7 +2378,9 @@ impl Handler<'_> {
             return;
         }
         if let Some(decoded) = base64_decode(data) {
-            self.host.clipboard_store(kind, &decoded);
+            for kind in kinds.into_iter().flatten() {
+                self.host.clipboard_store(kind, &decoded);
+            }
         }
     }
 

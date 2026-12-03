@@ -21,6 +21,7 @@ commands:
                                            -d: start it without attaching
   attach [-t name]                         attach to a session (the last used)
   ls                                       list the sessions
+  has-session [-t name]                    succeed if the session exists
   list-windows [-t target]                 list a session's windows
   list-panes [-t target]                   list a window's panes
   kill [-t name]                           end a session (the last used)
@@ -31,7 +32,8 @@ commands:
                                            (pitter --commands lists them)
 
   A target is a session name, name:window, or %pane. Run inside a pane,
-  commands act on that pane.
+  commands act on that pane. tmux's names are understood: new-session,
+  attach-session (a), list-sessions, kill-session.
 
 options:
   -S socket                the server's socket
@@ -40,8 +42,8 @@ options:
   --print-default-config   pitter.conf with every default
   --commands               the commands bindings and the command line take
   --install-terminfo       install the patter terminfo entry (TERM in panes)
-  --version                pitter's version
-  --help                   this
+  -V, --version            pitter's version
+  -h, --help               this
 
 in a session: the leader (ctrl+a) then d detaches, % splits right,
 \" splits down, c makes a window, 1 to 9 choose one, z zooms, x closes
@@ -146,12 +148,18 @@ fn run(mut args: Vec<String>) -> Result<ExitCode, String> {
             None => patter_mux::paths::socket_path(patter_mux::paths::DEFAULT_NAME).map_err(|e| e.to_string())?,
         },
     };
-    let start = client::Start { config };
+    // Absolute from here on: the server works in `/`, and a pane's `PITTER`
+    // must name the socket from wherever the pane's program is.
+    let socket = std::path::absolute(&socket).unwrap_or(socket);
+    let start = client::Start { config: config.map(|c| std::path::absolute(&c).unwrap_or(c)) };
     let cmd = if args.is_empty() { String::from("new") } else { args.remove(0) };
     match cmd.as_str() {
         "__server" => {
-            // Started by a client: no terminal of its own, so the terminal
-            // it was started from closing does not end it.
+            // Started by a client: it keeps nothing of the client's open
+            // (first thing: nothing of its own is open yet), and has no
+            // terminal of its own, so the terminal it was started from
+            // closing does not end it.
+            patter_pty::close_inherited_fds();
             let _ = patter_pty::new_session();
             let _ = std::env::set_current_dir("/");
             let opts = patter_mux::server::ServerOptions { socket, version: VERSION.to_string(), config: start.config };

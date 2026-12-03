@@ -308,6 +308,17 @@ struct Conn {
 // they must not be used by two at once, which this ensures).
 unsafe impl Send for Conn {}
 
+impl Drop for Conn {
+    /// Closes the connection: when its thread ends, and when the thread
+    /// could not be started (the connection was left open then, for as
+    /// long as patter ran).
+    fn drop(&mut self) {
+        // SAFETY: our display, open since `connect` and closed only here;
+        // nothing uses it after (its one user is going away with it).
+        unsafe { (self.x.close_display)(self.dpy) };
+    }
+}
+
 impl Conn {
     fn new(x: Xlib, dpy: *mut Display) -> Conn {
         let atom = |name: &CStr| {
@@ -352,13 +363,10 @@ impl Conn {
                 }
             }
             if fds[1].revents & libc::POLLHUP != 0 {
-                // The X11Primary is gone: close what this thread owns.
-                // SAFETY: our read end and our display, each closed once and
-                // not used after.
-                unsafe {
-                    libc::close(wake);
-                    (self.x.close_display)(self.dpy);
-                }
+                // The X11Primary is gone: close what this thread owns (the
+                // display when `self` is dropped, on return).
+                // SAFETY: our read end, closed once and not used after.
+                unsafe { libc::close(wake) };
                 return;
             }
         }
@@ -387,6 +395,16 @@ impl Conn {
                 }
             }
             Cmd::Read(tx) => {
+                // Patter's own text only while the server says patter still
+                // owns PRIMARY: the `SelectionClear` that says another
+                // program took it may not have been read yet (commands are
+                // handled as they come, events when the connection is
+                // polled), and a middle click then pasted patter's older
+                // selection instead of what was just selected elsewhere.
+                // SAFETY: a live display and an interned atom.
+                if self.owned.is_some() && unsafe { (self.x.get_selection_owner)(self.dpy, self.primary) } != self.win {
+                    self.owned = None;
+                }
                 if let Some(text) = &self.owned {
                     let _ = tx.send(Primary::Text(text.clone()));
                     return;
@@ -552,6 +570,11 @@ mod tests {
     /// Two connections (as two programs): what one selects, the other reads,
     /// both ways (ownership moves). Needs an X server (CI runs it under
     /// Xvfb); without `$DISPLAY` it says so and passes.
+    ///
+    /// `set` only queues the request for the connection's thread, so each
+    /// one is followed by a `get` on the same connection (handled after it)
+    /// before the other connection is asked: the server then has the new
+    /// owner, and what the other side answers is not a matter of timing.
     #[test]
     fn primary_between_two_clients() {
         let (Some(a), Some(b)) = (X11Primary::connect(), X11Primary::connect()) else {
@@ -560,18 +583,29 @@ mod tests {
         };
         let text = |s: &str| Primary::Text(s.to_string());
         assert!(a.set("from a: ünïcödé 中文"));
-        assert_eq!(b.get(), text("from a: ünïcödé 中文"));
         assert_eq!(a.get(), text("from a: ünïcödé 中文"), "the owner answers itself");
-        assert!(b.set("from b"));
-        assert_eq!(a.get(), text("from b"), "a lost PRIMARY to b");
+        assert_eq!(b.get(), text("from a: ünïcödé 中文"));
+        // b takes PRIMARY. a is asked at once, before it can have read the
+        // `SelectionClear` that tells it: it must not answer with its own
+        // older text (it did: commands were handled before events).
+        for round in 0..50 {
+            let (from_a, from_b) = (format!("from a, {round}"), format!("from b, {round}"));
+            assert!(b.set(&from_b));
+            assert_eq!(b.get(), text(&from_b));
+            assert_eq!(a.get(), text(&from_b), "a lost PRIMARY to b");
+            assert!(a.set(&from_a));
+            assert_eq!(a.get(), text(&from_a));
+            assert_eq!(b.get(), text(&from_a), "b lost PRIMARY to a");
+        }
         let big = "x".repeat(100_000);
         a.set(&big);
+        assert_eq!(a.get(), text(&big));
         assert_eq!(b.get(), text(&big));
         // Too big to offer: a gives PRIMARY up rather than keep offering the
         // older text, and says so; nobody owns it then.
         assert!(!a.set(&"y".repeat(MAX_OWNED + 1)));
-        assert_eq!(b.get(), Primary::NoOwner);
         assert_eq!(a.get(), Primary::NoOwner);
+        assert_eq!(b.get(), Primary::NoOwner);
         drop(a);
     }
 }

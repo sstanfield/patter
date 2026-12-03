@@ -213,6 +213,17 @@ fn unknown_esc_is_ignored_and_counted() {
     assert!(t.stats().ignored_kinds.contains_key("ESC (K"));
 }
 
+/// `ESC % G` (select UTF-8) and `ESC % @` (the default character set):
+/// UTF-8 is always on, so both are taken and change nothing; they are not
+/// counted as ignored (programs send them at start as a matter of course).
+#[test]
+fn selecting_utf8_is_accepted_and_changes_nothing() {
+    let mut t = term(4, 1);
+    t.advance("\x1b%@é\x1b%Gé".as_bytes(), &mut Rec::default());
+    check(snapshot(&t), "|éé··|\ncursor 2,0 visible block");
+    assert_eq!(t.stats().ignored, 0);
+}
+
 #[test]
 fn decrc_with_origin_mode_stays_inside_the_current_region() {
     // Regression: the restored row was above the region, and DSR underflowed.
@@ -223,4 +234,19 @@ fn decrc_with_origin_mode_stays_inside_the_current_region() {
 #[test]
 fn wrapping_on_the_last_line_below_the_region_does_not_mark_it_wrapped() {
     check(snap(b"\x1b[1;2r\x1b[3;1Habcdef", 4, 3), "|····|\n|····|\n|efcd|\ncursor 2,2 visible block");
+}
+
+/// Review (fourth): HT must not cancel a pending wrap. xterm's
+/// `TabToNextStop` only sets the column (no `ResetWrap`); st, tmux and foot
+/// keep the flag too (foot's comment: "XTerm, and nearly all other
+/// emulators, don't" cancel it), and Alacritty wraps at once. patter
+/// cleared it, so the next character overwrote the one in the last column:
+/// a field that ends exactly at the right edge and is followed by a tab
+/// (`cat` of tab-separated text) lost its last character.
+#[test]
+fn tab_keeps_a_pending_wrap() {
+    check(snap(b"abcd\tX", 4, 2), "|abcd|\\\n|X···|\ncursor 1,1 visible block");
+    // Not pending: the tab still stops in the last column and the next
+    // character is written there.
+    check(snap(b"abc\tX", 4, 2), "|abcX|\n|····|\ncursor 3,0 visible block pending");
 }

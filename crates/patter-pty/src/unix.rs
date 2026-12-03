@@ -699,6 +699,17 @@ unsafe fn child(
         }
         libc::close(master);
         close_fds_from_3(err);
+        // The limit on descriptors as it was before this process raised
+        // its own (`raise_fd_limit`): the program is not the server.
+        // (getrlimit and setrlimit are async-signal-safe.)
+        let before = FD_LIMIT_BEFORE.load(std::sync::atomic::Ordering::Relaxed);
+        if before != 0 {
+            let mut lim: libc::rlimit = std::mem::zeroed();
+            if libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) == 0 {
+                lim.rlim_cur = before as libc::rlim_t;
+                libc::setrlimit(libc::RLIMIT_NOFILE, &lim);
+            }
+        }
         // Signal dispositions and the mask are inherited across exec; the
         // parent may ignore SIGPIPE (Rust does), and `spawn` blocked all
         // signals around fork. Reset the dispositions first, then unblock.
@@ -788,11 +799,13 @@ fn process_cwd(_pid: libc::pid_t) -> Option<PathBuf> {
 /// The write end of each signal's pipe (-1 before it is handled).
 static USR1_PIPE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
 static WINCH_PIPE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+static END_PIPE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
 
 extern "C" fn signal_to_pipe(sig: libc::c_int) {
     let slot = match sig {
         libc::SIGUSR1 => &USR1_PIPE,
         libc::SIGWINCH => &WINCH_PIPE,
+        libc::SIGTERM | libc::SIGHUP => &END_PIPE,
         _ => return,
     };
     let fd = slot.load(std::sync::atomic::Ordering::Relaxed);
@@ -823,7 +836,7 @@ unsafe fn errno_location() -> *mut libc::c_int {
 /// Calls `f` on a thread named `name` each time `sig` arrives (the
 /// handler only writes to a pipe). Once per signal.
 fn on_signal(
-    sig: libc::c_int,
+    sigs: &[libc::c_int],
     slot: &'static std::sync::atomic::AtomicI32,
     name: &str,
     f: Box<dyn Fn() + Send>,
@@ -846,7 +859,9 @@ fn on_signal(
         sa.sa_sigaction = signal_to_pipe as *const () as usize;
         sa.sa_flags = libc::SA_RESTART;
         libc::sigemptyset(&mut sa.sa_mask);
-        cvt(libc::sigaction(sig, &sa, std::ptr::null_mut()))?;
+        for sig in sigs {
+            cvt(libc::sigaction(*sig, &sa, std::ptr::null_mut()))?;
+        }
     }
     std::thread::Builder::new().name(name.into()).spawn(move || {
         let mut file = std::fs::File::from(r);
@@ -862,11 +877,57 @@ fn on_signal(
 }
 
 pub(crate) fn on_sigusr1(f: Box<dyn Fn() + Send>) -> io::Result<()> {
-    on_signal(libc::SIGUSR1, &USR1_PIPE, "patter-sigusr1", f)
+    on_signal(&[libc::SIGUSR1], &USR1_PIPE, "patter-sigusr1", f)
 }
 
 pub(crate) fn on_sigwinch(f: Box<dyn Fn() + Send>) -> io::Result<()> {
-    on_signal(libc::SIGWINCH, &WINCH_PIPE, "patter-sigwinch", f)
+    on_signal(&[libc::SIGWINCH], &WINCH_PIPE, "patter-sigwinch", f)
+}
+
+pub(crate) fn on_end(f: Box<dyn Fn() + Send>) -> io::Result<()> {
+    on_signal(&[libc::SIGTERM, libc::SIGHUP], &END_PIPE, "patter-sigterm", f)
+}
+
+/// The soft limit on open descriptors before [`raise_fd_limit`] raised it
+/// (0: not raised), given back to every child before it runs its program.
+static FD_LIMIT_BEFORE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub(crate) fn raise_fd_limit() -> io::Result<u64> {
+    // SAFETY: rlimit is plain data; getrlimit fills it or fails.
+    let mut lim: libc::rlimit = unsafe { std::mem::zeroed() };
+    // SAFETY: a valid rlimit to fill.
+    cvt(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) })?;
+    // macOS refuses more than OPEN_MAX whatever the hard limit says; the
+    // other bound keeps programs that walk every possible descriptor quick.
+    let most: libc::rlim_t = if cfg!(target_os = "macos") { 10_240 } else { 65_536 };
+    let want = lim.rlim_max.min(most);
+    if want <= lim.rlim_cur {
+        return Ok(lim.rlim_cur as u64);
+    }
+    let before = lim.rlim_cur;
+    lim.rlim_cur = want;
+    // SAFETY: a valid rlimit, the soft limit at most the hard one.
+    cvt(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &lim) })?;
+    FD_LIMIT_BEFORE.store(before as u64, std::sync::atomic::Ordering::Relaxed);
+    Ok(want as u64)
+}
+
+pub(crate) fn close_inherited_fds() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        // SAFETY: close_range only closes descriptors; the caller says none
+        // above 2 is in use.
+        if unsafe { libc::close_range(3, libc::c_uint::MAX, 0) } == 0 {
+            return;
+        }
+    }
+    // SAFETY: getdtablesize and close have no memory arguments.
+    let max = unsafe { libc::getdtablesize() }.clamp(256, 65536);
+    for fd in 3..max {
+        // SAFETY: closing a descriptor the caller says is not in use here;
+        // errors (EBADF) are fine.
+        unsafe { libc::close(fd) };
+    }
 }
 
 // ----- The user's side of a terminal, and the server's (pitter) -----

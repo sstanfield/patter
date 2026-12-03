@@ -419,3 +419,86 @@ fn an_esc_k_title_starting_with_52_keeps_the_osc_limit() {
     t.advance(&s, &mut h);
     assert_eq!(h.clipboard.len(), 1, "a 300 KB clipboard is stored");
 }
+
+/// Review (fourth): an OSC string keeps DEL and, as UTF-8, the C1 controls
+/// (the parser drops only C0), and OSC 8 stored both in the link's target
+/// and id. Whoever writes a link out again (pitter's renderer: an OSC 8 to
+/// the outer terminal) would send U+009C, which xterm takes as ST: the rest
+/// of the "URI" is then the pane's program talking to the outer terminal
+/// directly. A link with a control character is no link (the application's
+/// `links::target` says the same); the title already drops them. An id is
+/// only compared: its controls are stripped.
+#[test]
+fn osc_8_keeps_no_control_characters() {
+    // (the sequence, the link of the `L` it prints: id and URI)
+    type Link<'a> = Option<(Option<&'a str>, &'a str)>;
+    let cases: [(&str, Link<'_>); 5] = [
+        ("\x1b]8;;https://x.y/\u{9c}]52;c;aGk=\x1b\\L", None),
+        ("\x1b]8;;https://x.y/\x7fz\x1b\\L", None),
+        ("\x1b]8;id=a\u{9b}31mb;https://x.y/\x1b\\L", Some((Some("a31mb"), "https://x.y/"))),
+        ("\x1b]8;id=a\x7f;https://x.y/\u{85}\x07L", None),
+        // A link that was open ends at a refused one (as at `OSC 8 ;;`).
+        ("\x1b]8;;https://ok/\x07\x1b]8;;https://x.y/\x7f\x07L", None),
+    ];
+    for (seq, expect) in cases {
+        let mut t = term(4, 1);
+        t.advance(seq.as_bytes(), &mut Rec::default());
+        let row = t.screen().row(0);
+        assert_eq!(row.to_text(), "L", "{seq:?}");
+        let link = row.extra(&row.cell(0)).and_then(|e| e.link.clone());
+        let got = link.as_ref().map(|l| (l.id.as_deref(), l.uri.as_str()));
+        assert_eq!(got, expect, "{seq:?}");
+    }
+}
+
+/// An OSC 8 id is kept to 256 bytes, cut at a character boundary (every
+/// cell of a link holds a reference to it, and pitter writes it out again).
+#[test]
+fn osc_8_id_is_capped() {
+    let link_id = |id: &str| {
+        let mut t = term(4, 1);
+        t.advance(format!("\x1b]8;id={id};https://x.y/\x07L").as_bytes(), &mut Rec::default());
+        let row = t.screen().row(0);
+        row.extra(&row.cell(0)).and_then(|e| e.link.clone()).and_then(|l| l.id.clone())
+    };
+    assert_eq!(link_id(&"a".repeat(256)), Some("a".repeat(256)));
+    assert_eq!(link_id(&"a".repeat(300)), Some("a".repeat(256)));
+    // 255 bytes, then a two-byte character across the limit: left out.
+    assert_eq!(link_id(&format!("{}é", "a".repeat(255))), Some("a".repeat(255)));
+}
+
+/// OSC 7 with a control character (DEL, a C1 control as UTF-8; the parser
+/// drops C0) is dropped, by the same rule: the value ends up in titles and
+/// in the working directory of new sessions.
+#[test]
+fn osc_7_with_a_control_character_is_dropped() {
+    let mut t = term(4, 1);
+    let mut h = Rec::default();
+    t.advance("\x1b]7;file://host/home/\u{9b}31mme\x07".as_bytes(), &mut h);
+    t.advance(b"\x1b]7;file://host/home/\x7fme\x07", &mut h);
+    assert!(h.cwd.is_empty(), "{:?}", h.cwd);
+    t.advance("\x1b]7;file://host/home/h\u{e9}\x07".as_bytes(), &mut h);
+    assert_eq!(h.cwd, ["file://host/home/h\u{e9}"]);
+}
+
+/// Review (fourth): OSC 52's first parameter is a set of selections, and
+/// xterm (and kitty) store to each one named: `pc` is both PRIMARY and the
+/// clipboard. patter took the first letter it knew and dropped the rest,
+/// so `52;pc;...` never reached the clipboard.
+#[test]
+fn osc_52_with_two_selections_sets_both() {
+    let mut t = term(4, 1);
+    let mut h = Rec::default();
+    t.advance(b"\x1b]52;pc;aGk=\x07", &mut h);
+    assert!(h.clipboard.contains(&(ClipboardKind::Clipboard, b"hi".to_vec())), "{:?}", h.clipboard);
+    assert!(h.clipboard.contains(&(ClipboardKind::Primary, b"hi".to_vec())), "{:?}", h.clipboard);
+    // Once per kind, however often it is named (`s`, SELECT, is PRIMARY
+    // here), in the order given; letters for cut buffers are skipped.
+    let mut h = Rec::default();
+    t.advance(b"\x1b]52;pscp0c;aGk=\x07", &mut h);
+    assert_eq!(h.clipboard, [(ClipboardKind::Primary, b"hi".to_vec()), (ClipboardKind::Clipboard, b"hi".to_vec())]);
+    // Only letters patter does not have: nothing.
+    let mut h = Rec::default();
+    t.advance(b"\x1b]52;q0;aGk=\x07", &mut h);
+    assert!(h.clipboard.is_empty(), "{:?}", h.clipboard);
+}

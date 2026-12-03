@@ -80,6 +80,7 @@ fn main() {
     {
         pc.env.push((String::from("PATH"), path));
     }
+    pc.env.extend(debug_vars_emptied(|k| std::env::var_os(k).is_some()));
     let installed = |name: &str| std::path::Path::new("/usr/share/locale").join(name).is_dir();
     if let Some(lang) = child_locale(|k| std::env::var(k).ok(), patter_platform::system_locale(), installed) {
         pc.env.push((String::from("LANG"), lang));
@@ -161,12 +162,42 @@ fn bundle_path(
     if !exists(&dir.join("pitter")) {
         return None;
     }
-    let dir = dir.to_str()?;
-    let path = path.unwrap_or_default();
+    // `PATH` cannot quote a colon (a folder the Finder shows as `a/b` is
+    // `a:b` on disk): such a directory would be read as two, the second
+    // one relative.
+    let dir = dir.to_str().filter(|d| !d.contains(':'))?;
+    // No `PATH` means the system's default to a program (as to
+    // `patter-pty`, looking for the shell); setting it must not take that
+    // away.
+    let path = path.unwrap_or_else(|| String::from(DEFAULT_PATH));
     if path.split(':').any(|p| p == dir) {
         return None;
     }
     Some(if path.is_empty() { dir.to_string() } else { format!("{path}:{dir}") })
+}
+
+/// Where programs are looked for when `PATH` is not set (`execvp`, the
+/// shells, `patter-pty`).
+const DEFAULT_PATH: &str = "/usr/bin:/bin";
+
+/// patter's debugging variables (`PATTER_SCREENSHOT` writes an image when
+/// the child ends, `PATTER_SHOW` opens About or Help at the start): they
+/// are for the patter they were given to, not for a patter started from a
+/// shell inside it or by New Window, which would write the same file or
+/// open the same window.
+pub const DEBUG_VARS: [&str; 2] = ["PATTER_SCREENSHOT", "PATTER_SHOW"];
+
+/// A debugging variable's value; set to nothing is not set (what the
+/// child's environment gets: [`debug_vars_emptied`]).
+pub fn debug_var(name: &str) -> Option<std::ffi::OsString> {
+    std::env::var_os(name).filter(|v| !v.is_empty())
+}
+
+/// What keeps the debugging variables that are `set` from the child: each
+/// set to nothing (the child's environment can only be added to), which
+/// [`debug_var`] reads as not set.
+fn debug_vars_emptied(set: impl Fn(&str) -> bool) -> Vec<(String, String)> {
+    DEBUG_VARS.iter().filter(|k| set(k)).map(|k| (k.to_string(), String::new())).collect()
 }
 
 /// Where the shell starts: `-d`, else the current directory, except `/`
@@ -217,11 +248,54 @@ mod tests {
         let yes = |_: &Path| true;
         let path = Some(String::from("/usr/bin:/bin"));
         assert_eq!(super::bundle_path(exe, path.clone(), yes), Some(format!("/usr/bin:/bin:{dir}")));
-        assert_eq!(super::bundle_path(exe, None, yes).as_deref(), Some(dir));
+        assert_eq!(super::bundle_path(exe, None, yes), Some(format!("/usr/bin:/bin:{dir}")), "no PATH: the default");
+        assert_eq!(super::bundle_path(exe, Some(String::new()), yes).as_deref(), Some(dir), "an empty PATH stays so");
         assert_eq!(super::bundle_path(exe, Some(format!("/bin:{dir}")), yes), None, "already there");
         assert_eq!(super::bundle_path(exe, path.clone(), |_| false), None, "no pitter in it");
         assert_eq!(super::bundle_path(Path::new("/usr/local/bin/patter"), path.clone(), yes), None);
         assert_eq!(super::bundle_path(Path::new("/tmp/Contents/MacOS/patter"), path, yes), None, "not an .app");
+    }
+
+    /// `PATH` has no way to quote a colon, and a colon is an ordinary
+    /// character in a macOS path (a folder the Finder shows as `a/b` is
+    /// `a:b` on disk; a volume may be named so too). A bundle in such a
+    /// place was appended whole: the shells then searched the two halves,
+    /// the second one a relative directory (`b/Patter.app/Contents/MacOS`
+    /// under whatever directory the shell is in), and pitter was found in
+    /// neither. Such a directory cannot be on `PATH`: it is left out.
+    #[test]
+    fn a_bundle_directory_with_a_colon_is_not_put_on_the_path() {
+        use std::path::Path;
+        let exe = Path::new("/Volumes/a:b/Patter.app/Contents/MacOS/patter");
+        let got = super::bundle_path(exe, Some(String::from("/usr/bin:/bin")), |_| true);
+        assert_eq!(got, None, "PATH would get the relative element b/Patter.app/Contents/MacOS");
+    }
+
+    /// With no `PATH` in patter's environment the shell's `PATH` became the
+    /// bundle's directory alone: the variable was unset, which leaves a
+    /// program its system's default (`execvp` and the shells search
+    /// `/usr/bin:/bin` then, as `patter-pty` does for the shell itself),
+    /// and was then set to one directory with nothing but patter and pitter
+    /// in it. The default stays in front of the bundle.
+    #[test]
+    fn no_path_keeps_the_default_directories_before_the_bundle() {
+        use std::path::Path;
+        let exe = Path::new("/Applications/Patter.app/Contents/MacOS/patter");
+        let got = super::bundle_path(exe, None, |_| true);
+        assert_eq!(got.as_deref(), Some("/usr/bin:/bin:/Applications/Patter.app/Contents/MacOS"));
+    }
+
+    /// The debugging variables are for the patter they were given to: a
+    /// shell in it does not hand them on (a patter started from that shell
+    /// wrote the same screenshot file, or opened About too). The child's
+    /// environment gets each one that is set as nothing, which patter reads
+    /// as not set; one that is not set is left alone.
+    #[test]
+    fn the_debugging_variables_are_not_the_childs() {
+        let empty = |k: &str| (k.to_string(), String::new());
+        assert_eq!(super::debug_vars_emptied(|_| true), [empty("PATTER_SCREENSHOT"), empty("PATTER_SHOW")]);
+        assert_eq!(super::debug_vars_emptied(|k| k == "PATTER_SHOW"), [empty("PATTER_SHOW")]);
+        assert_eq!(super::debug_vars_emptied(|_| false), []);
     }
 
     use std::path::PathBuf;

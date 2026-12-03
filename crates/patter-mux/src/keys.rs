@@ -59,7 +59,9 @@ pub fn chord_of(k: &KeyInput) -> (KeyCode, Mods) {
             return (KeyCode::Char(s), Mods::default());
         }
     }
-    (code, mods)
+    // A capital letter as typed without the kitty protocol is the letter
+    // with Shift, as the protocol reports it and the bindings write it.
+    patter_keys::capital(code, mods)
 }
 
 /// A chord as a key press (the leader, sent on to a program).

@@ -902,6 +902,26 @@ pub fn system_locale() -> Option<String> {
     (!id.is_empty()).then_some(id)
 }
 
+/// True if `path` is a Finder alias: a regular file of any name that the
+/// system resolves to another file when it is opened (what
+/// `NSURLIsAliasFileKey` says; it is true for a symbolic link as well).
+/// False when the system cannot say (no such file, a name that is not
+/// UTF-8). Needs no window and may be called from any thread.
+pub fn is_alias_file(path: &std::path::Path) -> bool {
+    let Some(path) = path.to_str() else { return false };
+    objc2::rc::autoreleasepool(|_| {
+        let url = objc2_foundation::NSURL::fileURLWithPath(&NSString::from_str(path));
+        let mut value: Option<Retained<AnyObject>> = None;
+        // SAFETY: `value` is the place for any object (`id *`), which is
+        // what the method stores, retained; the key is one of Foundation's
+        // own constants, read here and never changed.
+        let found = unsafe { url.getResourceValue_forKey_error(&mut value, objc2_foundation::NSURLIsAliasFileKey) };
+        // The value of this key is a Boolean NSNumber.
+        let number = value.and_then(|v| v.downcast::<objc2_foundation::NSNumber>().ok());
+        found.is_ok() && number.is_some_and(|n| n.boolValue())
+    })
+}
+
 pub fn run(cfg: WindowConfig, make: impl FnOnce(&mut dyn Platform, Gpu) -> Box<dyn App> + 'static) {
     let mtm = MainThreadMarker::new().expect("patter must run on the main thread");
     let app = NSApplication::sharedApplication(mtm);

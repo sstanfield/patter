@@ -30,7 +30,20 @@ for n in 16 32 128 256 512; do
 done
 iconutil -c icns "$set_dir" -o "$app/Contents/Resources/patter.icns"
 rm -rf "$(dirname "$set_dir")"
+# Signs "$1" ad hoc; what codesign says is shown only if it fails (it
+# reports every signature it replaces).
+sign() {
+    if ! said=$(codesign --force --sign - "$1" 2>&1); then
+        echo "make-app.sh: signing $1 failed: $said" >&2
+        exit 1
+    fi
+}
 # pitter first: the bundle's signature covers the main program only.
-codesign --force --sign - "$app/Contents/MacOS/pitter" >/dev/null 2>&1
-codesign --force --sign - "$app" >/dev/null 2>&1
-echo "$app ($(du -sh "$app" | cut -f1)); install with: cp -R $app /Applications/"
+sign "$app/Contents/MacOS/pitter"
+sign "$app"
+# The old bundle is removed first: copied over it, the new programs would be
+# written into the old files, and macOS keeps a program's signature by file
+# (the new patter is killed when started, and a patter running from there
+# has its pages changed under it). Removed, a running patter keeps its old
+# files until it ends.
+echo "$app ($(du -sh "$app" | cut -f1)); install with: rm -rf /Applications/Patter.app && cp -R $app /Applications/"

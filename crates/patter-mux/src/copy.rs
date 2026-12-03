@@ -4,7 +4,9 @@
 //! server shows the selection, copies it and leaves.
 //!
 //! The cursor keeps its row by id ([`RowId`]), so it stays on its text
-//! while output scrolls the screen.
+//! while output scrolls the screen, and the view is held on its text too
+//! ([`CopyMode::hold`]; tmux holds it the same way): what is being read
+//! and selected does not run away under the cursor.
 
 use patter_keys::{KeyCode, Mods};
 use patter_vt::search::find_all;
@@ -53,6 +55,10 @@ pub struct CopyMode {
     count: usize,
     /// The last search: its text, and whether it went down.
     search: Option<(String, bool)>,
+    /// The view as copy mode last left it: its top row and the display
+    /// offset. Tells a view moved by output (offset 0 before and after,
+    /// another top row) from one the user moved (the wheel).
+    view: (RowId, usize),
 }
 
 impl CopyMode {
@@ -65,7 +71,33 @@ impl CopyMode {
         let (line, col) =
             if term.display_offset() == 0 { (top + c.row.min(rows - 1), c.col) } else { (top + rows - 1, 0) };
         let row = term.line(line)?.id();
-        Some(CopyMode { at: Pos { row, col: col.min(cols - 1) }, line, anchor: None, count: 0, search: None })
+        let view = (term.line(top)?.id(), term.display_offset());
+        Some(CopyMode { at: Pos { row, col: col.min(cols - 1) }, line, anchor: None, count: 0, search: None, view })
+    }
+
+    /// The view now: its top row and the display offset.
+    fn view_now(term: &Terminal) -> Option<(RowId, usize)> {
+        Some((term.line(term.view_top())?.id(), term.display_offset()))
+    }
+
+    /// Whether output moved the view since copy mode last placed it (the
+    /// screen scrolled while the view followed it).
+    fn moved_by_output(&self, term: &Terminal) -> bool {
+        CopyMode::view_now(term).is_some_and(|now| now.0 != self.view.0 && now.1 == 0 && self.view.1 == 0)
+    }
+
+    /// Puts the view back on the rows it showed when output has scrolled
+    /// the screen (call it before drawing): the text under the cursor
+    /// stays where it is. Where the rows are gone (no scrollback, the
+    /// alternate screen) the view cannot be held; the cursor still keeps
+    /// its row for as long as it exists.
+    pub fn hold(&mut self, term: &mut Terminal) {
+        if self.moved_by_output(term)
+            && let Some(line) = term.find_row(self.view.0)
+        {
+            term.scroll_to_line(line);
+            self.view.1 = term.display_offset();
+        }
     }
 
     /// The cursor's absolute line and column.
@@ -74,23 +106,47 @@ impl CopyMode {
         match term.find_row(self.at.row) {
             Some(l) => self.line = l,
             None => {
-                self.line = self.line.min(last);
+                // Trimmed from a full scrollback (it was older than every
+                // line left): the oldest line is the nearest. Gone some
+                // other way (a clear, a resize): the line of that number.
+                let trimmed = term.line(0).is_some_and(|r| self.at.row < r.id());
+                self.line = if trimmed { 0 } else { self.line.min(last) };
                 if let Some(r) = term.line(self.line) {
                     self.at.row = r.id();
                 }
             }
         }
-        (self.line, self.at.col.min(term.size().cols as usize - 1))
+        // (On a wide character's first cell, whatever was written there
+        // since.)
+        let mut col = self.at.col.min(term.size().cols as usize - 1);
+        if let Some(row) = term.line(self.line) {
+            while col > 0 && row.cell(col).is_spacer() {
+                col -= 1;
+            }
+        }
+        (self.line, col)
     }
 
     /// The cursor in the view (row, column), keeping it in the view when
-    /// the view moved without it (the wheel).
+    /// the user moved the view without it (the wheel). Not when output
+    /// moved it: the cursor and a selection being made stay on their text
+    /// (the cursor is then shown at the view's edge nearest to it).
     pub fn in_view(&mut self, term: &Terminal) -> (usize, usize) {
         let (line, col) = self.cursor(term);
         let (top, rows) = (term.view_top(), term.size().rows as usize);
-        let line = line.clamp(top, top + rows - 1);
-        self.put(term, line, col);
-        (line - top, col)
+        let shown = line.clamp(top, top + rows - 1);
+        if !self.moved_by_output(term) {
+            self.put(term, shown, col);
+            self.seen(term);
+        }
+        (shown - top, col)
+    }
+
+    /// The view is where copy mode wants it.
+    fn seen(&mut self, term: &Terminal) {
+        if let Some(v) = CopyMode::view_now(term) {
+            self.view = v;
+        }
     }
 
     /// A selection is being made.
@@ -100,9 +156,19 @@ impl CopyMode {
 
     /// The selection from the anchor to the cursor (both cells included).
     pub fn selection(&mut self, term: &Terminal) -> Option<Selection> {
-        let (a, kind) = self.anchor?;
+        let (mut a, kind) = self.anchor?;
         let (line, col) = self.cursor(term);
-        let al = term.find_row(a.row)?;
+        let al = match term.find_row(a.row) {
+            Some(l) => l,
+            // Where it began was trimmed from the scrollback: from the
+            // oldest line left.
+            None => {
+                let oldest = term.line(0).filter(|r| a.row < r.id())?;
+                a = Pos { row: oldest.id(), col: 0 };
+                self.anchor = Some((a, kind));
+                0
+            }
+        };
         let cur = Pos { row: self.at.row, col };
         let anchor = |p: Pos, col: usize| Anchor { row: p.row, col };
         let mut s = match kind {
@@ -130,11 +196,19 @@ impl CopyMode {
             return Outcome::Moved;
         }
         self.search = Some((text.to_string(), down));
-        self.again(term, false)
+        let out = self.again(term, false);
+        self.seen(term);
+        out
     }
 
     /// A key (`code` with `mods`, as the bindings see it).
     pub fn key(&mut self, term: &mut Terminal, code: KeyCode, mods: Mods) -> Outcome {
+        let out = self.key_in(term, code, mods);
+        self.seen(term);
+        out
+    }
+
+    fn key_in(&mut self, term: &mut Terminal, code: KeyCode, mods: Mods) -> Outcome {
         if mods.alt || mods.logo {
             return Outcome::Moved;
         }
@@ -370,9 +444,13 @@ fn prev(term: &Terminal, (l, c): (usize, usize)) -> Option<((usize, usize), bool
     }
 }
 
-/// `w`: the start of the next word (a line's end ends a word too).
+/// `w`: the start of the next word (a line's end ends a word too). With
+/// no word after this one: this word's last character, as vi (not the
+/// last cell of the screen, blank rows away).
 fn word_forward(term: &Terminal, p: (usize, usize), big: bool) -> (usize, usize) {
     let k = class(term, p.0, p.1, big);
+    // Where to stay if nothing follows.
+    let mut stay = p;
     let mut p = p;
     if k != 0 {
         loop {
@@ -381,20 +459,22 @@ fn word_forward(term: &Terminal, p: (usize, usize), big: bool) -> (usize, usize)
             if ended || class(term, q.0, q.1, big) != k {
                 break;
             }
+            stay = q;
         }
     }
     while class(term, p.0, p.1, big) == 0 {
-        let Some((q, _)) = next(term, p) else { return p };
+        let Some((q, _)) = next(term, p) else { return stay };
         p = q;
     }
     p
 }
 
 /// `e`: the end of this word or the next.
-fn word_end(term: &Terminal, p: (usize, usize), big: bool) -> (usize, usize) {
-    let Some((mut p, _)) = next(term, p) else { return p };
+fn word_end(term: &Terminal, start: (usize, usize), big: bool) -> (usize, usize) {
+    let Some((mut p, _)) = next(term, start) else { return start };
     while class(term, p.0, p.1, big) == 0 {
-        let Some((q, _)) = next(term, p) else { return p };
+        // No word after this one: the cursor stays.
+        let Some((q, _)) = next(term, p) else { return start };
         p = q;
     }
     let k = class(term, p.0, p.1, big);
@@ -580,5 +660,259 @@ mod tests {
         let (k, mods) = ctrl('y');
         m.key(&mut t, k, mods);
         assert_eq!((m.cursor(&t), t.view_top()), ((3, 0), 2), "ctrl+y: the view, not the cursor");
+    }
+
+    /// Review, exploratory (passes): wide characters: a step is a character, a selection takes
+    /// whole characters.
+    #[test]
+    fn explore_wide_characters() {
+        // "日本語 abc": 日 at 0-1, 本 at 2-3, 語 at 4-5, blank 6, abc 7-9.
+        let mut t = term("日本語 abc\n");
+        let mut m = CopyMode::new(&t).unwrap();
+        keys(&mut m, &mut t, "g");
+        assert_eq!(m.cursor(&t), (0, 0));
+        keys(&mut m, &mut t, "l");
+        assert_eq!(m.cursor(&t), (0, 2));
+        keys(&mut m, &mut t, "v");
+        assert_eq!(text(&mut m, &t), "本");
+        keys(&mut m, &mut t, "l");
+        assert_eq!(m.cursor(&t), (0, 4));
+        assert_eq!(text(&mut m, &t), "本語");
+        keys(&mut m, &mut t, "hh");
+        assert_eq!(m.cursor(&t), (0, 0));
+        assert_eq!(text(&mut m, &t), "日本", "backwards: the anchor's character is in");
+        keys(&mut m, &mut t, "vw");
+        assert_eq!(m.cursor(&t), (0, 7), "abc");
+        keys(&mut m, &mut t, "b");
+        assert_eq!(m.cursor(&t), (0, 0));
+        keys(&mut m, &mut t, "e");
+        assert_eq!(m.cursor(&t), (0, 4), "on 語, not on its second cell");
+        keys(&mut m, &mut t, "$");
+        assert_eq!(m.cursor(&t), (0, 9));
+        // A rectangle over the first cells of wide characters takes them whole.
+        let mut t = term("日本語\nabcdef\n");
+        let mut m = CopyMode::new(&t).unwrap();
+        keys(&mut m, &mut t, "gl");
+        let (k, mods) = ctrl('v');
+        m.key(&mut t, k, mods);
+        keys(&mut m, &mut t, "j");
+        assert_eq!(m.cursor(&t), (1, 2));
+        assert_eq!(text(&mut m, &t), "本\nc");
+    }
+
+    /// Review, exploratory (passes): selections at the edges: the last column, backwards, a
+    /// rectangle and lines made upwards.
+    #[test]
+    fn explore_selection_edges() {
+        // Row 0 is full (20 columns), not wrapped.
+        let mut t = term("aaaaaaaaaaaaaaaaaaab\nalpha beta\ngamma delta\n");
+        let mut m = CopyMode::new(&t).unwrap();
+        keys(&mut m, &mut t, "g$");
+        assert_eq!(m.cursor(&t), (0, 19));
+        keys(&mut m, &mut t, "v");
+        assert_eq!(text(&mut m, &t), "b");
+        keys(&mut m, &mut t, "j");
+        assert_eq!(m.cursor(&t), (1, 19));
+        assert_eq!(text(&mut m, &t), "b\nalpha beta");
+        keys(&mut m, &mut t, "v");
+        // Backwards over a line's end: from (2, 4) up to (1, 6).
+        keys(&mut m, &mut t, "Gk04lvk2l");
+        assert_eq!(m.cursor(&t), (1, 6));
+        assert_eq!(text(&mut m, &t), "beta\ngamma");
+        keys(&mut m, &mut t, "v");
+        // A rectangle made up and to the left: columns 2 to 9 of both.
+        keys(&mut m, &mut t, "j09l");
+        let (k, mods) = ctrl('v');
+        m.key(&mut t, k, mods);
+        keys(&mut m, &mut t, "k7h");
+        assert_eq!(m.cursor(&t), (1, 2));
+        assert_eq!(text(&mut m, &t), "pha beta\nmma delt");
+        m.key(&mut t, k, mods);
+        // Lines, upwards.
+        keys(&mut m, &mut t, "jVk");
+        assert_eq!(text(&mut m, &t), "alpha beta\ngamma delta");
+        // `o` in a rectangle and back.
+        keys(&mut m, &mut t, "V0v3lo");
+        assert_eq!(m.cursor(&t), (1, 0));
+        assert_eq!(text(&mut m, &t), "alph");
+    }
+
+    /// Review, exploratory (passes): counts, and motions at the first and last lines.
+    #[test]
+    fn explore_counts_and_ends() {
+        let mut t = term("one two three four five six\nx\n");
+        // 20 columns: "one two three four f" wraps into "ive six"; then "x".
+        let mut m = CopyMode::new(&t).unwrap();
+        keys(&mut m, &mut t, "g10l");
+        assert_eq!(m.cursor(&t), (0, 10));
+        keys(&mut m, &mut t, "0");
+        assert_eq!(m.cursor(&t), (0, 0));
+        keys(&mut m, &mut t, "3w");
+        assert_eq!(m.cursor(&t), (0, 14), "four");
+        keys(&mut m, &mut t, "w");
+        assert_eq!(m.cursor(&t), (0, 19), "five, begun on the last column");
+        keys(&mut m, &mut t, "e");
+        assert_eq!(m.cursor(&t), (1, 2), "its end is on the next row");
+        keys(&mut m, &mut t, "2b");
+        assert_eq!(m.cursor(&t), (0, 14));
+        keys(&mut m, &mut t, "99999999999999999999k9999h");
+        assert_eq!(m.cursor(&t), (0, 0));
+        keys(&mut m, &mut t, "bhk");
+        assert_eq!(m.cursor(&t), (0, 0));
+        keys(&mut m, &mut t, "99j");
+        assert_eq!(m.cursor(&t), (3, 0));
+        keys(&mut m, &mut t, "G$wle");
+        assert_eq!(m.cursor(&t).0, 3, "still on the last line");
+        for (k, mods) in [ctrl('d'), ctrl('f'), ctrl('e'), ctrl('u'), ctrl('b'), ctrl('y')] {
+            m.key(&mut t, k, mods);
+            let (l, c) = m.cursor(&t);
+            assert!(l < t.line_count() && c < 20);
+        }
+        // An empty terminal.
+        let mut t = Terminal::new(GridSize { cols: 2, rows: 1 }, TermOptions::default());
+        let mut m = CopyMode::new(&t).unwrap();
+        keys(&mut m, &mut t, "hjklwbeWBE0^$gGHMLvVoy5j3wnN");
+        let (l, c) = m.cursor(&t);
+        assert!(l == 0 && c < 2);
+    }
+
+    /// Review R6: `w` and `e` with no word after the cursor. vi leaves the
+    /// cursor on the last word (its last character); here it goes to the
+    /// bottom right cell of the screen, blank rows away.
+    #[test]
+    fn w_and_e_after_the_last_word() {
+        let mut t = term("one two\n");
+        // Line 0 "one two"; lines 1 to 3 blank.
+        let mut m = CopyMode::new(&t).unwrap();
+        keys(&mut m, &mut t, "gw");
+        assert_eq!(m.cursor(&t), (0, 4), "two");
+        keys(&mut m, &mut t, "w");
+        assert_eq!(m.cursor(&t), (0, 6), "no next word: the last word's end, as vi");
+        keys(&mut m, &mut t, "e");
+        assert_eq!(m.cursor(&t), (0, 6), "no next word");
+    }
+
+    /// Review R4: as the server's frame calls it (`in_view` for each frame):
+    /// output that scrolls the screen while copy mode is on must leave the
+    /// cursor and a selection being made on their text (D-94: "it stays on
+    /// its text while output scrolls"; tmux holds the view still).
+    #[test]
+    fn output_while_selecting_keeps_the_selection() {
+        let mut t = term("a\nb\nc\n");
+        let mut m = CopyMode::new(&t).unwrap();
+        keys(&mut m, &mut t, "kkV");
+        assert_eq!(m.cursor(&t), (1, 0));
+        assert_eq!(text(&mut m, &t), "b");
+        // Four more lines: "b" is in the scrollback now.
+        t.advance(b"d\r\ne\r\nf\r\ng\r\n", &mut NoHost);
+        m.in_view(&t); // a frame is drawn
+        assert_eq!(m.cursor(&t), (1, 0), "still on b");
+        assert_eq!(text(&mut m, &t), "b", "the selection is what was selected");
+    }
+
+    /// Review R5: rows trimmed from a full scrollback while copy mode is on.
+    #[test]
+    fn scrollback_trimmed_under_the_cursor() {
+        let mut t = Terminal::new(
+            GridSize { cols: 20, rows: 4 },
+            TermOptions { scrollback_lines: 5, ..TermOptions::default() },
+        );
+        t.advance(b"1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7\r\n8\r\n", &mut NoHost);
+        // Lines 1..5 in the scrollback (5), 6 7 8 and a blank on screen.
+        assert_eq!(t.line_count(), 9);
+        let mut m = CopyMode::new(&t).unwrap();
+        keys(&mut m, &mut t, "g3jv");
+        assert_eq!(m.cursor(&t), (3, 0), "on 4");
+        // Two more lines: 1 and 2 are trimmed, 4 is line 1 now.
+        t.advance(b"9\r\n10\r\n", &mut NoHost);
+        assert_eq!(m.cursor(&t), (1, 0), "still on 4");
+        assert_eq!(text(&mut m, &t), "4");
+        // Five more: 4 itself is gone. The nearest line left is the oldest.
+        t.advance(b"11\r\n12\r\n13\r\n14\r\n15\r\n", &mut NoHost);
+        let _ = m.selection(&t);
+        assert_eq!(m.cursor(&t), (0, 0), "the oldest line");
+    }
+
+    /// Review, exploratory: random keys and output, a small scrollback,
+    /// resizes: the cursor stays inside, nothing panics.
+    #[test]
+    fn explore_random_keys() {
+        struct Rng(u64);
+        impl Rng {
+            fn below(&mut self, n: u64) -> u64 {
+                self.0 ^= self.0 << 13;
+                self.0 ^= self.0 >> 7;
+                self.0 ^= self.0 << 17;
+                self.0 % n.max(1)
+            }
+        }
+        let mut rng = Rng(0x1357_9bdf_2468_ace1);
+        let all = "hjklwbeWBE0^$gGHMLvVoy /?nN123459q";
+        let texts: [&[u8]; 8] = [
+            b"word another\r\n",
+            "日本語 テスト e\u{301}\r\n".as_bytes(),
+            b"\r\n",
+            b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r\n",
+            b"\x1b[?1049h",
+            b"\x1b[?1049l",
+            b"\x1b[2J\x1b[H",
+            "x\t\u{1f600}y  z.z,z\r\n".as_bytes(),
+        ];
+        for round in 0..300 {
+            let size = GridSize { cols: 2 + rng.below(12) as u16, rows: 1 + rng.below(5) as u16 };
+            let mut t =
+                Terminal::new(size, TermOptions { scrollback_lines: rng.below(8) as usize, ..TermOptions::default() });
+            for _ in 0..rng.below(10) {
+                t.advance(texts[rng.below(4) as usize], &mut NoHost);
+            }
+            let Some(mut m) = CopyMode::new(&t) else { panic!("round {round}: no copy mode") };
+            for _ in 0..120 {
+                match rng.below(12) {
+                    0 => t.advance(texts[rng.below(texts.len() as u64) as usize], &mut NoHost),
+                    1 => t.resize(GridSize { cols: 2 + rng.below(12) as u16, rows: 1 + rng.below(5) as u16 }),
+                    2 => t.scroll_display(ScrollDelta::Lines(rng.below(7) as isize - 3)),
+                    3 => {
+                        let c = ['u', 'd', 'b', 'f', 'y', 'e', 'v', 'c'][rng.below(8) as usize];
+                        let (k, mods) = ctrl(c);
+                        m.key(&mut t, k, mods);
+                    }
+                    4 => {
+                        let k = [
+                            KeyCode::Left,
+                            KeyCode::Right,
+                            KeyCode::Up,
+                            KeyCode::Down,
+                            KeyCode::Home,
+                            KeyCode::End,
+                            KeyCode::PageUp,
+                            KeyCode::PageDown,
+                            KeyCode::Escape,
+                            KeyCode::Enter,
+                        ][rng.below(10) as usize];
+                        m.key(&mut t, k, Mods::default());
+                    }
+                    5 => {
+                        m.search(&mut t, ["a", "z", "日", "word", ""][rng.below(5) as usize], rng.below(2) == 0);
+                    }
+                    _ => {
+                        let c = all.chars().nth(rng.below(all.chars().count() as u64) as usize).unwrap();
+                        let (k, mods) = ch(c);
+                        m.key(&mut t, k, mods);
+                    }
+                }
+                let (cols, rows) = (t.size().cols as usize, t.size().rows as usize);
+                let (l, c) = m.cursor(&t);
+                assert!(l < t.line_count() && c < cols, "round {round}: {l},{c}");
+                let (vr, vc) = m.in_view(&t);
+                assert!(vr < rows && vc < cols, "round {round}: view {vr},{vc}");
+                assert!(!t.line(m.cursor(&t).0).unwrap().cell(m.cursor(&t).1).is_spacer() || m.cursor(&t).1 == 0);
+                if let Some(s) = m.selection(&t) {
+                    let _ = s.text(&t, "");
+                    let mut g = patter_session::gestures::Gestures::default();
+                    g.set_selection(s);
+                    let _ = g.spans(&t, " ");
+                }
+            }
+        }
     }
 }

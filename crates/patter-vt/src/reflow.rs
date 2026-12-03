@@ -55,11 +55,18 @@ pub(crate) fn reflow(rows: Vec<Row>, cols: usize, points: &mut [Point], ids: &mu
         if wrapped {
             continue;
         }
-        let has_point = points.iter().any(|p| p.row >= first && p.row <= i);
+        // A point at the very start of its line stays there whatever becomes
+        // of the line (the placement's mark on the grid's first row): it
+        // does not make the line one to rebuild.
+        let at_start = |p: &Point| p.row == first && p.col == 0 && !p.pending;
+        let has_point = points.iter().any(|p| p.row >= first && p.row <= i && !at_start(p));
         if line.len() == 1
             && !has_point
             && let Some((n, fill)) = fits(&line[0], cols)
         {
+            for (m, _) in moved.iter_mut().zip(points.iter()).filter(|(_, p)| p.row == first) {
+                *m = Point { row: out.len(), col: 0, pending: false };
+            }
             let mut row = line.pop().unwrap();
             row.resize(cols, fill);
             // After the text, the fill (as a rebuilt row would have it).
