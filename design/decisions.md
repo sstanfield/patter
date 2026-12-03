@@ -2799,6 +2799,55 @@ of the renderer and I think it gives us some finer Mac specific control".
   x86_64-unknown-linux-gnu`, and tested on the X11 machine.
 - `PATTER_BACKEND` now means `x11` or `wayland`. patter 0.4.0.
 
+**D-105 The event loop on X11 waits, and any thread can wake it** (closes
+tf-updates.md M-1 and M-9; the M4 acceptance criterion "idle CPU 0%" on
+X11, open since M4).
+
+- **What was wrong.** With `blocking_event_loop` miniquad's X11 loop
+  waited in `XNextEvent` and its Wayland loop in a `poll` of the display:
+  `window::schedule_update()` from the reader thread queued a request
+  nobody looked at until the next key or pointer event. So patter ran the
+  other loop, which draws every vsync, idle or not. And `schedule_update`
+  took the display's lock, which the loops read with
+  `try_lock().unwrap()`: a wake at the wrong moment was a panic of the
+  main thread (M-9).
+- **Now** (`crates/patter-miniquad/src/native/wake.rs`): the loops wait on
+  the window system's connection and on a pipe. `schedule_update` sets a
+  flag and, if it was not set, writes one byte: no lock, no channel, no
+  window needed, so a wake is safe from any thread, before the window
+  exists and after it is gone (patter's `ALIVE` lock around it is gone).
+  The loop empties the pipe and reads the flag once per turn, in that
+  order, so a request between the two leaves its byte and the next wait
+  returns at once: none is lost. Requests to the loop (cursor shape,
+  window size) and the quit flags wake it too. The loops take the lock
+  with `lock()`.
+- **When a waiting loop draws:** when the turn handled events, when an
+  update was asked for, and for the first frame. Upstream drew only when
+  asked; patter's `App` is drawn after events and on wakes on every
+  platform (things that bite, 10), and the copy now does that itself.
+- **X11 waits by default; Wayland does not yet.** The wake is in both
+  loops, but the waiting loop has been run only on X11 (under Xvfb, and
+  Steve's machine is X11). Wayland keeps drawing every vsync until it has
+  been tried under a compositor; `PATTER_BLOCKING=1` turns the waiting
+  loop on there, `PATTER_BLOCKING=0` gives X11 the old one.
+- **Measured** (the X11 machine, Xvfb, release build, a shell idle at its
+  prompt for 5 seconds): 0 clock ticks of CPU with the waiting loop, 1104
+  with the loop that draws every frame (software OpenGL with no vsync
+  under Xvfb, more than two cores' worth; on a real display it was a
+  frame's work 60 times a second).
+- **Tests:** `wake.rs`'s `a_request_is_taken_once_and_ends_a_wait`;
+  `crates/patter-miniquad/tests/wake.rs` opens a window whose loop waits,
+  and from another thread counts the frames of an idle second (none) and
+  of five wakes (five), then lets four threads wake it two thousand times
+  each and orders the quit (under Xvfb; against the old loop it never
+  returns); `mq.rs` `the_loop_waits_and_a_wake_needs_no_window`.
+- **For Steve on X11** (try-me section 11): every draw now follows an
+  event or a wake, so anything that used to animate for free must have
+  asked for its frames. Output, the first frame and a child's exit were
+  checked under Xvfb; keys, the pointer, blinking, the bell, popups and
+  input methods need a person (or `xdotool`, once it is installed there).
+  patter 0.4.1.
+
 ## Review (2026-12-01, after M8)
 
 Four independent reviewers (core resize and reflow; fonts; renderers and

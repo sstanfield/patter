@@ -487,7 +487,11 @@ miniquad fallback there was removed, D-104):
   (D-47), and the text of a key the app used is dropped (D-53); X11's
   "minimized"/"restored" are focus out/in (D-54); quit requests are
   cancelled and passed to the app. Mouse events get the
-  modifiers tracked from key events (`held`). On X11 the clipboard's
+  modifiers tracked from key events (`held`). The loop waits for events
+  and wakes on X11 and draws every vsync on Wayland (`waits_by_default`;
+  `WindowConfig::blocking`, from `PATTER_BLOCKING`, overrides either), and
+  the `Waker` is `miniquad::window::schedule_update`, which takes no lock
+  and needs no window (D-105). On X11 the clipboard's
   primary selection is `x11_primary.rs` (D-59): a second X connection on a
   thread of its own that owns PRIMARY and asks its owner, with libX11
   loaded by `dlopen`.
@@ -513,9 +517,11 @@ the licences (MIT OR Apache-2.0) are beside it. The only dependency is
 | `native.rs` | What the two window backends share: `NativeDisplayData`, the request channel, the `Clipboard` trait |
 | `native/linux_x11.rs`, `native/linux_x11/` | The X11 backend: the loop, libX11 and GLX bindings, key codes, XInput, the clipboard, drag and drop |
 | `native/linux_wayland.rs`, `native/linux_wayland/` | The Wayland backend: libwayland and xkbcommon bindings, xdg-shell, decorations, the clipboard |
+| `native/wake.rs` | Waking the loop from any thread (patter's, not upstream's, D-105): a pipe the loops wait on next to the window system's connection, and the flag `schedule_update` sets |
 | `native/egl.rs` | EGL (Wayland, and X11 when asked) |
 | `native/gl.rs` | The GL bindings, loaded by name at start |
 | `native/module.rs` | Loads the system's libraries with `dlopen` (`declare_module!`), so one binary serves X11 and Wayland and links to neither |
+| `../tests/wake.rs` | Beside `src/`: opens a window whose loop waits; another thread counts the frames of an idle second (none) and of its wakes, then wakes it from four threads at once and orders the quit. Needs an X server, skips without `DISPLAY`: `xvfb-run -a cargo test -p patter-miniquad --test wake` |
 
 What differs from the rest of the workspace, for now:
 
@@ -530,10 +536,21 @@ What differs from the rest of the workspace, for now:
 - **Edition 2018**, upstream's.
 
 Changes so far: the X11 clipboard's text was a `static mut`; it is behind
-a lock (`linux_x11/clipboard.rs`). The open items (waking the loop, the
-title, focus, whether a key types, `delete_texture`: tf-updates.md M-1 to
-M-10) are to be fixed here, each with its test. From macOS the crate is
-type-checked and linted with
+a lock (`linux_x11/clipboard.rs`). And the loop can be woken from any
+thread (D-105, which closed tf-updates.md M-1 and M-9): with
+`blocking_event_loop` the X11 and Wayland loops wait on the window
+system's connection and on a pipe (`native/wake.rs`), and
+`window::schedule_update()` sets a flag and writes a byte to it, with no
+lock and no window needed, so it is safe before the window exists and
+after it is gone. The loops take the display's lock with `lock()`
+(upstream's `try_lock().unwrap()` panicked when a wake held it). A waiting
+loop draws when its turn handled events, when an update was asked for, and
+for the first frame (`turn` in `linux_x11.rs`; upstream drew only when
+asked); a turn with nothing to do waits and draws nothing. Requests to the
+loop (`request` in `lib.rs`) and the quit flags wake it too. The open
+items (the title, focus, whether a key types, `delete_texture`, the scale
+event: tf-updates.md M-2, M-3, M-10, M-7, M-4) are to be fixed here, each
+with its test. From macOS the crate is type-checked and linted with
 
 ```sh
 cargo clippy --target x86_64-unknown-linux-gnu -p patter-miniquad -p patter-platform -p patter-render-miniquad -p patter --all-targets -- -D warnings
@@ -840,7 +857,9 @@ pitter. No pixels, fonts or window system.
   opens that window at start, so the screenshot has it with the real
   renderer's and window's values.
 - **Timings:** `patter --stats` prints frames, frame times and parse rate
-  every second. `PATTER_BLOCKING=1|0` forces the event loop mode;
+  every second. `PATTER_BLOCKING=1|0` makes the event loop on X11 and
+  Wayland wait for events and wakes (`1`) or draw every vsync (`0`); not
+  set, X11 waits and Wayland draws (D-105).
   `PATTER_BACKEND=x11|wayland` picks the Linux window system.
 
 ## patter-mux
@@ -1108,10 +1127,14 @@ macOS).
   Nothing to change? `redraw_last()`.
 - **A wake that does not draw:** draws follow events and wakes. Anything
   that changes what is on screen without an event must wake
-  (`Term::request_frame`). On X11 and Wayland a wake from another thread is
-  not seen until the next OS event (tf-updates.md M-1), which is why those
-  run non-blocking for now. On macOS (native) a plain mouse move does not
-  draw.
+  (`Term::request_frame`). On X11 the loop waits and a wake from another
+  thread ends the wait through a pipe (`patter-miniquad`'s
+  `native/wake.rs`, D-105), so there too nothing is drawn that neither an
+  event nor a wake asked for: a forgotten wake shows as a screen that is
+  stale until the next event (`PATTER_BLOCKING=0` gives the loop that
+  draws every vsync, to compare). Wayland still draws every vsync by
+  default, which hides a forgotten wake. On macOS (native) a plain mouse
+  move does not draw.
 - **AppKit re-enters:** `NSWindow::setContentSize` (and other calls the app
   makes through `Platform`) can call the view's methods before returning.
   In `macos.rs` every event goes through `post()`, which queues while the

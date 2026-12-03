@@ -10,9 +10,10 @@ line under "At a glance"; their write-ups are removed.*
 OpenGL (`VENDORED.md` there says where it came from). patter no longer
 depends on the crate from crates.io, so the miniquad items below (M-n) are
 patter's own to fix, in its tree. They stay listed here until they are
-fixed. None of the open ones is fixed yet; the one change made to the copy
-so far is that the X11 clipboard's text, a `static mut` upstream, is behind
-a lock.
+fixed. Fixed in the copy so far: M-1 and M-9 (the event loop waits and any
+thread can wake it, D-105; see "Done" below). The other change made to the
+copy is that the X11 clipboard's text, a `static mut` upstream, is behind a
+lock.
 
 The items also still describe upstream miniquad 0.4.11, which Turbo
 Ferret's demo backend (`turbo-ferret-miniquad`) uses and stays on, should
@@ -22,7 +23,7 @@ patter draws Turbo Ferret's popups with its own renderers.
 **On macOS patter does not use miniquad at all.** It has had its own AppKit
 window and Metal renderer since D-52 (2026-11-30), and the miniquad
 fallback there (`PATTER_BACKEND=miniquad`) was removed on 2026-12-03
-(D-104). M-8 and the macOS halves of M-1, M-2 and M-5 no longer concern
+(D-104). M-8 and the macOS halves of M-2 and M-5 no longer concern
 patter; their text is kept for upstream. On X11, patter takes miniquad's
 "minimized"/"restored" events as focus out/in (D-54), which covers M-3
 there until the copy has real focus events.
@@ -33,13 +34,11 @@ Open, most important first:
 
 | Item | What | Blocks |
 |---|---|---|
-| M-1 | Wake miniquad's blocking loop from another thread | idle CPU 0% on X11/Wayland (M4 acceptance) |
 | T-7 | Fonts over shared or mapped bytes | memory: 295 MB resident once an Apple emoji is shown (85 MB without); index scans peak at 440 MB |
 | M-3 | Focus in/out events | focus reporting, hollow cursor on X11/Wayland (D-54 approximates) |
 | M-2 | Set the window title at runtime | OSC 0/2 on X11/Wayland |
 | M-8 | macOS activation and the "minimized" events | not patter's any more: the macOS fallback is gone (D-104). Upstream only |
 | M-7 | `delete_texture` leaves a stale binding | nothing (patter never deletes textures) |
-| M-9 | `schedule_update` from another thread can panic the main loop (`try_lock().unwrap()`) | nothing now (patter no longer calls it on X11/Wayland); it comes back with M-1 |
 | M-10 | Whether a key event types text (Num Lock) | keypad digits as text under the kitty keyboard protocol on X11/Wayland |
 | M-4 | Scale-factor change event | nothing (patter checks on resize) |
 | M-5, M-6 | PRIMARY / clipboard, IME preedit | nothing in patter now; Turbo Ferret's own use |
@@ -48,50 +47,31 @@ Open, most important first:
 | U-1 to U-5, U-8, U-9 | Turbo Ferret UI papercuts (U-1 now also: shortcuts in menu items; U-8: a message window to read; U-9: a menu opened low loses its top) | nothing (workarounds in `popups.rs`) |
 
 Done (kept here as one line each; the details are in Turbo Ferret's
-`design/decisions-and-status.md` and patter's D-65):
+`design/decisions-and-status.md` and patter's D-65 and D-105):
 
 - **T-2** OS/2, post and name tables, **T-3** faces of a `.ttc`, **T-4** CFF
   outlines, **T-5** color glyphs (sbix, CBDT, COLR v0), **U-7** UI fallback
   fonts: Turbo Ferret `7c44927` (2026-12-01). patter uses all of them (T-5
   since M7: D-66 to D-68).
+- **M-1** Wake the waiting event loop from another thread: in patter's
+  copy, `crates/patter-miniquad/src/native/wake.rs` (D-105, 2026-12-03).
+  The loops wait on the display and on a pipe that `schedule_update`
+  writes to. X11 waits by default (idle CPU 0%, the M4 criterion); Wayland
+  only with `PATTER_BLOCKING=1` until it has been run under a compositor.
+- **M-9** `schedule_update` from another thread could panic the main loop:
+  with M-1, same file (D-105, 2026-12-03). It takes no lock now, and the
+  loops take the display's with `lock()`, not `try_lock().unwrap()`.
 
 ## Show stoppers
 
-### M-1 Wake the blocking event loop from another thread (miniquad: X11, Wayland, macOS)
+None open; M-1 was the only one.
 
-**Need.** patter parses the child's output on a reader thread and must make
-the main thread draw (`PLAN.md` 5.1). With `blocking_event_loop = true`,
-`miniquad::window::schedule_update()` only queues a request on a channel;
-the loop is blocked in `XNextEvent` (X11), in `poll` on the Wayland fd and
-the key-repeat timerfd (Wayland), or in `nextEventMatchingMask:untilDate:
-distantFuture` (macOS), and does not return until some OS event arrives. So
-output appears only when the mouse moves or a key is pressed.
-
-**Why a show stopper.** Without it, the only working mode is the
-non-blocking loop (vsync paced): every frame is drawn 60 times a second even
-when idle, so "idle CPU 0%" (M4 acceptance) cannot be met on X11, Steve's
-daily driver.
-
-**What patter does now.** X11 and Wayland: the non-blocking loop
-(`blocking_event_loop = false`, `swap_interval = 1`); `PATTER_BLOCKING=1`
-forces blocking mode once the copy can wake. macOS: patter's own window
-wakes through a run-loop source and does not use miniquad. (While patter
-had the macOS fallback, its waker posted an `NSApplicationDefined` event
-after `schedule_update()`, `[NSApp postEvent:atStart:]`, documented as safe
-from any thread; the loop woke, saw the request and drew.)
-
-**Suggested change.** Make `schedule_update()` wake the loop:
-- X11: a pipe (or eventfd) created at startup; `schedule_update` writes a
-  byte; the loop, instead of a blind `XNextEvent` when nothing is pending,
-  `poll`s `ConnectionNumber(display)` and the pipe, drains the pipe, then
-  handles pending X events. (Alternatively `XSendEvent` of a `ClientMessage`
-  to the window from a second display connection; the pipe is simpler and
-  needs no X calls off the main thread.)
-- Wayland: add the same pipe as a third `pollfd` next to the display fd and
-  the key-repeat timerfd.
-- macOS (upstream only; patter's copy has no macOS code): post an
-  application-defined `NSEvent`, as patter's fallback did.
-- Keep the request channel; the wake is only to end the wait.
+**Upstream miniquad 0.4.11 still has M-1 and M-9**, and Turbo Ferret's demo
+backend (`turbo-ferret-miniquad`) uses it. The change to offer is the
+copy's `crates/patter-miniquad/src/native/wake.rs` and the loops' use of it
+(`turn` in `linux_x11.rs`, `poll_new_event` in `linux_wayland.rs`).
+Upstream's macOS loop, which the copy does not have, needs a wake of its
+own (an application-defined `NSEvent` posted to `NSApp`).
 
 ## Needed for M4 behaviour (not blocking acceptance)
 
@@ -165,24 +145,6 @@ the two events are focus (M-3). **Change.** Activate with
 `window_minimized_event` call from `windowDidMove:`; report focus as focus
 (M-3) and minimizing only from `windowDidMiniaturize:` / X11 `UnmapNotify`
 / the Wayland toplevel state.
-
-### M-9 `schedule_update` from another thread can panic the main loop (miniquad: X11, Wayland)
-
-**Bug** (found by review, 2026-12-01; by reading, not seen). The X11 and
-Wayland main loops read miniquad's shared display state with
-`native_display().try_lock().unwrap()`, once per loop iteration and once
-per event (`linux_x11.rs`, `linux_wayland.rs`). `window::schedule_update()`
-takes the same lock with `lock()` and sends on a channel while holding it.
-Called from another thread (which is its purpose), it can hold the lock at
-the moment the main loop's `try_lock` runs: `WouldBlock`, the `unwrap`
-panics, the window is gone. Rare (the lock is held some 60 ns per wake),
-but a terminal wakes thousands of times a second under output. **Now.**
-patter calls `schedule_update` only when miniquad's loop blocks
-(`PATTER_BLOCKING=1`); by default the loop on X11/Wayland does not block
-(M-1) and the call did nothing there anyway. **Change.** `lock()` instead
-of `try_lock().unwrap()` in the main loops (or keep the wake flag in an
-atomic outside the mutex). Needed before M-1 is useful: a blocking loop is
-woken exactly this way.
 
 ### M-10 Whether a key types (miniquad: X11, Wayland)
 

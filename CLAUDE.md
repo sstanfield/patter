@@ -35,16 +35,21 @@ see what he has not pushed yet.
   fourth review changed). His reports come back as bug fixes; record each
   in `design/decisions.md` next to the decision it touches. He uses patter
   and pitter daily on the Mac.
-- **Versions:** patter 0.4.0, pitter 0.6.1 (each has its own; see "Rules").
+- **Versions:** patter 0.4.1, pitter 0.6.1 (each has its own; see "Rules").
 - **miniquad is patter's own now** (2026-12-03, D-102 to D-104, "miniquad
   in the tree" in `design/decisions.md`): `crates/patter-miniquad` is
   miniquad 0.4.11 cut down to X11 and Wayland (Android, iOS, wasm, Windows
   and macOS removed; the macOS fallback `PATTER_BACKEND=miniquad` is gone
   with it). A Windows port, when there is one, is Win32 and Direct3D 11
-  (D-103; Steve has no Windows machine now). What is open in the copy is
-  `tf-updates.md`'s M-n list (the event-loop wake, M-1 with M-9, first: it
-  is what idle CPU on X11 waits for), then its review (`unsafe` blocks
-  without `// SAFETY:`, the lints allowed by name in its `lib.rs`).
+  (D-103; Steve has no Windows machine now). The event loop on X11 now
+  waits and any thread can wake it (D-105: idle CPU is 0, M-1 and M-9
+  closed; Wayland has the wake but still draws every vsync by default,
+  until it has been tried under a compositor). Steve has not yet used the
+  waiting loop by hand on X11 (try-me section 11). Still open in the copy:
+  the title at runtime (M-2), focus events (M-3), whether a key types
+  (M-10), texture deletion (M-7); then its review (`unsafe` blocks
+  without `// SAFETY:`, the lints allowed by name in its `lib.rs`,
+  edition 2018).
   Wayland can be tested on the Linux machine once Steve installs a
   compositor there (asked: `sway weston wtype grim wl-clipboard xdotool
   xorg-xprop`).
@@ -90,8 +95,8 @@ see what he has not pushed yet.
   Steve's tmux settings (D-93; manual 11.9 maps tmux to pitter).
 - **Known gaps (by design for now):** each milestone's "Not done" lists in
   `design/decisions.md` (M6: no match count in the search bar; the context
-  menu leaves out Open Link when there is none). X11/Wayland idle CPU waits
-  for tf-updates.md M-1. Helix is untested (not installed).
+  menu leaves out Open Link when there is none). Wayland draws every vsync
+  (idle CPU is not 0 there, D-105). Helix is untested (not installed).
 
 ## Layout
 
@@ -181,11 +186,13 @@ REP_CASES=30000 cargo test --release -p patter-vt --test csi rep_equals   # REP 
 cargo check --target x86_64-unknown-linux-gnu --workspace --all-targets   # from macOS: the Linux code at least type-checks
 cargo check -p patter-unicode -p patter-vt -p patter-pty -p patter-font -p patter-render --target x86_64-pc-windows-gnu   # CI's Windows check
 xvfb-run -a cargo test -p patter-platform primary -- --nocapture   # Linux: the PRIMARY selection between two clients (skips without a display)
+xvfb-run -a cargo test -p patter-miniquad --test wake         # Linux: a waiting event loop woken from another thread, idle in between (opens a window: skips without a display)
 cargo +nightly fuzz run advance -- -max_len=4096             # in crates/patter-vt/fuzz; seed corpus/advance from tests/corpus
 ```
 
-Variables some tests and the program read: `PATTER_BLOCKING=1` (X11: block
-in the event loop, for tf-updates.md M-1), `FUZZ_SEED`, `REFLOW_RUNS`,
+Variables some tests and the program read: `PATTER_BLOCKING=1` or `0` (the
+event loop on Linux waits for events and wakes, or draws every vsync; the
+default is to wait on X11 and not on Wayland, D-105), `FUZZ_SEED`, `REFLOW_RUNS`,
 `CACHE_FUZZ_STEPS`, `MORX_FUZZ_ITER` (longer or repeatable runs of the
 tests that name them), `KEY_GAP_MS` (pitter's `measure`).
 
@@ -287,9 +294,12 @@ tests that name them), `KEY_GAP_MS` (pitter's `measure`).
    must fall back to `State::print`.
 10. **The window's back buffer is not kept**: every `App::draw` draws the
    whole window (`redraw_last()` when nothing changed). Draws happen after
-   events and on wakes; on X11/Wayland a wake from another thread is not
-   noticed until the next OS event (tf-updates.md M-1), so miniquad runs
-   non-blocking there for now. macOS wakes through a run-loop source.
+   events and on wakes, and on X11 only then: its loop waits (D-105), so
+   whatever changes the picture without an event (a timer, an animation,
+   output) must wake it (`Waker`), or the window shows the old frame until
+   the pointer moves. A wake is a byte on a pipe the loop waits on
+   (`patter-miniquad`'s `native/wake.rs`); Wayland has it too but still
+   draws every vsync by default. macOS wakes through a run-loop source.
    AppKit calls back into the view while the application runs (setting the
    window size resizes the view at once): `macos.rs` queues those events
    (`post`); never call the `App` from a view method directly.

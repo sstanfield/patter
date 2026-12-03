@@ -109,7 +109,7 @@ patter [options] [-e command [args...]]
 | `--print-default-config` | Print a configuration file with every setting at its default |
 | `--list-fonts` | List the fonts patter can find |
 | `-c class` (also `--class`) | The window class on X11, the app id on Wayland (default `patter`, which the desktop entry expects); ignored on macOS |
-| `-v`, `--version` | The version and what it was built from: `patter 0.4.0 (main e401bf9, release, aarch64-apple-darwin, 2026-12-03 18:05 UTC, rustc 1.100.1)`. A `+` after the commit means the sources had changes that were not committed. The branch and commit are left out when the sources were not a git repository of their own (unpacked from an archive, or inside some other repository) |
+| `-v`, `--version` | The version and what it was built from: `patter 0.4.1 (main e401bf9, release, aarch64-apple-darwin, 2026-12-03 18:05 UTC, rustc 1.100.1)`. A `+` after the commit means the sources had changes that were not committed. The branch and commit are left out when the sources were not a git repository of their own (unpacked from an archive, or inside some other repository) |
 | `-h`, `--help` | Help |
 
 The command runs in a pseudo-terminal with these in its environment:
@@ -652,22 +652,23 @@ on. The complete list, each sequence with its test, is
     the program.
   - Colours are treated as sRGB.
 - **Linux, X11:** a window drawn with OpenGL 3.3. The window code is
-  patter's own copy of miniquad. Clipboard and PRIMARY selection are as in
-  section 5.
+  patter's own copy of miniquad. The window sleeps when idle (0% CPU).
+  Clipboard and PRIMARY selection are as in section 5.
 - **Linux, Wayland:** set `backend = "wayland"` (or
   `PATTER_BACKEND=wayland`). It runs, but has had less testing. There's no
   primary selection between programs, and no focus events.
 
-On X11 and Wayland patter redraws at the display's rate even when idle, so
-it uses a little CPU. The fix belongs in patter's copy of miniquad and is
-not made yet.
+On Wayland patter still redraws at the display's rate even when idle, so
+it uses a little CPU. The event loop that sleeps is there too, but it has
+not been tried under a compositor yet, so it is not the default:
+`PATTER_BLOCKING=1` turns it on.
 
 Environment variables patter reads:
 
 | Variable | Effect |
 |---|---|
 | `PATTER_BACKEND` | `x11` / `wayland`: the window system on Linux. Not read on macOS |
-| `PATTER_BLOCKING` | `1` / `0`: force the event loop on X11 and Wayland to wait for events, or not |
+| `PATTER_BLOCKING` | The event loop on X11 and Wayland. `1`: it waits for events and output, and sleeps when idle. `0`: it redraws at the display's rate, idle or not. Not set: `1` on X11, `0` on Wayland. No effect on macOS |
 | `PATTER_SCREENSHOT` | `file.ppm`: when the program exits, write the final screen as an image (for bug reports and tests) |
 | `PATTER_SHOW` | `about` / `help`: open that window at start (with `PATTER_SCREENSHOT`, for tests) |
 | `XDG_CONFIG_HOME`, `HOME` | Where the configuration is looked for |

@@ -474,9 +474,39 @@ to check here.
       (`crates/patter-miniquad`), not the one from crates.io. Everything
       on Linux should be as before: start, type, resize, copy and paste,
       the middle-click selection. Say if anything differs.
-- [ ] Builds and runs. Idle CPU isn't 0% yet (miniquad can't be woken from
-      another thread, tf-updates.md M-1; to be fixed in patter's copy):
-      note the figure.
+- [ ] Builds and runs.
+- [ ] (new, D-105, patter 0.4.1) Idle CPU: with the shell at its prompt,
+      `top` shows patter at about 0%. The event loop on X11 now waits
+      for events and for output; before, it drew a frame at the
+      display's rate, idle or not. Note the figure.
+- [ ] (new, D-105) Nothing is stale. Every draw now follows an event or a
+      wake from another thread, so anything that used to be drawn only
+      because the next frame came anyway would now show late, or not
+      until you move the mouse. Output, the first frame and a child's
+      exit were checked under Xvfb; these need you. Keep your hands off
+      the mouse where it says so:
+      - Typing echoes at once.
+      - `for i in 1 2 3; do echo $i; sleep 1; done` with the mouse
+        still: each number appears as it comes, one a second.
+      - `cursor_blink = true`, then `printf '\e[1 q'` (a blinking
+        block): the cursor blinks, evenly, with nothing else going on.
+      - The visual bell: `sleep 2; printf '\a'` with the mouse still:
+        the flash comes and ends by itself.
+      - A selection drag follows the pointer; held past the top or
+        bottom edge with the pointer still, it keeps scrolling.
+      - Resizing the window redraws as it goes, and after the last
+        step.
+      - Popups: the context menu, the search bar (Ctrl+Shift+F) and
+        About open, fade in, and close, each without a further key or
+        mouse move; the search bar's caret blinks.
+      - With an input method, if you use one: its candidates show and
+        the chosen text arrives at once.
+
+      The window title still stays "patter" on X11 (tf-updates.md M-2);
+      that is not this change. If anything is stale, say which, and try
+      the same with `PATTER_BLOCKING=0 patter` (the old loop, which
+      draws every frame): if it is right there, the new loop is at
+      fault.
 - [ ] `cargo run -p patter-render-miniquad --example check`: says
       "all scenes match". If not, send the output and the images it names.
       (Your first run had 18 scenes one level off; text blending changed
@@ -517,6 +547,12 @@ to check here.
         to offer other programs).
 - [ ] Wayland (`PATTER_BACKEND=wayland`): starts and types. No focus events
       expected there.
+- [ ] (new, D-105) Wayland, once a compositor is at hand:
+      `PATTER_BLOCKING=1 PATTER_BACKEND=wayland patter` runs the waiting
+      loop there (without the variable Wayland still draws every frame;
+      the waiting loop has not been run under a compositor). The same
+      checks as for X11 above: idle CPU about 0%, and nothing stale. If
+      it holds, say so: it can then be the default there too.
 - [ ] Throughput against alacritty: `time cat bigfile` in each (the plan
       wants patter within 1.5×).
 
