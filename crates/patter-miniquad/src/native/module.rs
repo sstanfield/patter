@@ -7,8 +7,8 @@ pub enum Error {
 impl Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::DlOpenError(msg) => write!(f, "Shared library open error:\n{msg}"),
-            Self::DlSymError(msg) => write!(f, "Shared library symlink error:\n{msg}"),
+            Self::DlOpenError(msg) => write!(f, "the library {msg} could not be loaded"),
+            Self::DlSymError(msg) => write!(f, "a library has no {msg}"),
         }
     }
 }

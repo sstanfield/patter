@@ -23,13 +23,18 @@ pub enum X11Error {
     GLXError(String),
     /// No X server answered (`DISPLAY` not set, or naming one that is gone).
     NoDisplay,
+    EGLError(String),
+    /// Neither GLX nor EGL could be used: what each said.
+    NoContext(String),
 }
 impl std::fmt::Display for X11Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::LibraryNotFound(e) => write!(f, "Library not found error: {e}"),
-            Self::GLXError(msg) => write!(f, "GLX error:\n{msg}"),
+            Self::LibraryNotFound(e) => write!(f, "{e}"),
+            Self::GLXError(msg) => write!(f, "GLX: {msg}"),
             Self::NoDisplay => write!(f, "no X server to connect to"),
+            Self::EGLError(msg) => write!(f, "EGL: {msg}"),
+            Self::NoContext(msg) => write!(f, "no OpenGL context ({msg})"),
         }
     }
 }
@@ -397,19 +402,18 @@ impl X11Display {
     }
 }
 
+/// Runs the window on GLX until it closes. An error before a window was
+/// made, when GLX cannot be used here: the caller may try EGL.
 unsafe fn glx_main_loop<F>(
-    mut display: X11Display,
+    display: &mut X11Display,
     conf: &crate::conf::Conf,
     f: &mut Option<F>,
     screen: i32,
-) -> Result<(), X11Display>
+) -> Result<(), X11Error>
 where
     F: 'static + FnOnce() -> Box<dyn EventHandler>,
 {
-    let mut glx = match glx::Glx::init(&mut display.libx11, display.display, screen, conf) {
-        Ok(glx) => glx,
-        _ => return Err(display),
-    };
+    let mut glx = glx::Glx::init(&mut display.libx11, display.display, screen, conf)?;
     let visual = glx.visual;
     let depth = glx.depth;
     display.window = display.libx11.create_window(display.root, display.display, visual, depth, conf);
@@ -465,31 +469,28 @@ where
     Ok(())
 }
 
+/// Runs the window on EGL until it closes. An error before a window was
+/// made, when EGL cannot be used here: the caller may try GLX.
 unsafe fn egl_main_loop<F>(
-    mut display: X11Display,
+    display: &mut X11Display,
     conf: &crate::conf::Conf,
     f: &mut Option<F>,
-) -> Result<(), X11Display>
+) -> Result<(), X11Error>
 where
     F: 'static + FnOnce() -> Box<dyn EventHandler>,
 {
-    let mut egl_lib = match egl::LibEgl::try_load().ok() {
-        Some(glx) => glx,
-        _ => return Err(display),
-    };
+    let mut egl_lib = egl::LibEgl::try_load()?;
 
-    display.window = display.libx11.create_window(display.root, display.display, std::ptr::null_mut(), 0, conf);
-
-    let made = egl::create_egl_context(
+    // The context first: a failure leaves no window behind.
+    let (context, config, egl_display) = egl::create_egl_context(
         &mut egl_lib,
         display.display as *mut _,
         conf.platform.framebuffer_alpha,
         conf.sample_count,
-    );
-    let (context, config, egl_display) = match made {
-        Ok(made) => made,
-        Err(_) => return Err(display),
-    };
+    )
+    .map_err(|e| X11Error::EGLError(e.to_string()))?;
+
+    display.window = display.libx11.create_window(display.root, display.display, std::ptr::null_mut(), 0, conf);
 
     let egl_surface = (egl_lib.eglCreateWindowSurface)(egl_display, config, display.window, std::ptr::null_mut());
 
@@ -589,7 +590,7 @@ where
         (libx11.XkbSetDetectableAutoRepeat)(x11_display, true as _, std::ptr::null_mut());
 
         libx11.load_extensions(x11_display);
-        let display = X11Display {
+        let mut display = X11Display {
             empty_cursor: x_cursor::create_empty_cursor(x11_display, x11_root, &mut libx11),
             display: x11_display,
             root: x11_root,
@@ -604,26 +605,30 @@ where
             cursor_visible: true,
         };
 
-        match conf.platform.linux_x11_gl {
-            crate::conf::LinuxX11Gl::GLXOnly => {
-                glx_main_loop(display, conf, f, x11_screen).ok().unwrap();
-            }
-            crate::conf::LinuxX11Gl::EGLOnly => {
-                egl_main_loop(display, conf, f).ok().unwrap();
-            }
-            crate::conf::LinuxX11Gl::GLXWithEGLFallback => {
-                if let Err(display) = glx_main_loop(display, conf, f, x11_screen) {
-                    egl_main_loop(display, conf, f).ok().unwrap();
-                }
-            }
-            crate::conf::LinuxX11Gl::EGLWithGLXFallback => {
-                if let Err(display) = egl_main_loop(display, conf, f) {
-                    glx_main_loop(display, conf, f, x11_screen).ok().unwrap();
-                }
-            }
+        // An error of either loop comes before it has made a window, so
+        // the other can be tried, and with neither the caller hears why
+        // (upstream unwrapped the second: a panic where Wayland, or a
+        // message, could have followed).
+        let display = &mut display;
+        let ran = match conf.platform.linux_x11_gl {
+            crate::conf::LinuxX11Gl::GLXOnly => glx_main_loop(display, conf, f, x11_screen),
+            crate::conf::LinuxX11Gl::EGLOnly => egl_main_loop(display, conf, f),
+            crate::conf::LinuxX11Gl::GLXWithEGLFallback => match glx_main_loop(display, conf, f, x11_screen) {
+                Err(glx) => egl_main_loop(display, conf, f).map_err(|egl| X11Error::NoContext(format!("{glx}; {egl}"))),
+                ran => ran,
+            },
+            crate::conf::LinuxX11Gl::EGLWithGLXFallback => match egl_main_loop(display, conf, f) {
+                Err(egl) => glx_main_loop(display, conf, f, x11_screen)
+                    .map_err(|glx| X11Error::NoContext(format!("{egl}; {glx}"))),
+                ran => ran,
+            },
+        };
+        if ran.is_err() {
+            // The loops close the connection when they end; here none ran.
+            (display.libx11.XCloseDisplay)(display.display);
         }
+        ran
     }
-    Ok(())
 }
 
 #[cfg(test)]

@@ -1395,7 +1395,7 @@ impl RenderingBackend for GlContext {
                 let vb = self.buffers[vb.0];
 
                 if cached_attr
-                    .map_or(true, |cached_attr| attribute != cached_attr.attribute || cached_attr.gl_vbuf != vb.gl_buf)
+                    .is_none_or(|cached_attr| attribute != cached_attr.attribute || cached_attr.gl_vbuf != vb.gl_buf)
                 {
                     self.cache.bind_buffer(GL_ARRAY_BUFFER, vb.gl_buf, vb.index_type);
 

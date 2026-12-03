@@ -21,14 +21,7 @@
 // What clippy says of upstream's code beyond the lints upstream allowed
 // itself (above). Each line here is a debt: the review of this crate
 // (D-102) removes them one by one, with the code they hide.
-#![allow(
-    clippy::unnecessary_map_or,
-    clippy::needless_range_loop,
-    clippy::result_large_err,
-    clippy::missing_transmute_annotations,
-    clippy::macro_metavars_in_unsafe,
-    clippy::unnecessary_unwrap
-)]
+#![allow(clippy::macro_metavars_in_unsafe)]
 
 pub mod conf;
 mod event;

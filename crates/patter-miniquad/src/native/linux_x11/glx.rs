@@ -126,12 +126,11 @@ impl LibGlx {
     }
 
     pub unsafe fn get_procaddr(&self, procname: &str) -> Option<unsafe extern "C" fn() -> ()> {
-        if self.glxGetProcAddress.is_some() {
-            let name = std::ffi::CString::new(procname).unwrap();
-            self.glxGetProcAddress.expect("non-null function pointer")(name.as_ptr() as _)
-        } else if self.glxGetProcAddressARB.is_some() {
-            let name = std::ffi::CString::new(procname).unwrap();
-            self.glxGetProcAddressARB.expect("non-null function pointer")(name.as_ptr() as _)
+        let name = std::ffi::CString::new(procname).ok()?;
+        if let Some(get) = self.glxGetProcAddress {
+            get(name.as_ptr() as _)
+        } else if let Some(get) = self.glxGetProcAddressARB {
+            get(name.as_ptr() as _)
         } else {
             self.module.get_symbol(procname).ok()
         }
@@ -324,10 +323,10 @@ impl Glx {
     pub unsafe fn swap_interval(&mut self, display: *mut Display, window: GLXWindow, ctx: GLXContext, interval: i32) {
         self.libgl.glxMakeCurrent.unwrap()(display, window, ctx);
 
-        if self.extensions.glxSwapIntervalExt.is_some() {
-            self.extensions.glxSwapIntervalExt.unwrap()(display, window, interval);
-        } else if self.extensions.glxSwapIntervalMesa.is_some() {
-            self.extensions.glxSwapIntervalMesa.unwrap()(interval);
+        if let Some(swap_interval) = self.extensions.glxSwapIntervalExt {
+            swap_interval(display, window, interval);
+        } else if let Some(swap_interval) = self.extensions.glxSwapIntervalMesa {
+            swap_interval(interval);
         };
     }
 }
