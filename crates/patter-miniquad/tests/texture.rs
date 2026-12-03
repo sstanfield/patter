@@ -12,8 +12,8 @@ use std::sync::Mutex;
 
 use miniquad::conf::{Conf, LinuxBackend, Platform};
 use miniquad::{
-    window, Bindings, BufferLayout, BufferSource, BufferType, BufferUsage, EventHandler, PipelineParams, ShaderMeta,
-    ShaderSource, UniformBlockLayout, VertexAttribute, VertexFormat,
+    Bindings, BufferLayout, BufferSource, BufferType, BufferUsage, EventHandler, PipelineParams, ShaderMeta,
+    ShaderSource, UniformBlockLayout, VertexAttribute, VertexFormat, window,
 };
 
 const VERTEX: &str = "#version 100

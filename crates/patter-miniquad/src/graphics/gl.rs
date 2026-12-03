@@ -16,7 +16,7 @@
 
 use std::ffi::CString;
 
-use crate::{window, ResourceManager};
+use crate::{ResourceManager, window};
 
 mod cache;
 
@@ -252,7 +252,10 @@ impl Texture {
                     );
                 }
                 TextureSource::Bytes(source) => {
-                    assert!(params.kind == TextureKind::Texture2D, "incompatible TextureKind and TextureSource. Cubemaps require TextureSource::Array of 6 textures.");
+                    assert!(
+                        params.kind == TextureKind::Texture2D,
+                        "incompatible TextureKind and TextureSource. Cubemaps require TextureSource::Array of 6 textures."
+                    );
                     glTexImage2D(
                         GL_TEXTURE_2D,
                         0,
@@ -1773,7 +1776,7 @@ impl RenderingBackend for GlContext {
 
 #[cfg(test)]
 mod context_tests {
-    use super::{features_of, gl_version, info_log, Texture, TextureOrRenderbuffer, Textures};
+    use super::{Texture, TextureOrRenderbuffer, Textures, features_of, gl_version, info_log};
     use crate::graphics::TextureId;
 
     #[test]

@@ -203,11 +203,7 @@ impl Decorations {
     }
 
     fn libdecor(&mut self) -> Option<&mut LibDecor> {
-        if let Decorations::LibDecor { libdecor, .. } = self {
-            Some(libdecor)
-        } else {
-            None
-        }
+        if let Decorations::LibDecor { libdecor, .. } = self { Some(libdecor) } else { None }
     }
 }
 
@@ -363,9 +359,10 @@ pub(super) const FALLBACK_BAR_HEIGHT: i32 = fallback::Decorations::BAR_HEIGHT;
 mod fallback {
     use crate::{
         native::linux_wayland::{
+            WaylandPayload,
             extensions::viewporter::{wp_viewport, wp_viewport_interface, wp_viewporter},
             libwayland_client::*,
-            shm, WaylandPayload,
+            shm,
         },
         wl_request, wl_request_constructor,
     };

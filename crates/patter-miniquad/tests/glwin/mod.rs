@@ -13,9 +13,9 @@ use std::rc::Rc;
 
 use miniquad::conf::{Conf, LinuxBackend, LinuxX11Gl, Platform};
 use miniquad::{
-    window, Bindings, BufferId, BufferLayout, BufferSource, BufferType, BufferUsage, EventHandler, FilterMode,
+    Bindings, BufferId, BufferLayout, BufferSource, BufferType, BufferUsage, EventHandler, FilterMode,
     MipmapFilterMode, PassAction, Pipeline, PipelineParams, RenderingBackend, ShaderMeta, ShaderSource, TextureFormat,
-    TextureId, TextureKind, TextureParams, TextureWrap, UniformBlockLayout, VertexAttribute, VertexFormat,
+    TextureId, TextureKind, TextureParams, TextureWrap, UniformBlockLayout, VertexAttribute, VertexFormat, window,
 };
 
 struct Stage;

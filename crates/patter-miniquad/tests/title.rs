@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use miniquad::conf::{Conf, LinuxBackend, Platform};
-use miniquad::{window, EventHandler};
+use miniquad::{EventHandler, window};
 
 const FIRST: &str = "patter-miniquad title test, first";
 /// As a program would send it: the control characters do not arrive.

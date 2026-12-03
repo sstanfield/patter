@@ -21,7 +21,7 @@ mod x11;
 use std::sync::Mutex;
 
 use miniquad::conf::{Conf, LinuxBackend, Platform};
-use miniquad::{window, EventHandler, KeyCode, KeyMods};
+use miniquad::{EventHandler, KeyCode, KeyMods, window};
 
 const TITLE: &str = "patter-miniquad keycode test";
 

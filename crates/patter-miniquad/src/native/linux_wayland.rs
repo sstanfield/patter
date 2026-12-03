@@ -18,8 +18,9 @@ use libxkbcommon::*;
 use crate::{
     event::{EventHandler, KeyCode, KeyMods, MouseButton},
     native::{
+        NativeDisplayData, Request,
         compose::{Compose, Composed},
-        egl, NativeDisplayData, Request,
+        egl,
     },
 };
 
@@ -1663,8 +1664,8 @@ mod tests {
     use core::ffi::{c_char, c_int};
     use std::collections::VecDeque;
     use std::ffi::{CStr, CString};
-    use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::{Duration, Instant};
 
     /// How long a test's process may run before it counts as hung.
@@ -1900,9 +1901,11 @@ mod tests {
         /// Answers the client from a thread of its own from here on, for
         /// the client's calls that wait for the compositor (a roundtrip).
         fn serve(mut self, mut answer: impl FnMut(&mut Compositor, &Request) + Send + 'static) {
-            std::thread::spawn(move || loop {
-                for r in self.requests(20) {
-                    answer(&mut self, &r);
+            std::thread::spawn(move || {
+                loop {
+                    for r in self.requests(20) {
+                        answer(&mut self, &r);
+                    }
                 }
             });
         }
@@ -1912,11 +1915,7 @@ mod tests {
     fn bound(requests: &[Request], registry: u32, interface: &str) -> Option<u32> {
         requests.iter().filter(|r| r.object == registry && r.opcode == 0).find_map(|r| {
             let (name, next) = r.string(1);
-            if name == interface {
-                Some(r.word(next + 1))
-            } else {
-                None
-            }
+            if name == interface { Some(r.word(next + 1)) } else { None }
         })
     }
 
@@ -2030,7 +2029,7 @@ mod tests {
         fn keymap_text(&mut self, comp: &Compositor, text: &[u8]) {
             // SAFETY: a new descriptor, written from a live slice.
             let fd = unsafe {
-                let fd = libc::memfd_create(b"keymap\0".as_ptr().cast(), libc::MFD_CLOEXEC);
+                let fd = libc::memfd_create(c"keymap".as_ptr(), libc::MFD_CLOEXEC);
                 assert!(fd >= 0);
                 assert_eq!(libc::write(fd, text.as_ptr().cast(), text.len()), text.len() as isize);
                 fd
@@ -2634,7 +2633,10 @@ mod tests {
         alone("a_libdecor_without_plugins_still_gives_a_window", || {
             let empty = std::env::temp_dir().join(format!("patter-wayland-test-no-plugins-{}", std::process::id()));
             std::fs::create_dir_all(&empty).unwrap();
-            std::env::set_var("LIBDECOR_PLUGIN_DIR", &empty);
+            // SAFETY: `alone` runs this test by itself in a process of its own,
+            // and no other thread is running yet that could read the
+            // environment.
+            unsafe { std::env::set_var("LIBDECOR_PLUGIN_DIR", &empty) };
             let has_toplevel = decorated_by_libdecor();
             let _ = std::fs::remove_dir(&empty);
             // `run`: assert!(!display.xdg_toplevel.is_null())
@@ -2674,7 +2676,10 @@ mod tests {
     fn a_window_that_asks_for_no_multisampling_gets_a_config_without_it() {
         alone("a_window_that_asks_for_no_multisampling_gets_a_config_without_it", || {
             const GLOBALS: &[(&str, u32)] = &[("wl_compositor", 4), ("wl_shm", 1)];
-            std::env::set_var("LIBGL_ALWAYS_SOFTWARE", "1");
+            // SAFETY: `alone` runs this test by itself in a process of its own,
+            // and no other thread is running yet that could read the
+            // environment.
+            unsafe { std::env::set_var("LIBGL_ALWAYS_SOFTWARE", "1") };
             let (c, comp) = connect(GLOBALS);
             let mut registries: Vec<u32> = Vec::new();
             comp.serve(move |comp, r| {

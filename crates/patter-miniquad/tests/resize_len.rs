@@ -10,7 +10,7 @@
 
 mod glwin;
 
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// One texel's worth of data, and after it what lies behind a caller's
 /// short slice in memory.

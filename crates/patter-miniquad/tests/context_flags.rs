@@ -12,7 +12,7 @@
 
 mod glwin;
 
-use miniquad::gl::{glGetIntegerv, GLint};
+use miniquad::gl::{GLint, glGetIntegerv};
 
 /// `GL_CONTEXT_FLAGS` (OpenGL 3.0 and later).
 const GL_CONTEXT_FLAGS: u32 = 0x821E;

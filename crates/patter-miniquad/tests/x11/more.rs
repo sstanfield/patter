@@ -3,10 +3,10 @@
 //! single key presses, the keyboard's map and the X error handler.
 //! Functions are looked up in libX11 by name when they are called.
 
-use std::ffi::{c_char, c_int, c_long, c_short, c_uint, c_ulong, c_void, CString};
+use std::ffi::{CString, c_char, c_int, c_long, c_short, c_uint, c_ulong, c_void};
 use std::time::{Duration, Instant};
 
-use super::{symbol, KeyEvent, Window, X};
+use super::{KeyEvent, Window, X, symbol};
 
 /// X's `Atom`.
 pub type Atom = c_ulong;

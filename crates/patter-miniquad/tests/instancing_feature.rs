@@ -40,7 +40,9 @@ void main() {
 
 #[test]
 fn where_instancing_is_claimed_two_instances_are_drawn() {
-    std::env::set_var("MESA_EXTENSION_OVERRIDE", "-GL_ARB_instanced_arrays");
+    // SAFETY: the one test of this process, before it starts a thread:
+    // nothing else reads the environment.
+    unsafe { std::env::set_var("MESA_EXTENSION_OVERRIDE", "-GL_ARB_instanced_arrays") };
     let Some((version, pixel)) = glwin::with_context(|ctx| {
         let info = ctx.info();
         if !info.features.instancing {

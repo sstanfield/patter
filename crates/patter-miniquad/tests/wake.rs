@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use miniquad::conf::{Conf, LinuxBackend, Platform};
-use miniquad::{window, EventHandler};
+use miniquad::{EventHandler, window};
 
 static DRAWS: AtomicUsize = AtomicUsize::new(0);
 static DONE: AtomicBool = AtomicBool::new(false);

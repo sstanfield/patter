@@ -17,12 +17,12 @@
 
 mod x11;
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use miniquad::conf::{Conf, LinuxBackend, Platform};
-use miniquad::{window, EventHandler};
+use miniquad::{EventHandler, window};
 
 const TITLE: &str = "patter-miniquad silent owner test";
 const LIMIT: Duration = Duration::from_secs(6);

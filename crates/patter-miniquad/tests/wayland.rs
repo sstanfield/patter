@@ -24,12 +24,12 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use miniquad::conf::{Conf, LinuxBackend, Platform};
-use miniquad::{window, EventHandler, KeyMods};
+use miniquad::{EventHandler, KeyMods, window};
 
 const APP_ID: &str = "patter-miniquad-wayland-test";
 /// Set in the child, which opens the window: whether its loop waits.

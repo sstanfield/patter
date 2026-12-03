@@ -1,6 +1,6 @@
 #![allow(dead_code, non_snake_case, clippy::upper_case_acronyms)]
 
-use super::{libx11::*, X11Error};
+use super::{X11Error, libx11::*};
 
 use crate::native::module;
 
@@ -513,7 +513,7 @@ pub unsafe extern "C" fn gl_choose_fbconfig(
 
 #[cfg(test)]
 mod fbconfig_tests {
-    use super::{gl_choose_fbconfig, GLFBConfig};
+    use super::{GLFBConfig, gl_choose_fbconfig};
 
     /// Review of the copy: between configurations that miss nothing and
     /// have the wanted color sizes, the sizes of the other buffers decide

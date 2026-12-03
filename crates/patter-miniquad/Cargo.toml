@@ -3,8 +3,7 @@ name = "patter-miniquad"
 description = "patter's window and OpenGL layer for X11 and Wayland: a trimmed copy of miniquad 0.4.11 (see VENDORED.md)."
 version = "0.4.11"
 authors = ["not-fl3 <not.fl3@gmail.com>", "patter's authors"]
-# Upstream's edition; the code is not yet moved to the workspace's.
-edition = "2018"
+edition.workspace = true
 rust-version.workspace = true
 license = "MIT OR Apache-2.0"
 publish = false

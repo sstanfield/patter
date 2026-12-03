@@ -115,7 +115,7 @@ impl Compose {
             }
             let mut table = (lib.xkb_compose_table_new_from_locale)(context, locale.as_ptr(), 0);
             if table.is_null() {
-                table = (lib.xkb_compose_table_new_from_locale)(context, b"C\0".as_ptr().cast(), 0);
+                table = (lib.xkb_compose_table_new_from_locale)(context, c"C".as_ptr(), 0);
             }
             if table.is_null() {
                 (lib.xkb_context_unref)(context);

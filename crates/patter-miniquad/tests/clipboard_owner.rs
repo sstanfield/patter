@@ -14,12 +14,12 @@
 
 mod x11;
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use miniquad::conf::{Conf, LinuxBackend, Platform};
-use miniquad::{window, EventHandler};
+use miniquad::{EventHandler, window};
 
 const TITLE: &str = "patter-miniquad clipboard owner test";
 const TEXT: &str = "copied in the window: ünïcödé 中文";

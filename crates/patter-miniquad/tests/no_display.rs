@@ -13,8 +13,8 @@
 //! No window is opened and no X server is needed.
 #![cfg(target_os = "linux")]
 
-use miniquad::conf::{Conf, LinuxBackend, Platform};
 use miniquad::EventHandler;
+use miniquad::conf::{Conf, LinuxBackend, Platform};
 
 struct Nothing;
 
@@ -25,11 +25,14 @@ impl EventHandler for Nothing {
 
 #[test]
 fn with_no_x_server_wayland_is_tried() {
-    // The one test of this process: nothing else reads the environment.
-    // Display 64999: no socket of that name, and no such TCP port.
-    std::env::set_var("DISPLAY", ":64999");
-    // No compositor either, even on a machine that runs one.
-    std::env::set_var("WAYLAND_DISPLAY", "patter-test-no-such-compositor");
+    // Display 64999: no socket of that name, and no such TCP port. No
+    // compositor either, even on a machine that runs one.
+    // SAFETY: the one test of this process, and no other thread of it is
+    // running yet: nothing else reads the environment.
+    unsafe {
+        std::env::set_var("DISPLAY", ":64999");
+        std::env::set_var("WAYLAND_DISPLAY", "patter-test-no-such-compositor");
+    }
     let conf = Conf {
         platform: Platform { linux_backend: LinuxBackend::X11WithWaylandFallback, ..Default::default() },
         ..Default::default()

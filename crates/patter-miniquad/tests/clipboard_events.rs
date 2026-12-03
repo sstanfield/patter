@@ -22,12 +22,12 @@
 
 mod x11;
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use miniquad::conf::{Conf, LinuxBackend, Platform};
-use miniquad::{window, EventHandler, KeyCode, KeyMods};
+use miniquad::{EventHandler, KeyCode, KeyMods, window};
 
 const TITLE: &str = "patter-miniquad clipboard events test";
 const TEXT: &str = "text of another program";

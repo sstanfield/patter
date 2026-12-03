@@ -13,7 +13,7 @@ mod x11;
 use std::sync::Mutex;
 
 use miniquad::conf::{Conf, LinuxBackend, Platform};
-use miniquad::{window, EventHandler, KeyCode, KeyMods};
+use miniquad::{EventHandler, KeyCode, KeyMods, window};
 
 const TITLE: &str = "patter-miniquad input test";
 
@@ -59,11 +59,7 @@ fn keypad(x: &x11::X, window: x11::Window) -> Result<(), String> {
     let seven = x.key_for(0xff95).ok_or("the keyboard has no keypad 7")?;
     let decimal = x.key_for(0xff9f).ok_or("the keyboard has no keypad decimal")?;
     let expect = |got: Vec<String>, want: &[&str]| {
-        if got == want {
-            Ok(())
-        } else {
-            Err(format!("the keypad: got {:?}, expected {:?}", got, want))
-        }
+        if got == want { Ok(()) } else { Err(format!("the keypad: got {:?}, expected {:?}", got, want)) }
     };
     // Num Lock off: Home and Delete, and no character.
     expect(typed(x, window, seven, 0, 2)?, &["down Home", "up Home"])?;

@@ -14,7 +14,7 @@
 mod glwin;
 
 use miniquad::conf::LinuxX11Gl;
-use miniquad::gl::{glGetIntegerv, GLint};
+use miniquad::gl::{GLint, glGetIntegerv};
 
 /// `GL_SAMPLE_BUFFERS`: 1 if the framebuffer drawn to is multisampled.
 const GL_SAMPLE_BUFFERS: u32 = 0x80A8;

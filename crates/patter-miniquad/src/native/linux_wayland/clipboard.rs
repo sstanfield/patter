@@ -11,8 +11,8 @@ use super::*;
 use crate::{wl_request, wl_request_constructor};
 
 use core::ffi::{c_char, c_int, c_void};
-use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 /// The names text goes by on the clipboard, best first: Wayland programs

@@ -20,12 +20,12 @@
 
 mod x11;
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use miniquad::conf::{Conf, LinuxBackend, Platform};
-use miniquad::{window, EventHandler};
+use miniquad::{EventHandler, window};
 
 const TITLE: &str = "patter-miniquad incr test";
 const MIB: usize = 1024 * 1024;
@@ -56,10 +56,8 @@ impl EventHandler for Reader {
             BEFORE.store(resident(), Ordering::SeqCst);
             let got = window::clipboard_get();
             // Only its length and its ends are kept: the text is dropped.
-            let kept =
-                got.map(
-                    |t| if t.len() > 64 { format!("{} bytes, ending {:?}", t.len(), &t[t.len() - 8..]) } else { t },
-                );
+            let kept = got
+                .map(|t| if t.len() > 64 { format!("{} bytes, ending {:?}", t.len(), &t[t.len() - 8..]) } else { t });
             AFTER.store(resident(), Ordering::SeqCst);
             *READ.lock().unwrap() = Some(kept);
         }

@@ -1,6 +1,6 @@
 use super::libwayland_client::{
-    wl_buffer, wl_proxy, wl_shm, wl_shm_format_WL_SHM_FORMAT_ARGB8888, wl_shm_pool, LibWaylandClient,
-    WL_SHM_CREATE_POOL, WL_SHM_POOL_CREATE_BUFFER, WL_SHM_POOL_DESTROY,
+    LibWaylandClient, WL_SHM_CREATE_POOL, WL_SHM_POOL_CREATE_BUFFER, WL_SHM_POOL_DESTROY, wl_buffer, wl_proxy, wl_shm,
+    wl_shm_format_WL_SHM_FORMAT_ARGB8888, wl_shm_pool,
 };
 use crate::wl_request_constructor;
 

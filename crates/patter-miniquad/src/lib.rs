@@ -21,6 +21,11 @@
 // As in patter's other crates that may use `unsafe`: every block says why
 // it is sound (the review of the copy wrote what upstream had not).
 #![deny(clippy::undocumented_unsafe_blocks)]
+// The body of an `unsafe fn` works under the function's own contract, as
+// in the editions upstream was written for: most of them are callbacks
+// whose whole body is calls into the window system's libraries, and a
+// block around each body would only say its function's contract again.
+#![allow(unsafe_op_in_unsafe_fn)]
 
 pub mod conf;
 mod event;

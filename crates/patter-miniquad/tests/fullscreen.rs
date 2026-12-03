@@ -22,7 +22,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use miniquad::conf::{Conf, LinuxBackend, Platform};
-use miniquad::{window, EventHandler};
+use miniquad::{EventHandler, window};
 
 const TITLE: &str = "patter-miniquad fullscreen test";
 

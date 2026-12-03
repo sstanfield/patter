@@ -17,7 +17,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use miniquad::conf::{Conf, LinuxBackend, LinuxX11Gl, Platform};
-use miniquad::{window, EventHandler, NoWindow};
+use miniquad::{EventHandler, NoWindow, window};
 
 static RAN: AtomicBool = AtomicBool::new(false);
 
@@ -57,8 +57,9 @@ fn without_glx_the_window_is_on_egl_and_glx_alone_is_an_error() {
     let mut number = String::new();
     let read = BufReader::new(server.stdout.take().unwrap()).read_line(&mut number);
     assert!(matches!(read, Ok(n) if n > 0), "Xvfb did not say which display it is");
-    // The one test of this process: nothing else reads the environment.
-    std::env::set_var("DISPLAY", format!(":{}", number.trim()));
+    // SAFETY: the one test of this process, and no other thread of it is
+    // running: nothing else reads the environment.
+    unsafe { std::env::set_var("DISPLAY", format!(":{}", number.trim())) };
 
     let glx_alone = miniquad::try_start(conf(LinuxX11Gl::GLXOnly), || Box::new(QuitAtOnce));
     let ran_on_glx = RAN.load(Ordering::SeqCst);

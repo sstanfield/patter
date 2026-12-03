@@ -11,7 +11,7 @@ mod more;
 #[allow(unused_imports)]
 pub use more::*;
 
-use std::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void, CString};
+use std::ffi::{CString, c_char, c_int, c_long, c_uint, c_ulong, c_void};
 use std::process::Command;
 use std::time::{Duration, Instant};
 

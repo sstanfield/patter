@@ -9,7 +9,7 @@
 
 mod glwin;
 
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// What the buffer holds before the read.
 const UNTOUCHED: u8 = 0xEE;

@@ -8,9 +8,9 @@ mod libx11_ex;
 mod x_cursor;
 
 use crate::{
-    event::EventHandler,
-    native::{egl, gl, module, NativeDisplayData, Request},
     CursorIcon, MouseButton,
+    event::EventHandler,
+    native::{NativeDisplayData, Request, egl, gl, module},
 };
 
 use libx11::*;
