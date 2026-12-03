@@ -7,7 +7,9 @@ to the program inside it (D-84, D-85 in `design/decisions.md`). The first
 draft's native client, where patter mirrored the server's terminals, is
 dropped; section 1 says why. P0 to P7 are implemented (2026-12-02; what
 changed on the way: D-87 to D-92; the measurements are "P7
-measurements" in the decisions). Section 3 is the
+measurements" in the decisions), and then came D-93 (colors, themes,
+Steve's tmux settings) and D-94 (copy mode with vi's keys). Where the
+build departed from this text, a note in parentheses says so. Section 3 is the
 check of the current code; section 14 lists the decisions, all made (D-86). "pitter" is the working name; milestones are P0 to
 P7 so they are not confused with patter's M0 to M9.*
 
@@ -48,7 +50,8 @@ P7 so they are not confused with patter's M0 to M9.*
 - Sharing a session between users. One user, checked by the socket.
 - Windows (as patter).
 - A scripting language, plugins, floating panes, layout presets.
-- Keyboard-driven copy mode (S-7: later; patter has none either).
+- Keyboard-driven copy mode (S-7: later; patter has none either). (Built
+  for pitter since: D-94, leader `[`. patter still has none.)
 
 ---
 
@@ -103,7 +106,7 @@ in cells, not patter's popups; and patter has no splits without pitter.
 |---|---|---|
 | Sessions, splits, windows, status row | yes | yes |
 | Drawing | what the outer terminal can show; widths may disagree (section 7) | exact: same core, same Unicode tables |
-| Select with the mouse | pitter's selection in a pane: patter's gestures and word rules | the same; half-cell edges through pixel mouse reports |
+| Select with the mouse | pitter's selection in a pane: patter's gestures and word rules | the same (half-cell edges through pixel mouse reports were planned and are not done: pitter asks for cell reports only, D-90) |
 | Copy | on a chord the terminal reports, or the leader; OSC 52 to the terminal (it must allow it) | Cmd+C / Ctrl+Shift+C, passed to pitter; OSC 52 (patter's default allows it) |
 | Paste | the terminal's bracketed paste, checked again for the pane (D-79) | Cmd+V in patter, the same path |
 | Scrollback, search, prompt jumps | the pane's; by wheel, leader and reported chords | the pane's; patter's own chords |
@@ -122,6 +125,11 @@ writes.** Read for this: `app.rs`, `app/ui.rs`, `io.rs`, `keys.rs`,
 `mouse.rs`, `config.rs`, `main.rs`, `patter-render`'s `lib.rs` and
 `builder.rs`, the public surface of `patter-vt`, `patter-pty` and
 `patter-platform`.
+
+This section is the code as it was before P0. The files it names have
+since moved: `io.rs`, `keys.rs`, `mouse.rs` and `terminfo.rs` to
+`patter-session`, `Chord` and the key types to `patter-keys`; line
+numbers are those of that day.
 
 ### 3.1 What fits as it is
 
@@ -208,7 +216,7 @@ want panes of its own.
 | `crates/patter-keys` | `KeyCode`, `Mods`, `MouseButton`, `Chord` (parse, label), `shifted`, binding tables generic over the action, sequences of chords (a leader). No dependencies. `patter-platform` re-exports the types | new (P0) |
 | `crates/patter-session` | What a terminal session needs besides a window, shared by patter and pitter: the I/O threads and host state (`io.rs`), `Keyboard`, the press policy and click counter, the configuration file parser (not patter's settings), the terminfo entry; from P5 the mouse gestures. Depends on `patter-vt`, `patter-pty`, `patter-keys` | new (P0), moved out of `crates/patter` |
 | `crates/patter-vt` | plus `input::decode`, the pass-through mode's bit, the shared logical-line builder | extended (P1, P5, P6) |
-| `crates/patter-pty` | plus `tty` (raw mode guard, size, SIGWINCH), `daemon`, peer credentials | extended (P3) |
+| `crates/patter-pty` | plus the raw mode guard, the terminal's size, SIGWINCH, a session of its own for the server, peer credentials (all in `lib.rs`; no `tty` or `daemon` modules as first written) | extended (P3) |
 | `crates/patter-render-vt` | The VT renderer: cells to escape sequences for an outer terminal, by its capabilities, as a diff. Depends on `patter-vt` only. `#![forbid(unsafe_code)]` | new (P2) |
 | `crates/patter-mux` | The model (sessions, windows, layout, commands) as a pure state machine, the pane, the gestures' and prompts' drawing, the protocol codec, the server. `#![forbid(unsafe_code)]` | new (P3) |
 | `crates/pitter` | The binary: server, client, commands (`new`, `attach`, `ls`, `kill`, `split-right`, ...). No GUI or font crates | new (P3) |
@@ -221,22 +229,24 @@ or fonts to run it. patter does not link `patter-mux`.
 
 ## 5. The model
 
-- **Session** (named) → **windows** (numbered; each client has a current
-  one) → a **layout** tree whose leaves are **panes**. A pane is a
+- **Session** (named) → **windows** (numbered from 1; the session has a
+  current one, shown by every client, as in tmux: D-89) → a **layout** tree whose leaves are **panes**. A pane is a
   `Terminal`, a `Pty`, their threads, and what the user has going on it
   (selection, search, scroll position). Ids are never reused within a
   server.
 - **The layout is in cells.** A split divides a rectangle of cells in two
   with a divider one cell wide or high between them; a status row takes one
-  row at the bottom (or top, or none). Sizes are kept as cell counts and
-  re-proportioned when the window's size changes. A zoomed pane fills the
+  row at the bottom (or top, or none). Each split keeps where its divider
+  is as a fraction of its rectangle, so the proportions hold when the
+  window's size changes (D-89; first written as cell counts). A zoomed pane fills the
   window; the tree is kept.
 - **The window's size** is that of the client last active in it (tmux's
-  `latest`); a smaller client sees the top-left part, a larger one a
-  dimmed remainder.
+  `latest`); a smaller client sees the top-left part, a larger one dots
+  where the window ends (`compose::draw_outside`).
 - **Commands** are one enum (`split_right`, `split_down`, `close_pane`,
   `focus_left`..., `next_pane`, `new_window`, `select_window n`, `zoom`,
-  `resize_divider`, `rename`, `detach`, `kill_session`, and the pane
+  `resize_left` / `right` / `up` / `down`, `rename_window`,
+  `rename_session`, `detach`, `kill_session`, and the pane
   actions patter has: `copy`, `find`, `select_all`, the scroll actions,
   the prompt jumps, `clear_scrollback`, `reset`) with one text form, used
   by key bindings and the command line (`pitter split-right`). The model
@@ -247,12 +257,13 @@ or fonts to run it. patter does not link `patter-mux`.
 - **A pane's environment**: `TERM=patter` when the entry is installed on
   that host (`pitter --install-terminfo`), else `xterm-256color`: the
   emulator the program talks to is `patter-vt` whatever the outer terminal
-  is. `PITTER` (socket, session, pane) as tmux has `TMUX`.
+  is. `PITTER` (socket, the server's process id, session, pane) as tmux
+  has `TMUX`.
 - **Threads**: per pane what patter has (reader, parser, writer; a macOS
   PTY needs the two-thread reader); one thread owns the model and takes
   every event from one queue; per client a reader and a writer with a
   bounded queue. A poll loop instead of threads per pane (seam 9) only if
-  P7's measurements ask for it.
+  P7's measurements ask for it. (They did not: D-92.)
 - **Lifetime**: the server starts with the first session and exits with the
   last; a session ends when its last pane's child has exited.
 
@@ -271,7 +282,8 @@ and decoded by hand (no serde).
   Then client to server: `Input(bytes)`, `Resize`, `Detach`. Server to
   client: `Output(bytes)`, `Exit(reason)`. Nothing else.
 - **A command** (`pitter split-right`, `pitter ls`): `Hello`,
-  `Command(text)`, answered by `Reply(status, text)`.
+  `Command(words)` (a `Vec<String>`, the command line's arguments),
+  answered by `Reply(status, text)`.
 
 **Versions.** A server may be weeks older than the client that attaches.
 Unknown frame types are skipped and fields are only ever appended, so minor
@@ -306,7 +318,13 @@ shows now.
   protocol, OSC 52, pixel mouse, cursor styles, the pass-through mode. From
   `TERM` and `COLORTERM` first, then from queries at attach (DA, XTVERSION,
   DECRQM, the kitty flag query). What the terminal lacks is degraded
-  (nearest color, plain underline), never sent blind.
+  (nearest color, plain underline), never sent blind. (As built: `Caps`
+  holds the color depth, underline styles and colors, overline,
+  hyperlinks, synchronized output and whether the terminal's widths are
+  patter's; it comes from `TERM` and `COLORTERM`, and the one query at
+  attach is XTVERSION, D-93. The keyboard protocol, OSC 52 and the
+  pass-through mode are sent without asking: a terminal that lacks them
+  ignores them.)
 - **Width disagreements**: the outer terminal may measure a cluster or an
   ambiguous character differently from `patter-vt`. After any cell that is
   not plain single-width text the cursor is addressed explicitly, so a
@@ -346,7 +364,8 @@ leader's sequences) and otherwise hands it to the focused pane's
   click words, triple click lines, Alt a block, Shift extends, a drag past
   the pane's edge scrolls. This is the gesture code extracted from
   `app.rs` (3.2 C), fed with cells, and with half cells where the outer
-  terminal reports pixels (mode 1016).
+  terminal reports pixels (mode 1016). (The half cells are not done:
+  pitter asks for cell reports only, D-90.)
 
 **The pane actions** are patter's, by the same names:
 
@@ -399,7 +418,8 @@ configuration by the user and can be asked for.
   selection of its own, it copies it.
 - **It ends** with a reset (RIS, the menu's Reset) and with the child's
   exit; a client that is killed leaves it set, like mouse reporting.
-- **A setting** (`key_passthrough = true`) turns it off; DECRQM then says
+- **A setting** (`key_passthrough = false`; the default is `true`) turns
+  it off; DECRQM then says
   permanently reset and pitter falls back to the leader.
 - **The number** is fixed when it is implemented, checked against the
   modes other terminals use (there is no registry) and at most 65535 (the
@@ -459,7 +479,9 @@ just passed; not in v1.
 - **One binding syntax, one set of action names** (`patter-keys`).
   `pitter.conf` has the format of `patter.conf` (same parser): the leader,
   the status row, the shell, scrollback, `osc52`, `copy_on_select`,
-  `[keybindings]`. The actions both programs know have one name and the
+  `[keybindings]` (and since: `mouse`, `word_separators`, `escape_time`,
+  `term`, `terminal_colors`, `renumber_windows`, `include`, `[colors]`;
+  D-89, D-93). The actions both programs know have one name and the
   same default chords, so a chord patter passes means in pitter what it
   means in patter. Someone who rebinds one rebinds it in both files (S-8).
 - **The leader** is for terminals that cannot report a chord
@@ -470,10 +492,12 @@ just passed; not in v1.
 - **Default direct chords** (S-3): on every platform `ctrl+shift+d` split
   right, `ctrl+shift+e` split down, `ctrl+shift+w` close pane,
   `ctrl+shift+t` new window, `ctrl+shift+]` and `[` next and previous
-  pane, `ctrl+shift+enter` zoom, `ctrl+shift+o` toggle inner; macOS adds
-  `cmd+d`, `cmd+shift+d`, `cmd+w`, `cmd+t`, `cmd+]`, `cmd+[`,
-  `cmd+shift+enter`, `cmd+1`..`9` (these need the mode of section 9: Cmd
-  reaches a program only through it). None is bound in patter today, and
+  pane, `ctrl+shift+enter` zoom, `ctrl+shift+o` toggle inner; and, on
+  every system (a pitter on Linux is reached from patter on a Mac over
+  ssh: D-91), `cmd+d`, `cmd+shift+d`, `cmd+w`, `cmd+t`, `cmd+]`, `cmd+[`,
+  `cmd+shift+enter`, `cmd+1`..`9`, and patter's own `cmd+c`, `cmd+a`,
+  `cmd+f`, `cmd+up` / `down`, `cmd+shift+up` / `down` (these need the
+  mode of section 9: Cmd reaches a program only through it). None is bound in patter today, and
   patter must keep it so (a test holds the two default tables against
   each other).
 - **Reload**: SIGUSR1 and a `reload_config` command, as patter.
@@ -608,12 +632,13 @@ and in a pane of a pitter inside a pitter over ssh.
 `pitter.1`, a manual chapter, the escape-sequence table (the mode,
 XTSHIFTESCAPE), packaging (pitter inside `Patter.app` and next to the
 desktop entry), measurements and whatever they ask for (the poll loop of
-seam 9).
+seam 9). (They asked for one fix, keys waiting out the frame interval,
+and no poll loop: D-92.)
 
 ### Later (not scheduled)
 
-Restarting the server without losing programs; keyboard copy mode; a
-context menu drawn in cells; a chord handed back by an inner pitter
+Restarting the server without losing programs; keyboard copy mode (built
+for pitter: D-94); a context menu drawn in cells; a chord handed back by an inner pitter
 (9.3); saving and restoring sessions; sending input to several panes;
 scroll-region optimisation in the VT renderer.
 
@@ -635,11 +660,11 @@ below. Nothing is open.
 | S-2 | The leader key | `ctrl+a`, rebindable |
 | S-3 | The default direct chords | Those of section 10 |
 | S-4 | Several clients on one window: whose size? | The last active client's |
-| S-5 | Nested pitters: who gets the mux chords while the focus is in the inner one? | The inner one, with `toggle_inner` to give them to the outer (9.3); a setting for the other way round |
+| S-5 | Nested pitters: who gets the mux chords while the focus is in the inner one? | The inner one, with `toggle_inner` to give them to the outer (9.3); a setting for the other way round (the setting is not built: D-91) |
 | S-6 | Shift+drag under pitter | pitter's selection in the pane, through XTSHIFTESCAPE, which patter gains: Shift means what it means in patter alone |
-| S-7 | Keyboard copy mode (select without the mouse) | Later, and then for patter too, from the same code |
+| S-7 | Keyboard copy mode (select without the mouse) | Later, and then for patter too, from the same code. (Built for pitter: D-94, `patter-mux`'s `copy.rs`; patter still has none) |
 | S-8 | Bindings of the shared actions | Each program's own file, with the same defaults |
-| S-9 | What programs in a pane are told | `TERM=patter`, `TERM_PROGRAM=pitter`, XTVERSION `pitter(version)` |
+| S-9 | What programs in a pane are told | `TERM=patter`, `TERM_PROGRAM=pitter`, XTVERSION `pitter(version)` (built as `pitter <version>`, patter's form: D-88) |
 | S-10 | Order of P5 and P6 | As written: gestures (P5), then the mode and nesting (P6) |
 
 ---
@@ -663,3 +688,5 @@ below. Nothing is open.
 - **The Linux half is still read-only from here** (no Linux machine in
   these sessions): daemonizing, peer credentials and SIGWINCH are exactly
   the kind of code that differs. Each gets a test Steve can run there.
+  (Since then there is a Linux machine with X11 to run the tests on;
+  what still wants a person there is in `try-me.md`.)

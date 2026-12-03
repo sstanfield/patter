@@ -33,9 +33,23 @@ Copy `target/release/patter` anywhere on your `PATH`.
 
 **macOS app.** `packaging/macos/make-app.sh` builds
 `target/release/Patter.app` (patter and pitter, the man pages, the icon
-and Info.plist, signed for this machine); copy it to `/Applications` and start it from the Dock,
-Spotlight or the Finder. Started that way, the shell starts in your home
-directory.
+and Info.plist, signed for this machine). Install it by replacing the old
+one, not by copying over it:
+
+```sh
+rm -rf /Applications/Patter.app && cp -R target/release/Patter.app /Applications/
+```
+
+(the script prints the command), or drag it to Applications in the Finder
+and choose Replace. A `cp -R` over a bundle that has been run writes into
+the old files, and macOS then ends the new patter as it starts. Start it
+from the Dock, Spotlight or the Finder; started that way, the shell starts
+in your home directory.
+
+Programs you run in `Patter.app` can ask for what macOS guards: the
+camera, the microphone, controlling other applications (`osascript`), your
+contacts and calendars, the Desktop, Documents and Downloads folders. The
+question macOS shows names patter, since the program asks through it.
 
 **Linux desktop entry.** Copy `packaging/linux/patter.desktop` to
 `~/.local/share/applications/` (with `patter` on your `PATH`) to start
@@ -83,19 +97,19 @@ patter [options] [-e command [args...]]
 | Option | Meaning |
 |---|---|
 | `-e command [args...]` | Run `command` instead of your shell (must come last) |
-| `-t title` | The window title (programs can still change it) |
-| `-d dir` | Start in `dir` |
-| `-f font` | Font: a family name or a file path |
-| `-s size` | Font size in points |
-| `-g COLSxROWS` | Window size in cells (default 80x24) |
+| `-t title` (also `-T`, `--title`) | The window title (programs can still change it) |
+| `-d dir` (also `--dir`) | Start in `dir` |
+| `-f font` (also `--font`) | Font: a family name or a file path |
+| `-s size` (also `--font-size`) | Font size in points |
+| `-g COLSxROWS` (also `--geometry`) | Window size in cells (default 80x24) |
 | `--config path` | Use this configuration file |
 | `--hold` | Keep the window after the command exits; the title shows the exit status |
 | `--stats` | Print frame timings and throughput to stderr every second |
 | `--install-terminfo` | Install the `patter` terminfo entry into `~/.terminfo` |
 | `--print-default-config` | Print a configuration file with every setting at its default |
 | `--list-fonts` | List the fonts patter can find |
-| `-c class` | The window class on X11, the app id on Wayland (default `patter`, which the desktop entry expects); ignored on macOS |
-| `-v`, `--version` | The version and what it was built from: `patter 0.2.0 (main 6bfc18e, release, aarch64-apple-darwin, 2026-12-01 18:05 UTC, rustc 1.100.0)`. A `+` after the commit means the sources had changes that were not committed |
+| `-c class` (also `--class`) | The window class on X11, the app id on Wayland (default `patter`, which the desktop entry expects); ignored on macOS |
+| `-v`, `--version` | The version and what it was built from: `patter 0.3.1 (main f07e363, release, aarch64-apple-darwin, 2026-12-02 18:05 UTC, rustc 1.100.1)`. A `+` after the commit means the sources had changes that were not committed. The branch and commit are left out when the sources were not a git repository of their own (unpacked from an archive, or inside some other repository) |
 | `-h`, `--help` | Help |
 
 The command runs in a pseudo-terminal with these in its environment:
@@ -108,7 +122,8 @@ The command runs in a pseudo-terminal with these in its environment:
 What described the terminal patter itself was started from is removed, as
 it is wrong for a program in a new terminal: `LINES` and `COLUMNS` (so
 programs ask the terminal for its size), `TMUX`, `TMUX_PANE` and `STY`
-(patter started from a tmux pane is not in that pane), `WINDOWID`,
+(patter started from a tmux pane is not in that pane), `PITTER` (nor in
+a pitter pane), `WINDOWID`,
 `TERMCAP`, and other terminals' own variables (`ITERM_*`, `KITTY_*`,
 `LC_TERMINAL`, `VTE_VERSION` and the like).
 
@@ -133,7 +148,8 @@ patter reads the first of these that exists:
 
 The format is a subset of TOML: `key = value` lines, `[colors]` and
 `[keybindings]` sections, and `#` comments. Strings are in double quotes
-and understand `\"`, `\\`, `\n`, `\t` and `\uXXXX`.
+and understand `\"`, `\\`, `\n`, `\t` and `\uXXXX`. Numbers are written as
+TOML writes them (`13`, `1.5`, `1_000`); `1.`, `.5` and `01` are mistakes.
 
 Start from the full default file:
 
@@ -142,9 +158,11 @@ mkdir -p ~/.config/patter
 patter --print-default-config > ~/.config/patter/patter.conf
 ```
 
-A mistake in the file never stops patter. Each problem is printed as
-`file:line:column: message` and that setting keeps its default. Changes
-take effect the next time patter starts.
+A mistake in the file never stops patter. Each problem is shown in a
+window when patter starts, and printed on stderr as
+`file:line:column: message`, and that setting keeps its default. Changes take effect when you reload the
+configuration (section 5: the context menu, the `reload_config` action or
+`SIGUSR1`), or the next time patter starts.
 
 ### Settings
 
@@ -207,7 +225,9 @@ A chord is made of modifiers and a key, joined with `+`:
 - **Modifiers:** `ctrl`, `shift`, `alt` (also `option`), `cmd` (also
   `super`, `logo`).
 - **Keys:**
-  - a single character
+  - a single character (a capital letter by itself is Shift and the
+    letter: `"D"` is `"shift+d"`; with `ctrl`, `alt` or `cmd` its case says
+    nothing)
   - `enter`, `tab`, `backspace`, `escape`, `space`
   - `up`, `down`, `left`, `right`
   - `home`, `end`, `pageup`, `pagedown`, `insert`, `delete`
@@ -271,7 +291,12 @@ does:
 - **Ctrl chords:** Ctrl+letter, Ctrl+Space, Ctrl+[ and the rest.
 - **Special keys:** arrows, Home/End, PageUp/PageDown, Insert/Delete,
   F1–F12, with modifiers in the standard `CSI 1;m` form.
-- **Keypad:** in both numeric and application mode.
+- **Keypad:** in both numeric and application mode. With the kitty
+  keyboard protocol on (fish, neovim and helix turn it on), a keypad key
+  that types a character still sends that character on macOS, unless the
+  program asked for every key as an escape code. On X11 and Wayland the
+  keypad's keys are sent as the protocol's keypad codes for now, with Num
+  Lock on or off.
 - **Cursor keys:** in application cursor mode.
 
 On Linux, Alt+key sends ESC followed by the key.
@@ -302,8 +327,9 @@ find, select all, the six scroll actions and the prompt jumps, in both
 columns of the table above. While it asks, those keys go to the program
 instead, and so do Cmd chords patter binds to nothing (Cmd+D, Cmd+T ...).
 The window's keys stay patter's: paste, new window, the font sizes,
-reload, Help, About, and the menu's. `key_passthrough = false` keeps
-every key patter's.
+reload, Help, About, and the menu's. The mode ends with the program: in a
+window kept open with `--hold`, the keys are patter's again once the
+program has exited. `key_passthrough = false` keeps every key patter's.
 
 **Input methods (macOS).** Input sources for Japanese, Chinese, Korean and
 other languages work:
@@ -344,6 +370,9 @@ clipboard:
 - A long line that wrapped onto several rows is copied as one line.
 - Wide characters, accents and emoji are copied whole.
 - A rectangle is copied one row per line.
+- Invisible tag characters (U+E0020 to U+E007F) that a program printed
+  after other text are not kept, so a copy holds nothing you could not
+  see. A flag made of them (🏴󠁧󠁢󠁥󠁮󠁧󠁿) is copied whole.
 
 **The primary selection.** Selecting always sets the *primary* selection,
 and a middle click pastes it. On Linux with X11 this is the system's
@@ -387,7 +416,9 @@ clipboard. This is how tmux (`set -g set-clipboard on`) and vim plugins
 copy, even over ssh. Reading the clipboard is off by default, because a
 remote machine could read what you copied. With `osc52 = "copy-paste"`,
 the first time a program asks, patter asks you whether to allow it for this
-window. `osc52 = "off"` blocks both.
+window. The question takes no click for half a second after it appears:
+a program chooses the moment, and a click you were already making must
+not answer it. `osc52 = "off"` blocks both.
 
 **Links.** Hold Cmd (macOS) or Ctrl (Linux) and point at a link: it is
 underlined and the pointer becomes a hand; click to open it in your
@@ -411,9 +442,18 @@ File links are opened with care:
 
 - A file opens with its application only if opening it cannot run it.
   Programs and scripts you could run, applications and other bundles
-  (macOS), and launcher files (`.command`, `.terminal`, `.webloc`, `.jar`,
-  `.desktop`, installers, disk images and the like) are shown in the Finder
-  (on Linux: their folder is opened) instead.
+  (macOS), and launcher files are shown in the Finder (on Linux: their
+  folder is opened) instead. Launcher files are those that start
+  something rather than show a document: `.command`, `.terminal`, `.term`,
+  location files (`.webloc`, `.inetloc`, `.fileloc`, `.afploc`, `.ftploc`,
+  `.mailloc`, `.vncloc`, `.newsloc`), `.rdp`, `.vnc`, `.webarchive`,
+  Automator workflows (`.workflow`, `.wflow`), configuration profiles
+  (`.mobileconfig`, `.configprofile`), `.jar`, `.desktop`, installers,
+  disk images and the like.
+- A Finder alias (macOS) stands for another file, whatever its own name
+  says: `notes.txt` may be an alias of a script. It is shown in the
+  Finder, not opened, and the status line says `(an alias: shown, not
+  opened)`.
 - A link to a file on another computer (`ls --hyperlink` over ssh) is not
   opened: patter says which computer and path it names.
 
@@ -480,9 +520,9 @@ a search bar at the bottom right:
   line too long to show ends with `…`, and control characters are shown
   as signs (`␛`), so nothing is pasted unseen;
 - letting a program read the clipboard (`osc52 = "copy-paste"`). This
-  one only the mouse answers (or Escape, for no): a program makes it
-  appear when it likes, and a key you were about to type must not allow
-  it.
+  one only the mouse answers (or Escape, for no), and not in its first
+  half second: a program makes it appear when it likes, and a key you
+  were about to type or a click under way must not allow it.
 
 Problems in the configuration file are shown in a window when patter
 starts, and when it reloads it.
@@ -571,6 +611,12 @@ on. The complete list, each sequence with its test, is
   kept; scroll regions (lines scrolled off the top go to the scrollback,
   also when a program keeps a status line at the bottom, as apt's
   progress bar does); insert and delete of characters and lines.
+- **Resizing:** when the window changes size, long lines are wrapped
+  again to the new width, the scrollback's too. A screen you cleared
+  stays cleared: lines come back from the scrollback only when the
+  window grows taller, or when the cursor is on the bottom row and lines
+  above it join again. A window made shorter keeps the cursor's row and
+  what is above it.
 - **Cursor:** the cursor shape (`DECSCUSR`) and blinking.
 - **Input modes:**
   - the kitty keyboard protocol, which neovim, helix, fish and others turn
@@ -625,8 +671,16 @@ Environment variables patter reads:
 | `PATTER_SCREENSHOT` | `file.ppm`: when the program exits, write the final screen as an image (for bug reports and tests) |
 | `PATTER_SHOW` | `about` / `help`: open that window at start (with `PATTER_SCREENSHOT`, for tests) |
 | `XDG_CONFIG_HOME`, `HOME` | Where the configuration is looked for |
+| `XDG_CACHE_HOME` | Where the list of fonts found is kept (`patter/fonts.idx`; default `~/.cache`) |
+| `XDG_DATA_HOME` | Linux: fonts are also looked for in its `fonts` directory (default `~/.local/share`) |
+| `TERMINFO`, `TERMINFO_DIRS` | Where, besides `~/.terminfo` and the system's directories, the `patter` terminfo entry is looked for |
 | `SHELL` | The default program |
+| `PATH` | Where the program is looked for. From `Patter.app`, the app's own directory is added at its end for the shell, so `pitter` is found; with no `PATH` at all, after `/usr/bin:/bin` |
 | `DISPLAY`, `WAYLAND_DISPLAY` | Which window system is used on Linux |
+
+`PATTER_SCREENSHOT` and `PATTER_SHOW` are for the patter they are given
+to: an empty value is the same as not set, and they are not handed on to
+a new window or to the programs in the window (those see them empty).
 
 ## 9. Not yet
 
@@ -648,8 +702,9 @@ Not there yet (see PLAN.md section 15, "Later"):
 - **Accented or Asian file names show as `?`:** the program runs in a
   locale that is not UTF-8. `locale` shows it; patter only sets one when
   none was inherited (section 2).
-- **A configuration line is ignored:** patter prints why on stderr when it
-  starts. Run it from another terminal to see the message.
+- **A configuration line is ignored:** patter shows why in a window when
+  it starts and when it reloads the file, and prints it on stderr
+  (`file:line:column: message`).
 - **It feels slow:** `patter --stats` prints frame times and throughput
   every second. Include its output in a report.
 - **macOS: something is wrong with the window or drawing:** try
@@ -686,8 +741,9 @@ you use it on (over ssh too).
 |---|---|
 | `pitter` or `pitter new [-s name] [-- program args]` | A new session running the program (default: your shell), attached to this terminal. The first one starts the server |
 | `pitter new -d [-s name] [-- program args]` | The same, without attaching (prints the session's name) |
-| `pitter attach [-t name]` | Attach to a session (default: the one used last) |
+| `pitter attach [-t name]` (also `a`) | Attach to a session (default: the one used last) |
 | `pitter ls` | The sessions: windows, size, whether a terminal shows them |
+| `pitter has-session [-t target]` | Says nothing and succeeds if the session is there; fails with a message if not (for scripts) |
 | `pitter list-windows [-t target]` | A session's windows: number, name (`*` current, `-` the one before, `Z` zoomed), panes |
 | `pitter list-panes [-t target]` | A window's panes: `%id`, size, place, which is active |
 | `pitter kill [-t name]` | End a session (its programs are hung up) |
@@ -700,6 +756,20 @@ you use it on (over ssh too).
 | `pitter -f file ...` | The configuration file for a server this starts |
 | `pitter --print-default-config` | `pitter.conf` with every setting at its default |
 | `pitter --install-terminfo` | Install the `patter` terminfo entry; panes then get `TERM=patter` |
+| `pitter --version` (also `-V`), `pitter --help` (also `-h`) | pitter's version; the commands and options in short |
+
+tmux's longer names work too: `new-session`, `attach-session`,
+`list-sessions`, `kill-session`.
+
+`pitter new` and `pitter attach` draw into the terminal they are run in:
+without one on standard input (in a script, from cron, `ssh host pitter`
+without `-t`) they stop with a message and make no session; `pitter new
+-d` starts one without a terminal. A `-S` or `-f` path that is not
+absolute is taken from the directory pitter is run in.
+
+A session's name may not contain `:` or begin with `%` (those name
+windows and panes in a target), nor control characters, and is at most
+64 bytes.
 
 A **target** is a session's name, `name:N` (its window `N`), or `%N` (a
 pane, as `list-panes` shows it). Without one, a command run inside a pane
@@ -774,20 +844,23 @@ system, so patter on a Mac reaches a pitter over ssh on Linux.
 `scroll_line_down`, `scroll_top`, `scroll_bottom`, `previous_prompt`,
 `next_prompt`, `clear_scrollback`, `reset`, `copy`, `select_all`,
 `find`, `copy_mode`, `toggle_inner`, and `none` (in a binding:
-removes a default). On the command line `-` and `_` are the same.
+removes a default: a single key bound to `none` goes to the program
+again; a leader sequence bound to `none` is still taken, and does
+nothing). On the command line `-` and `_` are the same.
 
 ### 11.4 pitter.conf
 
 `$XDG_CONFIG_HOME/pitter/pitter.conf` (else
 `~/.config/pitter/pitter.conf`; on macOS also
 `~/Library/Application Support/pitter/pitter.conf`), or `-f file` when the
-server starts. The format is `patter.conf`'s. Mistakes are shown in the
-status row of each terminal that attaches, and by `pitter
-reload-config`; the rest of the file still applies.
+server starts. The format is `patter.conf`'s (section 3). Mistakes are
+shown in the status row of each terminal that attaches, and by `pitter
+reload-config`; the rest of the file still applies. A mistake never ends
+the server, at a reload either.
 
 | Setting | Default | What it does |
 |---|---|---|
-| `leader` | `"ctrl+a"` | The key that starts the bindings of several keys |
+| `leader` | `"ctrl+a"` | The key that starts the bindings of several keys: one key, written in one word (`"ctrl+b"`; the space key is `"ctrl+space"`). A blank in it is a mistake, and the default stays |
 | `status` | `"bottom"` | The status row: `"bottom"`, `"top"` or `"off"` |
 | `shell` | `""` | The program new panes run (`""`: your login shell) |
 | `scrollback_lines` | `10000` | History per pane |
@@ -795,18 +868,23 @@ reload-config`; the rest of the file still applies.
 | `mouse` | `true` | pitter takes the mouse (11.5); `false`: your terminal keeps it, and the active pane's program gets it if it asks |
 | `copy_on_select` | `false` | A selection made with the mouse also goes to the clipboard, not only to the primary selection |
 | `word_separators` | patter's | What ends a word for a double click |
-| `escape_time` | `20` | Milliseconds a lone ESC may be the start of a key's sequence before it is the Escape key. Terminals that report keys in the kitty protocol (patter, kitty) never send a lone ESC; `0` suits a terminal on this machine |
+| `escape_time` | `20` | Milliseconds a lone ESC (or ESC and one character) may be the start of a key's sequence before it is the Escape key (or Alt and that key). Only that waits: a sequence already begun is completed by what arrives next, however late. Terminals that report keys in the kitty protocol (patter, kitty) never send a lone ESC; `0` suits a terminal on this machine |
 | `term` | `""` | `TERM` for programs in panes (`""`: `patter` if its entry is installed, else `xterm-256color`) |
-| `terminal_colors` | `"auto"` | What your terminal can show: `"auto"` (from `TERM`, `COLORTERM` and what the terminal says it is when pitter asks: patter, kitty, WezTerm, foot, ghostty, iTerm2 and xterm get 24-bit colours even over ssh), `"truecolor"`, `"256"` or `"16"` |
+| `terminal_colors` | `"auto"` | What your terminal can show: `"auto"` (from `TERM`, `COLORTERM` and what the terminal says it is when pitter asks: patter, a pitter around this one, kitty, WezTerm, foot, ghostty, contour, iTerm2 and xterm get 24-bit colours even over ssh), `"truecolor"`, `"256"` or `"16"` |
 | `renumber_windows` | `false` | After a window closes, the others are numbered again from 1 |
 | `include` | | Another file's settings, read at that point (a theme): a name relative to this file's directory, `~/...`, or a list. `leader` must be in the main file |
 
 `[keybindings]` binds keys to commands: `"leader v" = "split_right"`,
 `"ctrl+shift+d" = "none"`, `"leader m" = "select_window 3"`,
 `"alt+l" = "next_window"`, `"ctrl+t" = "new_window"`. `leader` stands
-for the leader key. On macOS, Alt chords (`alt+l`) need patter's
-`macos_option_as_alt` (else Option types characters). A new `shell`, `scrollback_lines` or `osc52`
-applies to panes made after the reload.
+for the leader key. A capital letter by itself is Shift and the letter,
+as in tmux: `"leader D"` is typed leader, Shift+D, and is not the binding
+of `"leader d"`. On macOS, Alt chords (`alt+l`) need patter's
+`macos_option_as_alt` (else Option types characters).
+
+After a reload, a new `shell`, `scrollback_lines` or `term` applies to
+panes made from then on; everything else (the keys, the colours, the
+status row, `osc52`, the mouse) applies at once, in every pane.
 
 **Colours.** `[colors]` sets what pitter draws and the panes' own
 colours. A colour is `"#rrggbb"`, a palette number `0` to `255` (or
@@ -827,10 +905,11 @@ pitter draws the nearest.
 | (none: `foreground`, `background`) | The panes' default colours, and what a program that asks is told (OSC 10, 11: vim picks `background=dark` by it) | the terminal's |
 | `inactive` | The same for the panes but the active one | the panes' |
 
-Themes go well in a file of their own, with `include`: two come with
-pitter, `docs/pitter-themes/solarized-dark.conf` and
-`solarized-mix.conf` (dark panes, a light status row). Copy one next to
-`pitter.conf` and add `include = "solarized-dark.conf"`.
+Themes go well in a file of their own, with `include`: two are in
+pitter's source tree, `docs/pitter-themes/solarized-dark.conf` and
+`solarized-mix.conf` (dark panes, a light status row); `Patter.app` does
+not carry them. Copy one next to `pitter.conf` and add `include =
+"solarized-dark.conf"`.
 
 ### 11.5 The mouse
 
@@ -838,18 +917,24 @@ With `mouse = true`, pitter asks your terminal for presses and drags:
 
 - **A click** in a pane makes it active (and reaches its program if it
   asked for the mouse, in its own cells).
-- **Dragging a divider** moves it.
+- **Dragging a divider** moves it. The drag ends when the button is let
+  go, on the status row too, and when the window under it changes (a
+  key, another terminal on the session).
 - **The wheel** over a pane: to its program if it asked for the mouse;
   arrows on the alternate screen (less, vim); otherwise it scrolls the
   pane's history (any key returns to the live screen).
-- **A click on a window's name** in the status row chooses it.
+- **A click on a window's name** in the status row chooses it (not
+  while the find prompt covers the row).
 - **Selecting text** in a pane, as in patter: drag to select (the cells
   pressed and released are both in), double click for a word, triple
-  click for the line, Alt+drag for a block; dragging past the pane's top
-  or bottom scrolls its history. A program that asked for the mouse gets
+  click for the line, Alt+drag for a block (both corner columns are in,
+  whichever way the drag goes), Shift+click to extend (a selection made
+  with copy mode's keys is extended from its own start); dragging past
+  the pane's top or bottom scrolls its history. A program that asked for the mouse gets
   it instead. The selection shows in reverse video and stays inside its
-  pane. On release it goes to your terminal's primary selection (and to
-  its clipboard with `copy_on_select`) through OSC 52, so your terminal
+  pane. On release, also on the status row or over another pane, it goes
+  to your terminal's primary selection (and to its clipboard with
+  `copy_on_select`) through OSC 52, so your terminal
   must allow programs to set the clipboard (patter does by default; in
   xterm `allowWindowOps`, in kitty `clipboard_control`).
 - **The middle button** pastes pitter's last selection into the pane
@@ -860,6 +945,11 @@ With `mouse = true`, pitter asks your terminal for presses and drags:
   (XTSHIFTESCAPE) to see it; patter and xterm give it. In other
   terminals Shift+drag is still the terminal's own selection, across
   panes and dividers; with `mouse = false` it is in patter too.
+
+With `mouse = false` the active pane's program alone gets the mouse, if
+it asked. A drag that began in the pane and leaves it, and the button's
+release outside it, are reported at the pane's edge, so the program is
+not left with a button held.
 
 ### 11.6 Copy, select all, find, links
 
@@ -877,13 +967,17 @@ With `mouse = true`, pitter asks your terminal for presses and drags:
   copies with the keyboard. A cursor starts where the program's is, and
   moves over the screen and the history with vi's keys; the view follows
   it, and `[3/120]` at the pane's top right says how many lines back the
-  view is, of how many. Keys go to copy mode, not to the program, until
-  it ends; the leader's keys still work, and so does the mouse.
+  view is, of how many. While the program prints, the view stays on the
+  text it showed (as in tmux), and the cursor and a selection being made
+  stay on theirs; where there is no history to keep it in (the alternate
+  screen, `scrollback_lines = 0`) the text scrolls away under the view.
+  Keys go to copy mode, not to the program, until it ends; the leader's
+  keys still work, and so does the mouse.
 
   | Keys | What they do |
   |---|---|
   | `h` `j` `k` `l`, arrows | A cell left, a line down, up, a cell right |
-  | `w` `b` `e`, `W` `B` `E` | The next word, the word's start, its end (the capitals: words between blanks) |
+  | `w` `b` `e`, `W` `B` `E` | The next word, the word's start, its end (the capitals: words between blanks). After the last word, `w` goes to its end and `e` stays |
   | `0` / `^` / `$`, `home` / `end` | The line's start / first character / last character |
   | `H` / `M` / `L` | The view's top / middle / bottom line |
   | `g` / `G` | The top of the history / the bottom of the screen |
@@ -916,7 +1010,11 @@ With `mouse = true`, pitter asks your terminal for presses and drags:
 - **The status row** shows `[session]`, then each window as
   `number:name`: `*` the current one, `-` the one before, `Z` zoomed. A
   window is named by its active pane's title (OSC 2), else its program,
-  unless renamed. Messages and the leader waiting show at the right end.
+  unless renamed. Names are cut to 24 columns, and shorter when the
+  windows do not fit; if they still do not, those around the current
+  one are shown, with `<` and `>` where more are: the current window is
+  always there. Messages and the leader waiting show at the right end,
+  in the room the windows leave (half the row at least).
 - **Dividers** are lines one cell wide; those along the active pane are
   green. A new pane takes half the pane it splits; dividers keep their
   proportion when the window is resized.
@@ -925,11 +1023,33 @@ With `mouse = true`, pitter asks your terminal for presses and drags:
 - **Size**: a session takes the size of the terminal that typed into it
   or attached last. In a smaller terminal it shows the top-left part; in a
   bigger one, dots where it ends. Each terminal has its own status row.
+  A size beyond 2000 columns or 1000 rows is cut to that.
 - **What passes through** to your terminal: the active pane's title, the
   bell, clipboard stores (OSC 52, if your terminal allows them), the
   cursor's shape, links (OSC 8). The active pane's kitty keyboard flags
   are set in your terminal (with the first flag always on), so keys reach
-  the program as it asked.
+  the program as it asked. A terminal that is behind (a slow link) gets
+  one bell however many rang, and the last clipboard store of each kind.
+  A link whose address is longer than 2083 bytes is drawn without the
+  link, and so are links past 256 KiB of addresses in one frame (they
+  get theirs in a later frame).
+- **Keys pitter takes** (a binding's, the leader and the key after it,
+  those typed in copy mode or at the find prompt) do not reach the
+  program, and neither do their releases, for a program that asked for
+  releases.
+- **Focus**: a program that asked for focus reports (mode 1004) is told
+  when its pane becomes active or stops being it, also when it becomes
+  active because the pane or window before it was closed.
+- **Your terminal while attached**: pitter places every cell itself, so
+  it turns your terminal's line wrapping off (a character your terminal
+  draws wider than pitter counts, an ambiguous-width one in a terminal
+  set for East Asian text, then cannot push text into the next row) and
+  on again when it leaves. A full redraw also puts right what was left
+  on before pitter: the line-drawing character set, insert mode, origin
+  mode, a scroll region, a link left open. Leaving restores the
+  terminal (the main screen, the title, the keyboard and mouse modes),
+  also when the client is ended with `SIGTERM` or `SIGHUP`
+  (`[terminated]`) or its input ends (`[lost terminal]`).
 - **Pastes** are bracketed by your terminal and checked again for the
   program: control characters are removed (as patter does).
 - **Colours** are sent as your terminal can show them: truecolor when
@@ -942,7 +1062,15 @@ With `mouse = true`, pitter asks your terminal for presses and drags:
 - **The socket** is `$XDG_RUNTIME_DIR/pitter/<name>`, else
   `/tmp/pitter-<uid>/<name>`. The directory must be yours alone (mode
   0700); pitter refuses one that is not. A socket's path must be shorter
-  than about 100 bytes.
+  than about 100 bytes. A server holds a lock on `<socket>.lock` beside
+  it for as long as it runs (the file stays afterwards), so of several
+  started at once one serves and the others find it. Only the socket of
+  a server that is gone is replaced; a `-S` path that is some other
+  file is refused, not removed.
+- **The server** keeps nothing open of the terminal or the program that
+  started it, and raises its own limit on open files towards the hard
+  limit (each pane takes several; at most 10240 on macOS, 65536
+  elsewhere); programs in panes keep the limit it was started with.
 - **Speed**: pitter reads a program's output as fast as patter does and
   sends your terminal only what changed on screen, at most 60 frames a
   second, so `cat` of a big file is as quick as without it (a slow

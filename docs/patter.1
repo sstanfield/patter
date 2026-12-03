@@ -1,4 +1,4 @@
-.Dd December 1, 2026
+.Dd December 2, 2026
 .Dt PATTER 1
 .Os
 .Sh NAME
@@ -42,25 +42,25 @@ Run
 .Ar command
 instead of the shell.
 Must be the last option.
-.It Fl t Ar title
+.It Fl t Ar title , Fl T Ar title , Fl -title Ar title
 The window title (programs may change it).
-.It Fl c Ar class
+.It Fl c Ar class , Fl -class Ar class
 The window class on X11, the app id on Wayland (default
 .Cm patter ,
 which the desktop entry expects).
-.It Fl d Ar dir
+.It Fl d Ar dir , Fl -dir Ar dir
 The working directory of the shell.
 Without it the shell starts in the current directory, or in the home
 directory when that is
 .Pa / ,
 as for an application started from the desktop.
-.It Fl f Ar font
+.It Fl f Ar font , Fl -font Ar font
 A font family name or a font file, overriding
 .Ic font .
-.It Fl s Ar size
+.It Fl s Ar size , Fl -font-size Ar size
 The font size in points, overriding
 .Ic font_size .
-.It Fl g Ar COLSxROWS
+.It Fl g Ar COLSxROWS , Fl -geometry Ar COLSxROWS
 The initial size in cells (default 80x24).
 .It Fl -config Ar path
 The configuration file to read instead of the default places.
@@ -82,6 +82,8 @@ Print the fonts
 found and exit.
 .It Fl v , Fl -version
 Print the version, the commit and how it was built, and exit.
+The commit is left out when the sources were not a git repository of
+their own.
 .It Fl h , Fl -help
 Print a summary of the options and exit.
 .El
@@ -122,6 +124,37 @@ or
 on Linux;
 .Cm miniquad
 on macOS for the OpenGL window instead of the native one.
+.It Ev PATTER_BLOCKING
+.Cm 1
+or
+.Cm 0 :
+make the miniquad event loop wait for events, or not.
+.It Ev PATTER_SCREENSHOT
+A file name: when the program exits, the final screen is written there
+as a PPM image (for bug reports and tests).
+.It Ev PATTER_SHOW
+.Cm about
+or
+.Cm help :
+open that window at the start.
+An empty value of this or of
+.Ev PATTER_SCREENSHOT
+is the same as none, and neither is handed on to a new window or to the
+programs in the window.
+.It Ev DISPLAY , Ev WAYLAND_DISPLAY
+Which window system is used on Linux.
+.It Ev XDG_CACHE_HOME
+Where the index of fonts is kept.
+.It Ev XDG_DATA_HOME
+On Linux, fonts are also looked for in its
+.Pa fonts
+directory.
+.It Ev TERMINFO , Ev TERMINFO_DIRS
+Where, besides
+.Pa ~/.terminfo
+and the system's directories, the
+.Cm patter
+terminfo entry is looked for.
 .El
 .Pp
 .Nm
@@ -134,7 +167,13 @@ when that terminfo entry is installed, else to
 and sets
 .Ev COLORTERM
 to
-.Cm truecolor .
+.Cm truecolor ,
+.Ev TERM_PROGRAM
+to
+.Cm patter
+and
+.Ev TERM_PROGRAM_VERSION
+to its version.
 .Sh FILES
 .Bl -tag -width Ds
 .It Pa $XDG_CONFIG_HOME/patter/patter.conf

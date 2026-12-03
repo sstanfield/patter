@@ -1,8 +1,10 @@
 # Supported escape sequences
 
-The terminal core (`crates/patter-vt`) implements the set below, `PLAN.md`
-section 6 as of M1. Every row names its test (file in `crates/patter-vt/tests/`
-and function). Anything not listed is parsed and ignored, never printed, and
+The terminal core (`crates/patter-vt`) implements the set below: `PLAN.md`
+section 6, plus what M9 and the multiplexer added (the kitty keyboard
+protocol, OSC 133, XTSHIFTESCAPE, mode 7288). Every row names its test (a
+function in a file of `crates/patter-vt/tests/`, unless another place is
+named). Anything not listed is parsed and ignored, never printed, and
 counted in `Terminal::stats()` (`vtreplay --stats FILE` shows what a recording
 sends that we ignore).
 
@@ -29,7 +31,7 @@ Parameters in `<>`; a missing or 0 count means 1.
 | printable | print, autowrap with pending wrap at the last column | `printing_and_autowrap`, `wrap_is_pending_at_the_last_column` |
 | BEL | `Host::bell` | `bel_rings` |
 | BS | left one, stops at 0, clears pending wrap | `backspace_stops_at_column_zero_and_clears_pending_wrap` |
-| HT | next tab stop or last column | `tab_moves_to_next_stop_or_last_column` |
+| HT | next tab stop or last column; keeps a pending wrap (xterm: a tab after a full line does not lose the last column) | `tab_moves_to_next_stop_or_last_column`, `tab_keeps_a_pending_wrap` |
 | LF, VT, FF | down one (scroll at the region bottom); LNM adds CR | `lf_vt_ff_move_down_and_keep_column`, `lf_scrolls_at_the_bottom`, `lnm_makes_lf_return_too` |
 | CR | column 0 | `cr_returns` |
 | SO / SI | GL = G1 / G0 | `so_si_switch_to_g1_and_back` |
@@ -41,6 +43,7 @@ Parameters in `<>`; a missing or 0 count means 1.
 | `ESC =` / `ESC >` | DECKPAM / DECKPNM | `deckpam_deckpnm` |
 | `ESC ( 0`, `ESC ( B`, `ESC ) 0`, `ESC ) B` | DEC Special Graphics / ASCII for G0 / G1 (graphics always narrow) | `dec_special_graphics`, `dec_graphics_stay_narrow_with_wide_ambiguous` |
 | `ESC # 8` | DECALN | `decaln_fills_with_e` |
+| `ESC % G` / `ESC % @` | select UTF-8 / the default character set: accepted, no effect (UTF-8 is always on) | `selecting_utf8_is_accepted_and_changes_nothing` |
 | `ESC \` | ST | `string_terminator_alone_is_harmless` |
 | `ESC k <title> ST` | old screen/st title (4096 bytes at most, whatever it starts with) | `sgr_osc_dcs.rs` `osc_title`, `an_esc_k_title_starting_with_52_keeps_the_osc_limit` |
 | other ESC | ignored, counted | `unknown_esc_is_ignored_and_counted` |
@@ -54,11 +57,11 @@ Parameters in `<>`; a missing or 0 count means 1.
 | `E` `F` | CNL, CPL | `cnl_cpl_move_lines_and_return` |
 | `G` `` ` `` `a` | CHA, HPA, HPR | `cha_hpa_hpr` |
 | `H` `f` `d` `e` | CUP, HVP, VPA, VPR (origin-mode aware) | `cup_hvp_vpa_vpr`, `origin_mode_addresses_inside_the_region` |
-| `I` `Z` | CHT, CBT (stop at the margin) | `cht_cbt`, `huge_repeat_and_tab_counts_are_cheap` |
+| `I` `Z` | CHT, CBT (stop at the margin); CHT keeps a pending wrap, as HT | `cht_cbt`, `cht_keeps_a_pending_wrap`, `huge_repeat_and_tab_counts_are_cheap` |
 | `J`, `? J` | ED 0/1/2, ED 3 clears scrollback; DECSED as ED | `ed_erases_display`, `ed3_clears_scrollback_only` |
 | `K`, `? K` | EL 0/1/2; DECSEL as EL | `el_erases_line`, `erase_uses_the_current_background` |
 | `L` `M` | IL, DL (inside the region only) | `il_dl_inside_the_scroll_region` |
-| `S` `T` | SU, SD (SU feeds scrollback when the region starts at the top row, as every scroll off the top of the primary screen does) | `su_sd_scroll_the_region`, `su_on_the_full_screen_feeds_scrollback`, `a_region_from_the_top_row_feeds_scrollback` |
+| `S` `T` | SU, SD (SU feeds scrollback when the region starts at the top row, as every scroll off the top of the primary screen does) | `su_sd_scroll_the_region`, `su_on_the_full_screen_feeds_scrollback`, `screen.rs` `a_region_from_the_top_row_feeds_scrollback` |
 | `b` | REP (row by row; past a screenful: a screenful and the remainder, the same result in every mode) | `rep_repeats_the_last_character`, `rep_repeats_wide_and_ascii_characters`, `huge_repeat_and_tab_counts_are_cheap`, `rep_equals_printing_in_every_mode`, `rep_floods_stay_fast_in_insert_mode_and_without_autowrap` |
 | `c`, `> c` | DA1 `CSI ? 62 ; 22 c`, DA2 `CSI > 1 ; <version> ; 0 c` (patter 1.22.3 is `12203`; the core alone reports its crate's, `100`) | `da1_da2`, `the_version_reported_is_the_programs` |
 | `g` | TBC 0, 3 | `tbc_clears_tab_stops` |
@@ -69,12 +72,12 @@ Parameters in `<>`; a missing or 0 count means 1.
 | `$ p`, `? $ p` | DECRQM | `modes.rs` `decrqm_reports_every_mode` |
 | `r` | DECSTBM | `decstbm_sets_region_and_homes` |
 | `s` `u` | SCOSC, SCORC | `scosc_scorc` |
-| `> s` | XTSHIFTESCAPE: 1 and 2 give Shift with the mouse to the program (a modifier in its reports), 0 and 3 to the terminal (D-91); RIS clears it | `modes.rs` `xtshiftescape`; `gestures.rs` `shift_escape_leaves_shift_to_the_program`; pitter `nesting.rs` `shift_with_the_mouse_for_a_program_that_asks` |
+| `> s` | XTSHIFTESCAPE: 1 and 2 give Shift with the mouse to the program (a modifier in its reports), 0 and 3 to the terminal (D-91); RIS clears it | `modes.rs` `xtshiftescape`; patter-session `gestures.rs` `shift_escape_leaves_shift_to_the_program`; pitter `nesting.rs` `shift_with_the_mouse_for_a_program_that_asks` |
 | `t` | XTWINOPS 14, 18, 22, 23 (no move/resize/iconify) | `xtwinops_size_reports_and_title_stack` |
 | `SP q` | DECSCUSR 0 to 6 (0: the configured shape) | `decscusr_sets_cursor_shape`, `decscusr_zero_and_ris_restore_the_configured_shape` |
 | `> q` | XTVERSION `DCS > \| patter <version> ST` (patter's version, D-82; the embedder's name and version: `pitter <version>` in pitter's panes) | `xtversion`, `the_version_reported_is_the_programs` |
 | `! p` | DECSTR (D-20) | `decstr_soft_reset` |
-| `> u` `< u` `= u` `? u` | kitty keyboard protocol: push, pop, set (modes 1 to 3), query (`CSI ? flags u`); a stack per screen, 16 deep (D-71) | `kitty_keyboard_flags_stack`, `kitty_keyboard_stacks_per_screen`; keys: `kitty_keys` (against kitty's encoder), neovim: `neovim_uses_the_kitty_keyboard_protocol` |
+| `> u` `< u` `= u` `? u` | kitty keyboard protocol: push, pop, set (modes 1 to 3), query (`CSI ? flags u`); a stack per screen, 16 deep (D-71) | `kitty_keyboard_flags_stack`, `kitty_keyboard_stacks_per_screen`; keys: the file `kitty_keys.rs` (against kitty's encoder), neovim: `shim.rs` `neovim_uses_the_kitty_keyboard_protocol` |
 | `> m` | XTMODKEYS: ignored (not SGR) | `xterm_modify_other_keys_is_not_sgr` |
 | other | ignored, counted | `unknown_csi_is_ignored_and_counted` |
 
@@ -91,8 +94,8 @@ All reportable with DECRQM (`modes.rs` `decrqm_reports_every_mode`).
 | 12 | cursor blink | `mode_12_cursor_blink` |
 | 25 | DECTCEM | `dectcem` |
 | 47, 1047, 1048, 1049 | alternate screen, cursor save (xterm semantics) | `mode_1049_saves_cursor_and_uses_a_clean_alternate_screen`, `alternate_screen_has_no_scrollback`, `mode_47_switches_without_clearing`, `mode_1047_clears_when_leaving`, `mode_1048_saves_and_restores_the_cursor` |
-| 1000, 1002, 1003 | mouse tracking | `mouse_modes` |
-| 1006, 1016 | SGR, SGR-pixels encoding | `mouse_modes` |
+| 1000, 1002, 1003 | mouse tracking: one value; resetting any of the three turns it off, whichever was set (xterm, kitty) | `mouse_modes`, `resetting_any_mouse_mode_turns_tracking_off_as_in_xterm` |
+| 1006, 1016 | SGR, SGR-pixels encoding; resetting either gives X10 | `mouse_modes`, `resetting_any_mouse_mode_turns_tracking_off_as_in_xterm` |
 | 1004, 2004, 2026, 2027 | focus, bracketed paste, synchronized output (updates counted: `sync_updates`), grapheme clusters | `focus_bracketed_paste_sync_grapheme_modes`, `synchronized_updates_are_counted` |
 | 7288 | key pass-through, patter's own (D-85, D-91): the terminal sends the chords of its session actions and Cmd chords to the program as `CSI u` with every modifier (`input.rs` `passthrough_encoding`); permanently reset with `key_passthrough = false`; RIS clears it | `key_passthrough_mode`; patter `config.rs` `passthrough_with_the_mode`; pitter `nesting.rs` |
 | 9, 1001, 1005, 1015 | not supported; DECRQM says permanently reset | `unsupported_mouse_encodings_are_ignored` |
@@ -115,9 +118,9 @@ All reportable with DECRQM (`modes.rs` `decrqm_reports_every_mode`).
 | 0, 2 (1 ignored) | title | `osc_title` |
 | 4, 104 | palette set/query/reset; queries answered with the query's terminator | `osc_4_sets_queries_and_104_resets_the_palette` |
 | 10, 11, 12, 110, 111, 112 | default fg/bg/cursor set/query/reset (chained `10;fg;bg`) | `osc_10_11_12_and_resets` |
-| 7 | `Host::set_cwd` (used for New Window only if the URI names this machine) | `osc_7_reports_the_working_directory`, `the_osc7_directory_must_be_on_this_machine` |
-| 8 | hyperlinks stored per cell (what a click opens: decision D-78, `crates/patter/src/links.rs`) | `osc_8_hyperlinks` |
-| 52 | clipboard set (default), query only with `Osc52::CopyPaste` (patter answers from the main thread with `osc52_reply`, ended by ST) | `osc_52_sets_the_clipboard`, `osc_52_query_is_off_by_default`, `osc_52_accepts_large_payloads`, `osc52_reply_format` |
+| 7 | `Host::set_cwd` (used for New Window only if the URI names this machine); dropped if it holds a control character (DEL, C1) | `osc_7_reports_the_working_directory`, `osc_7_with_a_control_character_is_dropped`; patter `app.rs` `the_osc7_directory_must_be_on_this_machine` |
+| 8 | hyperlinks stored per cell (what a click opens: decision D-78, `crates/patter/src/links.rs`); a URI with a control character (DEL, C1) is no link; an id is cleaned of controls and cut to 256 bytes | `osc_8_hyperlinks`, `osc_8_keeps_no_control_characters`, `osc_8_id_is_capped` |
+| 52 | clipboard set (default; several selection letters, `pc`, store once per kind named), query only with `Osc52::CopyPaste` (patter answers from the main thread with `osc52_reply`, ended by ST) | `osc_52_sets_the_clipboard`, `osc_52_with_two_selections_sets_both`, `osc_52_query_is_off_by_default`, `osc_52_accepts_large_payloads`, `osc52_reply_format` |
 | 133 | shell integration marks A (prompt), B (input), C (output), D (end) on the cursor's row (`Row::marks`); other kinds ignored | `osc_133_marks_rows_and_prompts_are_found`, `recycled_rows_lose_their_marks` |
 | 9, 777, others | ignored, counted | `unknown_osc_is_ignored` |
 
@@ -139,4 +142,7 @@ All reportable with DECRQM (`modes.rs` `decrqm_reports_every_mode`).
 `mouse_legacy_x10_encoding`), paste (`paste_normalizes_newlines`,
 `paste_without_brackets_strips_controls`, `bracketed_paste_cannot_be_escaped`:
 no control character but tab and newline gets inside the brackets, D-79),
-focus (`focus_reporting`).
+focus (`focus_reporting`). With the kitty protocol and without its flag 8,
+a key that types text and is not a character key (the keypad with Num Lock
+on) sends its text (`kitty_keys.rs`
+`a_keypad_key_that_types_text_sends_it_without_flag_8`).

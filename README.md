@@ -21,7 +21,7 @@ setting: [docs/manual.md](docs/manual.md).** It is built from:
   encodes keys, mouse, paste and focus. See
   [design/escape-sequences.md](design/escape-sequences.md).
 - **`patter-unicode`**: character widths and grapheme clusters from generated
-  Unicode 17 tables (14.5 KB), passing the official conformance tests.
+  Unicode 17 tables (14.8 KB), passing the official conformance tests.
 - **`patter-pty`**: pseudo-terminals and child processes (Linux, macOS).
 - **`shim`** (`cargo run -p patter-vt --example shim -- vim`): runs a program
   in a headless terminal and prints the screen, with scripted input.
@@ -90,8 +90,8 @@ sequence with the test that checks it, is
 | Kind | Supported |
 |---|---|
 | C0, ESC | BEL BS HT LF VT FF CR SO SI; IND NEL HTS RI DECSC DECRC RIS, DECKPAM/DECKPNM, charsets (DEC Special Graphics), DECALN |
-| CSI | Cursor motion and positioning, erase (ED, EL, ECH), insert/delete (ICH, DCH, IL, DL), scrolling (SU, SD, DECSTBM), tabs, REP, SGR, DA1/DA2, DSR, DECRQM, DECSTR, DECSCUSR, XTWINOPS reports, XTVERSION, the kitty keyboard protocol (`CSI > u` and friends) |
-| DEC private modes | Cursor keys, origin, autowrap, cursor visibility and blink, alternate screen (47, 1047, 1049), mouse (1000, 1002, 1003, 1006, 1016), focus (1004), bracketed paste (2004), synchronized output (2026), grapheme clusters (2027) |
+| CSI | Cursor motion and positioning, erase (ED, EL, ECH), insert/delete (ICH, DCH, IL, DL), scrolling (SU, SD, DECSTBM), tabs, REP, SGR, DA1/DA2, DSR, DECRQM, DECSTR, DECSCUSR, XTWINOPS reports, XTVERSION, XTSHIFTESCAPE (`CSI > s`), the kitty keyboard protocol (`CSI > u` and friends) |
+| DEC private modes | Cursor keys, origin, autowrap, cursor visibility and blink, alternate screen (47, 1047, 1049), mouse (1000, 1002, 1003, 1006, 1016), focus (1004), bracketed paste (2004), synchronized output (2026), grapheme clusters (2027), key pass-through (7288: patter's session keys and Cmd chords to a program that asks, as pitter does) |
 | SGR | Bold, dim, italic, underline styles (`4:0`–`4:5`) with colours (58), blink, inverse, hidden, strike, overline; 16, 256 and 24-bit colours (`;` and `:` forms) |
 | OSC | 0/2 title, 4/104 palette, 7 directory, 8 hyperlinks, 10/11/12 and 110–112 dynamic colours, 52 clipboard, 133 prompt marks |
 | DCS | DECRQSS, XTGETTCAP |

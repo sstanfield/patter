@@ -1,166 +1,124 @@
 # patter
 
-A small, fast GPU terminal emulator for Unix-like systems, in Rust. The plan
-is `PLAN.md` (the brief; section 15 is the milestone order). Done so far: **M0**
-(workspace, Unicode tables), **M1** (the terminal core, headless), **M2**
-(PTY and the headless shim) and **M3** (fonts, glyph cache, frame builder,
-software renderer). **M4** (the window: platform layer, GPU renderer, the
-application), **M5** (selection, clipboard, mouse), **M6** (popups with
-Turbo Ferret), **M7** (color emoji, emoji sequences, the Unicode test
-page), **M8** (reflow, performance) and **M9** (kitty keyboard protocol,
-prompt marks, links, configuration reload, packaging, man page) are
-implemented and awaiting Steve's checklist. Since then macOS
-has its own native backend (AppKit window, Metal renderer; D-52); X11 and
-Wayland stay on miniquad and OpenGL. What Steve should test by hand is in
-`try-me.md`; keep it current when a change needs a person to check it. Status,
-decisions and deviations from the plan are in `design/decisions.md`; what
-patter needs from Turbo Ferret and miniquad is in `tf-updates.md`.
+A small, fast GPU terminal emulator for Unix-like systems, in Rust, and its
+multiplexer, pitter. The plan is `PLAN.md` (the brief; section 15 is the
+milestone order); pitter's is `design/multiplexer-plan.md` (P0 to P7).
+Everything in both is built: **M0** to **M9** (the terminal core, PTY,
+fonts, renderers, the window, selection, popups with Turbo Ferret, emoji,
+reflow, the kitty keyboard protocol, links, packaging), the native macOS
+backend (AppKit window, Metal renderer; D-52; X11 and Wayland stay on
+miniquad and OpenGL), and **pitter** (D-84 to D-94: a server that draws
+into any terminal as tmux does, with patter's selection, find and links in
+each pane). M4 to M9 and pitter await Steve's checklist and daily use. What
+Steve should test by hand is in `try-me.md`; keep it current when a change
+needs a person to check it. Status, decisions and deviations from the plan
+are in `design/decisions.md`; what patter needs from Turbo Ferret and
+miniquad is in `tf-updates.md`.
 
 **Read before changing anything substantial:** `design/codebase-guide.md` (how
-the code works, recipes, traps). A companion multiplexer (pitter) is
-planned, not started: `design/multiplexer-plan.md` is the plan (a generic
-server that draws into any terminal, as tmux does, with patter's interface
-built in; milestones P0 to P7; its section 14 lists the decisions, all made:
-D-84 to D-86), and `design/multiplexer-notes.md` lists the seams it
-builds on; keep both current when a change touches them. The supported escape sequences, each with its
+the code works, recipes, traps). For pitter also `design/multiplexer-plan.md`
+(its section 14 lists the decisions, all made: D-84 to D-86) and
+`design/multiplexer-notes.md` (the seams it was built on); keep both current
+when a change touches them. The supported escape sequences, each with its
 test, are in `design/escape-sequences.md`.
 
 ## Where things stand (picking up after a break)
 
-Last updated 2026-12-02 (after M9, its review, the third review, the
-version stamp with About and Help, and the multiplexer plan). Steve pushes;
-commit locally, never push (give him the command if asked). Run
-`git log --oneline origin/main..` to see what he has not pushed yet.
+Last updated 2026-12-02 (after the fourth review: all of patter and pitter,
+security, CI, every document). Steve pushes; commit locally, never push
+(give him the command if asked). Run `git log --oneline origin/main..` to
+see what he has not pushed yet.
 
 - **Waiting on Steve:** working through `try-me.md` (M4 to M9 by hand,
-  macOS first, then X11). His reports come back as bug fixes; record each in
-  `design/decisions.md` next to the decision it touches.
+  macOS first, then X11; section 12 is pitter, section 13 is what the
+  fourth review changed). His reports come back as bug fixes; record each
+  in `design/decisions.md` next to the decision it touches. He uses patter
+  and pitter daily on the Mac.
+- **Versions:** patter 0.3.2, pitter 0.6.1 (each has its own; see "Rules").
+- **The fourth review** (2026-12-02, "Review (2026-12-02, fourth: ...)" in
+  `design/decisions.md`): five reviewers over the whole workspace, pitter
+  for the first time. Some sixty fixes, each with its test: two ways a
+  client or a configuration file ended the server and every session, the
+  socket's start-up race and what `-S` removed, a killed client leaving the
+  terminal raw, unbounded memory for a stalled client, the input decoder
+  typing the tail of a sequence cut by a read, the renderer on terminals
+  that draw wider or were left in odd modes, mouse and focus routing, copy
+  mode under output, link targets (Finder aliases), the clipboard question,
+  the bundle; in the core (D-101) where the grid is after a resize (a
+  cleared screen stays cleared), HT keeping a pending wrap, mouse-mode
+  resets as xterm, keypad text under the kitty protocol (macOS only:
+  tf-updates.md M-10). Decisions D-95 to D-101; the next is D-102. Its
+  "Later" list holds what was seen and not done. CI had never passed (the
+  toolchain step); fixed, to be confirmed by Steve's next push.
+- **Linux:** Steve's X11 machine can be used over ssh (see the memory note
+  "Linux test machine"): run the tests there, not only
+  `cargo check --target x86_64-unknown-linux-gnu`. Still by hand for Steve:
+  `try-me.md` section 11.
 - **Turbo Ferret's font work is in** (D-65, pinned at `7c44927`): every
-  face of a `.ttc` (Menlo's real bold and italic), CFF `.otf` fonts, CJK
-  fallbacks (Hiragino, Apple SD Gothic Neo; Noto Sans CJK on Linux), lazy
-  fallback loading, fallback fonts in the popups. Its color glyphs (T-5:
-  `Font::color_glyph`) are there for M7.
-- **M7 (Unicode and emoji) is implemented** (D-66 to D-68): color emoji in
-  every renderer, emoji sequences through `GSUB`/`morx` (`patter-font`'s
-  `seq.rs`), the Unicode test page (`tests/unicode/test-page.txt`) in
-  goldens and live on macOS. Awaiting Steve's checklist, including the
-  Linux half (Noto Color Emoji on X11). Open: memory of big fonts
-  (tf-updates.md T-7).
-- **M8 (reflow and performance) is implemented:** reflow on resize
-  (D-69: `patter-vt`'s `reflow.rs`, the round-trip property test in
-  `tests/reflow.rs`), and frames allocate nothing in steady state (D-70).
-  Profiled and measured ("M8 measurements" in `design/decisions.md`): every
-  target met; fastest of patter, Alacritty and kitty on ASCII and colored
-  text. st and X11 numbers later.
-- **M9 is implemented** (D-71 to D-75): kitty keyboard protocol, prompt
-  marks, links, configuration reload, `Patter.app`, the desktop entry, the
-  man page; vttest recorded in `design/vttest/`. Helix untested (not
-  installed). Next: Steve's daily use on both platforms.
-- **The multiplexer is built** (P0 to P7, 2026-12-02,
-  `design/multiplexer-plan.md`; D-84 to D-86): a server (`pitter`) with one
-  kind of client, a pump on any terminal; the server draws with escape
-  sequences and does selection, copy, search and scrollback per pane with
-  patter's own code. patter does not draw panes itself (the first draft's
-  native client is dropped). Seamless in patter through one DEC private
-  mode by which patter passes its per-session chords (and Cmd) to the
-  program; pitter honours the same mode for its panes, so pitters nest.
-  The check of the code: the libraries fit; key types, key and mouse
-  policy, the configuration parser and the I/O threads must leave the
-  binary crate (P0, moves only), and the core needs `input::decode`.
-  Every decision of the plan's section 14 is made (D-86). Steve said
-  go for P0 to P3 (2026-12-02). Done: P0 (`patter-keys`,
-  `patter-session`), P1 (`patter_vt::input::decode`), P2
-  (`patter-render-vt`, D-87), P3 (`patter-mux`, the `pitter` binary,
-  D-88; vttest through it in `design/vttest/pitter/`). Steve said go
-  for P4: done (D-89, pitter 0.2.0): windows, splits, the status row,
-  zoom, the mouse, every command from bindings and the command line,
-  `pitter.conf` and reload; screens written by hand in
-  `crates/pitter/tests/multiplex.rs`. Steve said go for P5: done
-  (D-90, pitter 0.3.0, patter 0.2.4): selection, copy (OSC 52), find,
-  links in a pane; patter's mouse code is now
-  `patter_session::gestures` (Steve to re-check the M5 mouse items), its
-  search bar `patter_vt::search::Search`. Steve said start on P6: done
-  (D-91, pitter 0.4.0, patter 0.3.0): key pass-through (mode 7288: patter
-  sends its session chords and Cmd to a program that asks; setting
-  `key_passthrough`), XTSHIFTESCAPE, pitter honouring both per pane and
-  passing its chords to a pitter inside (`toggle_inner`); tests in
-  `crates/pitter/tests/nesting.rs`. Steve said start on P7: done (D-92,
-  pitter 0.4.1, patter 0.3.1): `docs/pitter.1`, pitter inside
-  `Patter.app` (and on its shells' `PATH`), the desktop entry's "New
-  pitter Session", measurements against tmux ("P7 measurements"; they
-  found keys waiting out the frame interval, fixed; no poll loop
-  needed). The plan's milestones are all built. Then Steve's tmux
-  settings (his `tmux_conf/`, untracked): `[colors]`, `include`, themes
-  in `docs/pitter-themes/`, the terminal asked what it is (XTVERSION),
-  `escape_time`, `term`, `terminal_colors`, `renumber_windows`, window
-  swapping (D-93, pitter 0.5.0); manual 11.9 maps tmux to pitter.
-  Copy mode with vi's keys, leader `[` (D-94, pitter 0.6.0).
-- **Post-M8 review done** (2026-12-01, "Review (2026-12-01, after M8)" in
-  `design/decisions.md`): 14 bugs fixed, each with its test.
-- **Post-M9 review done** (2026-12-01, "Review (2026-12-01, after M9)"): 16
-  fixes including a security one (XTGETTCAP echoed input); its "Later" list
-  holds what is left (search rescans per frame, memory bounds).
-- **Perf vs kitty closed** ("Closing the CJK gap"): reading and parsing are
-  separate threads (a macOS PTY holds 1 KiB); patter is level with kitty on
-  CJK, 0.03 s behind with emoji (T-7), fastest elsewhere.
-- **Steve's first reports fixed** ("Steve's reports (2026-12-01, after
-  M9)" in `design/decisions.md`): emoji sequences are two cells in the
-  default mode (D-76), STIX Two Math in the fallbacks (⏺), glyph blending
-  in whole bytes so GPUs match exactly (D-77; Linux GL check to rerun).
-- **Third review done** (2026-12-01, "Review (2026-12-01, third: security
-  and a cross-check against other terminals)"): what a link opens (D-78,
-  `crates/patter/src/links.rs`), no control characters in a bracketed
-  paste (D-79), the session ends when the child exits (D-80), and some
-  thirty more fixes; then the status line that shows where a link leads
-  before the click (D-81). Its "Later" list: draws per atlas page, popups
-  after a reload. Several Linux-side fixes were made by
-  reading only (no Linux machine): `try-me.md` section 11 says what Steve
-  should run.
-- **Version stamp, About and Help** (2026-12-01, D-82 and D-83): patter
-  has its own version (`crates/patter/Cargo.toml`, 0.2.0 then; 0.2.1:
-  the menu is placed to fit the window), bumped
-  with every commit that changes the program (see "Rules"); `build.rs`
-  stamps the commit and the build into it (`patter --version`, the About
-  window). The context menu always has Copy (dimmed without a selection),
-  shows each entry's key, and ends with Help (keys and mouse) and About
-  patter (version, build, renderer, window state; Copy for bug reports).
+  face of a `.ttc`, CFF `.otf` fonts, CJK fallbacks, lazy fallback loading,
+  fallback fonts in the popups, color glyphs (T-5). Open: memory of big
+  fonts (tf-updates.md T-7).
+- **Earlier reviews** (all in `design/decisions.md`): after M8 (14 bugs),
+  after M9 (16, one a security fix: XTGETTCAP echoed input), the third
+  (security and a cross-check against other terminals: what a link opens,
+  D-78; no control characters in a bracketed paste, D-79; the session ends
+  when the child exits, D-80; the status line for links, D-81). Their
+  "Later" lists: draws per atlas page, popups after a reload, memory
+  bounds of links and of reflow.
+- **Performance:** every M8 target met ("M8 measurements"); level with
+  kitty on CJK, fastest elsewhere ("Closing the CJK gap"); pitter against
+  tmux in "P7 measurements". st and X11 numbers later.
+- **pitter** (`design/multiplexer-plan.md`, all milestones built): one
+  server per socket, clients are pumps on any terminal; panes, windows,
+  the status row, the mouse, `pitter.conf` with themes and reload,
+  selection, copy (OSC 52), find and links per pane with patter's own
+  code, copy mode with vi's keys (D-94), key pass-through (DEC private
+  mode 7288, D-91) so patter's chords reach pitter and pitters nest,
+  Steve's tmux settings (D-93; manual 11.9 maps tmux to pitter).
 - **Known gaps (by design for now):** each milestone's "Not done" lists in
-  `design/decisions.md` (M6: no match count in the search bar, unavailable
-  menu items omitted). X11/Wayland idle CPU waits
-  for tf-updates.md M-1.
+  `design/decisions.md` (M6: no match count in the search bar; the context
+  menu leaves out Open Link when there is none). X11/Wayland idle CPU waits
+  for tf-updates.md M-1. Helix is untested (not installed).
 
 ## Layout
 
 | Path | What |
 |---|---|
 | `crates/patter-unicode` | Width and grapheme-cluster tables (generated) and the UAX #29 segmenter. `no_std`, no dependencies |
-| `crates/patter-vt` | The terminal core: parser, grid, scrollback, modes, damage, input encoding. `no_std` + `alloc`, depends only on `patter-unicode` |
+| `crates/patter-vt` | The terminal core: parser, grid, scrollback, modes, damage, reflow (`reflow.rs`), selection, search (`search.rs`), plain-text links (`links.rs`), input encoding and its inverse for a program that is itself a terminal (`input/decode.rs`). `no_std` + `alloc`, depends only on `patter-unicode` |
 | `crates/patter-vt/fuzz` | cargo-fuzz target (not a workspace member) |
 | `crates/patter-vt/examples/shim` | `shim`: runs a program headless and prints the screen (runner in `run.rs`, shared with `tests/shim.rs`) |
-| `crates/patter-pty` | Pseudo-terminal and child process (Unix; other targets return `Unsupported`). `unsafe` allowed (syscalls). Example `cat-pty` |
-| `crates/patter-font` | Faces, fallback, cell metrics, glyph rasterization (via `turbo-ferret-ttf`), R8 atlas, procedural box drawing, font discovery (`std` feature). `no_std` + `alloc` without `std` |
+| `crates/patter-pty` | Pseudo-terminal and child process (Unix; other targets return `Unsupported`), and the other system calls its users need: raw mode and the size of standard input, signals as callbacks (`on_sigwinch`, `on_sigusr1`, `on_end`), a new session, the peer of a socket, the descriptor limit, closing inherited descriptors (pitter's client and server). `unsafe` allowed (syscalls). Example `cat-pty` |
+| `crates/patter-font` | Faces, fallback, cell metrics, glyph rasterization (via `turbo-ferret-ttf`), the atlases (R8 coverage pages and RGBA pages for color glyphs, `color.rs`), emoji sequences through `GSUB`/`morx` (`seq.rs`), procedural box drawing, font discovery (`std` feature). `no_std` + `alloc` without `std` |
 | `crates/patter-font/fuzz` | cargo-fuzz target for damaged fonts (not a workspace member) |
 | `crates/patter-render` | Frame builder (row cache, overlays), instance types, the `Renderer` trait. `no_std`. Example `bench_frame` |
 | `crates/patter-render-soft` | CPU `Renderer`: the reference for what a frame looks like; golden-image tests |
-| `crates/patter-render-vt` | pitter's renderer: a `Frame` of cells (panes, dividers, status) drawn into another terminal as the difference from what it shows, by its capabilities (`Caps`: colors degraded, links, sync). Oracle tests with `patter-vt` as the outer terminal |
+| `crates/patter-render-vt` | pitter's renderer: a `Frame` of cells (panes, dividers, status) drawn into another terminal as the difference from what it shows, by its capabilities (`Caps`: colors degraded, links, sync). Tests with `patter-vt` as the outer terminal: `tests/oracle.rs`, `tests/edges.rs` (odd modes, wider characters, link budgets) |
 | `crates/patter-keys` | Keys, modifiers, mouse buttons, chords and binding tables (generic over the action), leader sequences. No dependencies, no window system (pitter uses it) |
 | `crates/patter-session` | What a terminal session needs besides a window, shared with pitter: the I/O threads (`io.rs`), the keyboard and mouse-press policy, the mouse as a state machine in cells (`gestures.rs`: selection, drags, reports; patter's and pitter's), the configuration file format (`conf.rs`), the terminfo entry |
 | `crates/patter-mux` | pitter's server: the protocol (`proto.rs`), socket paths and their checks (`paths.rs`), a pane (`pane.rs`), a window's splits (`layout.rs`), sessions and windows (`model.rs`, pure), copy mode with vi's keys (`copy.rs`, pure), commands, default bindings and `pitter.conf` (`command.rs`), dividers and the status row (`compose.rs`), keys from the outer terminal (`keys.rs`), the server (`server.rs`). No `unsafe` |
-| `crates/pitter` | The multiplexer's binary (its own version): command line, the client (`client.rs`), the hidden `__server`. End-to-end tests: `tests/session.rs` (P3), `tests/multiplex.rs` (P4), `tests/interface.rs` (P5), `tests/nesting.rs` (P6), `tests/settings.rs` (D-93), `tests/copy_mode.rs` (D-94), `tests/measure.rs` (P7, ignored: measurements), harness in `tests/common/`; man page `docs/pitter.1` |
-| `crates/patter-platform` | Window, events, clipboard, wakeups (`Platform`/`App` traits): native AppKit on macOS (`macos.rs`, objc2), miniquad 0.4.11 on X11/Wayland and as the macOS fallback (`mq.rs`), X11 PRIMARY (`x11_primary.rs`). `unsafe` allowed (Objective-C, Xlib) |
+| `crates/pitter` | The multiplexer's binary (its own version): command line, the client (`client.rs`), the hidden `__server`. End-to-end tests: `tests/session.rs` (P3), `tests/multiplex.rs` (P4), `tests/interface.rs` (P5), `tests/nesting.rs` (P6), `tests/settings.rs` (D-93), `tests/copy_mode.rs` (D-94), and from the fourth review `tests/boundaries.rs` (socket, descriptors, signals, stalled clients), `tests/protocol.rs` (a peer that speaks the protocol itself), `tests/outer.rs` (what reaches the outer terminal), `tests/routing.rs` (mouse, focus, bindings, sizes); `tests/measure.rs` (P7, ignored: measurements), harness in `tests/common/` |
+| `crates/patter-platform` | Window, events, clipboard, wakeups (`Platform`/`App` traits): native AppKit on macOS (`macos.rs`, objc2; `apple.rs` is what both macOS backends share), miniquad 0.4.11 on X11/Wayland and as the macOS fallback (`mq.rs`), X11 PRIMARY (`x11_primary.rs`), opening and revealing files, whether a file is a Finder alias (`resolves_elsewhere`). `unsafe` allowed (Objective-C, Xlib) |
 | `crates/patter-render-metal` | GPU `Renderer` on Metal (macOS; empty elsewhere). `unsafe` allowed (Metal calls). Test `check`: Metal vs soft renderer on the golden scenes, no window needed |
-| `crates/patter-render-miniquad` | GPU `Renderer` on OpenGL (instanced, GLSL 100), for X11/Wayland. Example `check`: GL vs soft renderer on the golden scenes |
-| `crates/patter` | The application: CLI, config file, font choice, threads, frame pacing, keys, mouse, what a link opens (`links.rs`), popups (`popups.rs` owns Turbo Ferret's `Ui`; `app/ui.rs` the terminal's side), the version stamp (`build.rs`) and the About and Help texts (`about.rs`) (`src/`) |
+| `crates/patter-render-miniquad` | GPU `Renderer` on OpenGL (instanced, GLSL 100), for X11/Wayland and the macOS fallback. Example `check`: GL vs soft renderer on the golden scenes |
+| `crates/patter` | The application: command line (`cli.rs`), configuration and its reload (`config.rs`), font choice (`fonts.rs`), frame pacing, keys, the window's side of the mouse, what a link opens (`links.rs`), popups (`popups.rs` owns Turbo Ferret's `Ui`; `app/ui.rs` the terminal's side), the version stamp (`build.rs`) and the About and Help texts (`about.rs`). Tests of the bundle's files and the stamp: `tests/packaging_and_stamp.rs` |
 | `terminfo/patter.terminfo` | The terminfo entry (`patter --install-terminfo`) |
 | `tools/ucdgen` | Generates `patter-unicode/src/tables.rs` from the UCD (not published) |
 | `tools/vtreplay` | Replays recorded output into the core: final screen, or MB/s (not published) |
 | `tests/fonts` | Test fonts with their licences (DejaVu Sans Mono, CJK subsets in TrueType and CFF, emoji subsets in CBDT, sbix, COLR and one keeping `GSUB` sequences, Devanagari, Nerd symbols), their subset scripts, and `ttc.rs` (builds a `.ttc` in tests); see its README |
 | `tests/golden` | Golden images written by `patter-render-soft`'s tests; `scenes.rs` defines them, `check.rs` compares a GPU backend with the soft renderer (both shared by `include!`) |
 | `tests/unicode` | The Unicode test page (M7 acceptance): goldens `unicode_page*`, cursor snapshot in `patter-vt`'s `wide_and_graphemes.rs` |
-| `tests/golden-ui` | Golden images of the popups (context menu, search bar, message window), written by `crates/patter`'s tests |
+| `tests/golden-ui` | Golden images of the popups (context menu, search bar, message window, About, Help), written by `crates/patter`'s tests |
 | `tests/corpus` | Recorded output of ls, git, vim, nvim, less, tmux (`*.bin`) and the screens they produce (`*.snap`) |
-| `design` | Decisions, codebase guide, escape-sequence table |
-| `docs/manual.md` | The user manual: building, options, configuration, keyboard, mouse and clipboard, fonts, platforms |
+| `design` | `decisions.md` (status, every decision D-n, the reviews), `codebase-guide.md`, `escape-sequences.md`, `multiplexer-plan.md` and `multiplexer-notes.md`, `vttest/` (recorded runs, also through pitter) |
+| `docs/manual.md` | The user manual: building, options, configuration, keyboard, mouse and clipboard, fonts, platforms; section 11 is pitter |
+| `docs/patter.1`, `docs/pitter.1` | The man pages (`mandoc -T lint` clean) |
+| `docs/pitter-themes` | Color themes for `pitter.conf`'s `include` (in the source tree, not in the bundle) |
+| `packaging` | `macos/make-app.sh` (`Patter.app` with pitter and the man pages), `macos/Info.plist`, `linux/patter.desktop` |
+| `try-me.md` | What Steve checks by hand, by milestone |
+| `tf-updates.md` | What patter needs from Turbo Ferret (T-n) and miniquad (M-n) |
+| `PLAN.md` | The brief |
+| `.github/workflows/ci.yml` | CI on Ubuntu and macOS: the commands below, a minute of fuzzing, the PRIMARY test under Xvfb, the man pages, a Windows check of the platform-independent crates, MSRV |
 
 ## Commands
 
@@ -182,12 +140,12 @@ Other useful ones:
 cargo run -p patter-ucdgen -- --fetch                       # download UCD 17.0.0 into target/ucd, verify, regenerate
 cargo run -p patter-pty --example cat-pty -- -v ls --color   # raw PTY output, escapes visible
 cargo run -p patter-vt --example shim -- --wait-for '~' --dump --send ':q\r' -- vim -u NONE   # headless run
-BLESS=1 cargo test -p patter-vt --test shim                  # rewrite tests/shim/*.snap (then LOOK at them)
+BLESS=1 cargo test -p patter-vt --test shim                  # rewrite crates/patter-vt/tests/shim/*.snap (then LOOK at them)
 BLESS=1 cargo test -p patter-render-soft --test golden       # rewrite tests/golden/*.png (then LOOK at every one)
 BLESS=1 cargo test -p patter golden                          # rewrite tests/golden-ui/*.png (popups; LOOK at them)
 cargo run --release -p patter-render --example bench_frame   # frame builder timings (300x80)
 cargo test -p patter-render-metal --test check -- --nocapture   # Metal vs soft renderer, every golden scene (macOS, no window)
-cargo test -p pitter                                         # pitter end to end: sessions, splits, windows, mouse, config, selection, find (real children)
+cargo test -p pitter                                         # pitter end to end: sessions, splits, windows, mouse, config, selection, find, nesting, copy mode, the socket and signals (real children)
 cargo run -p pitter -- -S /tmp/pt/s new -- vim               # pitter by hand on a private socket (mkdir -m 700 /tmp/pt first)
 cargo test --release -p pitter --test measure -- --ignored --nocapture --test-threads 1   # throughput, key delay, cost per pane vs tmux
 packaging/macos/make-app.sh                                  # target/release/Patter.app with pitter and the man pages
@@ -207,8 +165,15 @@ FUZZ_SECS=1800 cargo test --profile fuzz -p patter-vt --test fuzz -- --ignored -
 FUZZ_SECS=120 cargo test --profile fuzz -p patter-vt --test fuzz_more -- --ignored   # split feeds, reflow text, readers
 REP_CASES=30000 cargo test --release -p patter-vt --test csi rep_equals   # REP against literal printing
 cargo check --target x86_64-unknown-linux-gnu --workspace --all-targets   # from macOS: the Linux code at least type-checks
+cargo check -p patter-unicode -p patter-vt -p patter-pty -p patter-font -p patter-render --target x86_64-pc-windows-gnu   # CI's Windows check
+xvfb-run -a cargo test -p patter-platform primary -- --nocapture   # Linux: the PRIMARY selection between two clients (skips without a display)
 cargo +nightly fuzz run advance -- -max_len=4096             # in crates/patter-vt/fuzz; seed corpus/advance from tests/corpus
 ```
+
+Variables some tests and the program read: `PATTER_BLOCKING=1` (X11: block
+in the event loop, for tf-updates.md M-1), `FUZZ_SEED`, `REFLOW_RUNS`,
+`CACHE_FUZZ_STEPS`, `MORX_FUZZ_ITER` (longer or repeatable runs of the
+tests that name them), `KEY_GAP_MS` (pitter's `measure`).
 
 ## Rules
 
@@ -217,15 +182,20 @@ cargo +nightly fuzz run advance -- -max_len=4096             # in crates/patter-
   passes unless a feature needs more). `rustfmt.toml`: width 120.
 - **Dependencies:** as few as possible; `PLAN.md` section 12 is the complete
   allowed list. A new runtime dependency needs a numbered entry in
-  `design/decisions.md` and Steve's agreement. Dev-dependencies (test oracles:
-  `vte`, `unicode-width`, `unicode-segmentation`) are pinned with `=`.
-- **`unsafe`:** forbidden in `patter-vt`, `patter-unicode`, `patter-font`,
-  `patter-render`, `patter-render-miniquad`, `patter` (`#![forbid(unsafe_code)]`). Allowed only in `patter-pty`,
-  `patter-platform` and `patter-render-metal`, each block with a `// SAFETY:` comment (enforced with
-  `#![deny(clippy::undocumented_unsafe_blocks)]`). (Tools may use it
-  for test harnesses, e.g. the counting allocator in `tools/vtreplay/tests`.)
-- **`no_std`:** `patter-vt` and `patter-unicode` are `#![no_std]` + `alloc`.
-  The thumbv7em build above keeps that honest.
+  `design/decisions.md` and Steve's agreement. Dev-dependencies that are
+  test oracles (`vte`, `unicode-width`, `unicode-segmentation`) are pinned
+  with `=`; `png` (golden images) is `0.17`.
+- **`unsafe`:** forbidden (`#![forbid(unsafe_code)]`) everywhere but three
+  crates: `patter-pty`, `patter-platform` and `patter-render-metal`, each
+  block there with a `// SAFETY:` comment (enforced with
+  `#![deny(clippy::undocumented_unsafe_blocks)]`). A system call another
+  crate needs (pitter's included) gets a safe function in `patter-pty`.
+  (Tools may use it for test harnesses, e.g. the counting allocator in
+  `tools/vtreplay/tests`.)
+- **`no_std`:** `patter-unicode`, `patter-vt`, `patter-font`,
+  `patter-render` and `patter-render-soft` are `#![no_std]` + `alloc`
+  (`patter-font` with its `std` feature off). The thumbv7em build above
+  keeps that honest. The other crates use `std`.
 - **Tests:** every fix comes with a test that fails without it. Anything a user
   sees gets a screen-snapshot test (core) or a golden image (rendering), and you
   look at the result. Expected snapshots are written by hand from the spec, not
@@ -240,17 +210,26 @@ cargo +nightly fuzz run advance -- -max_len=4096             # in crates/patter-
 - **Documents stay current:** this file, `design/codebase-guide.md`,
   `design/decisions.md`, `design/escape-sequences.md`, the user manual
   `docs/manual.md` (every option, setting, shortcut and gesture a user can
-  rely on) and `try-me.md`. When the code departs
+  rely on), the man pages `docs/patter.1` and `docs/pitter.1`, `README.md`,
+  `try-me.md`, `tf-updates.md`, and for pitter `design/multiplexer-plan.md`
+  and `design/multiplexer-notes.md`. When the code departs
   from `PLAN.md`, add a numbered entry to `design/decisions.md` saying why.
 - **Commits:** small, described by what changed and why. End the message with
   the `Co-Authored-By` line the session gives you.
-- **Version:** `version` in `crates/patter/Cargo.toml` is patter's (the
-  library crates keep the workspace's). Every commit that changes the
-  program bumps it, in the same commit: the patch number for a fix or a
-  small change, the minor number for a feature or anything bigger (D-82;
-  Steve: "patch bumps for small things and minor for bigger stuff"). A
-  commit of documents only leaves it. After editing the line run `cargo
-  check -p patter` so `Cargo.lock` follows, and commit both.
+- **Version:** `version` in `crates/patter/Cargo.toml` is patter's and
+  that in `crates/pitter/Cargo.toml` is pitter's (the library crates keep
+  the workspace's). Every commit that changes a program bumps its version,
+  in the same commit: the patch number for a fix or a small change, the
+  minor number for a feature or anything bigger (D-82; Steve: "patch bumps
+  for small things and minor for bigger stuff"). A change in a library
+  both use bumps both. A commit of documents only leaves them. After
+  editing the line run `cargo check -p patter -p pitter` so `Cargo.lock`
+  follows, and commit both.
+- **Reviews:** independent reviewers in their own git worktrees write
+  failing tests and do not fix; the findings are verified, fixed with those
+  tests, and recorded in a "Review" section of `design/decisions.md` with a
+  "Later" list for what is left. Remove the worktrees and their branches
+  afterwards.
 
 ## The things that bite
 
@@ -285,6 +264,9 @@ cargo +nightly fuzz run advance -- -max_len=4096             # in crates/patter-
    (decoration patterns phased on the absolute x, gamma, blending). A GPU
    backend must reproduce `patter-render-soft` exactly: run the checks
    (Metal: a test; OpenGL: the `check` example) after any shader change.
+9. **The ASCII fast path** (`State::print_ascii`) skips segmentation and width
+   lookups. Anything it cannot handle (charsets, insert mode, a pending Prepend)
+   must fall back to `State::print`.
 10. **The window's back buffer is not kept**: every `App::draw` draws the
    whole window (`redraw_last()` when nothing changed). Draws happen after
    events and on wakes; on X11/Wayland a wake from another thread is not
@@ -302,6 +284,12 @@ cargo +nightly fuzz run advance -- -max_len=4096             # in crates/patter-
 12. **Never delete a miniquad texture** (OpenGL renderer; `delete_texture` leaves a stale
    binding-cache entry and the next texture with the reused GL name is never
    bound: tf-updates.md M-7). Reuse or retire it (`MiniquadRenderer::retired`).
+13. **Turbo Ferret's `Ui` is single-threaded and not re-entrant from its
+   own handlers.** Listeners only queue `UiEvent`s; the app acts after the
+   UI call returned (`app/ui.rs` `handle_ui_events`). A popup's key answer
+   has three outcomes (`Popups::key`: terminal's / used / the UI's with its
+   text to follow): reporting a key "used" makes the platform drop its
+   text, which once made the search bar untypeable.
 14. **Bytes for the terminal come from the program only.** Never feed the
    parser from the main thread (`Terminal::advance` with made-up bytes): it
    may be in the middle of the program's sequence. Act on the terminal
@@ -311,12 +299,24 @@ cargo +nightly fuzz run advance -- -max_len=4096             # in crates/patter-
    checked first**: links through `links::target` (a file link may be a
    program), pastes through `encode_paste` (control characters end a
    bracketed paste early).
-13. **Turbo Ferret's `Ui` is single-threaded and not re-entrant from its
-   own handlers.** Listeners only queue `UiEvent`s; the app acts after the
-   UI call returned (`app/ui.rs` `handle_ui_events`). A popup's key answer
-   has three outcomes (`Popups::key`: terminal's / used / the UI's with its
-   text to follow): reporting a key "used" makes the platform drop its
-   text, which once made the search bar untypeable.
-9. **The ASCII fast path** (`State::print_ascii`) skips segmentation and width
-   lookups. Anything it cannot handle (charsets, insert mode, a pending Prepend)
-   must fall back to `State::print`.
+16. **pitter's server is one thread that holds every session.** Nothing a
+   client, a pane's program or a configuration file says may panic it or
+   make it allocate without bound: sizes from a peer are cut
+   (`client_size`), frame writes are clipped to the frame
+   (`Frame::cell_mut` does not check), what waits for a client that is
+   behind is bounded (`Client::store`, one bell), and a file is read again
+   on reload, so a mistake in it is a reported problem, never an `expect`.
+17. **A read from the outer terminal can end anywhere.** `Decoder::flush`
+   decides only a lone ESC (or ESC and one character); a sequence or a
+   character cut by a read waits for its end. Never drop the head of a
+   sequence: the tail is then typed into the pane's program.
+18. **What pitter writes to the outer terminal is cleaned where it is
+   written** (titles, program names, link addresses and ids: no C0 or C1
+   control, by character, not by byte), and the first frame resets the
+   modes that would misplace it (the renderer's full draw). Line wrapping
+   is off while attached; the client's `TEARDOWN` turns it on again, and
+   runs on every way out (a drop guard: SIGTERM, SIGHUP, the end of
+   input).
+19. **pitter's socket is bound under a lock** (`<socket>.lock`, held while
+   the server lives): look, remove and bind without it let two servers
+   started at once orphan one another. Only a socket is ever removed.

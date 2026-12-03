@@ -4,12 +4,14 @@
 mind while patter settles, so a multiplexer can share its code and its
 interfaces. Add to it when a change touches these seams.*
 
-*2026-12-02, later: P0 to P6 are built (`patter-keys`, `patter-session`,
+*2026-12-02, later: P0 to P7 are built (`patter-keys`, `patter-session`,
 `input::decode`, `patter-render-vt`, `patter-mux`, `pitter`; P4's
 layout, model, commands and status row in `patter-mux`, D-89; P5's
 gestures, kept search and row text, D-90: seams 6, 7 and 22 done; P6's
 key pass-through, D-91: seam 21 done; P7 measured, D-92: seam 9's poll
-loop not needed).*
+loop not needed), and after them pitter's colors, themes and settings
+(D-93) and its copy mode (D-94). Seams 3, 5, 15, 16 and 20 are done too,
+each marked below.*
 
 *2026-12-02: the plan now exists, `design/multiplexer-plan.md`. Steve chose
 its shape the same day (D-84, D-85): pitter is a generic server that draws
@@ -63,7 +65,8 @@ builds on and which are only patter's own, should it ever want panes.*
    writes SGR and cursor moves to the outer terminal. It would live beside
    `patter-render`, consuming the same `Terminal` views. Keeping
    `patter-vt`'s row and cell API stable (`Row::text`, `Row::extra`,
-   `Cell` attributes) is what makes this possible.
+   `Cell` attributes) is what makes this possible. *Done with P2:
+   `crates/patter-render-vt` (D-87).*
 4. **Snapshots and attach.** Detaching and reattaching (sessions that
    outlive their client) needs a pane's state sent to a new client: today
    only `debug::snapshot` (text) exists. A compact serialization of rows
@@ -72,7 +75,10 @@ builds on and which are only patter's own, should it ever want panes.*
 5. **Configuration and key bindings.** `Config`, `Action` and `Chord` live
    in the app crate; a multiplexer would want the same file format and
    binding syntax (with its own actions). Moving the parser (not the
-   settings) into a small shared crate would keep them consistent.
+   settings) into a small shared crate would keep them consistent. *Done
+   with P0: `Chord` is `patter-keys`', the parser `patter-session`'s
+   `conf.rs`; `Config` and `Action` stay patter's, and pitter has its
+   own in `patter-mux`'s `command.rs`.*
 
 6. **One logical-line builder.** Search, links, selection and copy each
    join wrapped rows into characters with their cells; three copies had
@@ -95,7 +101,8 @@ builds on and which are only patter's own, should it ever want panes.*
    through text, Option as Alt) could move into `patter-vt` as a pure
    function, so a multiplexer re-encoding keys per pane uses the same.
 9. **Threads per pane.** Each terminal has its reader (PTY to a bounded
-   queue), parser and writer threads (`io.rs`); a multiplexer with many
+   queue), parser and writer threads (`crates/patter-session/src/io.rs`);
+   a multiplexer with many
    panes may want one poll loop for all PTYs instead (the queue and parser
    stay the same). The reload signal wakes one window (`RELOAD_WAKER`);
    several windows or panes in one process need a list. Reload decisions
@@ -137,11 +144,14 @@ builds on and which are only patter's own, should it ever want panes.*
     `patter-platform` links miniquad and AppKit, which a server on a
     headless host cannot. The types move to a crate with no dependencies
     (the plan's `patter-keys`); `FrameWaker` and `Timers` likewise only
-    need a closure, not `patter_platform::Waker`.
+    need a closure, not `patter_platform::Waker`. *Done with P0:
+    `patter-keys` has no dependencies, and `FrameWaker` and `Timers` are
+    in `patter-session`'s `io.rs`.*
 16. **(check) The core encodes input but cannot decode it.** A
     multiplexer drawing into another terminal receives keys, mouse
     reports, pastes and replies as bytes: `input::decode`, the inverse of
-    the encoders (and testable against them).
+    the encoders (and testable against them). *Done with P1:
+    `crates/patter-vt/src/input/decode.rs`.*
 17. **(check) `advance` cannot hand the stream over.** It returns nothing
     and a DCS arrives whole, at most 4 KiB. An in-band protocol (a session
     attached through ssh) needs the embedder to take the bytes from an
@@ -157,7 +167,9 @@ builds on and which are only patter's own, should it ever want panes.*
 20. **(check) `patter-pty` has the child's side only.** Raw mode on the
     user's own tty, its size, SIGWINCH, leaving the terminal (a daemon)
     and the peer of a socket are syscalls a multiplexer needs; they go
-    there, where `unsafe` is allowed.
+    there, where `unsafe` is allowed. *Done with P3 (`RawMode`,
+    `stdin_size`, `on_sigwinch`, `new_session`, `peer_uid` in
+    `crates/patter-pty/src/lib.rs`).*
 
 21. **(check) Cmd never reaches the program, and the terminal keeps its
     own shortcuts.** `Keyboard` acts on every bound chord, and the core's
@@ -192,7 +204,6 @@ builds on and which are only patter's own, should it ever want panes.*
 
 ## What comes first
 
-The plan's decisions are all made (D-84 to D-86); code starts with its P0
-when Steve says so. P0 only moves code
-between crates; its P5 is the first that touches what `try-me.md` checks
-by hand (the mouse).
+All of the plan is built (P0 to P7, 2026-12-02). P0 only moved code
+between crates; P5 was the first to touch what `try-me.md` checks by hand
+(the mouse), and those items are asked for again there.

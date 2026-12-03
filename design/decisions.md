@@ -1,15 +1,16 @@
 # patter: decisions and status
 
 *The record of what was decided, what departs from `PLAN.md` and why, and where
-things stand. Last updated 2026-11-30 (M0 to M3 implemented).*
+things stand. Last updated 2026-12-02 (M0 to M9 and the multiplexer built,
+four reviews done; the newest entries are "Review (2026-12-02, fourth: ...)").*
 
 ## Status
 
 | Milestone | Status | Notes |
 |---|---|---|
-| M0 Workspace and foundations | Done 2026-11-30 | All acceptance criteria met locally; CI workflow written but not yet run (no remote) |
+| M0 Workspace and foundations | Done 2026-11-30 | All acceptance criteria met locally. CI has run on GitHub since and failed at its toolchain step until the fourth review (see there) |
 | M1 Terminal core, headless | Done 2026-11-30 | Throughput targets met after a short optimization pass (see "Measurements") |
-| M2 PTY and headless shim | Done 2026-11-30 | Linux not yet run (no CI run yet); macOS passes |
+| M2 PTY and headless shim | Done 2026-11-30 | macOS and Linux pass (Linux on the X11 machine since 2026-12-02) |
 | M3 Fonts, glyph cache, soft renderer | Done 2026-11-30 | Frame times recorded on Steve's M1 Max only; the X11 machine at M4 |
 | M4 First window | Implemented 2026-11-30, awaiting Steve's day of use | macOS verified here; X11 runs non-blocking until miniquad can be woken (tf-updates.md M-1). See "M4 status" |
 | Detour: native macOS window, Metal renderer (D-52) | Implemented 2026-11-30, awaiting Steve's use | Metal identical to the soft renderer on all golden scenes (a test now); miniquad stays for X11/Wayland and as `PATTER_BACKEND=miniquad` on macOS |
@@ -19,6 +20,10 @@ things stand. Last updated 2026-11-30 (M0 to M3 implemented).*
 | M7 Unicode and emoji completeness | Implemented 2026-12-01, awaiting Steve's checklist (`try-me.md`) | Color emoji (D-66), sequences (D-67), the Unicode test page (D-68), identical on soft/Metal/GL; Linux (Noto Color Emoji) to check on Steve's X11 machine. See "M7 acceptance" |
 | M8 Reflow and performance | Implemented 2026-12-01 | Reflow (D-69), no allocation in steady-state frames (D-70), targets met; compared with Alacritty and kitty ("M8 measurements"); st and X11 numbers later |
 | M9 Modern extras and polish | Implemented 2026-12-01, awaiting Steve's checklist (`try-me.md`) | Kitty keyboard protocol (D-71), prompt marks (D-72), links (D-73), configuration reload (D-74), packaging (D-75); vttest recorded. See "M9 acceptance" |
+| Reviews after M8 and M9, the third review | Done 2026-12-01 | Their sections below; D-76 to D-81 came of them and of Steve's first reports |
+| Version stamp, About and Help (D-82, D-83) | Done 2026-12-01 | patter has its own version, bumped with every change to the program |
+| The multiplexer, pitter: P0 to P7 (D-84 to D-92) | Built 2026-12-02, awaiting Steve's daily use | Its section below; then his tmux settings (D-93) and copy mode with vi's keys (D-94) |
+| Fourth review: all of patter and pitter, security, CI | Done 2026-12-02 | pitter reviewed for the first time; D-95 on. Its section below, with its "Later" list |
 
 ### M0 acceptance
 
@@ -30,9 +35,10 @@ things stand. Last updated 2026-11-30 (M0 to M3 implemented).*
 - `no_std` build for `thumbv7em-none-eabihf` passes (also `patter-vt`).
 - CI: `.github/workflows/ci.yml` runs fmt, clippy, tests, docs, MSRV, the
   `no_std` build and `cargo check --target x86_64-pc-windows-gnu` for the
-  platform-independent crates, on Ubuntu and macOS. **Not run yet**: the
-  repository has no remote. Every step passes locally on macOS (aarch64); the
-  Windows check was not run locally (target not installed).
+  platform-independent crates, on Ubuntu and macOS. (Written before the
+  repository had a remote. It has run on GitHub since and failed every
+  time, for the reasons found in the fourth review, which also ran the
+  Windows check locally for the first time: it passes.)
 
 ### M1 acceptance
 
@@ -60,8 +66,10 @@ things stand. Last updated 2026-11-30 (M0 to M3 implemented).*
   login `argv[0]`, missing and non-executable programs, signal reset, no
   inherited descriptors, controlling terminal, foreground job detection,
   foreground cwd, hang-up on drop, large output) pass on macOS, stable over
-  repeated parallel runs. **Linux: not run yet** (no CI run); the Linux-only
-  paths are `ptsname_r`, `close_range` and `/proc/<pid>/cwd`.
+  repeated parallel runs. Linux: they pass on Steve's X11 machine (run
+  there since 2026-12-02; CI itself had not passed before the fourth
+  review); the Linux-only paths are `ptsname_r`, `close_range` and
+  `/proc/<pid>/cwd`.
 - `shim` runs match: our own scripts exactly (colors, wide characters, tabs),
   vim's screen against `crates/patter-vt/tests/shim/vim-echo.snap` (text;
   attributes differ between vim versions), less by its essentials (D-28);
@@ -158,7 +166,8 @@ Numbered on from D-11. Each says what and why; dates are when decided.
 17.0.0, the version of the pinned oracles (`unicode-width` 0.2.2,
 `unicode-segmentation` 1.13.2), so the cross-checks compare like with like.
 `tools/ucdgen` pins the SHA-256 of every input file. Tables: 14.5 KB (30
-property combinations in a three-level table; target was < 40 KB). Hangul
+property combinations in a three-level table; target was < 40 KB; 14.8 KB
+and 33 combinations since M7's emoji properties). Hangul
 syllables store LV for the whole block and derive LVT arithmetically (the
 generator verifies the data agrees), which saves about 11 KB.
 
@@ -1159,7 +1168,9 @@ Not done: shaping for Indic and other complex scripts (by design, `PLAN.md`
   shrink). Growing (wider, or taller) brings rows back from scrollback, as
   kitty, alacritty and macOS Terminal do (st added blank rows at the
   bottom; height changes now follow the same placement, so a window
-  getting taller shows more history).
+  getting taller shows more history). **Amended by D-101** (the fourth
+  review): "the last rows" refilled a cleared screen from the scrollback
+  at any resize; the grid now starts where it did.
 - **Clusters and extras** are interned in the new rows
   (`Row::put_from`, CLAUDE.md trap 3).
 - **Speed:** a one-row line whose text fits the new width is resized in
@@ -1446,7 +1457,8 @@ Later, noted by the reviewers:
   has text: 11 ms at 10,000 lines, 113 ms at 100,000 (200 columns). Once
   the scrollback is full, absolute line numbers shift with each new line
   and the current match is lost. Both want incremental search keyed by
-  `(RowId, seq)` (also what a multiplexer would reuse).
+  `(RowId, seq)` (also what a multiplexer would reuse). **Done since**
+  (D-90: `patter_vt::search::Search`, shared with pitter).
 - Memory bounds: OSC 8 links are one `Arc` each with a URI up to 4 KiB,
   up to `cols + 16` per row, with no total cap; reflow of one very long
   logical line builds a vector of every cell.
@@ -1770,9 +1782,11 @@ Later, noted and not done:
   fonts are from the start).
 - X11 PRIMARY: a late answer to a read that timed out is taken as the
   answer to the next read.
-- Not confirmed on Linux (no machine here): D-80, the X11 PRIMARY
+- Not confirmed on Linux then (no machine here): D-80, the X11 PRIMARY
   changes, the wake change, the visual bell's blend and the GL buffer
-  size. `try-me.md` section 11 lists what to run.
+  size. Since 2026-12-02 the tests (D-80's and PRIMARY's among them) run
+  on the X11 machine and pass; what needs eyes is still in `try-me.md`
+  section 11.
 
 ## The version stamp, About and Help (2026-12-01, at Steve's request)
 
@@ -2216,7 +2230,8 @@ pitter 0.4.0.
   patter binds Cmd on macOS only; the keys' agreement test compares the
   Cmd chords there.
 - **Not done**: the hand-back of a chord the inner pitter cannot use
-  (later, as the plan says).
+  (later, as the plan says); the setting that turns S-5 round (the outer
+  pitter keeping its chords by default).
 
 **D-92 P7 as built: packaging, the man page, the measurements; and what
 they asked for.** Steve: "Great, start on P7." pitter 0.4.1, patter
@@ -2385,6 +2400,310 @@ pitter everywhere, at most 0.10 % for tmux):
 | pitter, Linux | 4.2 MB, 9 | 7.1 MB, 45 | 16.4 MB, 205 | 36.4 MB |
 | tmux, Mac | 4.5 MB, 1 | 5.6 MB, 1 | 7.1 MB, 1 | 6.0 MB |
 | tmux, Linux | 6.9 MB, 1 | 7.1 MB, 1 | 7.4 MB, 1 | 7.7 MB |
+
+## Review (2026-12-02, fourth: all of patter and pitter, security, CI)
+
+Steve: "give the project a full review and bug hunt ... a full security
+review including checking for other known terminal/multiplexer issues. Fix
+any issues found. Also check all docs and be sure all AI agent hints are up
+to date." Five reviewers, each in its own worktree, wrote failing tests and
+fixed nothing: pitter's trust boundaries (the socket, the protocol, what a
+pane can do to the server and to the outer terminal; against the published
+flaws of tmux, screen and zellij), pitter's logic, the renderer for
+terminals with the session crate and the input decoder, the core, and the
+application with the PTY, the platform layer, fonts, packaging and CI. A
+sixth read every document against the code. pitter (some 12,000 lines,
+D-84 to D-94) had not been reviewed before. Every fix below has a test that
+failed without it; patter 0.3.2, pitter 0.6.1.
+
+### Decisions
+
+**D-95 pitter's server believes nothing a peer, a pane or a file says.**
+It is one thread holding every session, so a panic or an allocation
+without bound there costs everything. As built now:
+
+- Sizes from a client or a command are cut to 2000 by 1000 cells
+  (`server::client_size`; a frame and every pane allocate their cells, and
+  a `Hello` of 65535 by 65535 was four thousand million of them).
+- Session names may not hold `:` or begin with `%` (`clean_session_name`):
+  a session called `a:1` read as window 1 of session `a`, and `kill -t a:1`
+  ended `a`.
+- The socket is bound under a lock on `<socket>.lock`, held while the
+  server lives (tmux locks around its start in the same way): of several
+  servers started at once one binds, and a socket is known to be a dead
+  server's by the lock being free. Before, a second server removed the
+  socket the first had just bound and the first ran on unreachable. Only a
+  socket is ever removed: `-S` given a regular file deleted it.
+- The server closes every descriptor it inherited from the client that
+  started it, and raises its soft limit on open descriptors to the hard
+  one (10240 at most on macOS, 65536 elsewhere); children get the old
+  limit back before they run (`patter_pty::raise_fd_limit`,
+  `close_inherited_fds`). At macOS's 256 some 35 panes were the end.
+- What waits for a client that is behind is bounded: one bell, the last
+  clipboard store of each kind (they were appended without limit, a
+  megabyte each), and `Output` goes out in pieces of 1 MiB (one frame over
+  the protocol's 16 MiB made the client leave with `[lost server]`).
+- Drawing a client's frame runs inside `caught`: a fault there closes that
+  client with the reason. A configuration file never panics: the default
+  bindings are made without `expect`.
+- `-S` and `-f` are made absolute by the client (the server works in `/`
+  and looked for `/pitter.conf`).
+
+**D-96 Only a lone ESC is decided by waiting** (amends D-93's
+`escape_time`). `Decoder::flush` after `escape_time` turned whatever was
+pending into something: it dropped the head of a sequence cut by a read,
+and the tail was typed into the pane's program (`;5A` for Ctrl+Up, the
+terminal's name from its XTVERSION answer, two U+FFFD for an `é`). With
+Steve's `escape_time = 0` that was at every split read. Now `pending` is
+true only for ESC alone or ESC and one character (Escape, or Alt and that
+key); a sequence, a string, a character or a paste under way waits for its
+end however long that takes, as xterm's parser does, and a control
+sequence over the 256-byte limit is swallowed to its final byte. Known and
+accepted: with `escape_time = 0` a read that ends right after an ESC makes
+it the Escape key (tmux's `escape-time 0` has the same price).
+
+**D-97 The outer terminal while pitter is attached.** The renderer's full
+draw puts right what the screen's last user may have left on (the
+line-drawing character set, insert mode, origin mode, a scroll region, a
+link left open) and turns line wrapping off (`CSI ?7l`); the client's
+`TEARDOWN` turns it on again. Every cell is placed, so nothing relied on
+wrapping; with it on, a character the outer terminal draws wider than
+pitter counts (an East Asian ambiguous one, pitter's own `─` among them)
+wrapped into the next row from the last column and scrolled the whole
+screen from the last cell. Links are written whole wherever they start
+again, so they are bounded: an address over 2083 bytes (VTE's limit) is
+not passed on, and past 256 KiB of addresses in one frame the cells are
+drawn without their link and get it in a later frame (two 4 KiB links in
+alternate cells made one 120x40 frame 19 MB). `TEARDOWN` runs from a drop
+guard, and SIGTERM, SIGHUP or the end of input end the client through it:
+a killed client left the terminal raw, on the alternate screen, with the
+mouse typed at the shell.
+
+**D-98 Bindings: a capital letter is Shift and the letter, and `none`
+unbinds.** `"leader D"` (tmux's `bind D`) was read as `d`: it could not be
+typed and took `d`'s binding. `patter_keys::capital` makes `D`, `shift+d`
+and a typed `D` (or `d` with Shift, as the kitty protocol reports it) the
+same chord; with Ctrl, Alt or Cmd the case says nothing, as before. A
+single key bound to `"none"` is left out of the table and goes to the
+program, which is what the manual said (`"shift+pageup" = "none"`); a
+leader sequence bound to `none` is still taken. `leader` must be one key
+in one word (`ctrl+space` for the space key): `"ctrl+ "` passed the check
+and panicked the server at the next reload.
+
+**D-99 Copy mode holds the view** (amends D-94: "it stays on its text
+while output scrolls" was true of the cursor's row only). At the live
+screen the view followed the output, the next frame moved the cursor into
+the view, and a selection being made grew over the new lines. `CopyMode`
+now remembers the view's top row and puts the view back on it when output
+has scrolled the screen (`hold`; tmux does the same); the cursor is moved
+into the view only when the user moved the view. `w` and `e` with no word
+after the cursor stay on the last word, as vi (they went to the screen's
+last cell). A cursor or an anchor whose row was trimmed from a full
+scrollback goes to the oldest line left.
+
+**D-100 What a click hands to the system** (adds to D-78). A Finder alias
+is a regular file of any name that the system resolves to its target when
+opened; `canonicalize` does not follow it, so `notes.txt`, an alias of
+`run.command`, was opened as a text file and ran. Such a file is revealed,
+and the status line says "(an alias: shown, not opened)"
+(`patter_platform::resolves_elsewhere`, `NSURLIsAliasFileKey`). The
+launcher list gains the types macOS treats like the listed ones (`term`,
+`afploc`, `ftploc`, `mailloc`, `vncloc`, `newsloc`) and `wflow`,
+`configprofile`, `webarchive`, `rdp`, `vnc`. The question "Allow clipboard
+reading?" (`osc52 = "copy-paste"`) takes no click for half a second after
+it appears: a program that saw the first click of a double click could ask
+then, and the second landed on "Allow" (the third review had done the same
+for keys).
+
+**D-101 The core: where the grid is after a resize, and four rules taken
+from xterm** (amends D-69's placement).
+
+- **Resize.** The grid showed "the last rows", so after `clear` (the prompt
+  on the top row, blank rows below) any resize, one column narrower was
+  enough, refilled the screen from the scrollback. Now the grid starts at
+  the row it started at; a cursor that was on the bottom row stays on the
+  bottom row (so narrowing a full screen and widening it again gives it
+  back: the round-trip property of `tests/reflow.rs` needs this, and
+  without the clause it failed); a taller window brings back as many rows
+  as it gained (D-69's pull); and the grid moves down only as far as the
+  cursor needs. With the cursor mid-screen and text below it, a shorter
+  window therefore drops the rows at the bottom rather than pushing the
+  top ones into the scrollback (Alacritty's rule). Behind the alternate
+  screen the end of the primary screen's text is held in place of a
+  cursor.
+- **HT and CHT keep a pending wrap** (xterm, st, tmux, foot; kitty and the
+  old code cleared it): a field ending exactly at the right edge lost its
+  last character to whatever followed the tab.
+- **Mouse modes are one value** (xterm, kitty): resetting any of 1000,
+  1002, 1003 turns tracking off whichever was set, and resetting 1006 or
+  1016 gives X10. The old rule (Alacritty's: a reset of a mode that is not
+  the active one does nothing) left the shell with mouse reports after a
+  program that set two and reset one. The `mouse_modes` test was rewritten
+  by hand.
+- **OSC 52 with several selection letters** (`pc`) stores once per kind
+  named; it stored to the first only.
+- **A key that types sends its text under the kitty protocol** unless flag
+  8 asks for every key as an escape code: keypad `5` was `CSI 57404 u` to
+  a shell that had pushed flag 1. The encoder does this for any key given
+  with text. patter gives the keypad's text on macOS, where the keypad
+  always types (the key is left to its text event). On Linux the key event
+  cannot tell whether text follows (Num Lock), so the keypad's escape code
+  stays there: tf-updates.md M-10.
+- **What a cell and a link may hold.** OSC 8 kept DEL and C1 controls in a
+  link's address and id (the parser drops only C0 from a string): written
+  out again by pitter, U+009C ended the sequence in the outer terminal and
+  the rest was read as a sequence of its own. An address with a control
+  character is now no link, an id is cleaned and cut to 256 bytes, and OSC
+  7 with a control character is dropped; pitter's renderer filters again.
+  Tag characters (U+E0020 to U+E007F, invisible, an ASCII alphabet of
+  their own) are kept in a cluster only after U+1F3F4, where they spell a
+  flag: after anything else they rode along into what was copied, up to 15
+  hidden characters per cell.
+- **`text_links` is one pass per run.** A screen of
+  `http://http://http://` made each call quadratic (195 ms at 300x80 in
+  release), and pitter calls it for every pane on every frame. A URL in
+  text is cut at 4096 characters.
+
+### Fixed besides, by area
+
+pitter's server and client:
+
+- A client smaller than its session (a second, smaller terminal) and a
+  selection, link or find match beyond its frame: `overlays` wrote past
+  the frame's end, a panic that ended every session (`[lost server]` in
+  every terminal), or into the next row. Clipped as `put_pane` is.
+- `pitter new` without a terminal (a script, cron, `ssh host pitter`) left
+  a session behind at each run: standard input is checked before the
+  hello that makes the session.
+- A program's name went into the outer terminal's title and the status row
+  as it was (a file may be called `p ESC ] 2 ; evil BEL x`); names and
+  titles are cleaned of controls and cut to 256 characters. A link's id
+  was filtered by byte, so a C1 control (two bytes in UTF-8) went through.
+- A button released on the status row was dropped: a selection never
+  copied, a divider that moved with the next drag, a program never told of
+  the release. The status row takes presses only, and none while the find
+  prompt covers it (a click there chose the window whose label had been in
+  that place).
+- A divider drag followed into another window when the current window
+  changed under the button; the drag knows its window and split.
+- `mouse = false`: a release outside the active pane was never reported
+  (`mouse_to`'s `clamp`, which no caller set).
+- Closing the active pane or the current window did not tell the pane
+  active next that it has the focus (mode 1004).
+- Releases of keys pitter took (the leader, a binding's key, keys typed in
+  copy mode or at the find prompt) reached a program that asked for
+  releases.
+- The status row: with long titles the current window could be off the
+  row with nothing to click; names are shortened to fit, then the windows
+  around the current one are shown between `<` and `>`. A message was cut
+  to half the row whatever room there was, so a mistake in `pitter.conf`
+  showed its file's path and nothing else.
+- `Placed::neighbour` added in `u16` (a debug panic, a wrong neighbour in
+  release, at a window 65535 cells wide; unreachable now that sizes are
+  cut).
+- The accept loop no longer spins when `accept` fails.
+
+`patter-render-vt`, `patter-session`, `patter-keys`:
+
+- `Frame::put_str` and `fill` left half a wide character (the copy-mode
+  mark over a CJK character drew the character over the mark).
+- A rectangle dragged by cells (pitter: Alt+drag) lost both corner columns
+  when dragged down-left or up-right; Shift+click extended a selection
+  made with keys (copy mode, select all) from the cell of an older press.
+- The configuration parser took `1.`, `.5`, `01`, `1__0`, which TOML does
+  not have.
+
+The application, packaging, CI:
+
+- The glyph atlas grew past `atlas_max_pages` at every eviction (4 to 16
+  pages for good after two), not only when one screen needs more: the
+  builder asked for more room whenever the atlas had been emptied under
+  it. Now only the retry's own need grows it.
+- `make-app.sh` advised `cp -R` over the old bundle, which leaves a patter
+  that macOS kills at start (a code signature is kept per file); it now
+  says to remove the old one first, and shows `codesign`'s error.
+- `Info.plist` had no usage strings: a program run in Patter.app could not
+  ask for Automation, the camera, the microphone or the guarded folders
+  (refused or killed without a prompt).
+- The build stamp named the commit of whatever repository lay around the
+  sources (a packaging repository, a home directory in git); it is taken
+  only when the workspace is the repository's top level, and a git
+  worktree's branch is watched.
+- Key pass-through outlived the program under `--hold`; a bundle directory
+  with a colon went onto `PATH` as two; with no `PATH` inherited the
+  shell's became the bundle's directory alone; `PATTER_SCREENSHOT` and
+  `PATTER_SHOW` were handed on to New Window and to child shells; the X11
+  PRIMARY thread's display leaked when the thread could not start.
+- X11 PRIMARY: a client answered a read from its own text after losing the
+  selection, until it had seen the `SelectionClear` (asks the server who
+  owns it first). This is the test that failed in CI on Linux.
+- **CI had never passed.** The action installed toolchain `1.100.0` beside
+  the `1.100` that `rust-toolchain.toml` selects, so the Windows target
+  was never where cargo looked; the workflow now installs what the file
+  says. Also: `permissions: contents: read`, the man pages linted, MSRV
+  checked on macOS too. The Windows check was run locally for the first
+  time and passes. To be confirmed by the next push.
+
+### Checked and found sound
+
+- pitter: the socket directory's checks and the peer's uid; protocol
+  bounds (lengths checked before allocating); a pane's text, links and
+  titles reaching the outer terminal only as cells or cleaned; replies
+  from the outer terminal dropped except XTVERSION's; pastes sanitized
+  again for the pane (D-79); no descriptor of the server in a pane's
+  program; the named flaws of tmux, screen and zellij looked up one by one
+  (none applies). Layouts and the model under random operations (2000
+  layouts, 400 runs of 200 operations: tiling, minimums, focus, numbering);
+  copy mode with wide characters, counts and random keys; the status row
+  at widths 1 to 7; every commented default of the default file.
+- The renderer's difference drawing under random frames, capabilities and
+  resizes (150 rounds of 60 frames: the oracle equals the frame, nothing
+  scrolls, no control is sent, an unchanged frame sends nothing); the
+  decoder cut at every byte and fed byte by byte; the terminfo entry
+  against `encode_key`.
+- The application: key pass-through (Cmd+Q, H and M are the menu's; window
+  actions never pass; the context menu stays reachable), links (D-78,
+  D-81), the PTY between fork and exec, `macos.rs`'s unsafe blocks and
+  event queueing, `patter-render-metal`'s, the font cache. Two new long
+  tests pass: every renderer at extreme sizes under overflow checks, and a
+  long-lived Metal renderer against a fresh software one.
+
+### Later (seen, not done)
+
+- pitter: a peer that connects and never says hello keeps its thread (it
+  is the same user's); `patter-session`'s `expect`s when a thread cannot
+  be started would end the server at a new pane; a child that ignores
+  SIGHUP is never killed harder; the find prompt stays open when its
+  pane's window stops being current; a paste and the wheel on the
+  alternate screen go to the program in copy mode; a leader equal to a
+  direct chord silently hides its sequences; `text_links` runs for every
+  pane on every frame.
+- The decoder: strings (`ESC ]`, `ESC P`) end only at BEL or ST, so Alt+]
+  and keys within `escape_time` wait for a pause; a paste whose end never
+  comes swallows input.
+- The renderer: the cursor's shape is sent again every frame without
+  synchronized output, and replaces the user's own while attached.
+- Search: naive matching is quadratic for a long needle with a long common
+  prefix on a huge wrapped line.
+- The launcher list is a deny-list and will miss types; an allow-list of
+  what opens in an editor or viewer would not.
+- `conf.rs`: a relative `XDG_CONFIG_HOME` or an empty `HOME` gives a
+  configuration file relative to the working directory; a repeated
+  `[section]` and raw control characters in strings are accepted.
+- About shows the configured `scrollback_lines` after a reload though the
+  terminal keeps its old size; a reload applies defaults for keys whose
+  lines have problems.
+- CI: actions are pinned by tag, not by commit.
+- The core, where terminals disagree or the effect is small: ED 3 on the
+  alternate screen; `?1049l` outside the alternate screen and `?1049h`
+  after `?47h`; tab stops in columns gained after `CSI 3 g`; a stale
+  `wrapped` flag when a once-wrapped row is rewritten by CUP and text;
+  unknown character set designations (`ESC ( A`) ignored rather than
+  ASCII; a plain-text URL taking trailing CJK punctuation; an XTGETTCAP of
+  empty names answered with six times its bytes (bounded by the reply
+  cap).
+- The keypad under the kitty protocol on Linux (above; tf-updates.md
+  M-10).
 
 ## Review (2026-12-01, after M8)
 

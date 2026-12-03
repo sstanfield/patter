@@ -33,6 +33,7 @@ Open, most important first:
 | M-8 | macOS activation and the "minimized" events | nothing (patter works around it; macOS fallback only) |
 | M-7 | `delete_texture` leaves a stale binding | nothing (patter never deletes textures) |
 | M-9 | `schedule_update` from another thread can panic the main loop (`try_lock().unwrap()`) | nothing now (patter no longer calls it on X11/Wayland); it comes back with M-1 |
+| M-10 | Whether a key event types text (Num Lock) | keypad digits as text under the kitty keyboard protocol on X11/Wayland |
 | M-4 | Scale-factor change event | nothing (patter checks on resize) |
 | M-5, M-6 | PRIMARY / clipboard, IME preedit | nothing in patter now; Turbo Ferret's own use |
 | T-6 | Small font items (UI face in a `.ttc`, name language, copies) | nothing |
@@ -99,8 +100,10 @@ the title stays "patter". **Change.** `window::set_window_title(&str)`
 
 **Need.** Focus reporting (DEC mode 1004, vim and tmux use it), the hollow
 cursor when unfocused, stopping the blink timer when unfocused. miniquad
-0.4.11's `EventHandler` has no focus callback. **Now.** The window is always
-treated as focused; mode 1004 sends nothing. **Change.** `window_focus_event(
+0.4.11's `EventHandler` has no focus callback. **Now.** X11: miniquad's
+"minimized" / "restored" events are taken as focus out / in (D-54, see
+M-8). Wayland and the macOS fallback: the window is always treated as
+focused; mode 1004 sends nothing. **Change.** `window_focus_event(
 focused: bool)` (X11 `FocusIn`/`FocusOut`, Wayland `wl_keyboard.enter/leave`,
 macOS `windowDidBecomeKey`/`windowDidResignKey`).
 
@@ -142,7 +145,8 @@ stopped drawing while "minimized", so after a move (macOS) or in any
 unfocused window (X11) typed text seemed not to arrive. **Now.** patter
 calls `[NSApp activateIgnoringOtherApps:YES]` (deprecated, still effective
 on macOS 15.8, unlike the cooperative `activate`) and orders its window
-front on the first frame, and ignores both events. **Change.** Activate with
+front on the first frame, and ignores both events, except on X11, where
+they are focus (M-3). **Change.** Activate with
 `activateIgnoringOtherApps:` (or launch through LaunchServices); remove the
 `window_minimized_event` call from `windowDidMove:`; report focus as focus
 (M-3) and minimizing only from `windowDidMiniaturize:` / X11 `UnmapNotify`
@@ -165,6 +169,21 @@ fallback, or `PATTER_BLOCKING=1`); on X11/Wayland the loop does not block
 of `try_lock().unwrap()` in the main loops (or keep the wake flag in an
 atomic outside the mutex). Needed before M-1 is useful: a blocking loop is
 woken exactly this way.
+
+### M-10 Whether a key types (miniquad: X11, Wayland)
+
+**Missing** (the fourth review, 2026-12-02). Under the kitty keyboard
+protocol a key that types text sends the text unless the program asked for
+every key as an escape code (flag 8); only keys that type nothing get the
+protocol's codes. For the keypad that depends on Num Lock, and miniquad's
+key event does not say: the key code is the keypad's either way, and the
+text, if any, comes as a separate event afterwards. **Now.** patter sends
+the keypad's code on X11 and Wayland (`CSI 57404 u` for `5`), Num Lock on
+or off, so a program that pushed flag 1 and does not know those codes gets
+no digits from the keypad; on macOS, where the keypad always types, the
+key is left to its text event (`patter-session` `keys.rs`, D-101).
+**Change.** Either the Num Lock state in the key event's modifiers, or the
+key's text with the key event.
 
 ## turbo-ferret-ttf
 
@@ -191,7 +210,7 @@ buffer for every face of a collection, and for the UI's copy).
 ### T-8 Emoji ligatures (optional)
 
 patter follows a color font's ligatures for one emoji cluster
-(`crates/patter-font/src/seq.rs`, about 450 lines with tests): `GSUB`
+(`crates/patter-font/src/seq.rs`, about 640 lines with tests): `GSUB`
 ligature lookups (types 4 and 7) for Noto Color Emoji and Twemoji, and
 `morx` state machines (non-contextual, ligature and contextual subtables)
 for Apple Color Emoji. It reads the tables from `Font::data()` with its own

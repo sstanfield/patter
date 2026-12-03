@@ -1,10 +1,12 @@
 # patter: codebase guide
 
 How the code works, how to change it, and what bites. Covers what exists
-(M0 to M4): `patter-unicode`, `patter-vt`, `patter-pty`, the `shim` example,
-`patter-font`, `patter-render`, `patter-render-soft`, `patter-platform`,
-`patter-render-miniquad`, the `patter` application, `tools/ucdgen`,
-`tools/vtreplay`. The architecture of the whole terminal is `PLAN.md`
+(M0 to M9 and the multiplexer: P0 to P7, D-93, D-94): `patter-unicode`,
+`patter-vt`, `patter-pty`, the `shim` example, `patter-font`,
+`patter-render`, `patter-render-soft`, `patter-platform`,
+`patter-render-metal`, `patter-render-miniquad`, `patter-render-vt`,
+`patter-keys`, `patter-session`, the `patter` application, `patter-mux`,
+the `pitter` binary, `tools/ucdgen`, `tools/vtreplay`. The architecture of the whole terminal is `PLAN.md`
 section 2. What patter needs from Turbo Ferret and miniquad is in
 `tf-updates.md`.
 
@@ -20,7 +22,7 @@ section 2. What patter needs from Turbo Ferret and miniquad is in
   they must agree). The lookup is three levels: `ROOT[cp >> 9]` → mid block,
   `MID[.. | (cp >> 4) & 31]` → leaf block, `LEAF[.. | cp & 15]` → combination
   index, `PROPS[index]`. The generator tries block sizes and keeps the smallest
-  (14.5 KB).
+  (14.8 KB).
 - **Hangul syllables** (U+AC00..U+D7A3) are stored as LV; `props()` derives LVT
   (`(cp - 0xAC00) % 28 != 0`). The generator checks the data agrees.
 - **`props(c)`** returns everything from one lookup; `width`, `grapheme_break`,
@@ -59,11 +61,11 @@ regenerate, and list any new difference from `unicode-width` in
 | `term.rs` | `Terminal` (public API), `State` (all emulation state and operations), `Handler` (the `Perform` impl: dispatch of every sequence), `Host`, `TermOptions` |
 | `modes.rs` | `Modes`, `CursorView`, `Damage`, `BitSet` |
 | `palette.rs` | `Palette`, `Rgb`, X11 color-spec parsing |
-| `input.rs` | `encode_key`, `encode_kitty_key`, `encode_mouse`, `encode_paste`, `encode_focus` |
-| `input/decode.rs` | The way back, for a program that is itself a terminal (pitter): `Decoder::feed` turns bytes into `Input` (keys, mouse, paste pieces of at most 1 MiB, focus, and replies to queries whole); incremental; a lone ESC waits for `flush` (the caller's short timeout). Typed characters are `Key::Char` as typed (`'A'`), kitty reports the key's own (`'a'` with Shift). `CSI 1;m R` is a cursor report, never F3 |
+| `input.rs` | `encode_key`, `encode_kitty_key`, `encode_mouse`, `encode_paste`, `encode_focus`, `encode_passthrough` (mode 7288: a chord as `CSI u` with every modifier, D-91) |
+| `input/decode.rs` | The way back, for a program that is itself a terminal (pitter): `Decoder::feed` turns bytes into `Input` (keys, mouse, paste pieces of at most 1 MiB, focus, and replies to queries whole); incremental; a lone ESC (or ESC and one character) waits for `flush` (the caller's short timeout: `pending`), and nothing else does: a sequence or a character cut by a read is completed by the next, and a control sequence over the limit is swallowed to its final byte, never typed. Typed characters are `Key::Char` as typed (`'A'`), kitty reports the key's own (`'a'` with Shift). `CSI 1;m R` is a cursor report, never F3 |
 | `selection.rs` | `Selection` (D-57): anchors by `RowId`, resolved to absolute lines (`Terminal::line`/`find_row`); words, lines, blocks; the copy text; `still_valid` |
 | `search.rs` | `row_chars`: the one place cells become text (spacers and wrap padding skipped, clusters whole): search, links and selection copy read through it (seam 6). `Search` (D-90, seam 7): matches kept per logical line keyed by its rows' `(RowId, seq)`, rescanning only lines that changed; the current match held by its row. `find_all`: a one-shot |
-| `links.rs` | `link_at` (an OSC 8 link, else a URL in the text around a cell); `text_links` (every plain-text URL on some lines, for pitter's OSC 8) |
+| `links.rs` | `link_at` (an OSC 8 link, else a URL in the text around a cell); `text_links` (every plain-text URL on some lines, for pitter's OSC 8; one pass over each run of URL characters: a screen of `http://http://...` was quadratic). A URL in text is at most `URL_MAX` (4096) characters |
 | `debug.rs` | `snapshot` (the test format), `scrollback_text` |
 
 ### Data flow
@@ -99,7 +101,8 @@ and `csi_dispatch` / `esc_dispatch` / `osc_dispatch` / `dcs_dispatch` /
 - **Pending wrap:** after writing the last column, the cursor stays there with
   `wrap_pending` (only if autowrap is on). The next printable character first
   wraps: `State::wrap` marks the row `wrapped`, does IND and CR. Every cursor
-  motion clears it; DECSC saves it.
+  motion clears it, but not HT and CHT at the last column (xterm: `abcd`,
+  a tab and `X` in four columns keep the `d`); DECSC saves it.
 
 ### Printing
 
@@ -128,9 +131,15 @@ rows (scrollback then grid, cut after the last text or cursor) and the
 positions to carry (`Point`: the cursor if the primary screen is active, its
 saved cursor), joins soft wraps into logical lines, drops `WRAP_PAD` cells,
 trims trailing blanks into a fill color, and wraps again; a one-row line
-that fits is resized in place (keeps its `RowId`). Placement: the grid gets
-the last rows with the primary cursor kept on it; earlier rows go to
-scrollback (within its limit).
+that fits is resized in place (keeps its `RowId`). Placement
+(`reflow_primary`, D-101): the grid starts at the row it started at (carried
+through the reflow as a `Point`), so a cleared screen stays cleared; a
+cursor on the bottom row stays there (rows come back when lines above it
+join again); a taller window brings back the rows it gained; and the grid
+moves down only as far as the cursor needs to stay on it (rows below the
+cursor that no longer fit are dropped). Behind the alternate screen the end
+of the text is held instead of a cursor. Earlier rows go to scrollback
+(within its limit).
 
 ### Damage
 
@@ -189,8 +198,9 @@ overwriting `[a, b)` (or splitting at `a == b`), then mutate through
 
 ## patter-pty
 
-The only crate with `unsafe` so far (every block has a `// SAFETY:` comment,
-enforced by `clippy::undocumented_unsafe_blocks`). `src/lib.rs` is the public,
+One of the three crates with `unsafe` (with `patter-platform` and
+`patter-render-metal`; every block has a `// SAFETY:` comment, enforced by
+`clippy::undocumented_unsafe_blocks`). `src/lib.rs` is the public,
 platform-neutral API; `src/unix.rs` the implementation; `src/unsupported.rs`
 compiles on other targets and fails `spawn` with `Unsupported` (ConPTY later).
 
@@ -305,10 +315,11 @@ them), then the fallbacks loaded so far; `fallback` is the chain in order,
 each slot loaded (an index into `faces`), lazy or failed. `styles[s]` says
 which face draws style `s` and whether to synthesize bold (the outline drawn
 twice, shifted by max(1, px/14)) or oblique (sheared 12° about the
-baseline). `resolve(c, style)` tries the styled face, then each fallback in
-order (with synthesized styles), loading a lazy one when the lookup reaches
-it (`fallback_face`); misses draw the styled face's `.notdef` box. Faces
-without outlines (color-bitmap fonts) never match until M7. CFF outlines
+baseline). `resolve(c, style, emoji)` tries the styled face, then each
+fallback in order (with synthesized styles), loading a lazy one when the
+lookup reaches it (`fallback_face`); misses draw the styled face's
+`.notdef` box. Color fonts (no outlines) are tried first for emoji and last
+for text (see "Color glyphs" below). CFF outlines
 arrive as cubics (`Sink::cubic_to`).
 
 **Glyphs:** `glyph_char(c, style, span)` and `glyph_cluster(text, style,
@@ -395,9 +406,13 @@ The builder (`builder.rs`):
    empties the row's glyphs whose middle lies in the area and cuts its
    decorations around it (`row_starts` says where each display row's
    instances are).
-5. If the atlas was cleared during the build, everything is rebuilt once,
-   after `Fonts::atlas_overflowed` (more pages, up to `MAX_GROWN_PAGES`) and
-   with eviction off, so the retry never empties the atlas again.
+5. If the atlas was cleared during the build, everything is rebuilt once
+   with eviction off (`Fonts::set_evict(false)`), so the retry never
+   empties the atlas again: if that one screen does not fit the emptied
+   atlas, `Fonts` grows it as far as the screen needs (up to
+   `MAX_GROWN_PAGES`). It is not grown just because it was cleared: most
+   clears are for glyphs long scrolled away, and growing at each took the
+   atlas to four times its limit (`tests/atlas_limit.rs`).
 6. New atlas pages and dirty regions come from `Fonts`.
 
 `examples/bench_frame.rs` measures a full-damage frame, a one-row change and a
@@ -535,8 +550,10 @@ sequences (D-87). Depends on `patter-vt` and `patter-unicode` only.
   colors, SGR bits, underline color, link). `put_pane` copies a
   `Terminal`'s visible rows (its scrollback view, reverse video applied; a
   wide character cut by the rectangle's edge becomes a blank); `put_str`
-  and `fill` draw the status row and dividers. Keep wide pairs whole when
-  writing cells by hand.
+  and `fill` draw the status row and dividers, and blank the other half
+  of a wide character they cut (`split_pairs`). Keep wide pairs whole when
+  writing cells by hand, and stay inside the frame: `cell_mut` does not
+  check, and a write past a smaller client's frame once ended the server.
 - `VtRenderer::render(frame, cursor, out)`: the bytes that turn what the
   client shows into `frame`. It keeps the last frame, the SGR state
   (`Pen`), the open link, where the outer cursor is and how it looks.
@@ -545,10 +562,23 @@ sequences (D-87). Depends on `patter-vt` and `patter-unicode` only.
   turns on, from a reset when anything turns off. Mode 2026 around the
   frame if `Caps::sync`, else the cursor is hidden while drawing.
   `invalidate` after a resize or anything else that wrote to the client:
-  the next frame clears and draws everything.
+  the next frame clears and draws everything, after putting right what
+  the screen's last user may have left on and what would misplace the
+  cells: G0 and ASCII, no insert mode, no origin mode, no scroll region, an
+  open link closed, and autowrap off (`CSI ?7l`: every cell is placed, and
+  a character the outer terminal draws wider than the frame has it cannot
+  wrap into the next row or scroll the screen; pitter's client turns it on
+  again in `TEARDOWN`).
+- Links are written whole wherever they start again, so they are bounded:
+  an address over `LINK_MAX` (2083 bytes) is left out, and past
+  `LINK_BUDGET` (256 KiB of addresses in one frame) cells are drawn
+  without their link and remembered so (`unlinked`), to get it in a later
+  frame. An id is cut to `ID_MAX` characters.
 - `Caps`: depth (`color::degrade`: nearest 256-color index, nearest of the
   16), underline styles and color, overline, links, sync, `same_widths`.
-  `Caps::from_env(TERM, COLORTERM)` is the first guess.
+  `Caps::from_env(TERM, COLORTERM)` is the first guess;
+  `Caps::refine(text)` corrects it from the terminal's XTVERSION answer
+  (D-93), applied with `VtRenderer::set_caps`.
 - Trap: the cursor position is forgotten after the last column (pending
   wrap) and, unless `same_widths`, after any cell that is not ASCII: the
   next cell is placed with CUP. That is what keeps a width disagreement to
@@ -560,7 +590,10 @@ sequences (D-87). Depends on `patter-vt` and `patter-unicode` only.
   and a run of differences ends where one full draw does: the corpus
   replayed through a pane in chunks, random frames (wide, clusters,
   controls, links, every attribute), composed panes, exact bytes of small
-  cases.
+  cases. `tests/edges.rs`: a terminal left in odd modes or with a link
+  open, one that counts ambiguous characters wide (the last column, the
+  last cell), half a wide character written over, two long links in
+  alternate cells, random capabilities and resizes.
 
 ## patter-keys
 
@@ -570,6 +603,10 @@ platform layer re-exports them); `Chord` (`parse` of `ctrl+shift+c`,
 `label` for menus); `shifted` (US layout); `lookup` and `shortcuts`, a
 table of bindings generic over the program's action type; `Sequence` and
 `SequenceMatcher`, chords one after the other (a leader key: `ctrl+a d`).
+`capital`: a capital letter without Ctrl, Alt or Cmd is Shift and the small
+letter, in `Chord::parse` (`"ctrl+a D"`), in the matcher and in pitter's
+`chord_of`, so a binding written `D` matches `D` as a terminal types it
+and `d` with Shift as the kitty protocol reports it.
 
 ## patter-session
 
@@ -602,11 +639,15 @@ pitter. No pixels, fonts or window system.
   redraw, keep scrolling (call again after `AUTOSCROLL`). A `Pointer`
   with a `boundary` (patter, from pixels) selects to the nearer cell
   edge; without (pitter, cells only) the cell pressed and the one under
-  the pointer are both in (`pressed`). Shift takes the mouse back from a
+  the pointer are both in (`pressed`; a rectangle takes the smaller column
+  to the larger, whichever corner was pressed; `set_selection`,
+  `select_all` and `clear` forget `pressed`, so a Shift+click extends a
+  selection made with keys from its own start). Shift takes the mouse back from a
   reporting program unless it set XTSHIFTESCAPE (`Modes::shift_escape`);
   patter's wheel and pointer shape follow the same rule.
 - `conf.rs`: the configuration file format (a TOML subset; patter's and
-  pitter's), `default_paths`, the `want_*` readers, `Report`.
+  pitter's; every file it accepts is TOML: `toml_number` refuses `1.`,
+  `.5`, `01`), `default_paths`, the `want_*` readers, `Report`.
 - `terminfo.rs`: `TERM` detection and `--install-terminfo`.
 
 ## The application (`crates/patter`)
@@ -617,6 +658,8 @@ pitter. No pixels, fonts or window system.
   `terminal_env`, `LANG` when none was inherited (`child_locale`), the app
   bundle's directory at the end of `PATH` when pitter is in it
   (`bundle_path`, D-92).
+- `cli.rs`: `Cli` and `parse` (the options, each with its long form, and
+  the `--help` text); `main.rs` acts on it.
 - `build.rs` and `about.rs` (D-82): the build script stamps the commit
   (`+` if the sources differ from it), the profile, target, time and
   compiler, and the Turbo Ferret and miniquad versions into the program
@@ -689,6 +732,15 @@ pitter. No pixels, fonts or window system.
   `--print-default-config`. `Action::is_session` and `passes_through`:
   what key pass-through hands to the program (D-91; `Term::passes` asks
   only while the mode is set).
+- Configuration reload (M9): the context menu, the `reload_config`
+  action or SIGUSR1 (`handle_sigusr1` wakes the main thread) end in
+  `Term::reload_config`: the file is read again, the terminal takes what
+  can change (`Terminal::set_options`: everything but the scrollback
+  size), fonts and the window follow (`reloaded_size`), problems are
+  shown in a window.
+- Prompt marks (OSC 133): a row's `RowMarks` (`Row::marks`);
+  `Terminal::prompt_line` finds the next one from a line,
+  `Term::jump_to_prompt` scrolls there.
 - `fonts.rs`: faces from paths or family names (discovery's index is built
   only if a family name is used), styled faces from the regular face's own
   `.ttc` (`sibling`), the built-in defaults and fallbacks per platform (the
@@ -732,7 +784,9 @@ pitter. No pixels, fonts or window system.
 ## patter-mux
 
 pitter's server (the multiplexer plan; P4: sessions of windows of split
-panes; P5: patter's selection, copy, find and links in a pane). `#![forbid(unsafe_code)]`; the syscalls are `patter-pty`'s.
+panes; P5: patter's selection, copy, find and links in a pane; P6: key
+pass-through and nesting; D-93: colors, `include`, tmux's settings; D-94:
+copy mode). `#![forbid(unsafe_code)]`; the syscalls are `patter-pty`'s.
 
 - `proto.rs`: frames `u32 len | u8 type | payload`, little-endian, at most
   16 MiB; `Msg` (`Hello`, `Welcome`, `Refuse`, `Input`, `Resize`, `Detach`,
@@ -760,23 +814,34 @@ panes; P5: patter's selection, copy, find and links in a pane). `#![forbid(unsaf
 - `model.rs`: the state machine of the plan's section 5, ids only:
   `Model` (sessions, `StatusPos`), `Session` (windows sorted by index,
   `current`, `last_window`, `size` = the active client's, status row
-  included), `Window` (`index` from 1, lowest free; `layout`, `active`,
+  included; names through `clean_session_name`: no `:` and no leading
+  `%`, which name windows and panes in a target), `Window` (`index` from 1, lowest free; `layout`, `active`,
   `last`, `zoomed`). `sizes(sid)` is what every pane should be (a zoomed
   window's other panes are left out: they keep their size). Removing a
   pane picks the last active one, else the pane now where it was;
   removing a window picks the last window, else the next.
+  `swap_window(sid, ±1)` exchanges the current window with its neighbour;
+  with `renumber` (the `renumber_windows` setting) windows are numbered
+  again from 1 when one closes (D-93).
 - `command.rs`: `Command` (one enum, `parse` from `split_right`,
   `select-window 3`, `rename_window "a b"`), `DEFAULT_BINDINGS` and
   `CMD_BINDINGS` (keys with `leader` for the leader key), `Config`
-  (`pitter.conf`: the leader is read first, then the defaults are made
-  with it, then the file's bindings appended; `include` reads other files
-  at its place, `from_file_text` knowing the directory), `want_term_color`,
-  `load`,
-  `DEFAULT_CONFIG`. patter's `config.rs` has a test holding its default
+  (`pitter.conf`: the leader is read first (one chord in one word: the
+  bindings are written `leader x` and split at blanks), then the defaults
+  are made with it, then the file's bindings appended; nothing a file
+  says may panic, the server reads it again on reload; `include` reads other files
+  at its place, `from_file_text` knowing the directory; D-93's
+  `escape_time`, `term`, `terminal_colors` (`TerminalColors`),
+  `renumber_windows` and `colors`), `want_term_color`, `load`,
+  `DEFAULT_CONFIG`. A test reads every `docs/pitter-themes/*.conf` and
+  wants no problem reported. patter's `config.rs` has a test holding its default
   keys against these (pitter's direct chords unbound in patter; the shared
   pane actions on the same chords).
 - `copy.rs`: copy mode (D-94), pure: `CopyMode` holds a cursor (row by
-  id, so it stays on its text while output scrolls) and an anchor;
+  id, so it stays on its text while output scrolls), the view as it last
+  left it (`hold` puts the view back on its rows when output scrolled the
+  live screen, as tmux does; `in_view` moves the cursor into the view only
+  when the user moved the view) and an anchor;
   `key` moves it with vi's keys and scrolls the view after it, and says
   what the server should do (`Outcome`: copy, leave, open the prompt);
   `selection` is the `Selection` from anchor to cursor, which the server
@@ -788,43 +853,63 @@ panes; P5: patter's selection, copy, find and links in a pane). `#![forbid(unsaf
   messages to the status row, inactive panes to the panes) and
   `pane_colors` (a pane's default colors drawn as configured); what
   pitter draws itself into a `Frame`: dividers
-  (junctions from the four neighbours; green next to the active pane),
-  the status row (returns where each window's label is, for clicks), the
-  find prompt (`draw_prompt`; `MATCH` and `MATCH_CURRENT` colours),
-  dots where a bigger client's rows are outside the session.
+  (`draw_dividers`: junctions from the four neighbours;
+  `Colors::active_divider`, green by default, next to the active pane),
+  the status row (`draw_status`: returns where each window's label is,
+  for clicks; names are shortened to fit, down to `NAME_MIN`, then the
+  windows around the current one are shown between `<` and `>`; the right
+  end, a message or the keys so far, gets the room the windows leave and
+  half the row at least), the find prompt (`draw_prompt`; the matches are drawn by
+  the server in `Colors::find` and `Colors::find_current`), dots where a
+  bigger client's rows are outside the session (`draw_outside`).
 - `keys.rs`: `chord_of` (a decoded key as a `patter-keys` chord; a symbol
   with Shift alone is its shifted character, so `%` matches however it
-  came), `key_input` (a chord as a key, to send the leader on),
+  came; a capital letter is the letter with Shift, `patter_keys::capital`), `key_input` (a chord as a key, to send the leader on),
   `encode_for_pane` (a decoded key as the pane's bytes: unchanged when
   both sides use the same encoding, else as patter would send it;
   releases only with kitty flag 2; Super never without the protocol).
-- `server.rs`: `run` binds (refused if a server answers; a dead one's
-  socket replaced), an accept thread checks the peer's uid, SIGUSR1
+- `server.rs`: `run` binds (`bind`: under a lock on `<socket>.lock` that
+  the server holds while it lives, so of several servers started at once
+  one binds; refused if one is running; only a socket is replaced, a
+  dead server's), raises the limit on open descriptors (children keep
+  the old one), an accept thread checks the peer's uid, SIGUSR1
   reloads, and one thread owns everything (`Server::run`: one `mpsc`
   queue of `Event`s, deadlines for the ESC wait, messages and frame
   pacing). The server owns the panes (`PaneEntry`: the pane, its title,
   its program's name), the clients and `Meta` per session (active client,
   last use, starting directory); the arrangement is the `Model`'s.
   - **After any change to the model, `changed(sid, before)`**: panes take
-    `model.sizes`, focus in/out go to panes that asked (mode 1004), the
+    `model.sizes`, focus in/out go to panes that asked (mode 1004; `before`
+    may be a pane just closed, the one active now is still told), the
     session's clients are marked dirty. Forgetting it leaves a pane at a
     stale size.
+  - What a peer says is not believed: sizes are cut to `MAX_COLS` by
+    `MAX_ROWS` (`client_size`: a frame and every pane allocate their
+    cells), names and titles are cleaned and cut, and `render` runs inside
+    `caught`: a fault in drawing one client's terminal closes that client
+    with the reason, not the server.
   - Keys: the client's `Decoder`; if the active pane's program set key
     pass-through (7288) and the pane is not toggled (`keys_outer`,
     `toggle_inner`), a chord bound here by itself goes to it as `CSI u`
     (`keys_inward`, `direct_binding`; not `toggle_inner`, not copy with a
     selection there). Else its `SequenceMatcher` over the bindings
-    (indexes into `commands`: the matcher wants `Copy`), else the active
-    pane (`encode_for_pane`; a Cmd chord as `CSI u` only to a pane in
+    (indexes into `commands`: the matcher wants `Copy`; a single key bound
+    to `none` is left out of the table, so it goes to the program), else
+    copy mode's (`key_press` says whether pitter took the key; the keys it
+    took are remembered in `Client::taken` and their releases dropped),
+    else the active pane (`encode_for_pane`; a Cmd chord as `CSI u` only to a pane in
     7288; a scrolled-back pane returns to the live screen).
   - Commands: `run_command(client, Target { sid, pane }, cmd)`; keys
     target the active pane, the command line `-t` (`%N`, `name:N`,
     `name`) or the pane `PITTER` names. Only the commands that act
     through the active pane (focus moves, zoom, resize) make the named
     pane active first; the rest never move the focus.
-  - Mouse (`mouse = true`): the status row picks windows; a press on a
-    divider starts a drag (`Divider` kept in the client; motion calls
-    `place_divider`), elsewhere focuses the pane and keeps it as
+  - Mouse (`mouse = true`): the status row takes presses only (it picks
+    windows, not while the find prompt covers it; a release or a drag
+    passing over it belongs to what was pressed); a press on a
+    divider starts a drag (the window and its `Divider` kept in the
+    client; motion calls `place_divider` while that window is current and
+    the split is still there), elsewhere focuses the pane and keeps it as
     `mouse_pane` for the motion and release; the wheel is patter's rule
     (program, arrows on the alternate screen, scrollback). Presses,
     motion and releases go through the pane's `Gestures` (`pane_mouse`,
@@ -832,7 +917,8 @@ panes; P5: patter's selection, copy, find and links in a pane). `#![forbid(unsaf
     acts on the outcome (bytes to the program, `selected`: OSC 52 to the
     client and `primary` for middle clicks, the client's `autoscroll`
     deadline). With `mouse = false` the active pane's program alone gets
-    the mouse (`mouse_to`).
+    the mouse (`mouse_to`; what follows a press in the pane is reported at
+    its edge when the pointer left it).
   - The find prompt is the client's (`Find`: the pane and a `Search`);
     while it is open every key goes to `find_key`.
   - Drawing (`render`): panes copied in (`put_pane`) with `overlays`
@@ -845,8 +931,14 @@ panes; P5: patter's selection, copy, find and links in a pane). `#![forbid(unsaf
     `mouse = false`), kitty flags = the active pane's `| 1` (so
     `ctrl+shift+d` is told from `ctrl+d`), XTSHIFTESCAPE 1 while pitter
     has the mouse (or the active pane asked), the title = the active
-    pane's. `SETUP` sets 7288 (key pass-through) once; the client's
-    `TEARDOWN` clears it and XTSHIFTESCAPE.
+    pane's. `SETUP` sets 7288 (key pass-through) once and asks
+    XTVERSION (`CSI > 0 q`: the answer refines the client's `Caps`,
+    unless `terminal_colors` forces a depth); the client's `TEARDOWN`
+    clears 7288 and XTSHIFTESCAPE.
+  - What waits for a client that is behind is bounded: the setup bytes in
+    `pending`, one `bell`, and `clips`, the last clipboard store of each
+    kind (`Client::store`). `Output` goes out in pieces of `OUTPUT_PIECE`
+    (a frame over the protocol's 16 MiB is a broken server to the client).
   - Pacing: a frame at once after a quiet spell or a client's input (the
     next `PROMPT_FRAMES`, so a key's echo never waits), then at most one
     per 16 ms (`Client::frame_due`, given the loop's `now`: a second
@@ -872,16 +964,23 @@ The binary (`crates/pitter`, its own version). `main.rs`: options (`-S`,
 `-L`, `-f`) before the command; without `-S` or `-L`, `PITTER`'s socket
 (inside a pane: its own server), else `default`. `new` (also the default;
 `-d` sends a `new-session` command instead of attaching), `attach`,
-`ls`, `kill-server`, `has-session`, and every other word as a command
+`ls`, `kill-server`, `has-session` (aliases: `new-session`,
+`attach-session`, `a`, `list-sessions`, `kill` for `kill-session`; and
+`--version`, `--help`, `--print-default-config`, `--commands`,
+`--install-terminfo` end at once), and every other word as a command
 for the server (checked with `Command::parse` first, `list-windows` and
 `list-panes` as they are), with `-t %pane` added from `PITTER` when run
-inside a pane of that server. The hidden `__server` is what a client
-starts (`pitter -S path [-f file] __server`, which calls `new_session`
-and `chdir("/")`). `client.rs`: `connect` (starts the server when given a
+inside a pane of that server. `-S` and `-f` are made absolute first (the
+server works in `/`). The hidden `__server` is what a client
+starts (`pitter -S path [-f file] __server`, which closes every
+descriptor it inherited, calls `new_session` and `chdir("/")`). `client.rs`: `connect` (starts the server when given a
 `Start`, reading its stderr only until it answers, so a failure is
-reported and a later write never blocks), `command`, `attach` (raw mode, a
-stdin thread, SIGWINCH, the socket to stdout, then `TEARDOWN` whatever the
-server set). The client refuses to attach to its own server from inside a
+reported and a later write never blocks), `command`, `attach` (standard
+input must be a terminal, checked before the hello that would make a
+session; raw mode, a stdin thread, SIGWINCH, the socket to stdout, then
+`TEARDOWN` whatever the server set: from a drop guard (`Restore`), and
+SIGTERM, SIGHUP (`patter_pty::on_end`) or the end of input shut the
+socket so the loop ends and the guard runs). The client refuses to attach to its own server from inside a
 pane (`PITTER`: socket, server pid, session, pane).
 
 Tests (`tests/`): `common/mod.rs` is the harness (pitter on a pty feeding
@@ -892,7 +991,13 @@ a `patter-vt` terminal; a private socket directory and an empty
 clipboard stores, reverse video, colours and links read from its cells);
 `nesting.rs` P6's (keys as patter sends them under 7288; a program in a
 pane shows what it got through `od -c`; a real pitter inside a pitter);
-`measure.rs`, ignored, P7's measurements (throughput, key delay, cost per
+`settings.rs` D-93's (colors, `include`, the settings from tmux);
+`copy_mode.rs` D-94's; from the fourth review `boundaries.rs` (the socket
+and its lock, descriptors, signals, a stalled client, names as targets),
+`protocol.rs` (a peer speaking the protocol itself: made-up sizes),
+`outer.rs` (what reaches the outer terminal: names, wrapping) and
+`routing.rs` (clients of two sizes, mouse, focus, bindings, releases, copy
+mode under output); `measure.rs`, ignored, P7's measurements (throughput, key delay, cost per
 pane, against tmux and no multiplexer; run in release).
 
 The harness keeps a private socket directory per test in `$TMPDIR` if it is

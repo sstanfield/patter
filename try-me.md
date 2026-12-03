@@ -480,7 +480,7 @@ Each should look and behave as it does in iTerm2:
       to whole bytes, D-77, which made them exact. The check now has two
       more lines, `flash` and `flash_red`, for the visual bell: please run
       it once more.)
-- [ ] (new, D-80: could not be tested on macOS) `cargo test -p patter-pty`
+- [ ] (new, D-80: Linux's own code path, which macOS does not run) `cargo test -p patter-pty`
       passes; and by hand: `sleep 300 &` then `exit` in bash: the window
       closes at once (it used to stay until the sleep ended).
 - [ ] (new) The visual bell (`bell = "visual"`, then `printf '\a'`) is a
@@ -683,6 +683,104 @@ Your tmux settings (D-93; manual 11.9). pitter 0.5.0 or later:
       `ctrl+u` / `ctrl+d`, `q`. `[n/m]` at the top right. Do the keys
       you use in tmux's copy mode work the same? (Deliberate: `v`
       selects as in vim, not tmux's rectangle toggle.)
+
+## 13. The fourth review (2026-12-02, new)
+
+What the review of 2026-12-02 fixed and a test cannot show
+(`design/decisions.md`, "Review (2026-12-02, fourth ...)"). Build both
+first: `cargo build --release -p patter -p pitter`.
+
+patter (macOS):
+
+- [ ] A Finder alias is not opened. In the Finder make an alias of a
+      `.command` script (Cmd+Ctrl+A) and rename it `notes.txt`. Then
+      `printf '\e]8;;file://%s/notes.txt\e\\link\e]8;;\e\\\n' "$PWD"`
+      in its folder. Cmd held over the link: the status line ends in
+      `(an alias: shown, not opened)`. The click selects it in the
+      Finder and runs nothing.
+- [ ] The clipboard question waits. With `osc52 = "copy-paste"`:
+      `printf '\e]52;c;?\a'` (then keep the pointer where "Allow" will
+      be and click as it appears): a click in the first half second does
+      nothing; a later one answers.
+- [ ] `patter --hold -e sh -c 'printf "\033[?7288h"; exit'`: after the
+      exit, Shift+PageUp scrolls and Cmd+F (Ctrl+Shift+F) opens the
+      search bar (they used to go to the program that was gone).
+- [ ] `packaging/macos/make-app.sh`, then install with the command it
+      prints (`rm -rf /Applications/Patter.app && cp -R ...`) while the
+      old Patter.app is running: the running one lives on, the new one
+      starts. (A plain `cp -R` over the old bundle gave a patter that
+      macOS ended at start.)
+- [ ] In the new Patter.app: `osascript -e 'tell application "Finder" to
+      get name of home'` shows macOS's question naming patter (once),
+      then the answer. A program asking for the microphone (`ffmpeg -f
+      avfoundation -i ":0" -t 1 /tmp/a.wav`, if you have ffmpeg) gets
+      the question too, not a refusal.
+- [ ] `patter --version` in a checkout still shows `main <commit>`.
+- [ ] The keypad under the kitty keyboard protocol (a keyboard with a
+      numeric keypad): in fish or nvim, which turn the protocol on, the
+      keypad's digits and `+ - * / .` type as they do in zsh. (They were
+      sent as keypad codes, which fish shows as nothing.) Keypad Enter
+      still enters.
+- [ ] A cleared screen stays cleared: `seq 1 200`, `clear`, then make
+      the window a little narrower, wider and shorter: the prompt stays
+      on the top row and no old numbers come back. Made taller, as many
+      rows of history come back as the window gained.
+- [ ] A full screen narrowed and widened again (`seq 1 200`, drag the
+      window's edge in and out) looks as it did before, the prompt on
+      the bottom row.
+- [ ] A tab after a line that fills the width: in an 80-column window
+      `printf '%080d\tX\n' 0` shows 80 zeros and the X on the next
+      row (the last zero used to be replaced by the X).
+
+pitter:
+
+- [ ] A client that is ended restores its terminal. Attach in one
+      window; in another, `pgrep -fl pitter` lists the client (the line
+      without `__server`), then `kill -TERM` its pid: the first window
+      says `[terminated]`, shows the screen of before pitter, the
+      keyboard and the mouse are the shell's again, and `pitter ls`
+      still lists the session.
+- [ ] `pitter new </dev/null` says `standard input is not a terminal
+      (to start a session without one: pitter new -d)`, and `pitter ls`
+      shows no session made by it.
+- [ ] Two terminals of different sizes on one session (`pitter attach`
+      in a small and a big window). In the big one select text below
+      and to the right of where the small one ends (drag, or
+      `ctrl+shift+a`), and `echo https://example.com` on a low row:
+      both stay attached, and the small one shows no stray inverse
+      cells. (This ended the server.)
+- [ ] Put `leader = "ctrl+ "` (a blank after the plus) in
+      `pitter.conf`, then `ctrl+a r`: the status row shows the problem,
+      `ctrl+a` is still the leader, the server lives. `leader =
+      "ctrl+space"` works.
+- [ ] Split left and right, drag the divider and let go on the status
+      row: the divider stays; a drag in a pane afterwards selects text
+      (it used to move the divider). The same with a selection let go
+      on the status row: it is copied (middle click pastes it).
+- [ ] Copy mode while output arrives: `seq 1 5; sleep 3; seq 6 200`,
+      and during the sleep `ctrl+a [`, `k`, `V`. When the numbers come
+      the view and the selected line stay; `y` copies that one line.
+- [ ] Five windows with long titles in an 80-column terminal (`ctrl+a
+      c` four times, a shell prompt that sets the title, or
+      `pitter rename-window a-long-name-of-some-twenty-odd-chars` in
+      each): the names are shortened and the current window is always
+      in the row; a click on it works. With more windows, `<` or `>`
+      shows where others are.
+- [ ] `"shift+pageup" = "none"` in `[keybindings]`, reload, then `cat
+      -v` and Shift+PageUp: the program gets it (`^[[5;2~`).
+- [ ] If you have a terminal set to draw East Asian ambiguous
+      characters wide (iTerm2's "Ambiguous characters are
+      double-width", xterm `-cjk_width`, or patter with
+      `ambiguous_width = 2`): pitter in it with a top and bottom split
+      (`ctrl+a "`). The divider's line ends at the right edge and the
+      rows below it stay in place (it used to wrap into the next row).
+      After detaching, a long line in the shell wraps as before.
+- [ ] Linux, by hand (the tests, clippy and the PRIMARY test under Xvfb
+      were run on the X11 machine during the review and pass): pitter
+      in patter there, attach, `kill -TERM` the client as above; and
+      the keypad in fish with Num Lock on: digits are still sent as
+      keypad codes there (tf-updates.md M-10), say how much that
+      matters.
 
 ## What to send back
 

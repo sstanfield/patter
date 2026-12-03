@@ -38,6 +38,11 @@ in the source, describes everything in detail (section 11).
 .Bl -tag -width Ds
 .It Fl S Ar socket
 The server's socket.
+A path that is not absolute is taken from the directory
+.Nm
+is run in.
+Only a socket no server answers on is replaced; a path that is some
+other file is refused.
 .It Fl L Ar name
 The socket called
 .Ar name
@@ -47,7 +52,9 @@ the default name is
 .Cm default .
 .It Fl f Ar file
 The configuration file, read when the server starts, instead of the
-default places.
+default places (relative to the directory
+.Nm
+is run in).
 .It Fl -print-default-config
 Print a commented
 .Pa pitter.conf
@@ -80,10 +87,20 @@ running
 or the shell, and attach to it;
 .Fl d
 starts it without attaching.
+Attaching needs a terminal on standard input; without one nothing is
+started (use
+.Fl d ) .
+A session's name may not contain
+.Ql \&:
+or begin with
+.Ql % .
 .It Cm attach Op Fl t Ar name
 Attach to a session, by default the one used last.
 .It Cm ls
 List the sessions.
+.It Cm has-session Op Fl t Ar target
+Succeed, printing nothing, if the session exists; fail with a message
+if not.
 .It Cm list-windows Op Fl t Ar target
 List a session's windows.
 .It Cm list-panes Op Fl t Ar target
@@ -110,8 +127,13 @@ is a session name,
 .Ar name : Ns Ar window ,
 or
 .Cm % Ns Ar pane .
-Run inside a pane, commands act on that pane's session and never move
-the focus.
+Run inside a pane, commands act on that pane and its session.
+They do not move the focus, except those that act through the active
+pane (moving the focus, zoom, resize), which make that pane active
+first.
+tmux's longer names
+.Pq Cm new-session , attach-session , list-sessions , kill-session
+are understood.
 .Sh KEYS AND MOUSE
 Most keys are the leader,
 .Cm ctrl+a ,
@@ -204,6 +226,10 @@ commands run in a pane find their session.
 The sockets (else
 .Pa /tmp/pitter- Ns Ar uid Ns Pa / Ns Ar name ) ;
 the directory must be the user's alone (mode 0700).
+.It Ar socket Ns Pa .lock
+Beside each socket: locked by its server for as long as it runs, so that
+of several servers started at once only one serves the socket.
+The file stays when the server ends.
 .It Pa $XDG_CONFIG_HOME/pitter/pitter.conf
 The configuration (default
 .Pa ~/.config/pitter/pitter.conf ;
@@ -219,6 +245,10 @@ for themes.
 .Bl -tag -width Ds
 .It Dv SIGUSR1
 Sent to the server: read the configuration file again.
+.It Dv SIGTERM , Dv SIGHUP
+Sent to a client (an attached
+.Nm ) :
+it leaves its session running, restores its terminal and exits.
 .El
 .Sh EXIT STATUS
 .Ex -std
