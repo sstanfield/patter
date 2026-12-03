@@ -1,5 +1,8 @@
 name: CI
 on: [push, pull_request]
+# The jobs read the sources and nothing else.
+permissions:
+  contents: read
 env:
   CARGO_TERM_COLOR: always
 jobs:
@@ -11,16 +14,22 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
-      # The toolchain pinned in rust-toolchain.toml; keep the two in step.
-      - uses: dtolnay/rust-toolchain@1.100
-        with:
-          components: rustfmt, clippy
-          targets: thumbv7em-none-eabihf, x86_64-pc-windows-gnu
+      # The toolchain rust-toolchain.toml pins, with its components and
+      # targets, and the Windows target added to that same toolchain. (An
+      # action installing "1.100" by name installed 1.100.0 beside the
+      # 1.100 the file selects, so the Windows target was never where cargo
+      # looked: every run failed.)
+      - name: Toolchain (rust-toolchain.toml) and the Windows target
+        run: |
+          rustup toolchain install
+          rustup target add x86_64-pc-windows-gnu
+          rustc --version
       # The shim tests run vim and less (they skip with a note if missing);
-      # Xvfb is the X server for the PRIMARY selection test.
+      # Xvfb is the X server for the PRIMARY selection test; mandoc checks
+      # the man pages.
       - name: Programs for the tests
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y vim less xvfb libx11-6
+        run: sudo apt-get update && sudo apt-get install -y vim less xvfb libx11-6 mandoc
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
@@ -37,10 +46,19 @@ jobs:
         run: cargo build -p patter-unicode -p patter-vt -p patter-font -p patter-render -p patter-render-soft --no-default-features --target thumbv7em-none-eabihf
       - name: Unicode tables match the generator
         run: cargo run -p patter-ucdgen -- --fetch --check
+      - name: Man pages
+        if: runner.os == 'Linux'
+        run: mandoc -T lint -W warning docs/patter.1 docs/pitter.1
       - name: Windows check (platform-independent crates)
         run: cargo check -p patter-unicode -p patter-vt -p patter-pty -p patter-font -p patter-render --target x86_64-pc-windows-gnu
+  # On both systems: the macOS backend (AppKit, Metal) is compiled only
+  # there.
   msrv:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@1.96
