@@ -16,6 +16,8 @@ pub struct VertexAttributeInternal {
 pub struct CachedAttribute {
     pub attribute: VertexAttributeInternal,
     pub gl_vbuf: GLuint,
+    /// The size in bytes of the buffer `gl_vbuf`: how far a draw may read.
+    pub vbuf_size: usize,
 }
 
 #[derive(Clone, Copy)]

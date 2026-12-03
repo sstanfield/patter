@@ -37,7 +37,7 @@ pub mod raw_gl {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct Buffer {
     gl_buf: GLuint,
     buffer_type: BufferType,
@@ -46,6 +46,87 @@ struct Buffer {
     // used only as a type argument for glDrawElements and can be
     // 1, 2 or 4
     index_type: Option<u32>,
+    /// An index buffer's contents as far as they are known: what was
+    /// written from its start (by `new_buffer` and `buffer_update`, which
+    /// always write from the start). A draw reads only indices in here, and
+    /// they say how far into the vertex buffers it reads. Empty for a
+    /// vertex buffer, and for an index buffer made empty (OpenGL leaves
+    /// its contents undefined).
+    indices: Vec<u8>,
+}
+
+impl Buffer {
+    /// A copy of the bytes of `data` that an index buffer keeps.
+    fn known_indices(&self, data: &Arg) -> Vec<u8> {
+        if !matches!(self.buffer_type, BufferType::IndexBuffer) || data.size == 0 {
+            return Vec::new();
+        }
+        // SAFETY: `data` was made from a slice of `data.size` bytes
+        // (`BufferSource::slice`, which takes the pointer and the size
+        // together, or `BufferSource::pointer`, whose caller promises it),
+        // borrowed for the call that gave it here; `size` is not 0, so the
+        // pointer is not a dangling one for an empty slice.
+        unsafe { std::slice::from_raw_parts(data.ptr as *const u8, data.size) }.to_vec()
+    }
+}
+
+/// Whether a draw of `count` indices from index `first`, `instances`
+/// times, reads only inside the buffers bound: the indices from
+/// `indices` (the index buffer's known contents, `index_size` bytes each),
+/// and for each enabled vertex attribute (with its buffer's size in bytes)
+/// the vertices those indices name, or the instances. `instancing`: the
+/// attributes' divisors were given to OpenGL (else every attribute is read
+/// per vertex). A negative count reads nothing in OpenGL, but is refused.
+fn draw_fits(
+    indices: &[u8],
+    index_size: u32,
+    first: i32,
+    count: i32,
+    instances: i32,
+    mut attributes: impl Iterator<Item = (VertexAttributeInternal, usize)>,
+    instancing: bool,
+) -> bool {
+    let (Ok(first), Ok(count), Ok(instances)) = (u64::try_from(first), u64::try_from(count), u64::try_from(instances))
+    else {
+        return false;
+    };
+    if count == 0 || instances == 0 {
+        // Nothing is read.
+        return true;
+    }
+    let index_size = u64::from(index_size);
+    let start = first.checked_mul(index_size);
+    let end = count.checked_mul(index_size).zip(start).and_then(|(n, start)| start.checked_add(n));
+    let (Some(start), Some(end)) = (start, end) else { return false };
+    let Some(read) = usize::try_from(start).ok().zip(usize::try_from(end).ok()).and_then(|(s, e)| indices.get(s..e))
+    else {
+        return false;
+    };
+    let last_vertex = match index_size {
+        1 => read.iter().map(|&i| u64::from(i)).max(),
+        2 => read.as_chunks::<2>().0.iter().map(|&i| u64::from(u16::from_ne_bytes(i))).max(),
+        4 => read.as_chunks::<4>().0.iter().map(|&i| u64::from(u32::from_ne_bytes(i))).max(),
+        _ => None,
+    };
+    let Some(last_vertex) = last_vertex else { return false };
+    attributes.all(|(attribute, buffer_size)| {
+        let component = match attribute.type_ {
+            GL_BYTE | GL_UNSIGNED_BYTE => 1,
+            GL_SHORT | GL_UNSIGNED_SHORT => 2,
+            _ => 4,
+        };
+        let element = u64::try_from(attribute.size).unwrap_or(0) * component;
+        // Stride 0 is OpenGL's word for packed.
+        let stride = u64::try_from(attribute.stride).ok().filter(|&s| s > 0).unwrap_or(element);
+        // OpenGL takes the divisor as unsigned.
+        let divisor = if instancing { u64::from(attribute.divisor as u32) } else { 0 };
+        let last = (instances - 1).checked_div(divisor).unwrap_or(last_vertex);
+        let Ok(offset) = u64::try_from(attribute.offset) else { return false };
+        last.checked_mul(stride)
+            .and_then(|n| n.checked_add(offset))
+            .and_then(|n| n.checked_add(element))
+            .is_some_and(|end| end <= buffer_size as u64)
+    })
 }
 
 #[derive(Debug)]
@@ -183,10 +264,38 @@ impl From<CompareFunc> for GLenum {
     }
 }
 
+/// What is wrong with `source` as the pixels of a texture of `params`, if
+/// anything. `glTexImage2D` reads the size of the image it is told
+/// (`TextureFormat::size` of that level's width and height) whatever the
+/// slice holds, so every slice must be exactly that long: the image for
+/// `Bytes`, and for `Array` each level of each face (upstream checked
+/// `Bytes` only, and gave every level the first one's size).
+fn source_mismatch(params: &TextureParams, source: &TextureSource) -> Option<String> {
+    let size = |level: u32| {
+        let (width, height) = level_dimensions(params.width, params.height, level);
+        params.format.size(width, height)
+    };
+    match source {
+        TextureSource::Empty => None,
+        TextureSource::Bytes(bytes) => match size(0) {
+            Some(n) if n == bytes.len() => None,
+            n => Some(format!("{} bytes for an image of {n:?}", bytes.len())),
+        },
+        TextureSource::Array(faces) => faces.iter().enumerate().find_map(|(face, levels)| {
+            levels.iter().enumerate().find_map(|(level, bytes)| match u32::try_from(level).ok().and_then(size) {
+                Some(n) if n == bytes.len() => None,
+                n => Some(format!("{} bytes for face {face}, level {level}, of {n:?}", bytes.len())),
+            })
+        }),
+    }
+}
+
 impl Texture {
     pub fn new(ctx: &mut GlContext, access: TextureAccess, source: TextureSource, params: TextureParams) -> Texture {
-        if let TextureSource::Bytes(bytes_data) = source {
-            assert_eq!(params.format.size(params.width, params.height) as usize, bytes_data.len());
+        // A slice of another size is refused, as `texture_update_part` and
+        // `texture_resize` refuse theirs.
+        if let Some(wrong) = source_mismatch(&params, &source) {
+            panic!("new_texture: {wrong}");
         }
         if access != TextureAccess::RenderTarget {
             assert!(params.sample_count <= 1, "Multisampling is only supported for render textures");
@@ -218,9 +327,10 @@ impl Texture {
 
         // SAFETY: the context's contract (top of the file). `texture` is the
         // local the new name is written to. Each slice given as pixels was
-        // checked above to be `params.format.size(width, height)` bytes, which
-        // is what OpenGL reads for that format and size at an unpack alignment
-        // of 1; a null pointer allocates without reading.
+        // checked above (`source_mismatch`) to be `params.format.size` of the
+        // width and height it is uploaded with (its level's), which is what
+        // OpenGL reads for that format and size at an unpack alignment of 1;
+        // a null pointer allocates without reading.
         unsafe {
             glGenTextures(1, &mut texture as *mut _);
             ctx.cache.bind_texture(0, params.kind.into(), texture);
@@ -284,12 +394,16 @@ impl Texture {
                                 TextureKind::Texture2D => GL_TEXTURE_2D,
                                 TextureKind::CubeMap => GL_TEXTURE_CUBE_MAP_POSITIVE_X + cubemap_face as u32,
                             };
+                            // The level's own size, which its slice was
+                            // checked to be (upstream gave every level the
+                            // first one's: OpenGL read that much from each).
+                            let (width, height) = level_dimensions(params.width, params.height, mipmap_level as u32);
                             glTexImage2D(
                                 target,
                                 mipmap_level as _,
                                 internal_format as i32,
-                                params.width as i32,
-                                params.height as i32,
+                                width as i32,
+                                height as i32,
                                 0,
                                 format,
                                 pixel_type,
@@ -330,7 +444,7 @@ impl Texture {
         let (internal_format, format, pixel_type) = self.params.format.into();
         if let Some(source) = source {
             // OpenGL reads this many bytes whatever the slice holds.
-            assert_eq!(self.size(width, height), source.len(), "texture_resize: the data is not the new size");
+            assert_eq!(self.size(width, height), Some(source.len()), "texture_resize: the data is not the new size");
         }
 
         self.params.width = width;
@@ -368,9 +482,20 @@ impl Texture {
         height: i32,
         source: &[u8],
     ) {
-        assert_eq!(self.size(width as _, height as _), source.len());
-        assert!(x_offset + width <= self.params.width as _);
-        assert!(y_offset + height <= self.params.height as _);
+        // A part inside the texture, and the data its size (in 64 bits: an
+        // offset and a width near `i32::MAX` overflowed upstream's sums).
+        let inside = |offset: i32, length: i32, whole: u32| {
+            offset >= 0 && length >= 0 && i64::from(offset) + i64::from(length) <= i64::from(whole)
+        };
+        assert!(
+            inside(x_offset, width, self.params.width) && inside(y_offset, height, self.params.height),
+            "texture_update_part: the part is not inside the texture"
+        );
+        assert_eq!(
+            self.size(width as u32, height as u32),
+            Some(source.len()),
+            "texture_update_part: the data is not the part's size"
+        );
         let raw = self
             .raw
             .texture()
@@ -419,7 +544,7 @@ impl Texture {
         let (_, format, pixel_type) = self.params.format.into();
         // OpenGL writes this many bytes whatever the slice can take.
         assert!(
-            bytes.len() >= self.size(self.params.width, self.params.height),
+            self.size(self.params.width, self.params.height).is_some_and(|size| bytes.len() >= size),
             "texture_read_pixels: the slice is shorter than the texture"
         );
 
@@ -454,9 +579,11 @@ impl Texture {
         }
     }
 
+    /// The bytes of a `width` by `height` image in this texture's format
+    /// (`None`: more than a `usize` holds).
     #[inline]
-    fn size(&self, width: u32, height: u32) -> usize {
-        self.params.format.size(width, height) as usize
+    fn size(&self, width: u32, height: u32) -> Option<usize> {
+        self.params.format.size(width, height)
     }
 
     fn gl_filter(filter: FilterMode, mipmap_filter: MipmapFilterMode) -> GLenum {
@@ -555,6 +682,9 @@ pub struct GlContext {
     passes: ResourceManager<RenderPassInternal>,
     buffers: ResourceManager<Buffer>,
     textures: Textures,
+    /// The index buffer the last `apply_bindings` bound. A draw uses it
+    /// only while the cache says its name is still the one bound.
+    bound_index: Option<BufferId>,
     default_framebuffer: GLuint,
     pub(crate) cache: GlCache,
     pub(crate) info: ContextInfo,
@@ -586,6 +716,7 @@ impl GlContext {
                 passes: ResourceManager::default(),
                 buffers: ResourceManager::default(),
                 textures: Textures::default(),
+                bound_index: None,
                 info,
                 cache: GlCache {
                     stored_index_buffer: 0,
@@ -721,6 +852,12 @@ pub fn load_shader(shader_type: GLenum, source: &str) -> Result<GLuint, ShaderEr
 }
 
 impl GlContext {
+    /// Whether `pipeline`'s shader was deleted: such a pipeline does
+    /// nothing (`delete_shader`).
+    fn orphaned(&self, pipeline: &PipelineInternal) -> bool {
+        self.shaders.get(pipeline.shader.0).is_none()
+    }
+
     fn set_blend(&mut self, color_blend: Option<BlendState>, alpha_blend: Option<BlendState>) {
         if color_blend.is_none() && alpha_blend.is_some() {
             panic!("AlphaBlend without ColorBlend");
@@ -969,11 +1106,17 @@ impl RenderingBackend for GlContext {
         self.textures.remove(texture);
     }
 
+    /// The pipelines made from the shader stay, and do nothing from now on
+    /// (`apply_pipeline`, `apply_bindings`, `apply_uniforms` and `draw`
+    /// with one of them current return at once: `orphaned`); they are
+    /// deleted as any pipeline is. Upstream left them too, and applying one
+    /// panicked.
     fn delete_shader(&mut self, program: ShaderId) {
         // SAFETY: the context's contract (top of the file); a name only.
+        // (A program in use is deleted when it no longer is; no draw uses
+        // it meanwhile, as above.)
         unsafe { glDeleteProgram(self.shaders[program.0].program) };
         self.shaders.remove(program.0);
-        self.cache.cur_pipeline = None;
     }
 
     fn delete_pipeline(&mut self, pipeline: Pipeline) {
@@ -1097,22 +1240,33 @@ impl RenderingBackend for GlContext {
         RawId::OpenGl(raw)
     }
 
-    fn new_render_pass_mrt(
+    fn try_new_render_pass_mrt(
         &mut self,
         color_img: &[TextureId],
         resolve_img: Option<&[TextureId]>,
         depth_img: Option<TextureId>,
-    ) -> RenderPass {
+    ) -> Result<RenderPass, RenderPassError> {
         if color_img.is_empty() && depth_img.is_none() {
-            panic!("Render pass should have at least one non-none target");
+            // (Upstream panicked.)
+            return Err(RenderPassError::NoAttachments);
+        }
+        if let Some(resolve_img) = resolve_img
+            && resolve_img.len() != color_img.len()
+        {
+            // One resolve image a color image: each is resolved from the
+            // color attachment of its own index (upstream indexed past the
+            // attachments for more).
+            return Err(RenderPassError::Resolves { colors: color_img.len(), resolves: resolve_img.len() });
         }
         let mut gl_fb = 0;
 
         let mut resolves = None;
+        let mut status = GL_FRAMEBUFFER_COMPLETE;
         // SAFETY: the context's contract (top of the file). The names written
         // go to locals; `attachments` holds `color_img.len()` values and
         // OpenGL is told that many, or one from `attachments[i]` with
-        // `i < attachments.len()`.
+        // `i < attachments.len()` (as many resolve images as color images,
+        // checked above).
         unsafe {
             glGenFramebuffers(1, &mut gl_fb as *mut _);
             glBindFramebuffer(GL_FRAMEBUFFER, gl_fb);
@@ -1144,6 +1298,16 @@ impl RenderingBackend for GlContext {
             if color_img.len() > 1 {
                 glDrawBuffers(color_img.len() as _, attachments.as_ptr() as _);
             }
+            // Whether OpenGL can draw into the framebuffer bound (upstream
+            // never asked: an incomplete framebuffer's draws went nowhere).
+            // The first status that is not complete is kept.
+            let check = |status: &mut GLenum| {
+                let now = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+                if *status == GL_FRAMEBUFFER_COMPLETE {
+                    *status = now;
+                }
+            };
+            check(&mut status);
 
             if let Some(resolve_img) = resolve_img {
                 resolves = Some(vec![]);
@@ -1156,12 +1320,14 @@ impl RenderingBackend for GlContext {
                     let texture = self.textures.get(*resolve_img);
                     let raw = texture.raw.texture().unwrap();
                     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0 + i as u32, GL_TEXTURE_2D, raw, 0);
-                    let fb_status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
-                    assert!(fb_status != 0);
                     // This framebuffer's one texture is at attachment `i`
                     // (upstream named attachment 0 for every one of them,
-                    // so only the first attachment was ever resolved).
+                    // so only the first attachment was ever resolved). Read
+                    // from there too: before OpenGL 4.1 a read buffer with
+                    // no image makes a framebuffer incomplete.
                     glDrawBuffers(1, &attachments[i] as *const _ as _);
+                    glReadBuffer(attachments[i]);
+                    check(&mut status);
                 }
             }
             // Back to what was bound: a pass made while another is being
@@ -1171,10 +1337,20 @@ impl RenderingBackend for GlContext {
                 None => self.default_framebuffer,
             };
             glBindFramebuffer(GL_FRAMEBUFFER, bound);
+
+            if status != GL_FRAMEBUFFER_COMPLETE {
+                // Nothing is kept: the framebuffers go, the images are the
+                // caller's.
+                glDeleteFramebuffers(1, &gl_fb as *const _);
+                for (fb, _) in resolves.iter().flatten() {
+                    glDeleteFramebuffers(1, fb as *const _);
+                }
+                return Err(RenderPassError::Incomplete(status));
+            }
         }
         let pass = RenderPassInternal { gl_fb, color_textures: color_img.to_vec(), resolves, depth_texture: depth_img };
 
-        RenderPass(self.passes.add(pass))
+        Ok(RenderPass(self.passes.add(pass)))
     }
     fn render_pass_color_attachments(&self, render_pass: RenderPass) -> &[TextureId] {
         &self.passes[render_pass.0].color_textures
@@ -1233,7 +1409,11 @@ impl RenderingBackend for GlContext {
             assert!(cache.stride <= 255);
         }
 
-        let program = self.shaders[shader.0].program;
+        let Some(program) = self.shaders.get(shader.0).map(|shader| shader.program) else {
+            // Its shader was deleted: a pipeline that does nothing
+            // (`delete_shader`; upstream panicked here).
+            return Pipeline(self.pipelines.add(PipelineInternal { layout: vec![], shader, params }));
+        };
 
         let attributes_len = attributes
             .iter()
@@ -1297,6 +1477,11 @@ impl RenderingBackend for GlContext {
 
     fn apply_pipeline(&mut self, pipeline: &Pipeline) {
         self.cache.cur_pipeline = Some(*pipeline);
+        if self.orphaned(&self.pipelines[pipeline.0]) {
+            // Nothing to apply; the draws that follow do nothing
+            // (`delete_shader`).
+            return;
+        }
 
         {
             let pipeline = &self.pipelines[pipeline.0];
@@ -1381,25 +1566,28 @@ impl RenderingBackend for GlContext {
             self.cache.bind_buffer(gl_target, gl_buf, index_type);
 
             glBufferData(gl_target, size as _, std::ptr::null() as *const _, gl_usage);
-            if let BufferSource::Slice(data) = data {
+            if let BufferSource::Slice(data) = &data {
                 debug_assert!(data.is_slice);
                 glBufferSubData(gl_target, 0, size as _, data.ptr as _);
             }
             self.cache.restore_buffer_binding(gl_target);
         }
 
-        let buffer = Buffer { gl_buf, buffer_type: type_, size, index_type };
+        let mut buffer = Buffer { gl_buf, buffer_type: type_, size, index_type, indices: Vec::new() };
+        if let BufferSource::Slice(data) = &data {
+            buffer.indices = buffer.known_indices(data);
+        }
 
         BufferId(self.buffers.add(buffer))
     }
 
-    fn buffer_update(&mut self, buffer: BufferId, data: BufferSource) {
+    fn buffer_update(&mut self, id: BufferId, data: BufferSource) {
         let data = match data {
             BufferSource::Slice(data) => data,
             _ => panic!("buffer_update expects BufferSource::slice"),
         };
         debug_assert!(data.is_slice);
-        let buffer = &self.buffers[buffer.0];
+        let buffer = &self.buffers[id.0];
 
         if matches!(buffer.buffer_type, BufferType::IndexBuffer) {
             assert!(buffer.index_type.is_some());
@@ -1418,6 +1606,16 @@ impl RenderingBackend for GlContext {
         // call), and `size` was checked against the buffer's own size.
         unsafe { glBufferSubData(gl_target, 0, size as _, data.ptr as _) };
         self.cache.restore_buffer_binding(gl_target);
+
+        // What an index buffer holds from its start: these bytes, then what
+        // it held after them.
+        let written = buffer.known_indices(&data);
+        let indices = &mut self.buffers[id.0].indices;
+        if written.len() >= indices.len() {
+            *indices = written;
+        } else {
+            indices[..written.len()].copy_from_slice(&written);
+        }
     }
 
     /// Size of buffer in bytes
@@ -1467,7 +1665,8 @@ impl RenderingBackend for GlContext {
         textures: &[TextureId],
     ) {
         let pip = &self.pipelines[self.cache.cur_pipeline.unwrap().0];
-        let shader = &self.shaders[pip.shader.0];
+        // A pipeline whose shader was deleted does nothing (`delete_shader`).
+        let Some(shader) = self.shaders.get(pip.shader.0) else { return };
 
         for (n, shader_image) in shader.images.iter().enumerate() {
             let bindings_image =
@@ -1492,6 +1691,7 @@ impl RenderingBackend for GlContext {
             self.buffers[index_buffer.0].gl_buf,
             self.buffers[index_buffer.0].index_type,
         );
+        self.bound_index = Some(index_buffer);
 
         let pip = &self.pipelines[self.cache.cur_pipeline.unwrap().0];
 
@@ -1506,12 +1706,15 @@ impl RenderingBackend for GlContext {
                     "Attribute index outside of vertex_buffers length"
                 );
                 let vb = vertex_buffers[attribute.buffer_index];
-                let vb = self.buffers[vb.0];
+                let vb = &self.buffers[vb.0];
+                let (vb_gl_buf, vb_index_type, vb_size) = (vb.gl_buf, vb.index_type, vb.size);
 
-                if cached_attr
-                    .is_none_or(|cached_attr| attribute != cached_attr.attribute || cached_attr.gl_vbuf != vb.gl_buf)
-                {
-                    self.cache.bind_buffer(GL_ARRAY_BUFFER, vb.gl_buf, vb.index_type);
+                if cached_attr.is_none_or(|cached_attr| {
+                    attribute != cached_attr.attribute
+                        || cached_attr.gl_vbuf != vb_gl_buf
+                        || cached_attr.vbuf_size != vb_size
+                }) {
+                    self.cache.bind_buffer(GL_ARRAY_BUFFER, vb_gl_buf, vb_index_type);
 
                     // SAFETY: the context's contract (top of the file). The "pointer"
                     // is an offset into the vertex buffer bound just above, as OpenGL
@@ -1545,7 +1748,7 @@ impl RenderingBackend for GlContext {
                     };
 
                     let cached_attr = &mut self.cache.attributes[attr_index];
-                    *cached_attr = Some(CachedAttribute { attribute, gl_vbuf: vb.gl_buf });
+                    *cached_attr = Some(CachedAttribute { attribute, gl_vbuf: vb_gl_buf, vbuf_size: vb_size });
                 }
             } else if cached_attr.is_some() {
                 // SAFETY: OpenGL state calls with values only, no pointers; the
@@ -1560,7 +1763,8 @@ impl RenderingBackend for GlContext {
 
     fn apply_uniforms_from_bytes(&mut self, uniform_ptr: *const u8, size: usize) {
         let pip = &self.pipelines[self.cache.cur_pipeline.unwrap().0];
-        let shader = &self.shaders[pip.shader.0];
+        // A pipeline whose shader was deleted does nothing (`delete_shader`).
+        let Some(shader) = self.shaders.get(pip.shader.0) else { return };
 
         let mut offset = 0;
 
@@ -1680,7 +1884,7 @@ impl RenderingBackend for GlContext {
             }
             Some(pass) => {
                 let pass = &self.passes[pass.0];
-                // new_render_pass will panic with both color and depth components none
+                // A pass is made with a color or a depth image (`NoAttachments`),
                 // so unwrap is safe here
                 let texture = pass.color_textures.first().copied().or(pass.depth_texture).unwrap();
                 (
@@ -1749,14 +1953,43 @@ impl RenderingBackend for GlContext {
         }
 
         let pip = &self.pipelines[self.cache.cur_pipeline.unwrap().0];
+        if self.orphaned(pip) {
+            // Its shader was deleted: it draws nothing (`delete_shader`).
+            return;
+        }
         let primitive_type = pip.params.primitive_type.into();
-        let index_type = self.cache.index_type.expect("Unset index buffer type");
+
+        // The index buffer `apply_bindings` bound, if it is still the one
+        // OpenGL has (a pass's end, a frame's end and a deleted buffer
+        // unbind it). Without one OpenGL would take the offset below for a
+        // pointer into memory.
+        let index = self
+            .bound_index
+            .and_then(|id| self.buffers.get(id.0))
+            .filter(|index| index.gl_buf != 0 && index.gl_buf == self.cache.index_buffer);
+        let Some((index, index_type)) = index.and_then(|index| Some((index, index.index_type?))) else {
+            #[cfg(debug_assertions)]
+            eprintln!("miniquad: a draw with no index buffer bound is not drawn");
+            return;
+        };
+        // The vertex buffers OpenGL reads: those of the attributes enabled.
+        let attributes = self.cache.attributes.iter().flatten().map(|a| (a.attribute, a.vbuf_size));
+        let instancing = self.info.features.instancing;
+        if !draw_fits(&index.indices, index_type, base_element, num_elements, num_instances, attributes, instancing) {
+            #[cfg(debug_assertions)]
+            eprintln!(
+                "miniquad: a draw of {num_elements} indices from {base_element}, {num_instances} instances, \
+                 reads past its buffers: not drawn"
+            );
+            return;
+        }
 
         // SAFETY: the context's contract (top of the file). The "pointer"
-        // is an offset into the bound index buffer. What OpenGL reads from
-        // the index and vertex buffers for these counts is the caller's to
-        // keep within them: this layer does not check (a debt, in the
-        // review's Later list).
+        // is an offset into the bound index buffer, which is the buffer
+        // `index` (checked above). `draw_fits` checked that the indices
+        // read, from `base_element` on, are inside what was written to it,
+        // and that for every enabled attribute the vertices those indices
+        // name, or the instances drawn, end inside its vertex buffer.
         unsafe {
             glDrawElementsInstanced(
                 primitive_type,
@@ -1767,7 +2000,7 @@ impl RenderingBackend for GlContext {
                     4 => GL_UNSIGNED_INT,
                     _ => panic!("Unsupported index buffer type!"),
                 },
-                (index_type as i32 * base_element) as *mut _,
+                (index_type as usize * base_element as usize) as *mut _,
                 num_instances,
             );
         }
@@ -1830,6 +2063,137 @@ mod context_tests {
         // A count past the buffer or below zero reads nothing outside it.
         assert_eq!(info_log(b"ab\0", 40), "ab");
         assert_eq!(info_log(b"ab\0", -1), "");
+    }
+
+    #[test]
+    fn a_draw_reads_only_inside_its_buffers() {
+        use super::draw_fits;
+        use crate::graphics::gl::cache::VertexAttributeInternal;
+        use crate::native::gl::{GL_FLOAT, GL_UNSIGNED_BYTE};
+        // A Float2 per vertex (8 bytes), a Byte4 per instance (4 bytes) at
+        // offset 4 of a stride of 8.
+        let per_vertex = VertexAttributeInternal { size: 2, type_: GL_FLOAT, stride: 8, ..Default::default() };
+        let per_instance = VertexAttributeInternal {
+            size: 4,
+            type_: GL_UNSIGNED_BYTE,
+            offset: 4,
+            stride: 8,
+            divisor: 1,
+            ..Default::default()
+        };
+        let quad: Vec<u8> = [0u16, 1, 2, 0, 2, 3].iter().flat_map(|i| i.to_ne_bytes()).collect();
+        // Four vertices (32 bytes), three instances (24 bytes).
+        let fits = |indices: &[u8], first, count, instances, vertex_bytes: usize, instance_bytes: usize| {
+            let attributes = [(per_vertex, vertex_bytes), (per_instance, instance_bytes)];
+            draw_fits(indices, 2, first, count, instances, attributes.into_iter(), true)
+        };
+        assert!(fits(&quad, 0, 6, 3, 32, 24));
+        assert!(fits(&quad, 3, 3, 1, 32, 24));
+        // Past the indices written.
+        assert!(!fits(&quad, 0, 7, 1, 32, 24));
+        assert!(!fits(&quad, 4, 3, 1, 32, 24));
+        assert!(!fits(&quad, i32::MAX, 2, 1, 32, 24));
+        // An index past the vertices: vertex 3 ends at byte 32.
+        assert!(!fits(&quad, 0, 6, 1, 31, 24));
+        // Only the indices drawn count: the first three name vertex 2 at most.
+        assert!(fits(&quad, 0, 3, 1, 24, 24));
+        // An instance past the instance buffer: instance 2 ends at byte 24.
+        assert!(!fits(&quad, 0, 6, 3, 32, 23));
+        assert!(!fits(&quad, 0, 6, 4, 32, 24));
+        // Negative counts are refused; nothing drawn reads nothing.
+        assert!(!fits(&quad, -1, 3, 1, 32, 24));
+        assert!(!fits(&quad, 0, -3, 1, 32, 24));
+        assert!(!fits(&quad, 0, 3, -1, 32, 24));
+        assert!(fits(&quad, 0, 0, 1, 0, 0));
+        assert!(fits(&quad, 0, 6, 0, 0, 0));
+        // No indices known (an index buffer made empty): nothing to draw.
+        assert!(!fits(&[], 0, 3, 1, 32, 24));
+        // A divisor of 2: instances 0 to 5 read elements 0 to 2.
+        let two = VertexAttributeInternal { divisor: 2, ..per_instance };
+        let fits2 = |instances, bytes| draw_fits(&quad, 2, 0, 6, instances, [(two, bytes)].into_iter(), true);
+        assert!(fits2(6, 24));
+        assert!(!fits2(7, 24));
+        // Without instancing the divisor is not given to OpenGL: per vertex.
+        assert!(!draw_fits(&quad, 2, 0, 6, 1, [(per_instance, 8)].into_iter(), false));
+        assert!(draw_fits(&quad, 2, 0, 6, 1, [(per_instance, 32)].into_iter(), false));
+        // Indices of one and four bytes; a stride of 0 is packed.
+        let packed = VertexAttributeInternal { stride: 0, ..per_vertex };
+        assert!(draw_fits(&[0, 9, 4], 1, 0, 3, 1, [(packed, 80)].into_iter(), true));
+        assert!(!draw_fits(&[0, 9, 4], 1, 0, 3, 1, [(packed, 79)].into_iter(), true));
+        let wide: Vec<u8> = [0u32, 0x1_0000].iter().flat_map(|i| i.to_ne_bytes()).collect();
+        assert!(!draw_fits(&wide, 4, 0, 2, 1, [(per_vertex, 8 * 0x1_0000)].into_iter(), true));
+        assert!(draw_fits(&wide, 4, 0, 2, 1, [(per_vertex, 8 * 0x1_0001)].into_iter(), true));
+        // An offset near the top is past the buffer (and no overflow), one
+        // below 0 is refused.
+        let far = VertexAttributeInternal { offset: i64::MAX, ..per_vertex };
+        assert!(!draw_fits(&quad, 2, 0, 6, 1, [(far, 32)].into_iter(), true));
+        let back = VertexAttributeInternal { offset: -8, ..per_vertex };
+        assert!(!draw_fits(&quad, 2, 0, 6, 1, [(back, 32)].into_iter(), true));
+    }
+
+    #[test]
+    fn a_textures_size_does_not_wrap() {
+        use crate::graphics::TextureFormat::*;
+        assert_eq!(RGBA8.size(2, 3), Some(24));
+        assert_eq!(RGB8.size(0, 7), Some(0));
+        // 65536 by 65536 in RGBA8 is 16 GiB: upstream's `u32` wrapped to 0,
+        // which an empty slice then matched.
+        let big = RGBA8.size(65536, 65536);
+        assert_ne!(big, Some(0));
+        if usize::BITS >= 64 {
+            assert_eq!(big, Some(1 << 34));
+        }
+        // More than 64 bits hold.
+        assert_eq!(RGBA16F.size(u32::MAX, u32::MAX), None);
+        assert_eq!(Alpha.size(u32::MAX, 1), Some(u32::MAX as usize));
+    }
+
+    #[test]
+    fn a_mipmap_level_halves_the_one_before() {
+        use crate::graphics::level_dimensions;
+        assert_eq!(level_dimensions(16, 4, 0), (16, 4));
+        assert_eq!(level_dimensions(16, 4, 1), (8, 2));
+        assert_eq!(level_dimensions(16, 4, 3), (2, 1));
+        assert_eq!(level_dimensions(16, 4, 9), (1, 1));
+        assert_eq!(level_dimensions(5, 5, 1), (2, 2));
+        // A level past any width (a shift of 32 or more) is 1 by 1, not a
+        // panic.
+        assert_eq!(level_dimensions(u32::MAX, 3, 40), (1, 1));
+        assert_eq!(level_dimensions(0, 0, 0), (0, 0));
+    }
+
+    #[test]
+    fn a_source_is_the_size_of_what_opengl_reads() {
+        use super::source_mismatch;
+        use crate::graphics::{TextureFormat, TextureKind, TextureParams, TextureSource};
+        let params = |format, width, height| TextureParams { format, width, height, ..Default::default() };
+        let rgba = params(TextureFormat::RGBA8, 4, 2);
+        let ok = |p: &TextureParams, s: TextureSource| source_mismatch(p, &s).is_none();
+        assert!(ok(&rgba, TextureSource::Empty));
+        assert!(ok(&rgba, TextureSource::Bytes(&[0; 32])));
+        assert!(!ok(&rgba, TextureSource::Bytes(&[0; 31])));
+        assert!(!ok(&rgba, TextureSource::Bytes(&[0; 33])));
+        // Levels of 4 by 2, 2 by 1 and 1 by 1.
+        let (l0, l1, l2) = ([0u8; 32], [0u8; 8], [0u8; 4]);
+        let levels: &[&[u8]] = &[&l0, &l1, &l2];
+        assert!(ok(&rgba, TextureSource::Array(&[levels])));
+        // Every level the first one's size, as upstream uploaded them.
+        let full: &[&[u8]] = &[&l0, &l0];
+        assert!(!ok(&rgba, TextureSource::Array(&[full])));
+        // A short level 0, a short level 2.
+        let short: &[&[u8]] = &[&l0[..4]];
+        assert!(!ok(&rgba, TextureSource::Array(&[short])));
+        let short: &[&[u8]] = &[&l0, &l1, &l2[..3]];
+        assert!(!ok(&rgba, TextureSource::Array(&[short])));
+        // A cube map: six faces, each checked.
+        let cube = TextureParams { kind: TextureKind::CubeMap, ..params(TextureFormat::Alpha, 2, 2) };
+        let face: &[&[u8]] = &[&[0; 4], &[0; 1]];
+        assert!(ok(&cube, TextureSource::Array(&[face; 6])));
+        let bad: &[&[u8]] = &[&[0; 4], &[0; 4]];
+        assert!(!ok(&cube, TextureSource::Array(&[face, face, face, face, face, bad])));
+        // A size past a `usize` matches no slice.
+        let huge = params(TextureFormat::RGBA16F, u32::MAX, u32::MAX);
+        assert!(!ok(&huge, TextureSource::Bytes(&[])));
     }
 
     #[test]

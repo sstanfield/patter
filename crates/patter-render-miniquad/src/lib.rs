@@ -348,6 +348,15 @@ struct Last {
     ui: Vec<UiBatch>,
 }
 
+/// The `w × h × 4` bytes of a UI bitmap in `data`: its first bytes, or
+/// `None` if it has fewer (or the size is more than memory holds). Turbo
+/// Ferret's bitmaps come with their size; anything else is refused, not a
+/// panic.
+fn ui_bitmap_bytes(w: u32, h: u32, data: &[u8]) -> Option<&[u8]> {
+    let n = TextureFormat::RGBA8.size(w, h)?;
+    data.get(..n)
+}
+
 fn shader(ctx: &mut dyn RenderingBackend, vs: &str, fs: &str, images: &[&str]) -> patter_platform::miniquad::ShaderId {
     let vertex = format!("{HEADER_VS}{COMMON_VS}{vs}");
     let fragment = format!("{HEADER_FS}{fs}");
@@ -591,7 +600,8 @@ impl WindowRenderer for MiniquadRenderer {
     }
 
     /// Draws into an offscreen texture of `size` instead of the window (for
-    /// `--check`); `None` draws to the window again.
+    /// `--check`); `None` draws to the window again, and so does a size
+    /// OpenGL cannot draw into (said on standard error).
     fn set_offscreen(&mut self, size: Option<Size>) {
         if let Some((pass, tex, old)) = self.target.take() {
             if Some(old) == size {
@@ -616,8 +626,16 @@ impl WindowRenderer for MiniquadRenderer {
                 allocate_mipmaps: false,
                 sample_count: 1,
             });
-            let pass = self.ctx.new_render_pass(tex, None);
-            self.target = Some((pass, tex, size));
+            match self.ctx.try_new_render_pass(tex, None) {
+                Ok(pass) => self.target = Some((pass, tex, size)),
+                Err(e) => {
+                    // No target (an image of no pixels, or one the driver
+                    // will not draw into): frames go to the window, and
+                    // `read_offscreen` has nothing to give.
+                    eprintln!("patter: no offscreen image of {}x{}: {e}", size.w, size.h);
+                    self.ctx.delete_texture(tex);
+                }
+            }
         }
     }
 
@@ -651,6 +669,8 @@ impl Renderer for MiniquadRenderer {
                 if let Some((old, _, _)) = self.ui_textures[i].take() {
                     self.ctx.delete_texture(old);
                 }
+                // Too few bytes: no bitmap (its quads are not drawn).
+                let Some(data) = ui_bitmap_bytes(*w, *h, data) else { return };
                 let tex = self.ctx.new_texture(
                     TextureAccess::Static,
                     TextureSource::Bytes(data),
@@ -670,8 +690,12 @@ impl Renderer for MiniquadRenderer {
                 self.ui_textures[i] = Some((tex, *w, *h));
             }
             UiBitmapOp::Update { id, data } => {
+                // As the software renderer: too few bytes are ignored, the
+                // first of too many taken (the GL layer panics on any
+                // other length).
                 if *id != UiFrame::WHITE
                     && let Some(Some((tex, w, h))) = self.ui_textures.get(*id as usize).copied()
+                    && let Some(data) = ui_bitmap_bytes(w, h, data)
                 {
                     self.ctx.texture_update_part(tex, 0, 0, w as i32, h as i32, data);
                 }

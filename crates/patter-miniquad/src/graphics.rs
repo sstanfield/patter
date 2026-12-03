@@ -286,6 +286,34 @@ impl Display for ShaderError {
 
 impl Error for ShaderError {}
 
+/// Why a render pass could not be made
+/// ([`RenderingBackend::try_new_render_pass_mrt`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RenderPassError {
+    /// Neither a color image nor a depth image.
+    NoAttachments,
+    /// Resolve images that are not one for each color image.
+    Resolves { colors: usize, resolves: usize },
+    /// OpenGL says the framebuffer is not complete: the status
+    /// `glCheckFramebufferStatus` gave (an image of no pixels, or of a
+    /// format that cannot be drawn into where it is attached, ...).
+    Incomplete(u32),
+}
+
+impl Display for RenderPassError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoAttachments => write!(f, "a render pass needs a color or a depth image"),
+            Self::Resolves { colors, resolves } => {
+                write!(f, "{resolves} resolve images for {colors} color images")
+            }
+            Self::Incomplete(status) => write!(f, "the framebuffer is not complete (status {status:#x})"),
+        }
+    }
+}
+
+impl Error for RenderPassError {}
+
 /// List of all the possible formats of input data when uploading to texture.
 /// The list is a subset of the texture formats supported by 3.3 core profile.
 #[repr(u8)]
@@ -299,18 +327,33 @@ pub enum TextureFormat {
     Alpha,
 }
 impl TextureFormat {
-    /// Returns the size in bytes of texture with `dimensions`.
-    pub fn size(self, width: u32, height: u32) -> u32 {
-        let square = width * height;
-        match self {
-            TextureFormat::RGB8 => 3 * square,
-            TextureFormat::RGBA8 => 4 * square,
-            TextureFormat::RGBA16F => 8 * square,
-            TextureFormat::Depth => 2 * square,
-            TextureFormat::Depth32 => 4 * square,
-            TextureFormat::Alpha => 1 * square,
-        }
+    /// The size in bytes of a `width` by `height` image in this format, or
+    /// `None` when that does not fit in a `usize`. (Upstream computed it in
+    /// a `u32`, which wraps for big images: a slice of the wrapped length
+    /// passed the size checks, and OpenGL read the image's real size from
+    /// it.)
+    pub fn size(self, width: u32, height: u32) -> Option<usize> {
+        let texel: u64 = match self {
+            TextureFormat::RGB8 => 3,
+            TextureFormat::RGBA8 => 4,
+            TextureFormat::RGBA16F => 8,
+            TextureFormat::Depth => 2,
+            TextureFormat::Depth32 => 4,
+            TextureFormat::Alpha => 1,
+        };
+        let bytes = u64::from(width).checked_mul(u64::from(height))?.checked_mul(texel)?;
+        usize::try_from(bytes).ok()
     }
+}
+
+/// The width and height of mipmap level `level` of a `width` by `height`
+/// texture (OpenGL's rule: halved, rounded down, never below 1).
+pub(crate) fn level_dimensions(width: u32, height: u32, level: u32) -> (u32, u32) {
+    if level == 0 {
+        return (width, height);
+    }
+    let half = |n: u32| n.checked_shr(level).unwrap_or(0).max(1);
+    (half(width), half(height))
 }
 
 /// Sets the wrap parameter for texture.
@@ -958,22 +1001,51 @@ pub trait RenderingBackend {
         height: i32,
         bytes: &[u8],
     );
+    /// [`try_new_render_pass`](Self::try_new_render_pass), which panics
+    /// where that returns an error.
     fn new_render_pass(&mut self, color_img: TextureId, depth_img: Option<TextureId>) -> RenderPass {
         self.new_render_pass_mrt(&[color_img], None, depth_img)
     }
-    /// Same as "new_render_pass", but allows multiple color attachments.
+    /// A pass drawing into `color_img` (and `depth_img`), or why OpenGL
+    /// cannot draw into them ([`RenderPassError`]).
+    fn try_new_render_pass(
+        &mut self,
+        color_img: TextureId,
+        depth_img: Option<TextureId>,
+    ) -> Result<RenderPass, RenderPassError> {
+        self.try_new_render_pass_mrt(&[color_img], None, depth_img)
+    }
+    /// [`try_new_render_pass_mrt`](Self::try_new_render_pass_mrt), which
+    /// panics where that returns an error.
+    fn new_render_pass_mrt(
+        &mut self,
+        color_img: &[TextureId],
+        resolve_img: Option<&[TextureId]>,
+        depth_img: Option<TextureId>,
+    ) -> RenderPass {
+        match self.try_new_render_pass_mrt(color_img, resolve_img, depth_img) {
+            Ok(pass) => pass,
+            Err(e) => panic!("new_render_pass: {e}"),
+        }
+    }
+    /// Same as "try_new_render_pass", but allows multiple color attachments.
     /// if `resolve_img` is set, MSAA-resolve operation will happen in `end_render_pass`
     /// this operation require `color_img` to have sample_count > 1,resolve_img have
     /// sample_count == 1, and color_img.len() should be equal to resolve_img.len()
     ///
     /// Note that resolve attachments may be not supported by current backend!
     /// They are only available when `ctx.info().features.resolve_attachments` is true.
-    fn new_render_pass_mrt(
+    ///
+    /// An error when there is no image at all, when the counts of color
+    /// and resolve images differ, or when OpenGL says a framebuffer made of
+    /// them is not complete (it could not be drawn into); nothing is kept
+    /// then (the images stay the caller's).
+    fn try_new_render_pass_mrt(
         &mut self,
         color_img: &[TextureId],
         resolve_img: Option<&[TextureId]>,
         depth_img: Option<TextureId>,
-    ) -> RenderPass;
+    ) -> Result<RenderPass, RenderPassError>;
     /// panics for depth-only or multiple color attachment render pass
     /// This function is, mostly, legacy. Using "render_pass_color_attachments"
     /// is recommended instead.
@@ -1052,6 +1124,11 @@ pub trait RenderingBackend {
     ///
     /// There is no protection against using deleted programs later. However its not a CPU-level
     /// Porgram and thats why this function is not marked as unsafe
+    ///
+    /// The pipelines made from the shader, before or after, stay and do
+    /// nothing: applying one, then its bindings, its uniforms and its draws
+    /// draw nothing (and do not panic). Delete them with `delete_pipeline`
+    /// as any other.
     fn delete_shader(&mut self, program: ShaderId);
 
     /// Set a new viewport rectangle.

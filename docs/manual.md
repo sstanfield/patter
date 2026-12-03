@@ -109,7 +109,7 @@ patter [options] [-e command [args...]]
 | `--print-default-config` | Print a configuration file with every setting at its default |
 | `--list-fonts` | List the fonts patter can find |
 | `-c class` (also `--class`) | The window class on X11, the app id on Wayland (default `patter`, which the desktop entry expects); ignored on macOS |
-| `-v`, `--version` | The version and what it was built from: `patter 0.5.6 (main e401bf9, release, aarch64-apple-darwin, 2026-12-03 18:05 UTC, rustc 1.100.1)`. A `+` after the commit means the sources had changes that were not committed. The branch and commit are left out when the sources were not a git repository of their own (unpacked from an archive, or inside some other repository) |
+| `-v`, `--version` | The version and what it was built from: `patter 0.5.7 (main e401bf9, release, aarch64-apple-darwin, 2026-12-03 18:05 UTC, rustc 1.100.1)`. A `+` after the commit means the sources had changes that were not committed. The branch and commit are left out when the sources were not a git repository of their own (unpacked from an archive, or inside some other repository) |
 | `-h`, `--help` | Help |
 
 The command runs in a pseudo-terminal with these in its environment:

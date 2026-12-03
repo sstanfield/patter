@@ -29,7 +29,7 @@ fn an_rgba16f_texture_is_made_from_eight_bytes_a_texel() {
     memory[8..12].copy_from_slice(&1.0f32.to_ne_bytes());
     memory[12..].copy_from_slice(&1.0f32.to_ne_bytes());
 
-    assert_eq!(TextureFormat::RGBA16F.size(1, 1), 8);
+    assert_eq!(TextureFormat::RGBA16F.size(1, 1), Some(8));
     let Some(drawn) = glwin::with_context(move |ctx| {
         // A layer that wants 16 bytes a texel must say so (`size`) and
         // refuse these 8: a panic is then the right answer.
