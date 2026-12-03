@@ -375,6 +375,8 @@ impl X11Display {
 
     fn process_request(&mut self, request: Request) {
         use Request::*;
+        // SAFETY: the display is open and the window is its own: both
+        // are made before the loop that calls this and closed after it.
         unsafe {
             match request {
                 ShowMouse(show) => {
@@ -559,6 +561,9 @@ pub fn run<F>(conf: &crate::conf::Conf, f: &mut Option<F>) -> Result<(), X11Erro
 where
     F: 'static + FnOnce() -> Box<dyn EventHandler>,
 {
+    // SAFETY: Xlib is used as its manual says: XInitThreads first, then a
+    // display that is checked for null, used by the loops below on this
+    // thread and closed by them, or here when neither ran.
     unsafe {
         let mut libx11 = LibX11::try_load()?;
         let libxkbcommon = LibXkbCommon::try_load()?;

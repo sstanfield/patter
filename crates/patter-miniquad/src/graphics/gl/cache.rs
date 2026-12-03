@@ -50,6 +50,9 @@ impl GlCache {
         if target == GL_ARRAY_BUFFER {
             if self.vertex_buffer != buffer {
                 self.vertex_buffer = buffer;
+                // SAFETY: an OpenGL state call with values only (the
+                // context's contract, top of `gl.rs`: the cache belongs to
+                // a `GlContext` and is used where that is).
                 unsafe {
                     glBindBuffer(target, buffer);
                 }
@@ -57,6 +60,7 @@ impl GlCache {
         } else {
             if self.index_buffer != buffer {
                 self.index_buffer = buffer;
+                // SAFETY: as above.
                 unsafe {
                     glBindBuffer(target, buffer);
                 }
@@ -87,6 +91,8 @@ impl GlCache {
     }
 
     pub fn bind_texture(&mut self, slot_index: usize, target: GLuint, texture: GLuint) {
+        // SAFETY: OpenGL state calls with values only (the context's
+        // contract, top of `gl.rs`).
         unsafe {
             glActiveTexture(GL_TEXTURE0 + slot_index as GLuint);
             if self.textures[slot_index].target != target || self.textures[slot_index].texture != texture {
@@ -142,6 +148,8 @@ impl GlCache {
     pub fn clear_vertex_attributes(&mut self) {
         for (attr_index, cached_attr) in self.attributes.iter_mut().enumerate() {
             if cached_attr.is_some() {
+                // SAFETY: an OpenGL state call with a value only (the
+                // context's contract, top of `gl.rs`).
                 unsafe { glDisableVertexAttribArray(attr_index as GLuint) };
             }
             *cached_attr = None;

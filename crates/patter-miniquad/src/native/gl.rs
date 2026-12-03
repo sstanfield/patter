@@ -277,6 +277,13 @@ macro_rules! gl_loader {
 
         pub fn load_gl_funcs<T: FnMut(&str) -> Option<unsafe extern "C" fn() -> ()>>(mut getprocaddr: T) {
             $(
+                // SAFETY: `Option<extern "C" fn>` is as big as the
+                // `Option<unsafe extern "C" fn()>` copied into it (null is
+                // `None` in both), and each pointer is the OpenGL function
+                // of that name if `getprocaddr` is a context's loader. The
+                // statics are written here, when a window's context is
+                // made, on the window's thread, which is also the only one
+                // that calls through them.
                 unsafe {
                     let fn_name = stringify!($fn);
                     __pfns::$fn = ::std::mem::transmute_copy(&getprocaddr(fn_name));

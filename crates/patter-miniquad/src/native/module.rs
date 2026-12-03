@@ -25,27 +25,42 @@ pub mod linux {
 
     impl Module {
         pub fn load(path: &str) -> Result<Self, Error> {
-            let cpath = CString::new(path).unwrap();
+            let cpath = CString::new(path).map_err(|_| Error::DlOpenError(path.to_string()))?;
+            // SAFETY: a C string that lives past the call. Loading a
+            // library runs its initialisers: the names are this crate's
+            // own (libX11, libwayland-client, libEGL, ...).
             let module = unsafe { dlopen(cpath.as_ptr(), RTLD_LAZY | RTLD_LOCAL) };
-            if module.is_null() {
-                Err(Error::DlOpenError(path.to_string()))
-            } else {
-                Ok(Module(unsafe { NonNull::new_unchecked(module) }))
-            }
+            NonNull::new(module).map(Module).ok_or_else(|| Error::DlOpenError(path.to_string()))
         }
 
+        /// The library's symbol `name` as an `F`, which must be a pointer
+        /// type (a function pointer of the symbol's C signature, or a
+        /// pointer to its data): that the type fits the symbol is the
+        /// caller's to get right, in `declare_module!`'s lists. (Upstream
+        /// copied a pointer's bytes into any `F` at all, read past the
+        /// pointer for a bigger one.)
         pub fn get_symbol<F: Sized>(&self, name: &str) -> Result<F, Error> {
-            let cname = CString::new(name).unwrap();
+            assert_eq!(std::mem::size_of::<F>(), std::mem::size_of::<*mut c_void>(), "{name}: not a pointer type");
+            let cname = CString::new(name).map_err(|_| Error::DlSymError(name.to_string()))?;
+            // SAFETY: the handle of a library that is still loaded (it is
+            // closed when `self` is dropped) and a C string.
             let symbol = unsafe { dlsym(self.0.as_ptr(), cname.as_ptr()) };
             if symbol.is_null() {
                 return Err(Error::DlSymError(name.to_string()));
             }
+            // SAFETY: `F` is as big as the pointer (checked above) and the
+            // pointer is not null, so it is a valid value of a function
+            // pointer or data pointer type. Calling it with the right
+            // signature is the caller's part, as documented.
             Ok(unsafe { std::mem::transmute_copy::<_, F>(&symbol) })
         }
     }
 
     impl Drop for Module {
         fn drop(&mut self) {
+            // SAFETY: the handle dlopen gave, closed once. The structs
+            // `declare_module!` makes keep the module next to the pointers
+            // taken from it, so none of those outlives the library.
             unsafe { dlclose(self.0.as_ptr()) };
         }
     }
@@ -134,5 +149,14 @@ mod tests {
             NoSuchLibrary::try_load().err(),
             Some(Error::DlOpenError(String::from("libpatter-no-such-library.so.9")))
         );
+    }
+
+    /// A symbol is a pointer: asked for as anything bigger, upstream copied
+    /// that many bytes from where the pointer was kept.
+    #[test]
+    #[should_panic(expected = "getpid: not a pointer type")]
+    fn a_symbol_is_not_given_as_a_type_that_is_no_pointer() {
+        let libc = super::Module::load("libc.so.6").unwrap();
+        let _ = libc.get_symbol::<[usize; 4]>("getpid");
     }
 }

@@ -320,7 +320,13 @@ pub struct X11Clipboard {
     display: *mut Display,
     window: Window,
 }
+// SAFETY: the display may be used from any thread: `run` calls
+// XInitThreads before anything else, so Xlib locks the connection for
+// each call. The clipboard is kept in a `Mutex` (lib.rs, `CLIPBOARD`), so
+// one thread at a time is in it, and `run` takes it out of there before
+// it closes the connection (`drop_clipboard`, which waits for that lock).
 unsafe impl Send for X11Clipboard {}
+// SAFETY: as above; it has no method that takes `&self`.
 unsafe impl Sync for X11Clipboard {}
 
 impl X11Clipboard {
@@ -331,11 +337,14 @@ impl X11Clipboard {
 impl crate::native::Clipboard for X11Clipboard {
     fn get(&mut self) -> Option<String> {
         let utf8_string = self.libx11.extensions.utf8_string;
+        // SAFETY: the display is open and the window is its own for as
+        // long as this clipboard exists (see `Send` above).
         let bytes = unsafe { get_clipboard(&mut self.libx11, self.display, self.window, utf8_string)? };
         String::from_utf8(bytes).ok()
     }
 
     fn set(&mut self, data: &str) {
+        // SAFETY: as in `get`.
         unsafe {
             claim_clipboard_ownership(&mut self.libx11, self.display, self.window, data.to_owned());
         };

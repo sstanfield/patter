@@ -1,3 +1,19 @@
+// The safety of this file's OpenGL calls ("the context's contract" in the
+// comments below). Every `unsafe` block here calls OpenGL through the
+// function pointers `native/gl.rs` loaded, and rests on:
+//
+// 1. An OpenGL context is current on the calling thread, the one this
+//    `GlContext` was made with. `GlContext::new` is called on the window's
+//    thread once the backend has made its context current and loaded the
+//    functions (`window::new_rendering_backend`), and the object is used
+//    on that thread only: the event handler owns it. Nothing enforces
+//    that; it is the caller's part.
+// 2. Names of OpenGL objects come from the context's own tables (textures,
+//    buffers, shaders, passes), which hold what it made and has not
+//    deleted, or are 0.
+// 3. Where a call takes a pointer, the block says what it points to and
+//    why OpenGL reads or writes no more than that.
+
 use std::ffi::CString;
 
 use crate::{window, ResourceManager};
@@ -179,6 +195,8 @@ impl Texture {
 
         if access == TextureAccess::RenderTarget && params.sample_count > 1 {
             let mut renderbuffer: u32 = 0;
+            // SAFETY: the context's contract (top of the file); the one pointer is
+            // to the local the renderbuffer's name is written to.
             unsafe {
                 glGenRenderbuffers(1, &mut renderbuffer as *mut _);
                 glBindRenderbuffer(GL_RENDERBUFFER, renderbuffer as _);
@@ -198,6 +216,11 @@ impl Texture {
 
         let mut texture: GLuint = 0;
 
+        // SAFETY: the context's contract (top of the file). `texture` is the
+        // local the new name is written to. Each slice given as pixels was
+        // checked above to be `params.format.size(width, height)` bytes, which
+        // is what OpenGL reads for that format and size at an unpack alignment
+        // of 1; a null pointer allocates without reading.
         unsafe {
             glGenTextures(1, &mut texture as *mut _);
             ctx.cache.bind_texture(0, params.kind.into(), texture);
@@ -310,6 +333,9 @@ impl Texture {
         self.params.width = width;
         self.params.height = height;
 
+        // SAFETY: the context's contract (top of the file). `source`, when
+        // given, was checked above to be the size OpenGL reads for the new
+        // width and height; null allocates without reading.
         unsafe {
             glTexImage2D(
                 GL_TEXTURE_2D,
@@ -352,6 +378,9 @@ impl Texture {
 
         let (_, format, pixel_type) = self.params.format.into();
 
+        // SAFETY: the context's contract (top of the file). `source` was
+        // checked above to be `self.size(width, height)` bytes, what OpenGL
+        // reads for a part of that size at an unpack alignment of 1.
         unsafe {
             glPixelStorei(GL_UNPACK_ALIGNMENT, 1); // miniquad always uses row alignment of 1
 
@@ -392,6 +421,10 @@ impl Texture {
         );
 
         let mut fbo = 0;
+        // SAFETY: the context's contract (top of the file). `bytes` was
+        // checked above to hold the texture's size, which is what
+        // glReadPixels writes for this format at a pack alignment of 1; the
+        // other pointers are to locals of the type OpenGL writes.
         unsafe {
             // Rows one after the other, as the uploads are (the default
             // pads each row to four bytes: wrong pixels for a texture whose
@@ -453,6 +486,8 @@ pub struct ShaderImage {
 
 fn get_uniform_location(program: GLuint, name: &str) -> Option<i32> {
     let cname = CString::new(name).unwrap_or_else(|e| panic!("{}", e));
+    // SAFETY: the context's contract (top of the file); `cname` is a C
+    // string that lives past the call.
     let location = unsafe { glGetUniformLocation(program, cname.as_ptr()) };
 
     if location == -1 {
@@ -530,6 +565,9 @@ impl Default for GlContext {
 
 impl GlContext {
     pub fn new() -> GlContext {
+        // SAFETY: this is where the context's contract (top of the file)
+        // begins: the caller has a context current on this thread. The pointers
+        // are to locals of the type OpenGL writes.
         unsafe {
             let mut default_framebuffer: GLuint = 0;
             glGetIntegerv(GL_FRAMEBUFFER_BINDING, &mut default_framebuffer as *mut _ as *mut _);
@@ -579,6 +617,9 @@ fn load_shader_internal(
     fragment_shader: &str,
     meta: ShaderMeta,
 ) -> Result<ShaderInternal, ShaderError> {
+    // SAFETY: the context's contract (top of the file). The log buffer is
+    // `max_length + 1` bytes and OpenGL is told `max_length`; the names of
+    // uniforms and images are C strings that live past their calls.
     unsafe {
         let vertex_shader = load_shader(GL_VERTEX_SHADER, vertex_shader)?;
         let fragment_shader = match load_shader(GL_FRAGMENT_SHADER, fragment_shader) {
@@ -633,6 +674,11 @@ fn load_shader_internal(
 }
 
 pub fn load_shader(shader_type: GLenum, source: &str) -> Result<GLuint, ShaderError> {
+    // SAFETY: a context is current on this thread (the caller's; the
+    // context's contract at the top of the file). `csource` points into
+    // `cstring`, which lives past the call, and is NUL-terminated, as the
+    // null `length` says. The log buffer is `max_length + 1` bytes and
+    // OpenGL is told `max_length`.
     unsafe {
         let shader = glCreateShader(shader_type);
         assert!(shader != 0);
@@ -680,6 +726,8 @@ impl GlContext {
             return;
         }
 
+        // SAFETY: OpenGL state calls with values only, no pointers; the
+        // context's contract (top of the file).
         unsafe {
             if let Some(color_blend) = color_blend {
                 if self.cache.color_blend.is_none() {
@@ -708,6 +756,8 @@ impl GlContext {
         if self.cache.stencil == stencil_test {
             return;
         }
+        // SAFETY: OpenGL state calls with values only, no pointers; the
+        // context's contract (top of the file).
         unsafe {
             if let Some(stencil) = stencil_test {
                 if self.cache.stencil.is_none() {
@@ -737,13 +787,19 @@ impl GlContext {
         }
 
         match cull_face {
+            // SAFETY: OpenGL state calls with values only, no pointers; the
+            // context's contract (top of the file).
             CullFace::Nothing => unsafe {
                 glDisable(GL_CULL_FACE);
             },
+            // SAFETY: OpenGL state calls with values only, no pointers; the
+            // context's contract (top of the file).
             CullFace::Front => unsafe {
                 glEnable(GL_CULL_FACE);
                 glCullFace(GL_FRONT);
             },
+            // SAFETY: OpenGL state calls with values only, no pointers; the
+            // context's contract (top of the file).
             CullFace::Back => unsafe {
                 glEnable(GL_CULL_FACE);
                 glCullFace(GL_BACK);
@@ -757,6 +813,8 @@ impl GlContext {
             return;
         }
         let (r, g, b, a) = color_write;
+        // SAFETY: OpenGL state calls with values only, no pointers; the
+        // context's contract (top of the file).
         unsafe { glColorMask(r as _, g as _, b as _, a as _) }
         self.cache.color_write = color_write;
     }
@@ -829,9 +887,17 @@ fn info_log(log: &[u8], written: i32) -> String {
 
 #[allow(clippy::field_reassign_with_default)]
 fn gl_info() -> ContextInfo {
+    // SAFETY: the context's contract (top of the file).
     let version_string = unsafe { glGetString(super::gl::GL_VERSION) };
-    let gl_version_string = unsafe { std::ffi::CStr::from_ptr(version_string as _) }.to_str().unwrap().to_string();
-    //let gles2 = !gles3 && gl_version_string.contains("OpenGL ES");
+    let gl_version_string = if version_string.is_null() {
+        // No answer (upstream read the null pointer): a context that can do
+        // nothing, as `features_of` reads an empty version.
+        String::new()
+    } else {
+        // SAFETY: not null, and OpenGL's strings are NUL-terminated and
+        // stay valid while the context lives.
+        unsafe { std::ffi::CStr::from_ptr(version_string as _) }.to_string_lossy().into_owned()
+    };
 
     let extensions = gl_extensions();
     let features = features_of(&gl_version_string, &|name| extensions.iter().any(|e| e == name));
@@ -885,11 +951,14 @@ impl RenderingBackend for GlContext {
         let t = self.textures.get(texture);
         match &t.raw {
             TextureOrRenderbuffer::Texture(raw) => {
+                // SAFETY: the context's contract (top of the file); one name is
+                // read from `raw`.
                 unsafe {
                     glDeleteTextures(1, raw as *const _);
                 }
                 self.cache.forget_texture(*raw);
             }
+            // SAFETY: as for a texture above.
             TextureOrRenderbuffer::Renderbuffer(raw) => unsafe {
                 glDeleteRenderbuffers(1, raw as *const _);
             },
@@ -898,6 +967,7 @@ impl RenderingBackend for GlContext {
     }
 
     fn delete_shader(&mut self, program: ShaderId) {
+        // SAFETY: the context's contract (top of the file); a name only.
         unsafe { glDeleteProgram(self.shaders[program.0].program) };
         self.shaders.remove(program.0);
         self.cache.cur_pipeline = None;
@@ -929,6 +999,8 @@ impl RenderingBackend for GlContext {
             TextureWrap::Clamp => GL_CLAMP_TO_EDGE,
         };
 
+        // SAFETY: OpenGL state calls with values only, no pointers; the
+        // context's contract (top of the file).
         unsafe {
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrap_x as i32);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap_y as i32);
@@ -947,6 +1019,8 @@ impl RenderingBackend for GlContext {
         self.cache.bind_texture(0, t.params.kind.into(), raw);
 
         let filter = Texture::gl_filter(filter, mipmap_filter);
+        // SAFETY: OpenGL state calls with values only, no pointers; the
+        // context's contract (top of the file).
         unsafe {
             glTexParameteri(t.params.kind.into(), GL_TEXTURE_MIN_FILTER, filter as i32);
         }
@@ -963,6 +1037,8 @@ impl RenderingBackend for GlContext {
             FilterMode::Nearest => GL_NEAREST,
             FilterMode::Linear => GL_LINEAR,
         };
+        // SAFETY: OpenGL state calls with values only, no pointers; the
+        // context's contract (top of the file).
         unsafe {
             glTexParameteri(t.params.kind.into(), GL_TEXTURE_MAG_FILTER, filter as i32);
         }
@@ -988,6 +1064,8 @@ impl RenderingBackend for GlContext {
 
         self.cache.store_texture_binding(0);
         self.cache.bind_texture(0, t.params.kind.into(), raw);
+        // SAFETY: OpenGL state calls with values only, no pointers; the
+        // context's contract (top of the file).
         unsafe {
             glGenerateMipmap(t.params.kind.into());
         }
@@ -1028,6 +1106,10 @@ impl RenderingBackend for GlContext {
         let mut gl_fb = 0;
 
         let mut resolves = None;
+        // SAFETY: the context's contract (top of the file). The names written
+        // go to locals; `attachments` holds `color_img.len()` values and
+        // OpenGL is told that many, or one from `attachments[i]` with
+        // `i < attachments.len()`.
         unsafe {
             glGenFramebuffers(1, &mut gl_fb as *mut _);
             glBindFramebuffer(GL_FRAMEBUFFER, gl_fb);
@@ -1102,6 +1184,7 @@ impl RenderingBackend for GlContext {
             self.cache.cur_pass = None;
         }
 
+        // SAFETY: the context's contract (top of the file); one name is read.
         unsafe { glDeleteFramebuffers(1, &render_pass.gl_fb as *const _) }
 
         for color_texture in &render_pass.color_textures {
@@ -1109,6 +1192,7 @@ impl RenderingBackend for GlContext {
         }
         if let Some(resolves) = render_pass.resolves {
             for (fb, texture) in resolves {
+                // SAFETY: as above.
                 unsafe { glDeleteFramebuffers(1, &fb as *const _) }
                 self.delete_texture(texture);
             }
@@ -1163,6 +1247,8 @@ impl RenderingBackend for GlContext {
             let layout = buffer_layout.get(*buffer_index).unwrap_or_else(|| panic!());
 
             let cname = CString::new(*name).unwrap_or_else(|e| panic!("{}", e));
+            // SAFETY: the context's contract (top of the file); `cname` is a C
+            // string that lives past the call.
             let attr_loc = unsafe { glGetAttribLocation(program, cname.as_ptr() as *const _) };
             let attr_loc = if attr_loc == -1 { None } else { Some(attr_loc) };
             let divisor = if layout.step_func == VertexStep::PerVertex { 0 } else { layout.step_rate };
@@ -1212,10 +1298,14 @@ impl RenderingBackend for GlContext {
         {
             let pipeline = &self.pipelines[pipeline.0];
             let shader = &self.shaders[pipeline.shader.0];
+            // SAFETY: OpenGL state calls with values only, no pointers; the
+            // context's contract (top of the file).
             unsafe {
                 glUseProgram(shader.program);
             }
 
+            // SAFETY: OpenGL state calls with values only, no pointers; the
+            // context's contract (top of the file).
             unsafe {
                 glEnable(GL_SCISSOR_TEST);
             }
@@ -1228,6 +1318,8 @@ impl RenderingBackend for GlContext {
             // its comparison (`Always`).
             let depth_write = pipeline.params.depth_write;
             let depth_test = !matches!(pipeline.params.depth_test, Comparison::Always);
+            // SAFETY: OpenGL state calls with values only, no pointers; the
+            // context's contract (top of the file).
             unsafe {
                 if depth_write || depth_test {
                     glEnable(GL_DEPTH_TEST);
@@ -1239,9 +1331,13 @@ impl RenderingBackend for GlContext {
             }
 
             match pipeline.params.front_face_order {
+                // SAFETY: OpenGL state calls with values only, no pointers; the
+                // context's contract (top of the file).
                 FrontFaceOrder::Clockwise => unsafe {
                     glFrontFace(GL_CW);
                 },
+                // SAFETY: OpenGL state calls with values only, no pointers; the
+                // context's contract (top of the file).
                 FrontFaceOrder::CounterClockwise => unsafe {
                     glFrontFace(GL_CCW);
                 },
@@ -1271,6 +1367,11 @@ impl RenderingBackend for GlContext {
         };
         let mut gl_buf: u32 = 0;
 
+        // SAFETY: the context's contract (top of the file). `gl_buf` is the
+        // local the name is written to. A null pointer allocates `size` bytes
+        // without reading; `data` comes from a slice of `size` bytes
+        // (`BufferSource::slice`, which is where the pointer and the size are
+        // taken together), borrowed for the call.
         unsafe {
             glGenBuffers(1, &mut gl_buf as *mut _);
             self.cache.store_buffer_binding(gl_target);
@@ -1309,6 +1410,9 @@ impl RenderingBackend for GlContext {
         let gl_target = gl_buffer_target(&buffer.buffer_type);
         self.cache.store_buffer_binding(gl_target);
         self.cache.bind_buffer(gl_target, buffer.gl_buf, buffer.index_type);
+        // SAFETY: the context's contract (top of the file). `data` is a slice
+        // of `size` bytes (`Arg`, made from a slice and borrowed for the
+        // call), and `size` was checked against the buffer's own size.
         unsafe { glBufferSubData(gl_target, 0, size as _, data.ptr as _) };
         self.cache.restore_buffer_binding(gl_target);
     }
@@ -1326,6 +1430,7 @@ impl RenderingBackend for GlContext {
     /// There is no protection against using deleted textures later. However its not an UB in OpenGl and thats why
     /// this function is not marked as unsafe
     fn delete_buffer(&mut self, buffer: BufferId) {
+        // SAFETY: the context's contract (top of the file); one name is read.
         unsafe { glDeleteBuffers(1, &self.buffers[buffer.0].gl_buf as *const _) }
         self.cache.clear_buffer_bindings();
         self.cache.clear_vertex_attributes();
@@ -1335,6 +1440,8 @@ impl RenderingBackend for GlContext {
     /// Set a new viewport rectangle.
     /// Should be applied after begin_pass.
     fn apply_viewport(&mut self, x: i32, y: i32, w: i32, h: i32) {
+        // SAFETY: OpenGL state calls with values only, no pointers; the
+        // context's contract (top of the file).
         unsafe {
             glViewport(x, y, w, h);
         }
@@ -1343,6 +1450,8 @@ impl RenderingBackend for GlContext {
     /// Set a new scissor rectangle.
     /// Should be applied after begin_pass.
     fn apply_scissor_rect(&mut self, x: i32, y: i32, w: i32, h: i32) {
+        // SAFETY: OpenGL state calls with values only, no pointers; the
+        // context's contract (top of the file).
         unsafe {
             glScissor(x, y, w, h);
         }
@@ -1366,6 +1475,8 @@ impl RenderingBackend for GlContext {
                     TextureOrRenderbuffer::Texture(id) => id,
                     TextureOrRenderbuffer::Renderbuffer(id) => id,
                 };
+                // SAFETY: OpenGL state calls with values only, no pointers; the
+                // context's contract (top of the file).
                 unsafe {
                     self.cache.bind_texture(n, texture.params.kind.into(), raw);
                     glUniform1i(gl_loc, n as i32);
@@ -1399,6 +1510,9 @@ impl RenderingBackend for GlContext {
                 {
                     self.cache.bind_buffer(GL_ARRAY_BUFFER, vb.gl_buf, vb.index_type);
 
+                    // SAFETY: the context's contract (top of the file). The "pointer"
+                    // is an offset into the vertex buffer bound just above, as OpenGL
+                    // takes it while a buffer is bound; nothing is read until a draw.
                     unsafe {
                         match attribute.type_ {
                             GL_INT | GL_UNSIGNED_INT | GL_SHORT | GL_UNSIGNED_SHORT | GL_UNSIGNED_BYTE | GL_BYTE
@@ -1431,6 +1545,8 @@ impl RenderingBackend for GlContext {
                     *cached_attr = Some(CachedAttribute { attribute, gl_vbuf: vb.gl_buf });
                 }
             } else if cached_attr.is_some() {
+                // SAFETY: OpenGL state calls with values only, no pointers; the
+                // context's contract (top of the file).
                 unsafe {
                     glDisableVertexAttribArray(attr_index as GLuint);
                 }
@@ -1453,6 +1569,12 @@ impl RenderingBackend for GlContext {
             let end = offset * 4 + uniform.uniform_type.size() * uniform.array_count.max(0) as usize;
             assert!(end <= size, "Uniforms struct does not match shader uniforms layout");
 
+            // SAFETY: the context's contract (top of the file). The caller gives
+            // `size` readable bytes at `uniform_ptr` (`UniformsSource::table`
+            // takes them from a reference, aligned as its type); this uniform's
+            // values, `uniform_type.size() * array_count` bytes from 4-byte
+            // offset `offset`, were checked just above to end within them, and
+            // that is what each glUniform call reads.
             unsafe {
                 let data = (uniform_ptr as *const f32).add(offset);
                 let data_int = (uniform_ptr as *const i32).add(offset);
@@ -1497,6 +1619,8 @@ impl RenderingBackend for GlContext {
         let mut bits = 0;
         if let Some((r, g, b, a)) = color {
             bits |= GL_COLOR_BUFFER_BIT;
+            // SAFETY: OpenGL state calls with values only, no pointers; the
+            // context's contract (top of the file).
             unsafe {
                 glClearColor(r, g, b, a);
             }
@@ -1504,6 +1628,8 @@ impl RenderingBackend for GlContext {
 
         if let Some(v) = depth {
             bits |= GL_DEPTH_BUFFER_BIT;
+            // SAFETY: OpenGL state calls with values only, no pointers; the
+            // context's contract (top of the file).
             unsafe {
                 glClearDepthf(v);
             }
@@ -1511,6 +1637,8 @@ impl RenderingBackend for GlContext {
 
         if let Some(v) = stencil {
             bits |= GL_STENCIL_BUFFER_BIT;
+            // SAFETY: OpenGL state calls with values only, no pointers; the
+            // context's contract (top of the file).
             unsafe {
                 glClearStencil(v);
             }
@@ -1524,6 +1652,8 @@ impl RenderingBackend for GlContext {
             if bits & GL_COLOR_BUFFER_BIT != 0 {
                 self.set_color_write((true, true, true, true));
             }
+            // SAFETY: OpenGL state calls with values only, no pointers; the
+            // context's contract (top of the file).
             unsafe {
                 if bits & GL_DEPTH_BUFFER_BIT != 0 {
                     glDepthMask(1);
@@ -1557,6 +1687,8 @@ impl RenderingBackend for GlContext {
                 )
             }
         };
+        // SAFETY: OpenGL state calls with values only, no pointers; the
+        // context's contract (top of the file).
         unsafe {
             glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
             glViewport(0, 0, w, h);
@@ -1571,6 +1703,8 @@ impl RenderingBackend for GlContext {
     }
 
     fn end_render_pass(&mut self) {
+        // SAFETY: OpenGL state calls with values only, no pointers; the
+        // context's contract (top of the file).
         unsafe {
             if let Some(pass) = self.cache.cur_pass.take() {
                 let pass = &self.passes[pass.0];
@@ -1615,6 +1749,11 @@ impl RenderingBackend for GlContext {
         let primitive_type = pip.params.primitive_type.into();
         let index_type = self.cache.index_type.expect("Unset index buffer type");
 
+        // SAFETY: the context's contract (top of the file). The "pointer"
+        // is an offset into the bound index buffer. What OpenGL reads from
+        // the index and vertex buffers for these counts is the caller's to
+        // keep within them: this layer does not check (a debt, in the
+        // review's Later list).
         unsafe {
             glDrawElementsInstanced(
                 primitive_type,
