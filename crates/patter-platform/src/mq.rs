@@ -9,17 +9,14 @@ use crate::{
     PlatformEvent, Waker, WindowConfig,
 };
 
-/// True if the event loop waits for events and wakes by default, so that
-/// an idle patter uses no CPU: on X11 (`x11`; false asks for Wayland). patter's miniquad can be woken from
-/// other threads on X11 and on Wayland (`patter-miniquad`'s
-/// `native/wake.rs`; it could not before, tf-updates.md M-1, and the loop
-/// drew every vsync, never idle), but the waiting loop has only been run
-/// on X11 so far: Wayland keeps drawing every vsync until it has been
-/// tried under a compositor. [`WindowConfig::blocking`] overrides either
-/// (`PATTER_BLOCKING=1` or `0`).
-fn waits_by_default(x11: bool) -> bool {
-    x11
-}
+/// Whether the event loop waits for events and wakes, unless told
+/// (`WindowConfig::blocking`, `PATTER_BLOCKING=1` or `0`): it does, on X11
+/// and on Wayland, so that an idle patter uses no CPU. patter's miniquad
+/// can be woken from other threads (`patter-miniquad`'s `native/wake.rs`,
+/// D-105); Wayland drew every vsync by default until the waiting loop had
+/// been run under a compositor (sway, `tests/wayland.rs`), and its frames
+/// now wait for the compositor in either loop (D-119).
+const WAITS_BY_DEFAULT: bool = true;
 
 /// miniquad's configuration for `cfg`.
 /// Which of X11 and Wayland the window lands on is only known once it is
@@ -27,8 +24,8 @@ fn waits_by_default(x11: bool) -> bool {
 /// whether the loop waits for each.
 fn mq_conf(cfg: &WindowConfig) -> Conf {
     let platform = MqConf {
-        blocking_event_loop: cfg.blocking.unwrap_or_else(|| waits_by_default(true)),
-        wayland_blocking_event_loop: Some(cfg.blocking.unwrap_or_else(|| waits_by_default(false))),
+        blocking_event_loop: cfg.blocking.unwrap_or(WAITS_BY_DEFAULT),
+        wayland_blocking_event_loop: Some(cfg.blocking.unwrap_or(WAITS_BY_DEFAULT)),
         swap_interval: Some(1),
         linux_backend: if cfg.wayland {
             LinuxBackend::WaylandWithX11Fallback
@@ -459,11 +456,7 @@ mod tests {
     fn the_loop_waits_and_a_wake_needs_no_window() {
         let platform = mq_conf(&WindowConfig::default()).platform;
         assert!(platform.blocking_event_loop);
-        assert_eq!(
-            platform.wayland_blocking_event_loop,
-            Some(false),
-            "Wayland: not until it has been tried under a compositor"
-        );
+        assert_eq!(platform.wayland_blocking_event_loop, Some(true), "Wayland waits too (D-120)");
         // PATTER_BLOCKING decides for both.
         for asked in [true, false] {
             let platform = mq_conf(&WindowConfig { blocking: Some(asked), ..WindowConfig::default() }).platform;
