@@ -1,4 +1,4 @@
-//! patter's GPU backend on macOS (decision D-52): a [`Renderer`] on Metal,
+//! patter's GPU backend on macOS (decision D-52): a `Renderer` on Metal,
 //! through the `objc2-metal` bindings.
 //!
 //! Three instanced draws per frame over a four-vertex strip: cell

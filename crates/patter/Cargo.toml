@@ -3,7 +3,7 @@ name = "patter"
 description = "A small, fast GPU terminal emulator."
 # The program's version (`patter --version`, the About window): bumped with
 # each commit that changes the program (CLAUDE.md, "Rules").
-version = "0.3.3"
+version = "0.4.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -17,12 +17,14 @@ patter-pty = { path = "../patter-pty" }
 patter-keys = { path = "../patter-keys" }
 patter-session = { path = "../patter-session" }
 patter-platform = { path = "../patter-platform" }
-patter-render-miniquad = { path = "../patter-render-miniquad" }
 turbo-ferret.workspace = true
 turbo-ferret-ttf.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 patter-render-metal = { path = "../patter-render-metal" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+patter-render-miniquad = { path = "../patter-render-miniquad" }
 
 [dev-dependencies]
 patter-render-soft = { path = "../patter-render-soft" }

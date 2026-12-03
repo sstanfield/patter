@@ -7,7 +7,6 @@ use patter_font::Fonts;
 use patter_platform::{App, ClipboardKind, CursorIcon, Gpu, Mods, MouseButton, Platform, PlatformEvent};
 use patter_pty::{Pty, WinSize};
 use patter_render::{FrameBuilder, FrameOptions, Insets, Overlays, Size, Span, StatusLine, WindowRenderer, render};
-use patter_render_miniquad::MiniquadRenderer;
 use patter_vt::input::{
     Key, MouseButton as VtButton, MouseEvent, MouseEventKind, encode_focus, encode_key, encode_mouse, encode_paste,
 };
@@ -207,12 +206,13 @@ pub struct Term {
 /// The renderer that goes with the window's backend.
 fn renderer_for(gpu: Gpu) -> Box<dyn WindowRenderer> {
     match gpu {
-        Gpu::Gl(ctx) => Box::new(MiniquadRenderer::new(ctx)),
+        #[cfg(target_os = "linux")]
+        Gpu::Gl(ctx) => Box::new(patter_render_miniquad::MiniquadRenderer::new(ctx)),
         #[cfg(target_os = "macos")]
         Gpu::Metal(surface) => match patter_render_metal::MetalRenderer::new(surface) {
             Ok(r) => Box::new(r),
             Err(e) => {
-                eprintln!("patter: cannot draw with Metal: {e} (PATTER_BACKEND=miniquad uses OpenGL)");
+                eprintln!("patter: cannot draw with Metal: {e}");
                 std::process::exit(1);
             }
         },

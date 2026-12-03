@@ -10,13 +10,7 @@ mod gl;
 
 pub use gl::raw_gl;
 
-#[cfg(target_vendor = "apple")]
-mod metal;
-
 pub use gl::GlContext;
-
-#[cfg(target_vendor = "apple")]
-pub use metal::MetalContext;
 
 #[derive(Clone, Copy, Debug)]
 pub enum UniformType {
@@ -1004,8 +998,6 @@ pub enum ShaderSource<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Hash, Eq)]
 pub enum RawId {
     OpenGl(crate::native::gl::GLuint),
-    #[cfg(target_vendor = "apple")]
-    Metal(*mut objc::runtime::Object),
 }
 unsafe impl Send for RawId {}
 unsafe impl Sync for RawId {}

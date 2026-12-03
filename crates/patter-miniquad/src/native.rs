@@ -19,16 +19,7 @@ pub(crate) struct NativeDisplayData {
     pub clipboard: Box<dyn Clipboard>,
     pub dropped_files: DroppedFiles,
     pub blocking_event_loop: bool,
-
-    #[cfg(target_vendor = "apple")]
-    pub view: crate::native::apple::frameworks::ObjcId,
-    #[cfg(target_vendor = "apple")]
-    pub gfx_api: crate::conf::AppleGfxApi,
 }
-#[cfg(target_vendor = "apple")]
-unsafe impl Send for NativeDisplayData {}
-#[cfg(target_vendor = "apple")]
-unsafe impl Sync for NativeDisplayData {}
 
 impl NativeDisplayData {
     pub fn new(
@@ -49,10 +40,6 @@ impl NativeDisplayData {
             clipboard,
             dropped_files: Default::default(),
             blocking_event_loop: false,
-            #[cfg(target_vendor = "apple")]
-            gfx_api: crate::conf::AppleGfxApi::OpenGl,
-            #[cfg(target_vendor = "apple")]
-            view: std::ptr::null_mut(),
         }
     }
 }
@@ -78,23 +65,12 @@ pub trait Clipboard: Send + Sync {
 
 pub mod module;
 
-#[cfg(target_os = "linux")]
 pub mod linux_x11;
 
-#[cfg(target_os = "linux")]
 pub mod linux_wayland;
 
-#[cfg(target_os = "macos")]
-pub mod apple;
-
-#[cfg(target_os = "macos")]
-pub mod macos;
-
-#[cfg(target_os = "linux")]
 pub mod egl;
 
-// there is no glGetProcAddr on webgl, so its impossible to make "gl" module work
-// on macos.. well, there is, but way easier to just statically link to gl
 pub mod gl;
 
 pub mod query_stab;

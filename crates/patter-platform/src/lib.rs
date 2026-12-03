@@ -2,10 +2,13 @@
 //! to, one implementation per windowing backend:
 //!
 //! - macOS: native AppKit (`macos.rs`, decision D-52), drawing with Metal
-//!   ([`Gpu::Metal`], for `patter-render-metal`).
-//! - X11 and Wayland: miniquad (`mq.rs`), drawing with OpenGL ([`Gpu::Gl`],
-//!   for `patter-render-miniquad`). Also on macOS with
-//!   [`WindowConfig::miniquad`] (`PATTER_BACKEND=miniquad`), as a fallback.
+//!   (`Gpu::Metal`, for `patter-render-metal`).
+//! - Linux (X11 and Wayland): miniquad (`mq.rs`), patter's own copy of it
+//!   (`crates/patter-miniquad`), drawing with OpenGL (`Gpu::Gl`, for
+//!   `patter-render-miniquad`).
+//!
+//! Each system has one backend. On any other system the crate compiles,
+//! but [`run`] opens no window.
 //!
 //! Gaps in miniquad that patter works around, and the changes that would
 //! remove the workarounds, are listed in `tf-updates.md` (M-1 to M-8).
@@ -13,13 +16,14 @@
 #![warn(missing_docs)]
 // The rule for this crate: every `unsafe` block says why it is sound.
 #![deny(clippy::undocumented_unsafe_blocks)]
+// Without a backend nothing calls what the backends share.
+#![cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 
 #[cfg(target_os = "macos")]
-mod apple;
-#[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "linux")]
 mod mq;
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(target_os = "linux")]
 mod x11_primary;
 
 use std::sync::Arc;
@@ -28,9 +32,10 @@ use std::sync::Arc;
 pub use objc2_quartz_core;
 
 /// The drawing context the window comes with, for the renderer that goes
-/// with its backend.
+/// with its backend: one kind per system (none where there is no backend).
 pub enum Gpu {
-    /// miniquad's OpenGL context, for `patter-render-miniquad`.
+    /// miniquad's OpenGL context, for `patter-render-miniquad` (Linux).
+    #[cfg(target_os = "linux")]
     Gl(Box<dyn miniquad::RenderingBackend>),
     /// The window's Metal layer, for `patter-render-metal`.
     #[cfg(target_os = "macos")]
@@ -48,12 +53,10 @@ pub struct WindowConfig {
     pub height: u32,
     /// Linux: prefer Wayland (else X11, falling back to Wayland).
     pub wayland: bool,
-    /// miniquad only: wait for events instead of drawing every vsync.
-    /// `None`: where waking from another thread works (macOS; see
-    /// tf-updates.md M-1).
+    /// Linux (miniquad): wait for events instead of drawing every vsync.
+    /// `None`: only if waking from another thread works, which it does
+    /// not yet (tf-updates.md M-1), so the loop draws every vsync.
     pub blocking: Option<bool>,
-    /// macOS: use the miniquad backend (OpenGL) instead of the native one.
-    pub miniquad: bool,
     /// X11: the window class (instance and class name); Wayland: the app
     /// id. Desktop entries match windows by it (`StartupWMClass`).
     pub class: String,
@@ -67,30 +70,46 @@ impl Default for WindowConfig {
             height: 600,
             wayland: false,
             blocking: None,
-            miniquad: false,
             class: String::from("patter"),
         }
     }
 }
 
 /// The window system a window opened with `cfg` uses, for the About
-/// window: `AppKit`, or what miniquad picks (`X11` or `Wayland` on Linux:
-/// the preferred one if its display is reachable, else the other).
+/// window: `AppKit` on macOS; on Linux what miniquad picks, `X11` or
+/// `Wayland` (the preferred one if its display is reachable, else the
+/// other); `none` where there is no backend.
 pub fn window_system(cfg: &WindowConfig) -> &'static str {
-    if cfg!(target_os = "macos") {
-        return if cfg.miniquad { "AppKit through miniquad" } else { "AppKit" };
+    #[cfg(target_os = "macos")]
+    {
+        let _ = cfg;
+        "AppKit"
     }
-    if mq::x11_will_be_used(cfg.wayland) { "X11" } else { "Wayland" }
+    #[cfg(target_os = "linux")]
+    {
+        if mq::x11_will_be_used(cfg.wayland) { "X11" } else { "Wayland" }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = cfg;
+        "none"
+    }
 }
 
 /// Opens the window and runs until it closes. `make` builds the application
-/// once the window and its drawing context exist.
+/// once the window and its drawing context exist. macOS: the AppKit
+/// backend; Linux: miniquad. Any other system has no backend: this says so
+/// on standard error and returns.
 pub fn run(cfg: WindowConfig, make: impl FnOnce(&mut dyn Platform, Gpu) -> Box<dyn App> + 'static) {
     #[cfg(target_os = "macos")]
-    if !cfg.miniquad {
-        return macos::run(cfg, make);
+    macos::run(cfg, make);
+    #[cfg(target_os = "linux")]
+    mq::run(cfg, make);
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = (cfg, make);
+        eprintln!("patter: no window backend for this system");
     }
-    mq::run(cfg, make)
 }
 
 /// A window's Metal layer, for `patter-render-metal` (macOS).
@@ -105,7 +124,10 @@ pub struct MetalSurface {
     /// with AppKit's resize (`presentsWithTransaction`).
     pub live_resize: Arc<std::sync::atomic::AtomicBool>,
 }
-/// The miniquad version patter's backends are built against.
+
+/// patter's copy of miniquad (`crates/patter-miniquad`), which the Linux
+/// backend and `patter-render-miniquad` are built on.
+#[cfg(target_os = "linux")]
 pub use miniquad;
 
 /// Keys, modifiers and mouse buttons are `patter-keys`' (so programs

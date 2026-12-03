@@ -1,10 +1,7 @@
 #![allow(non_camel_case_types, non_snake_case, dead_code)]
 
-#[cfg(target_os = "linux")]
 pub type EGLNativeDisplayType = *mut crate::native::linux_x11::libx11::Display;
-#[cfg(target_os = "linux")]
 pub type EGLNativePixmapType = crate::native::linux_x11::libx11::Pixmap;
-#[cfg(target_os = "linux")]
 pub type EGLNativeWindowType = crate::native::linux_x11::libx11::Window;
 
 pub use core::ptr::null_mut;

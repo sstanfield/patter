@@ -572,7 +572,7 @@ pub const DEFAULT_CONFIG: &str = r##"# patter configuration. Location: $XDG_CONF
 # ambiguous_width = 1
 # macOS: "none" (Option types characters such as é), "left", "right" or
 # "both": which Option keys send ESC prefixes like Alt (the other one keeps
-# typing characters; with PATTER_BACKEND=miniquad any of these means both).
+# typing characters).
 # macos_option_as_alt = "none"
 # Linux: "x11" or "wayland" (each falls back to the other).
 # backend = "x11"

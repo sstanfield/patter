@@ -1,14 +1,18 @@
-//! The OpenGL backend (`PLAN.md` 14.3): a [`Renderer`] on miniquad's
-//! OpenGL context (GL 3.3 / GLES 3, for instancing). Used on X11 and
-//! Wayland, and on macOS with `PATTER_BACKEND=miniquad` (macOS draws with
-//! `patter-render-metal` otherwise).
+//! The OpenGL backend (`PLAN.md` 14.3): a `Renderer` on miniquad's
+//! OpenGL context (GL 3.3 / GLES 3, for instancing), for X11 and Wayland
+//! (macOS draws with `patter-render-metal`).
 //!
 //! Three instanced draws per frame over one unit quad: cell backgrounds,
 //! glyphs (one draw per atlas page), decorations. The shaders reproduce
 //! `patter-render-soft` (the specification): the same geometry, coverage
 //! gamma, blending and decoration patterns, in float arithmetic that is exact
 //! for the integers involved. `examples/check.rs` compares the two.
+//!
+//! Everything here is Linux only, as miniquad is; on other targets the
+//! crate is empty. `tests/patterns.rs` (the decoration shader's arithmetic,
+//! restated in Rust) does not use the library and runs everywhere.
 
+#![cfg(target_os = "linux")]
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 

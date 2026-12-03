@@ -1,5 +1,5 @@
-//! The miniquad backend: X11 and Wayland (OpenGL), and macOS as a fallback
-//! (`PATTER_BACKEND=miniquad`).
+//! The miniquad backend: X11 and Wayland, drawing with OpenGL. Linux only
+//! (macOS has its own backend, `macos.rs`).
 
 use miniquad::conf::{Conf, LinuxBackend, Platform as MqConf};
 use miniquad::{EventHandler, KeyCode as MqKey, KeyMods};
@@ -19,9 +19,11 @@ fn set_alive(alive: bool) {
     *ALIVE.lock().unwrap_or_else(|e| e.into_inner()) = alive;
 }
 
-/// True if the blocking event loop can be woken from other threads here.
+/// True if the blocking event loop can be woken from other threads. It
+/// cannot yet, on X11 or on Wayland (tf-updates.md M-1): false, so the loop
+/// runs without blocking unless [`WindowConfig::blocking`] asks otherwise.
 fn wake_works() -> bool {
-    cfg!(target_os = "macos")
+    false
 }
 
 /// True if a wake from another thread calls miniquad's `schedule_update`:
@@ -45,7 +47,6 @@ fn mq_conf(cfg: &WindowConfig, blocking: bool) -> Conf {
         } else {
             LinuxBackend::X11WithWaylandFallback
         },
-        apple_gfx_api: miniquad::conf::AppleGfxApi::OpenGl,
         // miniquad wants it for the program's life (one window, once).
         linux_wm_class: Box::leak(cfg.class.clone().into_boxed_str()),
         ..Default::default()
@@ -71,25 +72,14 @@ pub fn run(cfg: WindowConfig, make: impl FnOnce(&mut dyn Platform, Gpu) -> Box<d
     set_alive(true);
     miniquad::start(conf, move || {
         // X11: PRIMARY through a connection of patter's own.
-        #[cfg(all(unix, not(target_os = "macos")))]
         let clipboard = SystemClipboard {
             primary: if text_first { crate::x11_primary::X11Primary::connect() } else { None },
             ..SystemClipboard::default()
         };
-        #[cfg(not(all(unix, not(target_os = "macos"))))]
-        let clipboard = SystemClipboard::default();
         let mut plat = MqPlatform { clipboard, title: cfg.title, blocking };
         let gpu = Gpu::Gl(miniquad::window::new_rendering_backend());
         let app = (make.take().unwrap())(&mut plat, gpu);
-        Box::new(Stage {
-            app,
-            plat,
-            text_first,
-            pending_text: None,
-            drop_text: false,
-            mods: Mods::default(),
-            activated: false,
-        })
+        Box::new(Stage { app, plat, text_first, pending_text: None, drop_text: false, mods: Mods::default() })
     });
     set_alive(false);
 }
@@ -101,23 +91,19 @@ struct MqPlatform {
     blocking: bool,
 }
 
-/// The system clipboard: miniquad's on X11 and Wayland; `pbcopy`/`pbpaste` on
-/// macOS, where miniquad's is a stub (tf-updates.md M-5). The primary
+/// The system clipboard: miniquad's, on X11 and Wayland. The primary
 /// selection is X11's PRIMARY (`x11_primary.rs`), else in memory. The last
 /// text set is remembered, so paste inside patter works even if the system
 /// clipboard fails.
 #[derive(Default)]
 struct SystemClipboard {
     memory: MemoryClipboard,
-    #[cfg(all(unix, not(target_os = "macos")))]
+    /// X11: patter's own connection for PRIMARY (`None` on Wayland, and
+    /// where libX11 or the display is out of reach).
     primary: Option<crate::x11_primary::X11Primary>,
     /// X11: the last primary selection was too big to offer to other
     /// programs and is only in `memory`.
-    #[cfg(all(unix, not(target_os = "macos")))]
     primary_kept: bool,
-    /// macOS: `pbcopy` runs on a thread of its own (it takes milliseconds,
-    /// and applications can set the clipboard with OSC 52 at will).
-    copier: Option<std::sync::mpsc::Sender<String>>,
 }
 
 /// What a middle click pastes on X11. `owner`: what PRIMARY's owner gave
@@ -127,7 +113,6 @@ struct SystemClipboard {
 /// anything since. It used to be the fallback whenever the read failed: a
 /// slow or large selection in another program pasted patter's older text
 /// (a command line, say) instead of nothing.
-#[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
 fn primary_text(owner: Option<Option<String>>, kept: bool, memory: impl FnOnce() -> Option<String>) -> Option<String> {
     match owner {
         Some(text) => text,
@@ -136,56 +121,24 @@ fn primary_text(owner: Option<Option<String>>, kept: bool, memory: impl FnOnce()
     }
 }
 
-/// Starts a thread that hands texts to `sink`, skipping to the newest when
-/// several are waiting.
-fn spawn_copier(sink: impl Fn(&str) + Send + 'static) -> std::sync::mpsc::Sender<String> {
-    let (tx, rx) = std::sync::mpsc::channel::<String>();
-    let _ = std::thread::Builder::new().name("patter-clipboard".into()).spawn(move || {
-        while let Ok(mut text) = rx.recv() {
-            while let Ok(newer) = rx.try_recv() {
-                text = newer;
-            }
-            sink(&text);
-        }
-    });
-    tx
-}
-
 impl Clipboard for SystemClipboard {
     fn set(&mut self, kind: ClipboardKind, text: &str) {
         self.memory.set(kind, text);
-        #[cfg(all(unix, not(target_os = "macos")))]
         if let (ClipboardKind::Primary, Some(p)) = (kind, &self.primary) {
             self.primary_kept = !p.set(text);
         }
         if kind == ClipboardKind::Clipboard {
-            if cfg!(target_os = "macos") {
-                let tx = self.copier.get_or_insert_with(|| spawn_copier(|t| pipe_to("pbcopy", t)));
-                let _ = tx.send(text.to_string());
-            } else {
-                miniquad::window::clipboard_set(text);
-            }
+            miniquad::window::clipboard_set(text);
         }
     }
 
     fn get(&mut self, kind: ClipboardKind) -> Option<String> {
         if kind == ClipboardKind::Clipboard {
-            let system = if cfg!(target_os = "macos") {
-                std::process::Command::new("pbpaste")
-                    .stdin(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .output()
-                    .ok()
-                    .filter(|o| o.status.success())
-                    .and_then(|o| String::from_utf8(o.stdout).ok())
-            } else {
-                miniquad::window::clipboard_get()
-            };
+            let system = miniquad::window::clipboard_get();
             if system.is_some() {
                 return system;
             }
         }
-        #[cfg(all(unix, not(target_os = "macos")))]
         if let (ClipboardKind::Primary, Some(p)) = (kind, &self.primary) {
             use crate::x11_primary::Primary;
             return primary_text(
@@ -202,26 +155,7 @@ impl Clipboard for SystemClipboard {
     }
 
     fn has_primary(&self) -> bool {
-        #[cfg(all(unix, not(target_os = "macos")))]
-        return self.primary.is_some();
-        #[cfg(not(all(unix, not(target_os = "macos"))))]
-        false
-    }
-}
-
-/// Runs `program` with `text` on its standard input.
-pub(crate) fn pipe_to(program: &str, text: &str) {
-    use std::io::Write;
-    let child = std::process::Command::new(program)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn();
-    if let Ok(mut child) = child {
-        if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(text.as_bytes());
-        }
-        let _ = child.wait();
+        self.primary.is_some()
     }
 }
 
@@ -239,10 +173,9 @@ impl Platform for MqPlatform {
         if title == self.title {
             return;
         }
+        // miniquad cannot change the title (tf-updates.md M-2): it is only
+        // remembered for now.
         self.title = title.to_string();
-        // miniquad cannot change the title (tf-updates.md M-2): macOS only for now.
-        #[cfg(target_os = "macos")]
-        crate::apple::set_title(title);
     }
 
     fn set_cursor_icon(&mut self, icon: CursorIcon) {
@@ -273,8 +206,6 @@ impl Platform for MqPlatform {
             if schedule {
                 miniquad::window::schedule_update();
             }
-            #[cfg(target_os = "macos")]
-            crate::apple::post_wake_event();
         })
     }
 
@@ -283,18 +214,12 @@ impl Platform for MqPlatform {
     }
 
     fn set_content_size(&mut self, width: u32, height: u32) {
-        #[cfg(target_os = "macos")]
-        {
-            let scale = f64::from(self.dpi_scale().max(0.01));
-            crate::apple::set_content_size(f64::from(width) / scale, f64::from(height) / scale);
-        }
         // X11 takes framebuffer pixels (its windows have no logical size).
-        #[cfg(not(target_os = "macos"))]
         miniquad::window::set_window_size(width, height);
     }
 
     fn open_url(&mut self, url: &str) {
-        crate::open_url_with(if cfg!(target_os = "macos") { "open" } else { "xdg-open" }, url);
+        crate::open_url_with("xdg-open", url);
     }
 
     fn open_path(&mut self, path: &std::path::Path, reveal: bool) {
@@ -303,12 +228,9 @@ impl Platform for MqPlatform {
 }
 
 /// True if miniquad will use X11, which sends a key's text before the key
-/// event (macOS and Wayland send it after). miniquad picks the backend the
-/// same way: the preferred one if its display is reachable, else the other.
+/// event (Wayland sends it after). miniquad picks the backend the same
+/// way: the preferred one if its display is reachable, else the other.
 pub(crate) fn x11_will_be_used(prefer_wayland: bool) -> bool {
-    if cfg!(any(target_os = "macos", target_os = "ios", target_os = "android", windows)) {
-        return false;
-    }
     let set = |k: &str| std::env::var_os(k).is_some_and(|v| !v.is_empty());
     if prefer_wayland { !set("WAYLAND_DISPLAY") } else { set("DISPLAY") || !set("WAYLAND_DISPLAY") }
 }
@@ -326,8 +248,6 @@ struct Stage {
     drop_text: bool,
     /// Modifiers held, from key events (miniquad's mouse events have none).
     mods: Mods,
-    /// The window was brought to the front (on the first frame).
-    activated: bool,
 }
 
 fn mods(m: KeyMods) -> Mods {
@@ -441,12 +361,6 @@ impl EventHandler for Stage {
     fn update(&mut self) {}
 
     fn draw(&mut self) {
-        if !self.activated {
-            // Once the event loop runs (earlier, macOS undoes it).
-            self.activated = true;
-            #[cfg(target_os = "macos")]
-            crate::apple::activate();
-        }
         if let Some(t) = self.pending_text.take() {
             self.app.event(t, &mut self.plat);
         }
@@ -462,8 +376,7 @@ impl EventHandler for Stage {
     }
 
     fn mouse_wheel_event(&mut self, dx: f32, dy: f32) {
-        // In notches: X11 sends one per notch; Wayland about 10; miniquad on
-        // macOS lines × 10 (wheels) or points (trackpads).
+        // In notches: X11 sends one per notch; Wayland about 10.
         let per_notch = if self.text_first { 1.0 } else { 10.0 };
         self.send(PlatformEvent::Wheel { dx: dx / per_notch, dy: dy / per_notch, mods: self.mods });
     }
@@ -510,10 +423,9 @@ impl EventHandler for Stage {
         self.send(PlatformEvent::KeyUp { key: key(k), mods: mods(m) });
     }
 
-    // miniquad calls these on X11 focus out / in, and on macOS when the
-    // window resigns or becomes key and when it moves: not minimizing.
-    // X11: focus. Elsewhere not reliable focus either (tf-updates.md M-3,
-    // M-8): ignored.
+    // miniquad calls these on X11 focus out / in, not on minimizing: there
+    // they are taken as focus. On Wayland they are not reliable focus
+    // (tf-updates.md M-3): ignored.
     fn window_minimized_event(&mut self) {
         // Keys released in another window are never seen: forget them.
         self.mods = Mods::default();
@@ -538,10 +450,8 @@ impl EventHandler for Stage {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
 
-    /// The window class is patter's, not miniquad's "miniquad-application":
-    /// the desktop entry's `StartupWMClass=patter` and Wayland's app id
-    /// depend on it; `-c` changes it (review, after M9).
     /// A middle click on X11 pastes what PRIMARY's owner gives, or nothing:
     /// patter's own older selection only when it was too big to offer and
     /// nobody has selected anything since.
@@ -567,11 +477,12 @@ mod tests {
     fn wakes_leave_miniquads_lock_alone_unless_the_loop_blocks() {
         assert!(!wake_schedules_update(false));
         assert!(wake_schedules_update(true));
-        if !cfg!(target_os = "macos") {
-            assert!(!wake_schedules_update(wake_works()), "the default on X11 and Wayland");
-        }
+        assert!(!wake_schedules_update(wake_works()), "the default on X11 and Wayland");
     }
 
+    /// The window class is patter's, not miniquad's "miniquad-application":
+    /// the desktop entry's `StartupWMClass=patter` and Wayland's app id
+    /// depend on it; `-c` changes it (review, after M9).
     #[test]
     fn the_window_class_is_patters() {
         let cfg = WindowConfig::default();
@@ -579,8 +490,6 @@ mod tests {
         let cfg = WindowConfig { class: "work".into(), ..WindowConfig::default() };
         assert_eq!(mq_conf(&cfg, false).platform.linux_wm_class, "work");
     }
-
-    use super::*;
 
     /// Records events; uses keypad keys (as the terminal does in keypad
     /// mode) and nothing else.
@@ -599,15 +508,7 @@ mod tests {
         let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let plat = MqPlatform { clipboard: SystemClipboard::default(), title: String::new(), blocking: false };
         let app = Box::new(Recorder(log.clone()));
-        let stage = Stage {
-            app,
-            plat,
-            text_first,
-            pending_text: None,
-            drop_text: false,
-            mods: Mods::default(),
-            activated: false,
-        };
+        let stage = Stage { app, plat, text_first, pending_text: None, drop_text: false, mods: Mods::default() };
         (stage, log)
     }
 
@@ -621,33 +522,9 @@ mod tests {
             .collect()
     }
 
-    /// Copies never wait for the copier, and a burst ends with the newest
-    /// text (once `pbcopy` ran on the main thread, once per OSC 52).
-    #[test]
-    fn copies_are_off_the_main_thread_and_coalesced() {
-        let got = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let g = got.clone();
-        let tx = spawn_copier(move |t| {
-            std::thread::sleep(std::time::Duration::from_millis(20));
-            g.lock().unwrap().push(t.to_string());
-        });
-        let start = std::time::Instant::now();
-        for i in 0..50 {
-            tx.send(format!("text {i}")).unwrap();
-        }
-        assert!(start.elapsed() < std::time::Duration::from_millis(15), "sending waited");
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while got.lock().unwrap().last().map(String::as_str) != Some("text 49") {
-            assert!(std::time::Instant::now() < deadline, "newest text never copied");
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        assert!(got.lock().unwrap().len() < 10, "not coalesced: {}", got.lock().unwrap().len());
-    }
-
     /// miniquad's "minimized" and "restored" are not about minimizing (X11:
-    /// focus out and in; macOS: losing key status, and moving the window).
-    /// patter once stopped drawing on them. On X11 they are focus; elsewhere
-    /// they reach the application as nothing.
+    /// focus out and in). patter once stopped drawing on them. On X11 they
+    /// are focus; on Wayland they reach the application as nothing.
     #[test]
     fn minimized_and_restored_are_focus_on_x11_only() {
         let (mut s, log) = stage(false);
@@ -660,7 +537,7 @@ mod tests {
         assert_eq!(*log.borrow(), [PlatformEvent::Focus(false), PlatformEvent::Focus(true)]);
     }
 
-    /// Every backend delivers a key event before its text (X11 sends the
+    /// The application gets a key event before its text (X11 sends the
     /// text first; it is held back), and the text of a key the application
     /// used is dropped: keypad 5 must not type "55".
     #[test]
@@ -677,7 +554,7 @@ mod tests {
         s.key_down_event(MqKey::A, none, false);
         let want = ["key KpDigit(5)", "key KpDigit(5)", "key Up", "key Char('a')", "text a"];
         assert_eq!(names(&log.borrow()), want);
-        // macOS and Wayland: already key first.
+        // Wayland: already key first.
         let (mut s, log) = stage(false);
         s.key_down_event(MqKey::Kp5, none, false);
         s.char_event('5', none, false);

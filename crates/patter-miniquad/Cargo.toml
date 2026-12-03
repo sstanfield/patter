@@ -23,6 +23,3 @@ log-impl = []
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
-
-[target.'cfg(target_os = "macos")'.dependencies]
-objc = { package = "objc-rs", version = "0.2" }

@@ -7,6 +7,10 @@
 //! The library keeps the name `miniquad`. patter uses it through
 //! `patter-platform` (`mq.rs`: the window, events, the clipboard) and
 //! `patter-render-miniquad` (the OpenGL renderer).
+//!
+//! The crate is empty on every system but Linux: patter's other windows
+//! are its own (AppKit and Metal on macOS, D-52).
+#![cfg(target_os = "linux")]
 #![allow(
     clippy::collapsible_if,
     clippy::collapsible_else_if,
@@ -114,25 +118,8 @@ fn native_display() -> &'static Mutex<native::NativeDisplayData> {
 pub mod window {
     use super::*;
 
-    /// The same as
-    /// ```ignore
-    /// if metal {
-    ///    Box::new(MetalContext::new())
-    /// } else {
-    ///   Box::new(GlContext::new())
-    /// };
-    /// ```
-    /// but under #[cfg] gate to avoid MetalContext on non-apple platforms
+    /// The drawing context of the window: OpenGL (the only one this copy has).
     pub fn new_rendering_backend() -> Box<dyn RenderingBackend> {
-        #[cfg(target_vendor = "apple")]
-        {
-            if window::apple_gfx_api() == conf::AppleGfxApi::Metal {
-                Box::new(MetalContext::new())
-            } else {
-                Box::new(GlContext::new())
-            }
-        }
-        #[cfg(not(target_vendor = "apple"))]
         Box::new(GlContext::new())
     }
 
@@ -243,7 +230,6 @@ pub mod window {
 
     /// Get the position of the window.
     /// TODO: implement for other platforms
-    #[cfg(target_os = "linux")]
     pub fn get_window_position() -> (u32, u32) {
         let d = native_display().lock().unwrap();
         d.screen_position
@@ -305,17 +291,6 @@ pub mod window {
         let d = native_display().lock().unwrap();
         d.native_requests.send(native::Request::SetImeEnabled(enabled)).unwrap();
     }
-
-    #[cfg(target_vendor = "apple")]
-    pub fn apple_gfx_api() -> crate::conf::AppleGfxApi {
-        let d = native_display().lock().unwrap();
-        d.gfx_api
-    }
-    #[cfg(target_vendor = "apple")]
-    pub fn apple_view() -> crate::native::apple::frameworks::ObjcId {
-        let d = native_display().lock().unwrap();
-        d.view
-    }
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Hash, Eq)]
@@ -339,31 +314,23 @@ pub fn start<F>(conf: conf::Conf, f: F)
 where
     F: 'static + FnOnce() -> Box<dyn EventHandler>,
 {
-    #[cfg(target_os = "linux")]
-    {
-        let mut f = Some(f);
-        let f = &mut f;
-        match conf.platform.linux_backend {
-            conf::LinuxBackend::X11Only => native::linux_x11::run(&conf, f).expect("X11 backend failed"),
-            conf::LinuxBackend::WaylandOnly => native::linux_wayland::run(&conf, f).expect("Wayland backend failed"),
-            conf::LinuxBackend::X11WithWaylandFallback => {
-                if let Err(err) = native::linux_x11::run(&conf, f) {
-                    eprintln!("{err:?}");
-                    eprintln!("Failed to initialize through X11! Trying wayland instead");
-                    native::linux_wayland::run(&conf, f);
-                }
-            }
-            conf::LinuxBackend::WaylandWithX11Fallback => {
-                if native::linux_wayland::run(&conf, f).is_none() {
-                    eprintln!("Failed to initialize through wayland! Trying X11 instead");
-                    native::linux_x11::run(&conf, f).unwrap()
-                }
+    let mut f = Some(f);
+    let f = &mut f;
+    match conf.platform.linux_backend {
+        conf::LinuxBackend::X11Only => native::linux_x11::run(&conf, f).expect("X11 backend failed"),
+        conf::LinuxBackend::WaylandOnly => native::linux_wayland::run(&conf, f).expect("Wayland backend failed"),
+        conf::LinuxBackend::X11WithWaylandFallback => {
+            if let Err(err) = native::linux_x11::run(&conf, f) {
+                eprintln!("{err:?}");
+                eprintln!("Failed to initialize through X11! Trying wayland instead");
+                native::linux_wayland::run(&conf, f);
             }
         }
-    }
-
-    #[cfg(target_os = "macos")]
-    unsafe {
-        native::macos::run(conf, f);
+        conf::LinuxBackend::WaylandWithX11Fallback => {
+            if native::linux_wayland::run(&conf, f).is_none() {
+                eprintln!("Failed to initialize through wayland! Trying X11 instead");
+                native::linux_x11::run(&conf, f).unwrap()
+            }
+        }
     }
 }

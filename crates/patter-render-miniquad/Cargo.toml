@@ -1,18 +1,24 @@
 [package]
 name = "patter-render-miniquad"
-description = "The first GPU backend for patter, on miniquad (GL 3.3 / GLES 3 / Metal)."
+description = "patter's GPU backend on X11 and Wayland: a Renderer on miniquad's OpenGL (GL 3.3 / GLES 3)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish = false
 
-[dependencies]
+[target.'cfg(target_os = "linux")'.dependencies]
 patter-render.workspace = true
 patter-platform = { path = "../patter-platform" }
 
+# tests/patterns.rs (the shader's arithmetic against the soft renderer)
+# runs on every system.
 [dev-dependencies]
+patter-render.workspace = true
+patter-render-soft = { path = "../patter-render-soft" }
+
+# examples/check.rs: the golden scenes.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
 patter-vt.workspace = true
 patter-font = { workspace = true, features = ["std"] }
-patter-render-soft = { path = "../patter-render-soft" }
 png = "0.17"

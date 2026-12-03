@@ -99,19 +99,17 @@ fn main() {
         Ok("0") => Some(false),
         _ => None,
     };
-    let backend = std::env::var("PATTER_BACKEND").unwrap_or_default();
-    let wayland = match backend.as_str() {
-        "wayland" => true,
-        "x11" => false,
+    // Linux: which of the two to try first (any other value is ignored).
+    let wayland = match std::env::var("PATTER_BACKEND").as_deref() {
+        Ok("wayland") => true,
+        Ok("x11") => false,
         _ => cfg.backend == config::Backend::Wayland,
     };
-    // macOS: the native backend (Metal) unless asked for miniquad (OpenGL).
-    let miniquad = backend == "miniquad";
     let class = cli.class.clone().unwrap_or_else(|| String::from("patter"));
-    let window = WindowConfig { title: title.clone(), width: win_w, height: win_h, wayland, blocking, miniquad, class };
+    let window = WindowConfig { title: title.clone(), width: win_w, height: win_h, wayland, blocking, class };
     let about = about::Fixed {
         window_system: patter_platform::window_system(&window).to_string(),
-        miniquad: miniquad || !cfg!(target_os = "macos"),
+        miniquad: cfg!(target_os = "linux"),
         term: term_name,
         program: pc.program.clone(),
     };

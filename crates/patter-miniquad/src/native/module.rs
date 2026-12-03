@@ -13,7 +13,6 @@ impl Display for Error {
     }
 }
 
-#[cfg(target_os = "linux")]
 pub mod linux {
     use super::Error;
     use libc::{dlclose, dlopen, dlsym, RTLD_LAZY, RTLD_LOCAL};
@@ -54,10 +53,8 @@ pub mod linux {
 
 use std::fmt::Display;
 
-#[cfg(target_os = "linux")]
 pub use linux::*;
 
-#[cfg(target_os = "linux")]
 #[macro_export]
 macro_rules! declare_module {
     ($name:ident,

@@ -21,8 +21,8 @@ use patter_vt::input::{Key, KeyAction, KeyEvent, Mods as VtMods, encode_key, enc
 pub enum OptionAsAlt {
     /// Option composes characters (é, å): what Mac users expect.
     None,
-    /// Left Option is Alt; right Option composes. Where the platform cannot
-    /// tell the two apart (the miniquad fallback), both are Alt.
+    /// Left Option is Alt; right Option composes. Where the event does not
+    /// say which side was pressed (a synthesized one), both are Alt.
     Left,
     /// Right Option is Alt; left Option composes (as `Left`).
     Right,
@@ -393,7 +393,8 @@ mod tests {
 
     /// `left` / `right`: only that Option key is Alt; the other composes
     /// (its key is not used, so the platform gives it to the text system).
-    /// Where the side is unknown (miniquad), either setting means both.
+    /// Where the side is unknown (an event that does not carry it), either
+    /// setting means both.
     #[test]
     fn left_and_right_option() {
         let modes = Modes::default();
