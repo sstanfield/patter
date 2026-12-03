@@ -1,0 +1,31 @@
+# Where this code came from
+
+This crate began as a copy of **miniquad 0.4.11** by Fedor Logachev and its
+contributors (<https://github.com/not-fl3/miniquad>), taken from the crate
+as published on crates.io (checksum
+`dcbaea978d741f3b60ced666b06a2a1e4a2bc81cb8b9dd29f4a40965e1f59e65`).
+miniquad is licensed "MIT OR Apache-2.0"; both licence texts are kept here
+unchanged as `LICENSE-MIT` and `LICENSE-APACHE`, and they cover this crate.
+Upstream's `README.md` is kept as `README.upstream.md` and its manifest as
+`Cargo.upstream.toml`.
+
+miniquad's own sources name where parts of it came from, and those notes
+stay in the files: the X11 code and the key tables follow sokol_app
+(<https://github.com/floooh/sokol>, zlib licence), and the Apple framework
+bindings follow Makepad's (<https://github.com/makepad/makepad>, MIT).
+
+## Why a copy
+
+patter needs changes in the X11 and Wayland window code (waking the event
+loop from another thread, the window title, focus events, whether a key
+types: `tf-updates.md`, items M-1 to M-10) and wants that code reviewed and
+tested like the rest of patter. Decision D-102 in `design/decisions.md`.
+
+## What the first commit holds
+
+Upstream's files, byte for byte, without the platforms patter does not
+build for: `src/native/android*`, `src/native/ios.rs`, `src/native/wasm*`,
+`src/native/windows*`, the `java/` and `js/` directories, `shell.nix` and
+`ime_output.txt`. Every later change is patter's, and git's history from
+that commit on shows it. To see what upstream has changed since, compare
+with its tag for 0.4.11.
