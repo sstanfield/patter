@@ -1066,6 +1066,9 @@ where
                     Request::SetFullscreen(full) => {
                         display.set_fullscreen(full);
                     }
+                    Request::SetWindowTitle(title) => {
+                        display.decorations.set_title(&mut display.client, display.xdg_toplevel, &title);
+                    }
                     Request::SetMouseCursor(icon) => {
                         cursor_icon = icon;
                         display.pointer_context.set_cursor(&mut display.client, cursor_visible.then_some(cursor_icon));

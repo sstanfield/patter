@@ -77,7 +77,7 @@ impl Decorations {
         xdg_toplevel: *mut xdg_toplevel,
         title: &str,
     ) {
-        let title = std::ffi::CString::new(title).unwrap();
+        let title = crate::title_c(title);
         match self {
             Decorations::None | Decorations::Server | Decorations::Fallback(..) => {
                 wl_request!(client, xdg_toplevel, extensions::xdg_shell::xdg_toplevel::set_title, title.as_ptr());

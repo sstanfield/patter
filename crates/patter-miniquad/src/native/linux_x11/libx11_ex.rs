@@ -54,7 +54,7 @@ impl LibX11 {
     }
 
     pub unsafe fn update_window_title(&mut self, display: *mut Display, window: Window, title: &str) {
-        let c_title = std::ffi::CString::new(title).unwrap();
+        let c_title = crate::title_c(title);
 
         (self.Xutf8SetWMProperties)(
             display,

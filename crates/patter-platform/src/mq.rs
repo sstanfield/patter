@@ -153,9 +153,8 @@ impl Platform for MqPlatform {
         if title == self.title {
             return;
         }
-        // miniquad cannot change the title (tf-updates.md M-2): it is only
-        // remembered for now.
         self.title = title.to_string();
+        miniquad::window::set_window_title(title);
     }
 
     fn set_cursor_icon(&mut self, icon: CursorIcon) {

@@ -422,6 +422,7 @@ impl X11Display {
                 }
                 SetWindowPosition { new_x, new_y } => self.set_window_position(self.window, new_x as _, new_y as _),
                 SetFullscreen(fullscreen) => self.set_fullscreen(self.window, fullscreen),
+                SetWindowTitle(title) => self.libx11.update_window_title(self.display, self.window, &title),
                 ShowKeyboard(..) => {
                     eprintln!("Not implemented for X11")
                 }

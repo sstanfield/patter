@@ -251,6 +251,13 @@ pub mod window {
         request(native::Request::SetFullscreen(fullscreen));
     }
 
+    /// Changes the window's title (patter's: tf-updates.md M-2; upstream
+    /// takes a title only from `Conf::window_title`, when the window is
+    /// made). From any thread. The title is cleaned as [`title_text`] says.
+    pub fn set_window_title(title: &str) {
+        request(native::Request::SetWindowTitle(title_text(title)));
+    }
+
     /// Get current OS clipboard value
     pub fn clipboard_get() -> Option<String> {
         let mut d = native_display().lock().unwrap();
@@ -317,6 +324,24 @@ pub enum CursorIcon {
     NWSEResize,
 }
 
+/// The longest title handed to the window system, in characters: more
+/// than any title bar or task list shows.
+pub const TITLE_MAX: usize = 1024;
+
+/// A title as the window system gets it: no control characters (a NUL
+/// would end it early, and upstream panicked on one; a title bar is one
+/// line, and window managers and task lists show what they are given),
+/// and at most [`TITLE_MAX`] characters. Titles come from programs (OSC 0
+/// and 2 in a terminal), so they are not trusted to be either.
+pub fn title_text(title: &str) -> String {
+    title.chars().filter(|c| !c.is_control()).take(TITLE_MAX).collect()
+}
+
+/// [`title_text`] for a C function. Never fails: nothing in it is a NUL.
+pub(crate) fn title_c(title: &str) -> std::ffi::CString {
+    std::ffi::CString::new(title_text(title)).unwrap_or_default()
+}
+
 /// Start miniquad.
 pub fn start<F>(conf: conf::Conf, f: F)
 where
@@ -340,5 +365,22 @@ where
                 native::linux_x11::run(&conf, f).unwrap()
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod title_tests {
+    use super::*;
+
+    #[test]
+    fn a_title_holds_no_control_and_has_an_end() {
+        assert_eq!(title_text("vim: notes.txt"), "vim: notes.txt");
+        assert_eq!(title_text("日本語 ✓"), "日本語 ✓");
+        // NUL, C0, DEL and C1 (U+009B is CSI to a terminal that shows it).
+        assert_eq!(title_text("a\0b\x1b[31mc\nd\x7fe\u{9b}f"), "ab[31mcdef");
+        assert_eq!(title_c("a\0b").as_bytes(), b"ab");
+        let long = "é".repeat(TITLE_MAX + 50);
+        assert_eq!(title_text(&long).chars().count(), TITLE_MAX);
+        assert_eq!(title_text(""), "");
     }
 }

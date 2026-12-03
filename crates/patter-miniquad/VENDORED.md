@@ -43,3 +43,5 @@ Kept short; the commits and `design/decisions.md` have the detail.
 - The event loops wait on the display and on a pipe, and any thread can
   wake them; `window::schedule_update` takes no lock; a waiting loop
   draws after events (`src/native/wake.rs`, D-105).
+- `window::set_window_title`, with the title cleaned of control characters
+  and cut to 1024 characters (D-106).
