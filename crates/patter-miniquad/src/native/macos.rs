@@ -15,10 +15,7 @@ use {
     std::{
         collections::HashMap,
         os::raw::c_void,
-        sync::{
-            Condvar, Mutex,
-            mpsc::Receiver,
-        },
+        sync::{mpsc::Receiver, Condvar, Mutex},
         time::{Duration, Instant},
     },
 };
@@ -94,10 +91,7 @@ impl MacosDisplay {
         let mut frame: NSRect = unsafe { msg_send![self.window, frame] };
         frame.origin.y += frame.size.height;
         frame.origin.y -= new_height as f64;
-        frame.size = NSSize {
-            width: new_width as f64,
-            height: new_height as f64,
-        };
+        frame.size = NSSize { width: new_width as f64, height: new_height as f64 };
         let () = unsafe { msg_send![self.window, setFrame:frame display:true animate:true] };
     }
     fn set_fullscreen(&mut self, fullscreen: bool) {
@@ -168,10 +162,8 @@ impl MacosDisplay {
             // screen coordinates, whose Y axis is flipped.
             let bounds: NSRect = msg_send![self.view, bounds];
 
-            let center_in_view = NSPoint {
-                x: bounds.origin.x + bounds.size.width * 0.5,
-                y: bounds.origin.y + bounds.size.height * 0.5,
-            };
+            let center_in_view =
+                NSPoint { x: bounds.origin.x + bounds.size.width * 0.5, y: bounds.origin.y + bounds.size.height * 0.5 };
 
             let center_in_window: NSPoint = msg_send![
                 self.view,
@@ -179,13 +171,7 @@ impl MacosDisplay {
                 toView: nil
             ];
 
-            let center_rect = NSRect {
-                origin: center_in_window,
-                size: NSSize {
-                    width: 0.0,
-                    height: 0.0,
-                },
-            };
+            let center_rect = NSRect { origin: center_in_window, size: NSSize { width: 0.0, height: 0.0 } };
 
             let center_on_screen: NSRect = msg_send![
                 self.window,
@@ -197,10 +183,8 @@ impl MacosDisplay {
             let main_screen: ObjcId = msg_send![class!(NSScreen), mainScreen];
             let main_screen_frame: NSRect = msg_send![main_screen, frame];
 
-            let point = NSPoint {
-                x: center_on_screen.origin.x,
-                y: main_screen_frame.size.height - center_on_screen.origin.y,
-            };
+            let point =
+                NSPoint { x: center_on_screen.origin.x, y: main_screen_frame.size.height - center_on_screen.origin.y };
 
             CGWarpMouseCursorPosition(point);
         }
@@ -248,10 +232,7 @@ impl MacosDisplay {
             SetCursorGrab(grab) => self.set_cursor_grab(self.window, grab),
             ShowMouse(show) => self.show_mouse(show),
             SetMouseCursor(icon) => self.set_mouse_cursor(icon),
-            SetWindowSize {
-                new_width,
-                new_height,
-            } => self.set_window_size(new_width as _, new_height as _),
+            SetWindowSize { new_width, new_height } => self.set_window_size(new_width as _, new_height as _),
             SetFullscreen(fullscreen) => self.set_fullscreen(fullscreen),
             SetWindowPosition { .. } => {
                 eprintln!("Not implemented for macos");
@@ -296,14 +277,11 @@ impl Modifiers {
             left_shift: flags & Self::NS_LEFT_SHIFT_KEY_MASK == Self::NS_LEFT_SHIFT_KEY_MASK,
             right_shift: flags & Self::NS_RIGHT_SHIFT_KEY_MASK == Self::NS_RIGHT_SHIFT_KEY_MASK,
             left_alt: flags & Self::NS_LEFT_ALTERNATE_KEY_MASK == Self::NS_LEFT_ALTERNATE_KEY_MASK,
-            right_alt: flags & Self::NS_RIGHT_ALTERNATE_KEY_MASK
-                == Self::NS_RIGHT_ALTERNATE_KEY_MASK,
+            right_alt: flags & Self::NS_RIGHT_ALTERNATE_KEY_MASK == Self::NS_RIGHT_ALTERNATE_KEY_MASK,
             left_control: flags & Self::NS_LEFT_CONTROL_KEY_MASK == Self::NS_LEFT_CONTROL_KEY_MASK,
-            right_control: flags & Self::NS_RIGHT_CONTROL_KEY_MASK
-                == Self::NS_RIGHT_CONTROL_KEY_MASK,
+            right_control: flags & Self::NS_RIGHT_CONTROL_KEY_MASK == Self::NS_RIGHT_CONTROL_KEY_MASK,
             left_command: flags & Self::NS_LEFT_COMMAND_KEY_MASK == Self::NS_LEFT_COMMAND_KEY_MASK,
-            right_command: flags & Self::NS_RIGHT_COMMAND_KEY_MASK
-                == Self::NS_RIGHT_COMMAND_KEY_MASK,
+            right_command: flags & Self::NS_RIGHT_COMMAND_KEY_MASK == Self::NS_RIGHT_COMMAND_KEY_MASK,
         }
     }
 }
@@ -341,8 +319,7 @@ pub fn define_app_delegate() -> *const Class {
             if !activated {
                 this.set_ivar("activated", true);
                 let ns_app: ObjcId = msg_send![class!(NSRunningApplication), currentApplication];
-                let options =
-                    NSApplicationActivationOptions::NSApplicationActivateIgnoringOtherApps;
+                let options = NSApplicationActivationOptions::NSApplicationActivateIgnoringOtherApps;
                 msg_send_![ns_app, activateWithOptions: options];
             }
         }
@@ -368,10 +345,7 @@ pub fn define_app_delegate() -> *const Class {
             sel!(applicationShouldTerminateAfterLastWindowClosed:),
             yes1 as extern "C" fn(&Object, Sel, ObjcId) -> BOOL,
         );
-        decl.add_method(
-            sel!(applicationDidUpdate:),
-            application_did_update as extern "C" fn(&mut Object, Sel, ObjcId),
-        );
+        decl.add_method(sel!(applicationDidUpdate:), application_did_update as extern "C" fn(&mut Object, Sel, ObjcId));
     }
 
     decl.add_ivar::<bool>("activated");
@@ -461,23 +435,11 @@ pub fn define_cocoa_window_delegate() -> *const Class {
 
     // Add callback methods
     unsafe {
-        decl.add_method(
-            sel!(windowShouldClose:),
-            window_should_close as extern "C" fn(&Object, Sel, ObjcId) -> BOOL,
-        );
+        decl.add_method(sel!(windowShouldClose:), window_should_close as extern "C" fn(&Object, Sel, ObjcId) -> BOOL);
 
-        decl.add_method(
-            sel!(windowDidResize:),
-            window_did_resize as extern "C" fn(&Object, Sel, ObjcId),
-        );
-        decl.add_method(
-            sel!(windowDidMove:),
-            window_did_move as extern "C" fn(&Object, Sel, ObjcId),
-        );
-        decl.add_method(
-            sel!(windowDidChangeScreen:),
-            window_did_change_screen as extern "C" fn(&Object, Sel, ObjcId),
-        );
+        decl.add_method(sel!(windowDidResize:), window_did_resize as extern "C" fn(&Object, Sel, ObjcId));
+        decl.add_method(sel!(windowDidMove:), window_did_move as extern "C" fn(&Object, Sel, ObjcId));
+        decl.add_method(sel!(windowDidChangeScreen:), window_did_change_screen as extern "C" fn(&Object, Sel, ObjcId));
         decl.add_method(
             sel!(windowDidEnterFullScreen:),
             window_did_enter_fullscreen as extern "C" fn(&Object, Sel, ObjcId),
@@ -490,14 +452,8 @@ pub fn define_cocoa_window_delegate() -> *const Class {
             sel!(windowDidChangeOcclusionState:),
             window_did_change_occlusion_state as extern "C" fn(&Object, Sel, ObjcId),
         );
-        decl.add_method(
-            sel!(windowDidBecomeKey:),
-            window_did_become_key as extern "C" fn(&Object, Sel, ObjcId),
-        );
-        decl.add_method(
-            sel!(windowDidResignKey:),
-            window_did_resign_key as extern "C" fn(&Object, Sel, ObjcId),
-        );
+        decl.add_method(sel!(windowDidBecomeKey:), window_did_become_key as extern "C" fn(&Object, Sel, ObjcId));
+        decl.add_method(sel!(windowDidResignKey:), window_did_resign_key as extern "C" fn(&Object, Sel, ObjcId));
     }
     // Store internal state as user data
     decl.add_ivar::<*mut c_void>("display_ptr");
@@ -609,10 +565,8 @@ unsafe fn view_base_decl(decl: &mut ClassDecl) {
         unsafe {
             let cursor_id = {
                 let current_cursor = payload.current_cursor;
-                let cursor_id = *payload
-                    .cursors
-                    .entry(current_cursor)
-                    .or_insert_with(|| load_mouse_cursor(current_cursor));
+                let cursor_id =
+                    *payload.cursors.entry(current_cursor).or_insert_with(|| load_mouse_cursor(current_cursor));
                 assert!(!cursor_id.is_null());
                 cursor_id
             };
@@ -656,8 +610,7 @@ unsafe fn view_base_decl(decl: &mut ClassDecl) {
     extern "C" fn dragging_entered(_this: &Object, _sel: Sel, sender: ObjcId) -> NSDragOperation {
         unsafe {
             let pasteboard: ObjcId = msg_send![sender, draggingPasteboard];
-            let file_types: ObjcId =
-                msg_send![class!(NSArray), arrayWithObject: NSPasteboardTypeFileURL];
+            let file_types: ObjcId = msg_send![class!(NSArray), arrayWithObject: NSPasteboardTypeFileURL];
             let matched_type: ObjcId = msg_send![pasteboard, availableTypeFromArray: file_types];
             if matched_type != nil {
                 NSDragOperation::Copy
@@ -748,13 +701,7 @@ unsafe fn view_base_decl(decl: &mut ClassDecl) {
         let flags: u64 = unsafe { msg_send![event, modifierFlags] };
         let new_modifiers = Modifiers::new(flags);
 
-        produce_event(
-            payload,
-            crate::KeyCode::LeftShift,
-            mods,
-            payload.modifiers.left_shift,
-            new_modifiers.left_shift,
-        );
+        produce_event(payload, crate::KeyCode::LeftShift, mods, payload.modifiers.left_shift, new_modifiers.left_shift);
         produce_event(
             payload,
             crate::KeyCode::RightShift,
@@ -790,98 +737,32 @@ unsafe fn view_base_decl(decl: &mut ClassDecl) {
             payload.modifiers.right_command,
             new_modifiers.right_command,
         );
-        produce_event(
-            payload,
-            crate::KeyCode::LeftAlt,
-            mods,
-            payload.modifiers.left_alt,
-            new_modifiers.left_alt,
-        );
-        produce_event(
-            payload,
-            crate::KeyCode::RightAlt,
-            mods,
-            payload.modifiers.right_alt,
-            new_modifiers.right_alt,
-        );
+        produce_event(payload, crate::KeyCode::LeftAlt, mods, payload.modifiers.left_alt, new_modifiers.left_alt);
+        produce_event(payload, crate::KeyCode::RightAlt, mods, payload.modifiers.right_alt, new_modifiers.right_alt);
 
         payload.modifiers = new_modifiers;
     }
 
-    decl.add_method(
-        sel!(canBecomeKey),
-        yes as extern "C" fn(&Object, Sel) -> BOOL,
-    );
-    decl.add_method(
-        sel!(acceptsFirstResponder),
-        yes as extern "C" fn(&Object, Sel) -> BOOL,
-    );
+    decl.add_method(sel!(canBecomeKey), yes as extern "C" fn(&Object, Sel) -> BOOL);
+    decl.add_method(sel!(acceptsFirstResponder), yes as extern "C" fn(&Object, Sel) -> BOOL);
     decl.add_method(sel!(isOpaque), yes as extern "C" fn(&Object, Sel) -> BOOL);
-    decl.add_method(
-        sel!(resetCursorRects),
-        reset_cursor_rects as extern "C" fn(&Object, Sel),
-    );
-    decl.add_method(
-        sel!(mouseMoved:),
-        mouse_moved as extern "C" fn(&Object, Sel, ObjcId),
-    );
-    decl.add_method(
-        sel!(mouseDragged:),
-        mouse_moved as extern "C" fn(&Object, Sel, ObjcId),
-    );
-    decl.add_method(
-        sel!(rightMouseDragged:),
-        mouse_moved as extern "C" fn(&Object, Sel, ObjcId),
-    );
-    decl.add_method(
-        sel!(otherMouseDragged:),
-        mouse_moved as extern "C" fn(&Object, Sel, ObjcId),
-    );
-    decl.add_method(
-        sel!(mouseDown:),
-        mouse_down as extern "C" fn(&Object, Sel, ObjcId),
-    );
-    decl.add_method(
-        sel!(mouseUp:),
-        mouse_up as extern "C" fn(&Object, Sel, ObjcId),
-    );
-    decl.add_method(
-        sel!(rightMouseDown:),
-        right_mouse_down as extern "C" fn(&Object, Sel, ObjcId),
-    );
-    decl.add_method(
-        sel!(rightMouseUp:),
-        right_mouse_up as extern "C" fn(&Object, Sel, ObjcId),
-    );
-    decl.add_method(
-        sel!(otherMouseDown:),
-        other_mouse_down as extern "C" fn(&Object, Sel, ObjcId),
-    );
-    decl.add_method(
-        sel!(otherMouseUp:),
-        other_mouse_up as extern "C" fn(&Object, Sel, ObjcId),
-    );
-    decl.add_method(
-        sel!(scrollWheel:),
-        scroll_wheel as extern "C" fn(&Object, Sel, ObjcId),
-    );
-    decl.add_method(
-        sel!(keyDown:),
-        key_down as extern "C" fn(&Object, Sel, ObjcId),
-    );
-    decl.add_method(
-        sel!(flagsChanged:),
-        flags_changed as extern "C" fn(&Object, Sel, ObjcId),
-    );
+    decl.add_method(sel!(resetCursorRects), reset_cursor_rects as extern "C" fn(&Object, Sel));
+    decl.add_method(sel!(mouseMoved:), mouse_moved as extern "C" fn(&Object, Sel, ObjcId));
+    decl.add_method(sel!(mouseDragged:), mouse_moved as extern "C" fn(&Object, Sel, ObjcId));
+    decl.add_method(sel!(rightMouseDragged:), mouse_moved as extern "C" fn(&Object, Sel, ObjcId));
+    decl.add_method(sel!(otherMouseDragged:), mouse_moved as extern "C" fn(&Object, Sel, ObjcId));
+    decl.add_method(sel!(mouseDown:), mouse_down as extern "C" fn(&Object, Sel, ObjcId));
+    decl.add_method(sel!(mouseUp:), mouse_up as extern "C" fn(&Object, Sel, ObjcId));
+    decl.add_method(sel!(rightMouseDown:), right_mouse_down as extern "C" fn(&Object, Sel, ObjcId));
+    decl.add_method(sel!(rightMouseUp:), right_mouse_up as extern "C" fn(&Object, Sel, ObjcId));
+    decl.add_method(sel!(otherMouseDown:), other_mouse_down as extern "C" fn(&Object, Sel, ObjcId));
+    decl.add_method(sel!(otherMouseUp:), other_mouse_up as extern "C" fn(&Object, Sel, ObjcId));
+    decl.add_method(sel!(scrollWheel:), scroll_wheel as extern "C" fn(&Object, Sel, ObjcId));
+    decl.add_method(sel!(keyDown:), key_down as extern "C" fn(&Object, Sel, ObjcId));
+    decl.add_method(sel!(flagsChanged:), flags_changed as extern "C" fn(&Object, Sel, ObjcId));
     decl.add_method(sel!(keyUp:), key_up as extern "C" fn(&Object, Sel, ObjcId));
-    decl.add_method(
-        sel!(draggingEntered:),
-        dragging_entered as extern "C" fn(&Object, Sel, ObjcId) -> NSDragOperation,
-    );
-    decl.add_method(
-        sel!(performDragOperation:),
-        perform_drag_operation as extern "C" fn(&Object, Sel, ObjcId) -> BOOL,
-    );
+    decl.add_method(sel!(draggingEntered:), dragging_entered as extern "C" fn(&Object, Sel, ObjcId) -> NSDragOperation);
+    decl.add_method(sel!(performDragOperation:), perform_drag_operation as extern "C" fn(&Object, Sel, ObjcId) -> BOOL);
 }
 
 pub fn define_opengl_view_class() -> *const Class {
@@ -930,14 +811,8 @@ pub fn define_opengl_view_class() -> *const Class {
     let mut decl: ClassDecl = ClassDecl::new("RenderViewClass", superclass).unwrap();
     unsafe {
         decl.add_method(sel!(reshape), reshape as extern "C" fn(&Object, Sel));
-        decl.add_method(
-            sel!(drawRect:),
-            draw_rect as extern "C" fn(&Object, Sel, ObjcId),
-        );
-        decl.add_method(
-            sel!(setNeedsDisplayHack),
-            set_needs_display_hack as extern "C" fn(&Object, Sel),
-        );
+        decl.add_method(sel!(drawRect:), draw_rect as extern "C" fn(&Object, Sel, ObjcId));
+        decl.add_method(sel!(setNeedsDisplayHack), set_needs_display_hack as extern "C" fn(&Object, Sel));
 
         view_base_decl(&mut decl);
     }
@@ -965,10 +840,7 @@ pub fn define_metal_view_class() -> *const Class {
     }
 
     unsafe {
-        decl.add_method(
-            sel!(drawRect:),
-            draw_rect as extern "C" fn(&Object, Sel, ObjcId),
-        );
+        decl.add_method(sel!(drawRect:), draw_rect as extern "C" fn(&Object, Sel, ObjcId));
         view_base_decl(&mut decl);
     }
 
@@ -1001,11 +873,7 @@ unsafe fn create_metal_view(_: &mut MacosDisplay, sample_count: i32, _: bool) ->
 }
 
 #[allow(clippy::vec_init_then_push)]
-unsafe fn create_opengl_view(
-    display: &mut MacosDisplay,
-    sample_count: i32,
-    high_dpi: bool,
-) -> ObjcId {
+unsafe fn create_opengl_view(display: &mut MacosDisplay, sample_count: i32, high_dpi: bool) -> ObjcId {
     use NSOpenGLPixelFormatAttribute::*;
 
     let mut attrs: Vec<u32> = vec![];
@@ -1102,16 +970,11 @@ impl FramePacer {
     fn new() -> Option<Self> {
         unsafe {
             let mut display_link: CVDisplayLinkRef = std::ptr::null_mut();
-            if CVDisplayLinkCreateWithActiveCGDisplays(&mut display_link as *mut _) != 0
-                || display_link.is_null()
-            {
+            if CVDisplayLinkCreateWithActiveCGDisplays(&mut display_link as *mut _) != 0 || display_link.is_null() {
                 return None;
             }
 
-            let frame_signal = Box::new(FrameSignal {
-                frame_ready: Mutex::new(false),
-                cond: Condvar::new(),
-            });
+            let frame_signal = Box::new(FrameSignal { frame_ready: Mutex::new(false), cond: Condvar::new() });
 
             if CVDisplayLinkSetOutputCallback(
                 display_link,
@@ -1128,10 +991,7 @@ impl FramePacer {
                 return None;
             }
 
-            Some(Self {
-                display_link,
-                frame_signal,
-            })
+            Some(Self { display_link, frame_signal })
         }
     }
 
@@ -1193,10 +1053,7 @@ unsafe fn set_icon(ns_app: ObjcId, icon: &Icon) {
         kCGRenderingIntentDefault,
     );
 
-    let size = NSSize {
-        width: width as f64,
-        height: height as f64,
-    };
+    let size = NSSize { width: width as f64, height: height as f64 };
     let ns_image: ObjcId = msg_send![class!(NSImage), alloc];
     let () = msg_send![ns_image, initWithCGImage: image size: size];
 
@@ -1228,8 +1085,7 @@ unsafe fn initialize_menu_bar(ns_app: ObjcId) {
     //  the Application bundle files, ending with the executable name.
     let running_application = msg_send_![class!(NSRunningApplication), currentApplication];
     let application_name = msg_send_![running_application, localizedName];
-    let quit_item_title =
-        str_to_nsstring(&format!("Quit {}", nsstring_to_string(application_name)));
+    let quit_item_title = str_to_nsstring(&format!("Quit {}", nsstring_to_string(application_name)));
     let quit_item = msg_send_![class!(NSMenuItem), alloc];
     let quit_item = msg_send_![
         quit_item,
@@ -1240,11 +1096,7 @@ unsafe fn initialize_menu_bar(ns_app: ObjcId) {
     msg_send_![app_menu, addItem: quit_item];
 }
 
-unsafe fn perform_redraw(
-    display: &mut MacosDisplay,
-    apple_gfx_api: AppleGfxApi,
-    in_draw_rect: bool,
-) {
+unsafe fn perform_redraw(display: &mut MacosDisplay, apple_gfx_api: AppleGfxApi, in_draw_rect: bool) {
     if display.event_handler.is_none() {
         let f = display.f.take().unwrap();
         display.event_handler = Some(f());
@@ -1357,10 +1209,7 @@ where
 
     let window_frame = NSRect {
         origin: NSPoint { x: 0., y: 0. },
-        size: NSSize {
-            width: conf.window_width as f64,
-            height: conf.window_height as f64,
-        },
+        size: NSSize { width: conf.window_width as f64, height: conf.window_height as f64 },
     };
 
     let window: ObjcId = msg_send![class!(NSWindow), alloc];
@@ -1394,8 +1243,7 @@ where
     (*view).set_ivar("display_ptr", &mut display as *mut _ as *mut c_void);
 
     // Tell the view to accept file drops. Without this, dragging files onto the window will do nothing.
-    let dragged_types: ObjcId =
-        msg_send![class!(NSArray), arrayWithObject: NSPasteboardTypeFileURL];
+    let dragged_types: ObjcId = msg_send![class!(NSArray), arrayWithObject: NSPasteboardTypeFileURL];
     let () = msg_send![view, registerForDraggedTypes: dragged_types];
 
     display.window = window;
@@ -1451,14 +1299,9 @@ where
     // Basically reimplementing msg_send![ns_app, run] here
     let distant_future: ObjcId = msg_send![class!(NSDate), distantFuture];
     let distant_past: ObjcId = msg_send![class!(NSDate), distantPast];
-    let frame_pacer = if conf.platform.blocking_event_loop {
-        None
-    } else {
-        FramePacer::new()
-    };
+    let frame_pacer = if conf.platform.blocking_event_loop { None } else { FramePacer::new() };
     let mut done = false;
     while !(done || crate::native_display().lock().unwrap().quit_ordered) {
-
         // Wait at the top for just in time rendering
         if let Some(frame_pacer) = frame_pacer.as_ref() {
             frame_pacer.wait_next_frame(Duration::from_millis(50));
@@ -1499,6 +1342,5 @@ where
         if !conf.platform.blocking_event_loop || display.update_requested {
             perform_redraw(&mut display, conf.platform.apple_gfx_api, false);
         }
-
     }
 }

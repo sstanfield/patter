@@ -1,7 +1,7 @@
 #![allow(non_upper_case_globals, non_snake_case)]
 
 use super::{
-    libx11::{self, Display, Window, _XPrivDisplay},
+    libx11::{self, _XPrivDisplay, Display, Window},
     xi_input,
 };
 
@@ -63,11 +63,7 @@ crate::declare_module!(
 );
 
 impl LibXi {
-    pub unsafe fn query_xi_extension(
-        &mut self,
-        libx11: &mut libx11::LibX11,
-        display: *mut Display,
-    ) {
+    pub unsafe fn query_xi_extension(&mut self, libx11: &mut libx11::LibX11, display: *mut Display) {
         let mut ev = 0;
         let mut err = 0;
         let mut xi_opcode = 0;
@@ -101,10 +97,7 @@ impl LibXi {
         (self.XISelectEvents)(
             display,
             // this weird pointers is macro expansion of DefaultRootWindow(display)
-            (*(*(display as _XPrivDisplay))
-                .screens
-                .offset((*(display as _XPrivDisplay)).default_screen as isize))
-            .root,
+            (*(*(display as _XPrivDisplay)).screens.offset((*(display as _XPrivDisplay)).default_screen as isize)).root,
             &mut masks,
             1 as libc::c_int,
         );

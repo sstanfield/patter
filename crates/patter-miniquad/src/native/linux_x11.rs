@@ -137,8 +137,7 @@ impl X11Display {
                     _ if (state & Button3MotionMask) != 0 => MouseButton::Right,
                     _ => MouseButton::Unknown,
                 };
-                event_handler.mouse_enter_event( btn , x, y);
-
+                event_handler.mouse_enter_event(btn, x, y);
             }
             8 => {
                 event_handler.mouse_leave_event();
@@ -154,9 +153,7 @@ impl X11Display {
                 let left = event.xconfigure.x;
                 let top = event.xconfigure.y;
                 d.screen_position = (left as _, top as _);
-                if event.xconfigure.width != d.screen_width
-                    || event.xconfigure.height != d.screen_height
-                {
+                if event.xconfigure.width != d.screen_width || event.xconfigure.height != d.screen_height {
                     let width = event.xconfigure.width;
                     let height = event.xconfigure.height;
                     d.screen_width = width;
@@ -175,28 +172,13 @@ impl X11Display {
                     }
                 }
                 t if t == self.libx11.extensions.xdnd_enter => {
-                    self.drag_n_drop.on_enter(
-                        &mut self.libx11,
-                        self.display,
-                        self.window,
-                        event.xclient.data,
-                    );
+                    self.drag_n_drop.on_enter(&mut self.libx11, self.display, self.window, event.xclient.data);
                 }
                 t if t == self.libx11.extensions.xdnd_position => {
-                    self.drag_n_drop.on_position(
-                        &mut self.libx11,
-                        self.display,
-                        self.window,
-                        event.xclient.data,
-                    );
+                    self.drag_n_drop.on_position(&mut self.libx11, self.display, self.window, event.xclient.data);
                 }
                 t if t == self.libx11.extensions.xdnd_drop => {
-                    self.drag_n_drop.on_drop(
-                        &mut self.libx11,
-                        self.display,
-                        self.window,
-                        event.xclient.data,
-                    );
+                    self.drag_n_drop.on_drop(&mut self.libx11, self.display, self.window, event.xclient.data);
                 }
 
                 _ => (),
@@ -204,12 +186,7 @@ impl X11Display {
             // SelectionNotify
             31 => match event.xselection.property {
                 p if p == self.libx11.extensions.xdnd_selection => {
-                    let bytes = clipboard::get_property_bytes(
-                        &mut self.libx11,
-                        self.display,
-                        self.window,
-                        p,
-                    );
+                    let bytes = clipboard::get_property_bytes(&mut self.libx11, self.display, self.window, p);
                     if let Ok(filenames) = std::str::from_utf8(&bytes) {
                         let mut d = crate::native_display().try_lock().unwrap();
                         d.dropped_files = Default::default();
@@ -262,11 +239,8 @@ impl X11Display {
     // TODO: right now it just exits early if fullscreen is false.
     // should be able to able to go back from fullscreen to windowed instead
     unsafe fn set_fullscreen(&mut self, window: Window, fullscreen: bool) {
-        let wm_state = (self.libx11.XInternAtom)(
-            self.display,
-            b"_NET_WM_STATE\x00" as *const u8 as *const _,
-            false as _,
-        );
+        let wm_state =
+            (self.libx11.XInternAtom)(self.display, b"_NET_WM_STATE\x00" as *const u8 as *const _, false as _);
         let wm_fullscreen = (self.libx11.XInternAtom)(
             self.display,
             if fullscreen {
@@ -318,9 +292,7 @@ impl X11Display {
                 window,
                 display: self.display,
                 format: 32,
-                data: ClientMessageData {
-                    l: std::mem::transmute(data),
-                },
+                data: ClientMessageData { l: std::mem::transmute(data) },
             };
             (self.libx11.XSendEvent)(
                 self.display as _,
@@ -418,13 +390,10 @@ impl X11Display {
                     self.cursor_icon = icon;
                     self.set_cursor(self.window, self.cursor_visible.then_some(self.cursor_icon));
                 }
-                SetWindowSize {
-                    new_width,
-                    new_height,
-                } => self.set_window_size(self.window, new_width as _, new_height as _),
-                SetWindowPosition { new_x, new_y } => {
-                    self.set_window_position(self.window, new_x as _, new_y as _)
+                SetWindowSize { new_width, new_height } => {
+                    self.set_window_size(self.window, new_width as _, new_height as _)
                 }
+                SetWindowPosition { new_x, new_y } => self.set_window_position(self.window, new_x as _, new_y as _),
                 SetFullscreen(fullscreen) => self.set_fullscreen(self.window, fullscreen),
                 ShowKeyboard(..) => {
                     eprintln!("Not implemented for X11")
@@ -455,18 +424,10 @@ where
     };
     let visual = glx.visual;
     let depth = glx.depth;
-    display.window =
-        display
-            .libx11
-            .create_window(display.root, display.display, visual, depth, conf);
+    display.window = display.libx11.create_window(display.root, display.display, visual, depth, conf);
 
     let (glx_context, glx_window) = glx.create_context(display.display, display.window);
-    glx.swap_interval(
-        display.display,
-        glx_window,
-        glx_context,
-        conf.platform.swap_interval.unwrap_or(1),
-    );
+    glx.swap_interval(display.display, glx_window, glx_context, conf.platform.swap_interval.unwrap_or(1));
     gl::load_gl_funcs(|proc| glx.libgl.get_procaddr(proc));
 
     display.init_drag_n_drop();
@@ -474,16 +435,10 @@ where
 
     (display.libx11.XFlush)(display.display);
 
-    let (w, h) = display
-        .libx11
-        .query_window_size(display.display, display.window);
+    let (w, h) = display.libx11.query_window_size(display.display, display.window);
 
     let (tx, rx) = std::sync::mpsc::channel();
-    let clipboard = Box::new(clipboard::X11Clipboard::new(
-        display.libx11.clone(),
-        display.display,
-        display.window,
-    ));
+    let clipboard = Box::new(clipboard::X11Clipboard::new(display.libx11.clone(), display.display, display.window));
     crate::set_display(NativeDisplayData {
         high_dpi: conf.high_dpi,
         dpi_scale: display.libx11.update_system_dpi(display.display),
@@ -549,10 +504,7 @@ where
         _ => return Err(display),
     };
 
-    display.window =
-        display
-            .libx11
-            .create_window(display.root, display.display, std::ptr::null_mut(), 0, conf);
+    display.window = display.libx11.create_window(display.root, display.display, std::ptr::null_mut(), 0, conf);
 
     let (context, config, egl_display) = egl::create_egl_context(
         &mut egl_lib,
@@ -562,8 +514,7 @@ where
     )
     .unwrap();
 
-    let egl_surface =
-        (egl_lib.eglCreateWindowSurface)(egl_display, config, display.window, std::ptr::null_mut());
+    let egl_surface = (egl_lib.eglCreateWindowSurface)(egl_display, config, display.window, std::ptr::null_mut());
 
     if egl_surface.is_null() {
         // == EGL_NO_SURFACE
@@ -584,16 +535,10 @@ where
 
     display.init_drag_n_drop();
     display.libx11.show_window(display.display, display.window);
-    let (w, h) = display
-        .libx11
-        .query_window_size(display.display, display.window);
+    let (w, h) = display.libx11.query_window_size(display.display, display.window);
 
     let (tx, rx) = std::sync::mpsc::channel();
-    let clipboard = Box::new(clipboard::X11Clipboard::new(
-        display.libx11.clone(),
-        display.display,
-        display.window,
-    ));
+    let clipboard = Box::new(clipboard::X11Clipboard::new(display.libx11.clone(), display.display, display.window));
     crate::set_display(NativeDisplayData {
         high_dpi: conf.high_dpi,
         dpi_scale: display.libx11.update_system_dpi(display.display),
@@ -662,10 +607,7 @@ where
         // screen selection process. The place to do something about
         // proper multi-monitor support
         let x11_screen = (*(x11_display as _XPrivDisplay)).default_screen;
-        let x11_root = (*(*(x11_display as _XPrivDisplay))
-            .screens
-            .offset(x11_screen as isize))
-        .root;
+        let x11_root = (*(*(x11_display as _XPrivDisplay)).screens.offset(x11_screen as isize)).root;
 
         // https://linux.die.net/man/3/xkbsetdetectableautorepeat
         // TLDR: Xkb allows clients to request detectable auto-repeat.
@@ -693,9 +635,7 @@ where
             cursor_visible: true,
         };
 
-        display
-            .libxi
-            .query_xi_extension(&mut display.libx11, display.display);
+        display.libxi.query_xi_extension(&mut display.libx11, display.display);
 
         match conf.platform.linux_x11_gl {
             crate::conf::LinuxX11Gl::GLXOnly => {

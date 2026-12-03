@@ -98,12 +98,7 @@ extern "C" {
 #[link(name = "ImageIO", kind = "framework")]
 extern "C" {
     pub static kUTTypePNG: ObjcId;
-    pub fn CGImageDestinationCreateWithURL(
-        url: ObjcId,
-        ty: ObjcId,
-        count: u64,
-        options: ObjcId,
-    ) -> ObjcId;
+    pub fn CGImageDestinationCreateWithURL(url: ObjcId, ty: ObjcId, count: u64, options: ObjcId) -> ObjcId;
     pub fn CGImageDestinationAddImage(dest: ObjcId, img: ObjcId, props: ObjcId);
     pub fn CGImageDestinationFinalize(dest: ObjcId) -> bool;
 }
@@ -134,12 +129,7 @@ type DataReleaseCallback = unsafe extern "C" fn(*mut c_void, *const c_void, usiz
 extern "C" {
     pub fn CGEventSourceCreate(state_id: u32) -> ObjcId;
     pub fn CGEventSetIntegerValueField(event: ObjcId, field: u32, value: u64);
-    pub fn CGEventCreateMouseEvent(
-        source: ObjcId,
-        mouse_type: u32,
-        pos: NSPoint,
-        button: u32,
-    ) -> ObjcId;
+    pub fn CGEventCreateMouseEvent(source: ObjcId, mouse_type: u32, pos: NSPoint, button: u32) -> ObjcId;
     pub fn CGEventCreateScrollWheelEvent(
         source: ObjcId,
         is_line: u32,
@@ -151,12 +141,7 @@ extern "C" {
     pub fn CGEventPostToPid(pid: u32, event: ObjcId);
     pub fn CGEventPost(tap: u32, event: ObjcId);
 
-    pub fn CGWindowListCreateImage(
-        rect: NSRect,
-        options: u32,
-        window_id: u32,
-        imageoptions: u32,
-    ) -> ObjcId;
+    pub fn CGWindowListCreateImage(rect: NSRect, options: u32, window_id: u32, imageoptions: u32) -> ObjcId;
     pub fn CGColorCreateGenericRGB(red: f64, green: f64, blue: f64, alpha: f64) -> ObjcId;
     pub fn CGAssociateMouseAndMouseCursorPosition(connected: bool);
     pub fn CGWarpMouseCursorPosition(newCursorPosition: NSPoint);
@@ -287,11 +272,7 @@ pub struct NSPoint {
 
 unsafe impl Encode for NSPoint {
     fn encode() -> Encoding {
-        let encoding = format!(
-            "{{CGPoint={}{}}}",
-            f64::encode().as_str(),
-            f64::encode().as_str()
-        );
+        let encoding = format!("{{CGPoint={}{}}}", f64::encode().as_str(), f64::encode().as_str());
         unsafe { Encoding::from_str(&encoding) }
     }
 }
@@ -305,11 +286,7 @@ pub struct NSSize {
 
 unsafe impl Encode for NSSize {
     fn encode() -> Encoding {
-        let encoding = format!(
-            "{{CGSize={}{}}}",
-            f64::encode().as_str(),
-            f64::encode().as_str()
-        );
+        let encoding = format!("{{CGSize={}{}}}", f64::encode().as_str(), f64::encode().as_str());
         unsafe { Encoding::from_str(&encoding) }
     }
 }
@@ -322,22 +299,12 @@ pub struct NSRect {
 }
 impl NSRect {
     pub fn new(x: f64, y: f64, w: f64, h: f64) -> NSRect {
-        NSRect {
-            origin: NSPoint { x, y },
-            size: NSSize {
-                width: w,
-                height: h,
-            },
-        }
+        NSRect { origin: NSPoint { x, y }, size: NSSize { width: w, height: h } }
     }
 }
 unsafe impl Encode for NSRect {
     fn encode() -> Encoding {
-        let encoding = format!(
-            "{{CGRect={}{}}}",
-            NSPoint::encode().as_str(),
-            NSSize::encode().as_str()
-        );
+        let encoding = format!("{{CGRect={}{}}}", NSPoint::encode().as_str(), NSSize::encode().as_str());
         unsafe { Encoding::from_str(&encoding) }
     }
 }
@@ -587,12 +554,7 @@ pub struct MTLClearColor {
 }
 impl MTLClearColor {
     pub fn new(r: f64, g: f64, b: f64, a: f64) -> MTLClearColor {
-        MTLClearColor {
-            red: r,
-            green: g,
-            blue: b,
-            alpha: a,
-        }
+        MTLClearColor { red: r, green: g, blue: b, alpha: a }
     }
 }
 
@@ -863,24 +825,18 @@ pub const MTLResourceHazardTrackingModeMask: u64 = 0x3 << MTLResourceHazardTrack
 #[allow(non_upper_case_globals)]
 pub struct MTLResourceOptions;
 impl MTLResourceOptions {
-    pub const CPUCacheModeDefaultCache: u64 =
-        (MTLCPUCacheMode::DefaultCache as u64) << MTLResourceCPUCacheModeShift;
-    pub const CPUCacheModeWriteCombined: u64 =
-        (MTLCPUCacheMode::WriteCombined as u64) << MTLResourceCPUCacheModeShift;
+    pub const CPUCacheModeDefaultCache: u64 = (MTLCPUCacheMode::DefaultCache as u64) << MTLResourceCPUCacheModeShift;
+    pub const CPUCacheModeWriteCombined: u64 = (MTLCPUCacheMode::WriteCombined as u64) << MTLResourceCPUCacheModeShift;
 
     pub const HazardTrackingModeUntracked: u64 =
         (MTLHazardTrackingMode::Untracked as u64) << MTLResourceHazardTrackingModeShift;
     pub const HazardTrackingModeTracked: u64 =
         (MTLHazardTrackingMode::Tracked as u64) << MTLResourceHazardTrackingModeShift;
 
-    pub const StorageModeShared: u64 =
-        (MTLStorageMode::Shared as u64) << MTLResourceStorageModeShift;
-    pub const StorageModeManaged: u64 =
-        (MTLStorageMode::Managed as u64) << MTLResourceStorageModeShift;
-    pub const StorageModePrivate: u64 =
-        (MTLStorageMode::Private as u64) << MTLResourceStorageModeShift;
-    pub const StorageModeMemoryless: u64 =
-        (MTLStorageMode::Memoryless as u64) << MTLResourceStorageModeShift;
+    pub const StorageModeShared: u64 = (MTLStorageMode::Shared as u64) << MTLResourceStorageModeShift;
+    pub const StorageModeManaged: u64 = (MTLStorageMode::Managed as u64) << MTLResourceStorageModeShift;
+    pub const StorageModePrivate: u64 = (MTLStorageMode::Private as u64) << MTLResourceStorageModeShift;
+    pub const StorageModeMemoryless: u64 = (MTLStorageMode::Memoryless as u64) << MTLResourceStorageModeShift;
 }
 
 #[repr(u64)]
@@ -1234,9 +1190,7 @@ impl OSError {
             x if x == Self::TooManyFilesOpen as i32 => Self::TooManyFilesOpen,
 
             x if x == Self::Unspecified as i32 => Self::Unspecified,
-            x if x == Self::SystemSoundClientMessageTimeout as i32 => {
-                Self::SystemSoundClientMessageTimeout
-            }
+            x if x == Self::SystemSoundClientMessageTimeout as i32 => Self::SystemSoundClientMessageTimeout,
 
             x if x == Self::BadFilePath as i32 => Self::BadFilePath,
             x if x == Self::Param as i32 => Self::Param,

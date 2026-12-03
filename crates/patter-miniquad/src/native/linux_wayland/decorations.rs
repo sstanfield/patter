@@ -20,11 +20,7 @@ use extensions::xdg_shell::*;
 pub(super) enum Decorations {
     None,
     Server,
-    LibDecor {
-        libdecor: LibDecor,
-        context: *mut libdecor,
-        frame: *mut libdecor_frame,
-    },
+    LibDecor { libdecor: LibDecor, context: *mut libdecor, frame: *mut libdecor_frame },
     Fallback(fallback::Decorations),
 }
 
@@ -68,9 +64,7 @@ impl Decorations {
             } else {
                 match conf.platform.wayland_decorations {
                     ServerOnly => Decorations::none(display),
-                    ServerWithLibDecorFallback => {
-                        Decorations::try_libdecor(display, conf.window_resizable)
-                    }
+                    ServerWithLibDecorFallback => Decorations::try_libdecor(display, conf.window_resizable),
                     ServerWithMiniquadFallback => Decorations::fallback(display),
                 }
             }
@@ -86,16 +80,9 @@ impl Decorations {
         let title = std::ffi::CString::new(title).unwrap();
         match self {
             Decorations::None | Decorations::Server | Decorations::Fallback(..) => {
-                wl_request!(
-                    client,
-                    xdg_toplevel,
-                    extensions::xdg_shell::xdg_toplevel::set_title,
-                    title.as_ptr()
-                );
+                wl_request!(client, xdg_toplevel, extensions::xdg_shell::xdg_toplevel::set_title, title.as_ptr());
             }
-            Decorations::LibDecor {
-                libdecor, frame, ..
-            } => {
+            Decorations::LibDecor { libdecor, frame, .. } => {
                 (libdecor.libdecor_frame_set_title)(*frame, title.as_ptr());
             }
         }
@@ -110,11 +97,7 @@ impl Decorations {
         create_xdg_toplevel(display);
         let d = crate::native_display().lock().unwrap();
         let dpi_scale = d.dpi_scale as i32;
-        let decorations = fallback::Decorations::new(
-            display,
-            d.screen_width / dpi_scale,
-            d.screen_height / dpi_scale,
-        );
+        let decorations = fallback::Decorations::new(display, d.screen_width / dpi_scale, d.screen_height / dpi_scale);
         Decorations::Fallback(decorations)
     }
 
@@ -156,11 +139,7 @@ impl Decorations {
             } else {
                 (libdecor.libdecor_frame_unset_capabilities)(frame, RESIZE);
             }
-            Decorations::LibDecor {
-                libdecor,
-                context,
-                frame,
-            }
+            Decorations::LibDecor { libdecor, context, frame }
         } else {
             Decorations::none(display)
         }
@@ -183,12 +162,7 @@ unsafe extern "C" fn xdg_surface_handle_configure(
     assert!(!data.is_null());
     let payload: &mut WaylandPayload = &mut *(data as *mut _);
 
-    wl_request!(
-        payload.client,
-        xdg_surface,
-        extensions::xdg_shell::xdg_surface::ack_configure,
-        serial
-    );
+    wl_request!(payload.client, xdg_surface, extensions::xdg_shell::xdg_surface::ack_configure, serial);
     wl_request!(payload.client, payload.surface, WL_SURFACE_COMMIT)
 }
 
@@ -211,8 +185,7 @@ unsafe extern "C" fn handle_configure(data: *mut std::ffi::c_void, width: i32, h
         let mut window_height = screen_height;
         if let Decorations::Fallback(fallback) = &payload.decorations {
             window_width -= fallback::Decorations::WIDTH * 2 * dpi_scale;
-            window_height -=
-                (fallback::Decorations::BAR_HEIGHT + fallback::Decorations::WIDTH) * dpi_scale;
+            window_height -= (fallback::Decorations::BAR_HEIGHT + fallback::Decorations::WIDTH) * dpi_scale;
             fallback.resize(&mut payload.client, width, height);
         }
         (payload.egl.wl_egl_window_resize)(payload.egl_window, window_width, window_height, 0, 0);
@@ -220,12 +193,7 @@ unsafe extern "C" fn handle_configure(data: *mut std::ffi::c_void, width: i32, h
         // dpi_scale, since Wayland would rather crash than letting you have a width that's an
         // odd number on a display with 2x dpi...
         (payload.client.wl_display_dispatch_pending)(payload.display);
-        wl_request!(
-            payload.client,
-            payload.surface,
-            WL_SURFACE_SET_BUFFER_SCALE,
-            dpi_scale
-        );
+        wl_request!(payload.client, payload.surface, WL_SURFACE_SET_BUFFER_SCALE, dpi_scale);
         // The compositor can send multiple resizing configure during a single frame, and we
         // probably don't want to fire the resize event for every one of them
         // So if we still have a Resize event in the queue, instead of pushing a new one, we batch
@@ -234,9 +202,7 @@ unsafe extern "C" fn handle_configure(data: *mut std::ffi::c_void, width: i32, h
             *width = screen_width as _;
             *height = screen_height as _;
         } else {
-            payload
-                .events
-                .push(WaylandEvent::Resize(screen_width as _, screen_height as _));
+            payload.events.push(WaylandEvent::Resize(screen_width as _, screen_height as _));
         }
     }
 }
@@ -262,13 +228,7 @@ unsafe extern "C" fn libdecor_frame_handle_configure(
     let mut width: c_int = 0;
     let mut height: c_int = 0;
 
-    if (libdecor.libdecor_configuration_get_content_size)(
-        configuration,
-        frame,
-        &mut width,
-        &mut height,
-    ) == 0
-    {
+    if (libdecor.libdecor_configuration_get_content_size)(configuration, frame, &mut width, &mut height) == 0 {
         let d = crate::native_display().lock().unwrap();
         let dpi_scale = d.dpi_scale as i32;
         width = d.screen_width / dpi_scale;
@@ -292,8 +252,7 @@ unsafe extern "C" fn libdecor_frame_handle_close(_frame: *mut libdecor_frame, _d
     crate::native_display().try_lock().unwrap().quit_requested = true;
 }
 
-unsafe extern "C" fn libdecor_frame_handle_commit(_frame: *mut libdecor_frame, _data: *mut c_void) {
-}
+unsafe extern "C" fn libdecor_frame_handle_commit(_frame: *mut libdecor_frame, _data: *mut c_void) {}
 unsafe extern "C" fn libdecor_handle_error(
     _context: *mut libdecor,
     _error: *mut libdecor_error,
@@ -302,21 +261,16 @@ unsafe extern "C" fn libdecor_handle_error(
     let message = core::ffi::CStr::from_ptr(message).to_str().unwrap();
     eprintln!("{}", message);
 }
-static mut LIBDECOR_INTERFACE: libdecor_interface = libdecor_interface {
-    error: libdecor_handle_error,
-};
+static mut LIBDECOR_INTERFACE: libdecor_interface = libdecor_interface { error: libdecor_handle_error };
 static mut LIBDECOR_FRAME_INTERFACE: libdecor_frame_interface = libdecor_frame_interface {
     configure: libdecor_frame_handle_configure,
     close: libdecor_frame_handle_close,
     commit: libdecor_frame_handle_commit,
 };
-static mut XDG_TOPLEVEL_LISTENER: xdg_toplevel_listener = xdg_toplevel_listener {
-    configure: xdg_toplevel_handle_configure,
-    close: xdg_toplevel_handle_close,
-};
-static mut XDG_SURFACE_LISTENER: xdg_surface_listener = xdg_surface_listener {
-    configure: xdg_surface_handle_configure,
-};
+static mut XDG_TOPLEVEL_LISTENER: xdg_toplevel_listener =
+    xdg_toplevel_listener { configure: xdg_toplevel_handle_configure, close: xdg_toplevel_handle_close };
+static mut XDG_SURFACE_LISTENER: xdg_surface_listener =
+    xdg_surface_listener { configure: xdg_surface_handle_configure };
 
 /// This module is drawing some sort of a window border, just for GNOME
 /// looks horrible, doesn't fit OS theme at all, but better than nothing
@@ -386,29 +340,15 @@ mod fallback {
         wl_request!(display.client, surface, WL_SURFACE_ATTACH, buffer, 0, 0);
         wl_request!(display.client, surface, WL_SURFACE_COMMIT);
 
-        Decoration {
-            surface,
-            subsurface,
-            viewport,
-        }
+        Decoration { surface, subsurface, viewport }
     }
 
     impl Decorations {
         pub const WIDTH: i32 = 2;
         pub const BAR_HEIGHT: i32 = 15;
 
-        pub(super) unsafe fn new(
-            display: &mut WaylandPayload,
-            width: i32,
-            height: i32,
-        ) -> Decorations {
-            let buffer = shm::create_shm_buffer(
-                &mut display.client,
-                display.shm,
-                1,
-                1,
-                &[200, 200, 200, 255],
-            );
+        pub(super) unsafe fn new(display: &mut WaylandPayload, width: i32, height: i32) -> Decorations {
+            let buffer = shm::create_shm_buffer(&mut display.client, display.shm, 1, 1, &[200, 200, 200, 255]);
 
             Decorations {
                 buffer,
@@ -460,22 +400,10 @@ mod fallback {
         }
 
         pub unsafe fn resize(&self, client: &mut LibWaylandClient, width: i32, height: i32) {
-            wl_request!(
-                client,
-                self.top_decoration.viewport,
-                wp_viewport::set_destination,
-                width,
-                Self::BAR_HEIGHT
-            );
+            wl_request!(client, self.top_decoration.viewport, wp_viewport::set_destination, width, Self::BAR_HEIGHT);
             wl_request!(client, self.top_decoration.surface, WL_SURFACE_COMMIT);
 
-            wl_request!(
-                client,
-                self.left_decoration.viewport,
-                wp_viewport::set_destination,
-                Self::WIDTH,
-                height
-            );
+            wl_request!(client, self.left_decoration.viewport, wp_viewport::set_destination, Self::WIDTH, height);
             wl_request!(client, self.left_decoration.surface, WL_SURFACE_COMMIT);
 
             wl_request!(
@@ -485,13 +413,7 @@ mod fallback {
                 width - Self::WIDTH * 2,
                 -Self::BAR_HEIGHT
             );
-            wl_request!(
-                client,
-                self.right_decoration.viewport,
-                wp_viewport::set_destination,
-                Self::WIDTH,
-                height
-            );
+            wl_request!(client, self.right_decoration.viewport, wp_viewport::set_destination, Self::WIDTH, height);
             wl_request!(client, self.right_decoration.surface, WL_SURFACE_COMMIT);
 
             wl_request!(

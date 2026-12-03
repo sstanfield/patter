@@ -8,10 +8,7 @@ impl LibX11 {
         if !rms.is_null() {
             let db = (self.XrmGetStringDatabase)(rms);
             if !db.is_null() {
-                let mut value = XrmValue {
-                    size: 0,
-                    addr: std::ptr::null_mut::<libc::c_char>(),
-                };
+                let mut value = XrmValue { size: 0, addr: std::ptr::null_mut::<libc::c_char>() };
                 let mut type_ = std::ptr::null_mut();
                 if (self.XrmGetResource)(
                     db,
@@ -41,8 +38,7 @@ impl LibX11 {
         }
 
         (self.XSetErrorHandler)(Some(
-            _sapp_x11_error_handler
-                as unsafe extern "C" fn(_: *mut Display, _: *mut XErrorEvent) -> libc::c_int,
+            _sapp_x11_error_handler as unsafe extern "C" fn(_: *mut Display, _: *mut XErrorEvent) -> libc::c_int,
         ));
     }
 
@@ -51,22 +47,13 @@ impl LibX11 {
         (self.XSetErrorHandler)(None);
     }
 
-    pub unsafe fn query_window_size(
-        &mut self,
-        display: *mut Display,
-        window: Window,
-    ) -> (i32, i32) {
+    pub unsafe fn query_window_size(&mut self, display: *mut Display, window: Window) -> (i32, i32) {
         let mut attribs: XWindowAttributes = std::mem::zeroed();
         (self.XGetWindowAttributes)(display, window, &mut attribs);
         (attribs.width, attribs.height)
     }
 
-    pub unsafe fn update_window_title(
-        &mut self,
-        display: *mut Display,
-        window: Window,
-        title: &str,
-    ) {
+    pub unsafe fn update_window_title(&mut self, display: *mut Display, window: Window, title: &str) {
         let c_title = std::ffi::CString::new(title).unwrap();
 
         (self.Xutf8SetWMProperties)(
@@ -103,12 +90,7 @@ impl LibX11 {
         (self.XFlush)(display);
     }
 
-    pub unsafe fn update_window_icon(
-        &mut self,
-        display: *mut Display,
-        window: Window,
-        icon: &crate::conf::Icon,
-    ) {
+    pub unsafe fn update_window_icon(&mut self, display: *mut Display, window: Window, icon: &crate::conf::Icon) {
         let bytes_length = (icon.small.len() + icon.medium.len() + icon.big.len()) / 4 + 3 * 2;
 
         // "This is an array of 32bit packed CARDINAL ARGB" (c) freedesktop
@@ -116,11 +98,7 @@ impl LibX11 {
         // by quite a few "unsigned long icon[]" I've seen in quite a few real-life programs.
         // Leaving this comment nn case of icon-related bugs in the future.
         let mut icon_bytes: Vec<usize> = vec![0; bytes_length];
-        let icons = [
-            (16, &icon.small[..]),
-            (32, &icon.medium[..]),
-            (64, &icon.big[..]),
-        ];
+        let icons = [(16, &icon.small[..]), (32, &icon.medium[..]), (64, &icon.big[..])];
 
         {
             let mut target = icon_bytes.iter_mut();
@@ -133,8 +111,7 @@ impl LibX11 {
                     let b = pixels[2] as u32;
                     let a = pixels[3] as u32;
 
-                    *target.next().unwrap() =
-                        ((r << 16) | (g << 8) | (b << 0) | (a << 24)) as usize;
+                    *target.next().unwrap() = ((r << 16) | (g << 8) | (b << 0) | (a << 24)) as usize;
                 }
             }
         }

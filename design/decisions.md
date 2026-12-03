@@ -2705,6 +2705,68 @@ The application, packaging, CI:
 - The keypad under the kitty protocol on Linux (above; tf-updates.md
   M-10).
 
+## miniquad in the tree (2026-12-03, at Steve's request)
+
+**D-102 patter carries its own copy of miniquad, cut down to X11 and
+Wayland.** Every open item patter had with miniquad but one was in its X11
+and Wayland window code (tf-updates.md M-1 to M-10: waking the event loop,
+the title, focus, whether a key types), and waiting for upstream left the
+M4 acceptance criterion "idle CPU 0%" unmet on Linux. Steve: "we could
+ditch miniquad and write our own GL renderer or we could vendor miniquad
+and then we can fix the issues, review it for other issues and generally
+make it our own"; then "let's vendor and trim it". Writing the two window
+backends from nothing was the alternative; the Wayland half (xdg-shell,
+decorations, xkbcommon, the clipboard) is the expensive one and the one
+least tested here, so the copy is where to start, and pieces are replaced
+when there is a reason.
+
+- **Where:** `crates/patter-miniquad` (the library is still called
+  `miniquad`), from miniquad 0.4.11 as published. Its first commit is
+  upstream's files byte for byte; `VENDORED.md` there says where the code
+  came from, and its licences (MIT OR Apache-2.0, as patter's) and the
+  attributions inside the files (sokol_app, Makepad) are kept. This
+  replaces the `miniquad` entry of `PLAN.md` section 12; no new outside
+  dependency comes with it (`libc` on Linux, as before).
+- **Turbo Ferret is not involved:** patter draws Turbo Ferret's popups
+  with its own renderers through Turbo Ferret's trait; Turbo Ferret's
+  miniquad backend exists for its demo and stays on upstream. (Steve:
+  "We absolutely should not need the renderer in TF".)
+- **Cut:** Android, iOS, wasm and Windows.
+  - *wasm:* a browser has no pseudo-terminal; a patter there would be a
+    demo in front of a server (Steve: "a demo with no value").
+  - *Android, iOS:* some 2,300 lines; a port, if one comes, "should
+    probably be more bespoke than a generic lib anyway" (Steve).
+  - *Windows:* see D-103.
+- **`unsafe`:** the crate is the fourth allowed to use it, and until its
+  review it is the one without a `// SAFETY:` comment on each block
+  (upstream has none). The review adds them.
+
+**D-103 A Windows port, when there is one, is direct: a Win32 window and a
+Direct3D 11 renderer.** Not miniquad's Windows backend (Win32 with OpenGL
+through WGL, 2,000 lines, removed with D-102), for the reasons the Mac got
+AppKit and Metal (D-52):
+
+- OpenGL on Windows is the graphics vendor's driver. A Remote Desktop
+  session, a virtual machine or a machine on Microsoft's basic driver
+  often has OpenGL 1.1 and nothing more; Direct3D 11 is always there, with
+  a software device (WARP) behind it.
+- What a terminal needs from the window system is what a game does not:
+  input methods (TSF), per-monitor scale changes, the title bar. On the
+  Mac those were the reasons to leave miniquad.
+- The renderer is the small part: the `Renderer` trait, the software
+  reference and the golden scenes exist (Metal is 834 lines, checked
+  against the software renderer without a window).
+
+What the port needs, none of it from miniquad: ConPTY behind
+`patter-pty`'s interface (the crate returns `Unsupported` there now), a
+`Platform` on Win32 in `patter-platform`, a `patter-render-d3d11`, font
+discovery (the Fonts directory and the registry, or DirectWrite's list),
+the clipboard, opening links. The door is kept open by CI's check that
+the platform-independent crates build for Windows. No placeholder crate:
+an empty one proves less than that check. Steve has no Windows machine
+now; speed to a first window is not a goal ("max speed to first window is
+not a concern").
+
 ## Review (2026-12-01, after M8)
 
 Four independent reviewers (core resize and reflow; fonts; renderers and

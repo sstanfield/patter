@@ -165,23 +165,12 @@ impl From<CompareFunc> for GLenum {
 }
 
 impl Texture {
-    pub fn new(
-        ctx: &mut GlContext,
-        access: TextureAccess,
-        source: TextureSource,
-        params: TextureParams,
-    ) -> Texture {
+    pub fn new(ctx: &mut GlContext, access: TextureAccess, source: TextureSource, params: TextureParams) -> Texture {
         if let TextureSource::Bytes(bytes_data) = source {
-            assert_eq!(
-                params.format.size(params.width, params.height) as usize,
-                bytes_data.len()
-            );
+            assert_eq!(params.format.size(params.width, params.height) as usize, bytes_data.len());
         }
         if access != TextureAccess::RenderTarget {
-            assert!(
-                params.sample_count <= 1,
-                "Multisampling is only supported for render textures"
-            );
+            assert!(params.sample_count <= 1, "Multisampling is only supported for render textures");
         }
         let (internal_format, format, pixel_type) = params.format.into();
 
@@ -199,10 +188,7 @@ impl Texture {
                     params.height as _,
                 );
             }
-            return Texture {
-                raw: TextureOrRenderbuffer::Renderbuffer(renderbuffer),
-                params,
-            };
+            return Texture { raw: TextureOrRenderbuffer::Renderbuffer(renderbuffer), params };
         }
 
         ctx.cache.store_texture_binding(0);
@@ -255,10 +241,7 @@ impl Texture {
                 }
                 TextureSource::Array(array) => {
                     if params.kind == TextureKind::CubeMap {
-                        assert!(
-                            array.len() == 6,
-                            "Cubemaps require TextureSource::Array of 6 textures."
-                        );
+                        assert!(array.len() == 6, "Cubemaps require TextureSource::Array of 6 textures.");
                     }
                     for (cubemap_face, mipmaps) in array.iter().enumerate() {
                         if mipmaps.len() != 1 {
@@ -268,9 +251,7 @@ impl Texture {
                         for (mipmap_level, bytes) in mipmaps.iter().enumerate() {
                             let target = match params.kind {
                                 TextureKind::Texture2D => GL_TEXTURE_2D,
-                                TextureKind::CubeMap => {
-                                    GL_TEXTURE_CUBE_MAP_POSITIVE_X + cubemap_face as u32
-                                }
+                                TextureKind::CubeMap => GL_TEXTURE_CUBE_MAP_POSITIVE_X + cubemap_face as u32,
                             };
                             glTexImage2D(
                                 target,
@@ -307,17 +288,11 @@ impl Texture {
         }
         ctx.cache.restore_texture_binding(0);
 
-        Texture {
-            raw: TextureOrRenderbuffer::Texture(texture),
-            params,
-        }
+        Texture { raw: TextureOrRenderbuffer::Texture(texture), params }
     }
 
     pub fn resize(&mut self, ctx: &mut GlContext, width: u32, height: u32, source: Option<&[u8]>) {
-        let raw = self
-            .raw
-            .texture()
-            .expect("Resize not yet implemented for RenderBuffer(multisampled) textures");
+        let raw = self.raw.texture().expect("Resize not yet implemented for RenderBuffer(multisampled) textures");
         ctx.cache.store_texture_binding(0);
         ctx.cache.bind_texture(0, self.params.kind.into(), raw);
 
@@ -358,9 +333,10 @@ impl Texture {
         assert_eq!(self.size(width as _, height as _), source.len());
         assert!(x_offset + width <= self.params.width as _);
         assert!(y_offset + height <= self.params.height as _);
-        let raw = self.raw.texture().expect(
-            "update_texture_part not yet implemented for RenderBuffer(multisampled) textures",
-        );
+        let raw = self
+            .raw
+            .texture()
+            .expect("update_texture_part not yet implemented for RenderBuffer(multisampled) textures");
 
         ctx.cache.store_texture_binding(0);
         ctx.cache.bind_texture(0, self.params.kind.into(), raw);
@@ -397,10 +373,7 @@ impl Texture {
 
     /// Read texture data into CPU memory
     pub fn read_pixels(&self, bytes: &mut [u8]) {
-        let raw = self
-            .raw
-            .texture()
-            .expect("read_pixels not yet implemented for RenderBuffer(multisampled) textures");
+        let raw = self.raw.texture().expect("read_pixels not yet implemented for RenderBuffer(multisampled) textures");
 
         let (_, format, pixel_type) = self.params.format.into();
 
@@ -410,13 +383,7 @@ impl Texture {
             glGetIntegerv(gl::GL_DRAW_FRAMEBUFFER_BINDING, &mut binded_fbo);
             glGenFramebuffers(1, &mut fbo);
             glBindFramebuffer(gl::GL_FRAMEBUFFER, fbo);
-            glFramebufferTexture2D(
-                gl::GL_FRAMEBUFFER,
-                gl::GL_COLOR_ATTACHMENT0,
-                gl::GL_TEXTURE_2D,
-                raw,
-                0,
-            );
+            glFramebufferTexture2D(gl::GL_FRAMEBUFFER, gl::GL_COLOR_ATTACHMENT0, gl::GL_TEXTURE_2D, raw, 0);
 
             glReadPixels(
                 0,
@@ -488,10 +455,9 @@ struct Textures(Vec<Texture>);
 impl Textures {
     fn get(&self, texture: TextureId) -> Texture {
         match texture.0 {
-            TextureIdInner::Raw(RawId::OpenGl(texture)) => Texture {
-                raw: TextureOrRenderbuffer::Texture(texture),
-                params: Default::default(),
-            },
+            TextureIdInner::Raw(RawId::OpenGl(texture)) => {
+                Texture { raw: TextureOrRenderbuffer::Texture(texture), params: Default::default() }
+            }
             #[cfg(target_vendor = "apple")]
             TextureIdInner::Raw(RawId::Metal(..)) => panic!("Metal texture in OpenGL context!"),
             TextureIdInner::Managed(texture) => self.0[texture],
@@ -519,10 +485,7 @@ impl GlContext {
     pub fn new() -> GlContext {
         unsafe {
             let mut default_framebuffer: GLuint = 0;
-            glGetIntegerv(
-                GL_FRAMEBUFFER_BINDING,
-                &mut default_framebuffer as *mut _ as *mut _,
-            );
+            glGetIntegerv(GL_FRAMEBUFFER_BINDING, &mut default_framebuffer as *mut _ as *mut _);
             let mut vao = 0;
 
             glGenVertexArrays(1, &mut vao as *mut _);
@@ -552,10 +515,7 @@ impl GlContext {
                     cull_face: CullFace::Nothing,
                     stored_texture: 0,
                     stored_target: 0,
-                    textures: [CachedTexture {
-                        target: 0,
-                        texture: 0,
-                    }; MAX_SHADERSTAGE_IMAGES],
+                    textures: [CachedTexture { target: 0, texture: 0 }; MAX_SHADERSTAGE_IMAGES],
                     attributes: [None; MAX_VERTEX_ATTRIBUTES],
                 },
             }
@@ -593,15 +553,9 @@ fn load_shader_internal(
             glGetProgramiv(program, GL_INFO_LOG_LENGTH, &mut max_length as *mut _);
 
             let mut error_message = vec![0u8; max_length as usize + 1];
-            glGetProgramInfoLog(
-                program,
-                max_length,
-                &mut max_length as *mut _,
-                error_message.as_mut_ptr() as *mut _,
-            );
+            glGetProgramInfoLog(program, max_length, &mut max_length as *mut _, error_message.as_mut_ptr() as *mut _);
             assert!(max_length >= 1);
-            let error_message =
-                std::string::String::from_utf8_lossy(&error_message[0..max_length as usize - 1]);
+            let error_message = std::string::String::from_utf8_lossy(&error_message[0..max_length as usize - 1]);
             return Err(ShaderError::LinkError(error_message.to_string()));
         }
 
@@ -623,11 +577,7 @@ fn load_shader_internal(
             Some(res)
         }).collect();
 
-        Ok(ShaderInternal {
-            program,
-            images,
-            uniforms,
-        })
+        Ok(ShaderInternal { program, images, uniforms })
     }
 }
 
@@ -648,17 +598,11 @@ pub fn load_shader(shader_type: GLenum, source: &str) -> Result<GLuint, ShaderEr
             glGetShaderiv(shader, GL_INFO_LOG_LENGTH, &mut max_length as *mut _);
 
             let mut error_message = vec![0u8; max_length as usize + 1];
-            glGetShaderInfoLog(
-                shader,
-                max_length,
-                &mut max_length as *mut _,
-                error_message.as_mut_ptr() as *mut _,
-            );
+            glGetShaderInfoLog(shader, max_length, &mut max_length as *mut _, error_message.as_mut_ptr() as *mut _);
 
             assert!(max_length >= 1);
             let mut error_message =
-                std::string::String::from_utf8_lossy(&error_message[0..max_length as usize - 1])
-                    .into_owned();
+                std::string::String::from_utf8_lossy(&error_message[0..max_length as usize - 1]).into_owned();
 
             // On Wasm + Chrome, for unknown reason, string with zero-terminator is returned. On Firefox there is no zero-terminators in JavaScript string.
             if error_message.ends_with('\0') {
@@ -694,24 +638,10 @@ impl GlContext {
                     glEnable(GL_BLEND);
                 }
 
-                let BlendState {
-                    equation: eq_rgb,
-                    sfactor: src_rgb,
-                    dfactor: dst_rgb,
-                } = color_blend;
+                let BlendState { equation: eq_rgb, sfactor: src_rgb, dfactor: dst_rgb } = color_blend;
 
-                if let Some(BlendState {
-                    equation: eq_alpha,
-                    sfactor: src_alpha,
-                    dfactor: dst_alpha,
-                }) = alpha_blend
-                {
-                    glBlendFuncSeparate(
-                        src_rgb.into(),
-                        dst_rgb.into(),
-                        src_alpha.into(),
-                        dst_alpha.into(),
-                    );
+                if let Some(BlendState { equation: eq_alpha, sfactor: src_alpha, dfactor: dst_alpha }) = alpha_blend {
+                    glBlendFuncSeparate(src_rgb.into(), dst_rgb.into(), src_alpha.into(), dst_alpha.into());
                     glBlendEquationSeparate(eq_rgb.into(), eq_alpha.into());
                 } else {
                     glBlendFunc(src_rgb.into(), dst_rgb.into());
@@ -737,33 +667,13 @@ impl GlContext {
                 }
 
                 let front = &stencil.front;
-                glStencilOpSeparate(
-                    GL_FRONT,
-                    front.fail_op.into(),
-                    front.depth_fail_op.into(),
-                    front.pass_op.into(),
-                );
-                glStencilFuncSeparate(
-                    GL_FRONT,
-                    front.test_func.into(),
-                    front.test_ref,
-                    front.test_mask,
-                );
+                glStencilOpSeparate(GL_FRONT, front.fail_op.into(), front.depth_fail_op.into(), front.pass_op.into());
+                glStencilFuncSeparate(GL_FRONT, front.test_func.into(), front.test_ref, front.test_mask);
                 glStencilMaskSeparate(GL_FRONT, front.write_mask);
 
                 let back = &stencil.back;
-                glStencilOpSeparate(
-                    GL_BACK,
-                    back.fail_op.into(),
-                    back.depth_fail_op.into(),
-                    back.pass_op.into(),
-                );
-                glStencilFuncSeparate(
-                    GL_BACK,
-                    back.test_func.into(),
-                    back.test_ref,
-                    back.test_mask,
-                );
+                glStencilOpSeparate(GL_BACK, back.fail_op.into(), back.depth_fail_op.into(), back.pass_op.into());
+                glStencilFuncSeparate(GL_BACK, back.test_func.into(), back.test_ref, back.test_mask);
                 glStencilMaskSeparate(GL_BACK, back.write_mask);
             } else if self.cache.stencil.is_some() {
                 glDisable(GL_STENCIL_TEST);
@@ -807,10 +717,7 @@ impl GlContext {
 #[allow(clippy::field_reassign_with_default)]
 fn gl_info() -> ContextInfo {
     let version_string = unsafe { glGetString(super::gl::GL_VERSION) };
-    let gl_version_string = unsafe { std::ffi::CStr::from_ptr(version_string as _) }
-        .to_str()
-        .unwrap()
-        .to_string();
+    let gl_version_string = unsafe { std::ffi::CStr::from_ptr(version_string as _) }.to_str().unwrap().to_string();
     //let gles2 = !gles3 && gl_version_string.contains("OpenGL ES");
 
     let gl2 = gl_version_string.is_empty()
@@ -818,10 +725,7 @@ fn gl_info() -> ContextInfo {
         || gl_version_string.starts_with("OpenGL ES 2");
     let webgl1 = gl_version_string == "WebGL 1.0";
 
-    let features = Features {
-        instancing: !gl2,
-        resolve_attachments: !webgl1 && !gl2,
-    };
+    let features = Features { instancing: !gl2, resolve_attachments: !webgl1 && !gl2 };
 
     let mut glsl_support = GlslSupport::default();
 
@@ -846,12 +750,7 @@ fn gl_info() -> ContextInfo {
         glsl_support.v130 = true;
     }
 
-    ContextInfo {
-        backend: Backend::OpenGl,
-        gl_version_string,
-        glsl_support,
-        features,
-    }
+    ContextInfo { backend: Backend::OpenGl, gl_version_string, glsl_support, features }
 }
 
 impl RenderingBackend for GlContext {
@@ -859,11 +758,7 @@ impl RenderingBackend for GlContext {
         self.info.clone()
     }
 
-    fn new_shader(
-        &mut self,
-        shader: ShaderSource,
-        meta: ShaderMeta,
-    ) -> Result<ShaderId, ShaderError> {
+    fn new_shader(&mut self, shader: ShaderSource, meta: ShaderMeta) -> Result<ShaderId, ShaderError> {
         let (fragment, vertex) = match shader {
             ShaderSource::Glsl { fragment, vertex } => (fragment, vertex),
             _ => panic!("Metal source on OpenGl context"),
@@ -872,12 +767,7 @@ impl RenderingBackend for GlContext {
         Ok(ShaderId(self.shaders.add(shader)))
     }
 
-    fn new_texture(
-        &mut self,
-        access: TextureAccess,
-        source: TextureSource,
-        params: TextureParams,
-    ) -> TextureId {
+    fn new_texture(&mut self, access: TextureAccess, source: TextureSource, params: TextureParams) -> TextureId {
         let texture = Texture::new(self, access, source, params);
         self.textures.0.push(texture);
         TextureId(TextureIdInner::Managed(self.textures.0.len() - 1))
@@ -909,10 +799,8 @@ impl RenderingBackend for GlContext {
 
     fn texture_set_wrap(&mut self, texture: TextureId, wrap_x: TextureWrap, wrap_y: TextureWrap) {
         let t = self.textures.get(texture);
-        let raw = t
-            .raw
-            .texture()
-            .expect("texture_set_wrap not yet implemented for RenderBuffer(multisampled) textures");
+        let raw =
+            t.raw.texture().expect("texture_set_wrap not yet implemented for RenderBuffer(multisampled) textures");
 
         self.cache.store_texture_binding(0);
         self.cache.bind_texture(0, t.params.kind.into(), raw);
@@ -935,16 +823,12 @@ impl RenderingBackend for GlContext {
         self.cache.restore_texture_binding(0);
     }
 
-    fn texture_set_min_filter(
-        &mut self,
-        texture: TextureId,
-        filter: FilterMode,
-        mipmap_filter: MipmapFilterMode,
-    ) {
+    fn texture_set_min_filter(&mut self, texture: TextureId, filter: FilterMode, mipmap_filter: MipmapFilterMode) {
         let t = self.textures.get(texture);
-        let raw = t.raw.texture().expect(
-            "texture_set_min_filter not yet implemented for RenderBuffer(multisampled) textures",
-        );
+        let raw = t
+            .raw
+            .texture()
+            .expect("texture_set_min_filter not yet implemented for RenderBuffer(multisampled) textures");
 
         self.cache.store_texture_binding(0);
         self.cache.bind_texture(0, t.params.kind.into(), raw);
@@ -957,10 +841,8 @@ impl RenderingBackend for GlContext {
     }
     fn texture_set_mag_filter(&mut self, texture: TextureId, filter: FilterMode) {
         let t = self.textures.get(texture);
-        let raw = t
-            .raw
-            .texture()
-            .expect("texture_set_wrap not yet implemented for RenderBuffer(multisampled) textures");
+        let raw =
+            t.raw.texture().expect("texture_set_wrap not yet implemented for RenderBuffer(multisampled) textures");
 
         self.cache.store_texture_binding(0);
         self.cache.bind_texture(0, t.params.kind.into(), raw);
@@ -974,13 +856,7 @@ impl RenderingBackend for GlContext {
         }
         self.cache.restore_texture_binding(0);
     }
-    fn texture_resize(
-        &mut self,
-        texture: TextureId,
-        width: u32,
-        height: u32,
-        source: Option<&[u8]>,
-    ) {
+    fn texture_resize(&mut self, texture: TextureId, width: u32, height: u32, source: Option<&[u8]>) {
         let mut t = self.textures.get(texture);
         t.resize(self, width, height, source);
         if let TextureIdInner::Managed(tex_id) = texture.0 {
@@ -993,9 +869,10 @@ impl RenderingBackend for GlContext {
     }
     fn texture_generate_mipmaps(&mut self, texture: TextureId) {
         let t = self.textures.get(texture);
-        let raw = t.raw.texture().expect(
-            "texture_generate_mipmaps not yet implemented for RenderBuffer(multisampled) textures",
-        );
+        let raw = t
+            .raw
+            .texture()
+            .expect("texture_generate_mipmaps not yet implemented for RenderBuffer(multisampled) textures");
 
         self.cache.store_texture_binding(0);
         self.cache.bind_texture(0, t.params.kind.into(), raw);
@@ -1022,10 +899,7 @@ impl RenderingBackend for GlContext {
     }
     unsafe fn texture_raw_id(&self, texture: TextureId) -> RawId {
         let texture = self.textures.get(texture);
-        let raw = texture
-            .raw
-            .texture()
-            .expect("For multisampled texture raw_id is not supported");
+        let raw = texture.raw.texture().expect("For multisampled texture raw_id is not supported");
 
         RawId::OpenGl(raw)
     }
@@ -1049,42 +923,20 @@ impl RenderingBackend for GlContext {
                 let texture = self.textures.get(*color_img);
                 if texture.params.sample_count > 1 {
                     let raw = texture.raw.renderbuffer().unwrap();
-                    glFramebufferRenderbuffer(
-                        GL_FRAMEBUFFER,
-                        GL_COLOR_ATTACHMENT0 + i as u32,
-                        GL_RENDERBUFFER,
-                        raw,
-                    );
+                    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0 + i as u32, GL_RENDERBUFFER, raw);
                 } else {
                     let raw = texture.raw.texture().unwrap();
-                    glFramebufferTexture2D(
-                        GL_FRAMEBUFFER,
-                        GL_COLOR_ATTACHMENT0 + i as u32,
-                        GL_TEXTURE_2D,
-                        raw,
-                        0,
-                    );
+                    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0 + i as u32, GL_TEXTURE_2D, raw, 0);
                 }
             }
             if let Some(depth_img) = depth_img {
                 let texture = self.textures.get(depth_img);
                 if texture.params.sample_count > 1 {
                     let raw = texture.raw.renderbuffer().unwrap();
-                    glFramebufferRenderbuffer(
-                        GL_FRAMEBUFFER,
-                        GL_DEPTH_ATTACHMENT,
-                        GL_RENDERBUFFER,
-                        raw,
-                    );
+                    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, raw);
                 } else {
                     let raw = texture.raw.texture().unwrap();
-                    glFramebufferTexture2D(
-                        GL_FRAMEBUFFER,
-                        GL_DEPTH_ATTACHMENT,
-                        GL_TEXTURE_2D,
-                        raw,
-                        0,
-                    );
+                    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, raw, 0);
                 }
             }
             let mut attachments = vec![];
@@ -1106,13 +958,7 @@ impl RenderingBackend for GlContext {
                     resolves.push((resolve_fb, *resolve_img));
                     let texture = self.textures.get(*resolve_img);
                     let raw = texture.raw.texture().unwrap();
-                    glFramebufferTexture2D(
-                        GL_FRAMEBUFFER,
-                        GL_COLOR_ATTACHMENT0 + i as u32,
-                        GL_TEXTURE_2D,
-                        raw,
-                        0,
-                    );
+                    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0 + i as u32, GL_TEXTURE_2D, raw, 0);
                     let fb_status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
                     assert!(fb_status != 0);
                     glDrawBuffers(1, attachments.as_ptr() as _);
@@ -1120,12 +966,7 @@ impl RenderingBackend for GlContext {
             }
             glBindFramebuffer(GL_FRAMEBUFFER, self.default_framebuffer);
         }
-        let pass = RenderPassInternal {
-            gl_fb,
-            color_textures: color_img.to_vec(),
-            resolves,
-            depth_texture: depth_img,
-        };
+        let pass = RenderPassInternal { gl_fb, color_textures: color_img.to_vec(), resolves, depth_texture: depth_img };
 
         RenderPass(self.passes.add(pass))
     }
@@ -1166,19 +1007,11 @@ impl RenderingBackend for GlContext {
             offset: i64,
         }
 
-        let mut buffer_cache: Vec<BufferCacheData> =
-            vec![BufferCacheData::default(); buffer_layout.len()];
+        let mut buffer_cache: Vec<BufferCacheData> = vec![BufferCacheData::default(); buffer_layout.len()];
 
-        for VertexAttribute {
-            format,
-            buffer_index,
-            ..
-        } in attributes
-        {
+        for VertexAttribute { format, buffer_index, .. } in attributes {
             let layout = buffer_layout.get(*buffer_index).unwrap_or_else(|| panic!());
-            let cache = buffer_cache
-                .get_mut(*buffer_index)
-                .unwrap_or_else(|| panic!());
+            let cache = buffer_cache.get_mut(*buffer_index).unwrap_or_else(|| panic!());
 
             if layout.stride == 0 {
                 cache.stride += format.size_bytes();
@@ -1201,26 +1034,14 @@ impl RenderingBackend for GlContext {
 
         let mut vertex_layout: Vec<Option<VertexAttributeInternal>> = vec![None; attributes_len];
 
-        for VertexAttribute {
-            name,
-            format,
-            buffer_index,
-            gl_pass_as_float,
-        } in attributes
-        {
-            let buffer_data = &mut buffer_cache
-                .get_mut(*buffer_index)
-                .unwrap_or_else(|| panic!());
+        for VertexAttribute { name, format, buffer_index, gl_pass_as_float } in attributes {
+            let buffer_data = &mut buffer_cache.get_mut(*buffer_index).unwrap_or_else(|| panic!());
             let layout = buffer_layout.get(*buffer_index).unwrap_or_else(|| panic!());
 
             let cname = CString::new(*name).unwrap_or_else(|e| panic!("{}", e));
             let attr_loc = unsafe { glGetAttribLocation(program, cname.as_ptr() as *const _) };
             let attr_loc = if attr_loc == -1 { None } else { Some(attr_loc) };
-            let divisor = if layout.step_func == VertexStep::PerVertex {
-                0
-            } else {
-                layout.step_rate
-            };
+            let divisor = if layout.step_func == VertexStep::PerVertex { 0 } else { layout.step_rate };
 
             let mut attributes_count: usize = 1;
             let mut format = *format;
@@ -1256,11 +1077,7 @@ impl RenderingBackend for GlContext {
             }
         }
 
-        let pipeline = PipelineInternal {
-            layout: vertex_layout,
-            shader,
-            params,
-        };
+        let pipeline = PipelineInternal { layout: vertex_layout, shader, params };
 
         Pipeline(self.pipelines.add(pipeline))
     }
@@ -1301,21 +1118,13 @@ impl RenderingBackend for GlContext {
         }
 
         self.set_cull_face(self.pipelines[pipeline.0].params.cull_face);
-        self.set_blend(
-            self.pipelines[pipeline.0].params.color_blend,
-            self.pipelines[pipeline.0].params.alpha_blend,
-        );
+        self.set_blend(self.pipelines[pipeline.0].params.color_blend, self.pipelines[pipeline.0].params.alpha_blend);
 
         self.set_stencil(self.pipelines[pipeline.0].params.stencil_test);
         self.set_color_write(self.pipelines[pipeline.0].params.color_write);
     }
 
-    fn new_buffer(
-        &mut self,
-        type_: BufferType,
-        usage: BufferUsage,
-        data: BufferSource,
-    ) -> BufferId {
+    fn new_buffer(&mut self, type_: BufferType, usage: BufferUsage, data: BufferSource) -> BufferId {
         let gl_target = gl_buffer_target(&type_);
         let gl_usage = gl_usage(&usage);
         let (size, element_size) = match &data {
@@ -1323,9 +1132,7 @@ impl RenderingBackend for GlContext {
             BufferSource::Empty { size, element_size } => (*size, *element_size),
         };
         let index_type = match type_ {
-            BufferType::IndexBuffer
-                if element_size == 1 || element_size == 2 || element_size == 4 =>
-            {
+            BufferType::IndexBuffer if element_size == 1 || element_size == 2 || element_size == 4 => {
                 Some(element_size as u32)
             }
             BufferType::IndexBuffer => panic!("unsupported index buffer dimension"),
@@ -1346,12 +1153,7 @@ impl RenderingBackend for GlContext {
             self.cache.restore_buffer_binding(gl_target);
         }
 
-        let buffer = Buffer {
-            gl_buf,
-            buffer_type: type_,
-            size,
-            index_type,
-        };
+        let buffer = Buffer { gl_buf, buffer_type: type_, size, index_type };
 
         BufferId(self.buffers.add(buffer))
     }
@@ -1375,8 +1177,7 @@ impl RenderingBackend for GlContext {
 
         let gl_target = gl_buffer_target(&buffer.buffer_type);
         self.cache.store_buffer_binding(gl_target);
-        self.cache
-            .bind_buffer(gl_target, buffer.gl_buf, buffer.index_type);
+        self.cache.bind_buffer(gl_target, buffer.gl_buf, buffer.index_type);
         unsafe { glBufferSubData(gl_target, 0, size as _, data.ptr as _) };
         self.cache.restore_buffer_binding(gl_target);
     }
@@ -1426,9 +1227,8 @@ impl RenderingBackend for GlContext {
         let shader = &self.shaders[pip.shader.0];
 
         for (n, shader_image) in shader.images.iter().enumerate() {
-            let bindings_image = textures
-                .get(n)
-                .unwrap_or_else(|| panic!("Image count in bindings and shader did not match!"));
+            let bindings_image =
+                textures.get(n).unwrap_or_else(|| panic!("Image count in bindings and shader did not match!"));
             if let Some(gl_loc) = shader_image.gl_loc {
                 let texture = self.textures.get(*bindings_image);
                 let raw = match texture.raw {
@@ -1463,16 +1263,14 @@ impl RenderingBackend for GlContext {
                 let vb = vertex_buffers[attribute.buffer_index];
                 let vb = self.buffers[vb.0];
 
-                if cached_attr.map_or(true, |cached_attr| {
-                    attribute != cached_attr.attribute || cached_attr.gl_vbuf != vb.gl_buf
-                }) {
-                    self.cache
-                        .bind_buffer(GL_ARRAY_BUFFER, vb.gl_buf, vb.index_type);
+                if cached_attr
+                    .map_or(true, |cached_attr| attribute != cached_attr.attribute || cached_attr.gl_vbuf != vb.gl_buf)
+                {
+                    self.cache.bind_buffer(GL_ARRAY_BUFFER, vb.gl_buf, vb.index_type);
 
                     unsafe {
                         match attribute.type_ {
-                            GL_INT | GL_UNSIGNED_INT | GL_SHORT | GL_UNSIGNED_SHORT
-                            | GL_UNSIGNED_BYTE | GL_BYTE
+                            GL_INT | GL_UNSIGNED_INT | GL_SHORT | GL_UNSIGNED_SHORT | GL_UNSIGNED_BYTE | GL_BYTE
                                 if !attribute.gl_pass_as_float =>
                             {
                                 glVertexAttribIPointer(
@@ -1499,10 +1297,7 @@ impl RenderingBackend for GlContext {
                     };
 
                     let cached_attr = &mut self.cache.attributes[attr_index];
-                    *cached_attr = Some(CachedAttribute {
-                        attribute,
-                        gl_vbuf: vb.gl_buf,
-                    });
+                    *cached_attr = Some(CachedAttribute { attribute, gl_vbuf: vb.gl_buf });
                 }
             } else if cached_attr.is_some() {
                 unsafe {
@@ -1567,12 +1362,7 @@ impl RenderingBackend for GlContext {
         }
     }
 
-    fn clear(
-        &mut self,
-        color: Option<(f32, f32, f32, f32)>,
-        depth: Option<f32>,
-        stencil: Option<i32>,
-    ) {
+    fn clear(&mut self, color: Option<(f32, f32, f32, f32)>, depth: Option<f32>, stencil: Option<i32>) {
         let mut bits = 0;
         if let Some((r, g, b, a)) = color {
             bits |= GL_COLOR_BUFFER_BIT;
@@ -1612,22 +1402,13 @@ impl RenderingBackend for GlContext {
             None => {
                 let (screen_width, screen_height) = window::screen_size();
 
-                (
-                    self.default_framebuffer,
-                    screen_width as i32,
-                    screen_height as i32,
-                )
+                (self.default_framebuffer, screen_width as i32, screen_height as i32)
             }
             Some(pass) => {
                 let pass = &self.passes[pass.0];
                 // new_render_pass will panic with both color and depth components none
                 // so unwrap is safe here
-                let texture = pass
-                    .color_textures
-                    .first()
-                    .copied()
-                    .or(pass.depth_texture)
-                    .unwrap();
+                let texture = pass.color_textures.first().copied().or(pass.depth_texture).unwrap();
                 (
                     pass.gl_fb,
                     self.textures.get(texture).params.width as i32,
@@ -1642,11 +1423,7 @@ impl RenderingBackend for GlContext {
         }
         match action {
             PassAction::Nothing => {}
-            PassAction::Clear {
-                color,
-                depth,
-                stencil,
-            } => {
+            PassAction::Clear { color, depth, stencil } => {
                 self.clear(color, depth, stencil);
             }
         }
@@ -1664,18 +1441,7 @@ impl RenderingBackend for GlContext {
                         let h = texture.params.height;
                         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, *resolve_fb);
                         glReadBuffer(GL_COLOR_ATTACHMENT0 + i as u32);
-                        glBlitFramebuffer(
-                            0,
-                            0,
-                            w as _,
-                            h as _,
-                            0,
-                            0,
-                            w as _,
-                            h as _,
-                            GL_COLOR_BUFFER_BIT,
-                            GL_NEAREST,
-                        );
+                        glBlitFramebuffer(0, 0, w as _, h as _, 0, 0, w as _, h as _, GL_COLOR_BUFFER_BIT, GL_NEAREST);
                     }
                 }
             }
@@ -1696,10 +1462,7 @@ impl RenderingBackend for GlContext {
     }
 
     fn draw(&self, base_element: i32, num_elements: i32, num_instances: i32) {
-        assert!(
-            self.cache.cur_pipeline.is_some(),
-            "Drawing without any binded pipeline"
-        );
+        assert!(self.cache.cur_pipeline.is_some(), "Drawing without any binded pipeline");
 
         if !self.info.features.instancing && num_instances != 1 {
             eprintln!("Instanced rendering is not supported by the GPU");

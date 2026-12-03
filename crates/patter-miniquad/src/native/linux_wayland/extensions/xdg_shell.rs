@@ -79,11 +79,7 @@ wayland_interface!(
     xdg_popup_interface,
     xdg_popup,
     3,
-    [
-        (destroy, "", ()),
-        (grab, "ou", (wl_seat_interface)),
-        (reposition, "3ou", (xdg_positioner_interface))
-    ],
+    [(destroy, "", ()), (grab, "ou", (wl_seat_interface)), (reposition, "3ou", (xdg_positioner_interface))],
     [("configure", "iiii"), ("popup_done", "")]
 );
 

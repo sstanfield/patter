@@ -29,7 +29,8 @@ pub const BUILD: &str = env!("PATTER_BUILD");
 /// The Turbo Ferret commit it is built with (empty if unknown).
 pub const TURBO_FERRET: &str = env!("PATTER_TURBO_FERRET");
 
-/// The miniquad version it is built with (empty if unknown).
+/// The miniquad version patter's copy of it began as (`crates/patter-miniquad`,
+/// D-102; empty if unknown).
 pub const MINIQUAD: &str = env!("PATTER_MINIQUAD");
 
 /// One line: the name, the version and the build, as `--version` prints it.
@@ -161,7 +162,7 @@ pub fn about_text(state: &State) -> String {
             ("Compiler", part(3).trim_start_matches("rustc ").to_string()),
             ("Unicode", unicode()),
             ("Turbo Ferret", TURBO_FERRET.to_string()),
-            ("miniquad", if state.miniquad { MINIQUAD.to_string() } else { String::new() }),
+            ("miniquad", if state.miniquad { format!("{MINIQUAD} (patter's copy)") } else { String::new() }),
         ],
     );
     out.push('\n');
@@ -294,7 +295,7 @@ mod tests {
         assert!(BUILD.contains("debug") || BUILD.contains("release"), "{BUILD}");
         assert!(BUILD.contains("rustc "), "{BUILD}");
         assert!(BUILD.contains(" UTC"), "{BUILD}");
-        // This repository is in git, and pins Turbo Ferret and miniquad.
+        // This repository is in git, pins Turbo Ferret and holds its miniquad.
         let (commit, _) = commit().expect("built in the repository");
         let hash = commit.rsplit(' ').next().unwrap();
         assert!(hash.len() >= 7 && hash.bytes().all(|b| b.is_ascii_hexdigit()), "{commit}");
@@ -360,7 +361,7 @@ mod tests {
 
         let mq = State { miniquad: true, config: None, fallbacks: 1, points: 11.5, ..state() };
         let text = about_text(&mq);
-        assert!(text.contains(&format!("miniquad       {MINIQUAD}\n")), "{text}");
+        assert!(text.contains(&format!("miniquad       {MINIQUAD} (patter's copy)\n")), "{text}");
         assert!(text.contains("Configuration  no file: the defaults"), "{text}");
         assert!(text.contains("Menlo 11.5 pt (26 px), 1 fallback font\n"), "{text}");
         assert_eq!(grouped(0), "0");

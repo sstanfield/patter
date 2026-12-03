@@ -231,12 +231,8 @@ pub unsafe fn create_egl_context(
         config = available_cfgs[0];
     }
     let ctx_attributes = [EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE];
-    let context = (egl.eglCreateContext)(
-        display,
-        config,
-        /* EGL_NO_CONTEXT */ null_mut(),
-        ctx_attributes.as_ptr() as _,
-    );
+    let context =
+        (egl.eglCreateContext)(display, config, /* EGL_NO_CONTEXT */ null_mut(), ctx_attributes.as_ptr() as _);
     if context.is_null() {
         return Err(EglError::CreateContextFailed);
     }

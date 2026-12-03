@@ -89,9 +89,7 @@ impl GlCache {
     pub fn bind_texture(&mut self, slot_index: usize, target: GLuint, texture: GLuint) {
         unsafe {
             glActiveTexture(GL_TEXTURE0 + slot_index as GLuint);
-            if self.textures[slot_index].target != target
-                || self.textures[slot_index].texture != texture
-            {
+            if self.textures[slot_index].target != target || self.textures[slot_index].texture != texture {
                 let target = if target == 0 { GL_TEXTURE_2D } else { target };
                 glBindTexture(target, texture);
                 self.textures[slot_index] = CachedTexture { target, texture };
@@ -120,10 +118,7 @@ impl GlCache {
         for ix in 0..MAX_SHADERSTAGE_IMAGES {
             if self.textures[ix].texture != 0 {
                 self.bind_texture(ix, self.textures[ix].target, 0);
-                self.textures[ix] = CachedTexture {
-                    target: 0,
-                    texture: 0,
-                };
+                self.textures[ix] = CachedTexture { target: 0, texture: 0 };
             }
         }
     }

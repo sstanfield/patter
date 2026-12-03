@@ -14,12 +14,13 @@ members = [
     "crates/patter-session",
     "crates/patter-mux",
     "crates/pitter",
+    "crates/patter-miniquad",
     "crates/patter-platform",
     "crates/patter",
     "tools/ucdgen",
     "tools/vtreplay",
 ]
-exclude = ["crates/patter-vt/fuzz", "crates/patter-font/fuzz", "crates/patter-miniquad"]
+exclude = ["crates/patter-vt/fuzz", "crates/patter-font/fuzz"]
 
 [workspace.package]
 version = "0.1.0"

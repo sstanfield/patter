@@ -44,11 +44,8 @@ pub fn load_undocumented_cursor(cursor_name: &str) -> ObjcId {
         let class = class!(NSCursor);
         let sel = Sel::register(cursor_name);
         let has_selector: BOOL = msg_send![class, respondsToSelector: sel];
-        let id: ObjcId = if has_selector != NO {
-            msg_send![class, performSelector: sel]
-        } else {
-            msg_send![class, arrowCursor]
-        };
+        let id: ObjcId =
+            if has_selector != NO { msg_send![class, performSelector: sel] } else { msg_send![class, arrowCursor] };
         id
     }
 }
@@ -60,10 +57,7 @@ pub unsafe fn ccfstr_from_str(inp: &str) -> CFStringRef {
 
 pub unsafe fn cfstring_ref_to_string(cfstring: CFStringRef) -> String {
     let length = CFStringGetLength(cfstring);
-    let range = CFRange {
-        location: 0,
-        length,
-    };
+    let range = CFRange { location: 0, length };
     let mut num_bytes = 0u64;
     let converted = CFStringGetBytes(
         cfstring,
@@ -102,11 +96,9 @@ pub fn load_webkit_cursor(cursor_name_str: &str) -> ObjcId {
         let key_x = str_to_nsstring("hotx");
         let key_y = str_to_nsstring("hoty");
 
-        let cursor_path: ObjcId =
-            msg_send![cursor_root, stringByAppendingPathComponent: cursor_name];
+        let cursor_path: ObjcId = msg_send![cursor_root, stringByAppendingPathComponent: cursor_name];
         let pdf_path: ObjcId = msg_send![cursor_path, stringByAppendingPathComponent: cursor_pdf];
-        let info_path: ObjcId =
-            msg_send![cursor_path, stringByAppendingPathComponent: cursor_plist];
+        let info_path: ObjcId = msg_send![cursor_path, stringByAppendingPathComponent: cursor_plist];
 
         let ns_image: ObjcId = msg_send![class!(NSImage), alloc];
         let () = msg_send![ns_image, initByReferencingFile: pdf_path];
@@ -119,10 +111,7 @@ pub fn load_webkit_cursor(cursor_name_str: &str) -> ObjcId {
 
         let x: ObjcId = msg_send![info, valueForKey: key_x]; //info.valueForKey_(key_x);
         let y: ObjcId = msg_send![info, valueForKey: key_y]; //info.valueForKey_(key_y);
-        let point = NSPoint {
-            x: msg_send![x, doubleValue],
-            y: msg_send![y, doubleValue],
-        };
+        let point = NSPoint { x: msg_send![x, doubleValue], y: msg_send![y, doubleValue] };
         let cursor: ObjcId = msg_send![class!(NSCursor), alloc];
         msg_send![cursor, initWithImage: ns_image hotSpot: point]
     }

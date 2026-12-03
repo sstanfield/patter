@@ -9,8 +9,7 @@ use crate::native::linux_x11::libx11::LibXkbCommon;
 
 pub unsafe fn translate_key(libx11: &mut LibX11, display: *mut Display, scancode: i32) -> KeyCode {
     let mut dummy: libc::c_int = 0;
-    let keysyms =
-        (libx11.XGetKeyboardMapping)(display, scancode as _, 1 as libc::c_int, &mut dummy);
+    let keysyms = (libx11.XGetKeyboardMapping)(display, scancode as _, 1 as libc::c_int, &mut dummy);
     assert!(!keysyms.is_null());
 
     let keysym = *keysyms.offset(0 as libc::c_int as isize);
@@ -165,9 +164,6 @@ pub unsafe fn translate_mouse_button(button: i32) -> MouseButton {
     }
 }
 
-pub unsafe extern "C" fn keysym_to_unicode(
-    libxkbcommon: &mut LibXkbCommon,
-    keysym: super::libx11::KeySym,
-) -> i32 {
+pub unsafe extern "C" fn keysym_to_unicode(libxkbcommon: &mut LibXkbCommon, keysym: super::libx11::KeySym) -> i32 {
     (libxkbcommon.xkb_keysym_to_utf32)(keysym as u32) as i32
 }

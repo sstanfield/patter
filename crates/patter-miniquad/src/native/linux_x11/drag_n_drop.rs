@@ -56,12 +56,8 @@ impl X11DnD {
             vec![data.l[2] as _, data.l[3] as _, data.l[4] as _]
         } else {
             // Otherwise we need to read them from the window property
-            let bytes = super::clipboard::get_property_bytes(
-                libx11,
-                display,
-                self.source,
-                libx11.extensions.xdnd_type_list,
-            );
+            let bytes =
+                super::clipboard::get_property_bytes(libx11, display, self.source, libx11.extensions.xdnd_type_list);
             // Realign the bytes into Atoms
             bytes.align_to::<Atom>().1.to_vec()
         };
@@ -91,9 +87,7 @@ impl X11DnD {
                 window: self.source,
                 display,
                 format: 32,
-                data: ClientMessageData {
-                    l: [window as _, 0, 0, 0, 0],
-                },
+                data: ClientMessageData { l: [window as _, 0, 0, 0, 0] },
             };
 
             // The source window supports the desired format
@@ -149,9 +143,7 @@ impl X11DnD {
                     window: self.source,
                     display,
                     format: 32,
-                    data: ClientMessageData {
-                        l: [window as _, 0, 0, 0, 0],
-                    },
+                    data: ClientMessageData { l: [window as _, 0, 0, 0, 0] },
                 };
                 (libx11.XSendEvent)(
                     display,

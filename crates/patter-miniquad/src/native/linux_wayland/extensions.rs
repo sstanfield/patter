@@ -94,24 +94,14 @@ pub mod wayland_protocol {
         wl_output,
         3,
         [(release, "3", ())],
-        [
-            ("geometry", "iiiiissi"),
-            ("mode", "uiii"),
-            ("done", "2"),
-            ("scale", "2i")
-        ]
+        [("geometry", "iiiiissi"), ("mode", "uiii"), ("done", "2"), ("scale", "2i")]
     );
 
     wayland_interface!(
         wl_seat_interface,
         wl_seat,
         7,
-        [
-            (get_pointer, "n", ()),
-            (get_keyboard, "n", ()),
-            (get_touch, "n", ()),
-            (release, "5", ())
-        ],
+        [(get_pointer, "n", ()), (get_keyboard, "n", ()), (get_touch, "n", ()), (release, "5", ())],
         [("capabilities", "u"), ("name", "2s")]
     );
 }

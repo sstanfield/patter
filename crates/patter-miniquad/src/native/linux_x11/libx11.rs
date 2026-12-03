@@ -485,8 +485,7 @@ pub mod Xlib_h {
         pub window: Window,
     }
     pub type XPointer = *mut libc::c_char;
-    pub type XErrorHandler =
-        Option<unsafe extern "C" fn(_: *mut Display, _: *mut XErrorEvent) -> libc::c_int>;
+    pub type XErrorHandler = Option<unsafe extern "C" fn(_: *mut Display, _: *mut XErrorEvent) -> libc::c_int>;
     #[derive(Copy, Clone)]
     #[repr(C)]
     pub struct XWindowAttributes {
@@ -799,7 +798,7 @@ pub mod Xresource_h {
         pub size: libc::c_uint,
         pub addr: XPointer,
     }
-    use super::Xlib_h::{XPointer, _XrmHashBucketRec};
+    use super::Xlib_h::{_XrmHashBucketRec, XPointer};
 }
 
 #[derive(Copy, Clone)]

@@ -1,18 +1,8 @@
 use super::libx11::{Cursor, Display, LibX11, Window, XColor};
 
-pub unsafe fn create_empty_cursor(
-    display: *mut Display,
-    root: Window,
-    libx11: &mut LibX11,
-) -> Cursor {
-    let mut cursor_color = XColor {
-        pixel: 0 as libc::c_int as libc::c_ulong,
-        red: 0,
-        green: 0,
-        blue: 0,
-        flags: 0,
-        pad: 0,
-    };
+pub unsafe fn create_empty_cursor(display: *mut Display, root: Window, libx11: &mut LibX11) -> Cursor {
+    let mut cursor_color =
+        XColor { pixel: 0 as libc::c_int as libc::c_ulong, red: 0, green: 0, blue: 0, flags: 0, pad: 0 };
 
     let mut cursor_color_data: [libc::c_char; 1] = [0 as libc::c_int as libc::c_char];
     let cursor_pixmap = (libx11.XCreateBitmapFromData)(

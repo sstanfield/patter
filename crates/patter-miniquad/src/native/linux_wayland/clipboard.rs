@@ -34,9 +34,7 @@ impl ClipboardContext {
         self.data_offer.map(|data_offer| {
             let display: &mut WaylandPayload = &mut *self.display;
             let mime_type = std::ffi::CString::new(mime_type).unwrap();
-            display
-                .client
-                .data_offer_receive(display.display, data_offer, mime_type.as_ptr())
+            display.client.data_offer_receive(display.display, data_offer, mime_type.as_ptr())
         })?
     }
 
@@ -49,19 +47,8 @@ impl ClipboardContext {
             let data_source = self.new_data_source();
             // only support copying utf8 strings
             let mime_type = std::ffi::CString::new("UTF8_STRING").unwrap();
-            wl_request!(
-                display.client,
-                data_source,
-                WL_DATA_SOURCE_OFFER,
-                mime_type.as_ptr()
-            );
-            wl_request!(
-                display.client,
-                display.data_device,
-                WL_DATA_DEVICE_SET_SELECTION,
-                data_source,
-                serial
-            );
+            wl_request!(display.client, data_source, WL_DATA_SOURCE_OFFER, mime_type.as_ptr());
+            wl_request!(display.client, display.data_device, WL_DATA_DEVICE_SET_SELECTION, data_source, serial);
         }
     }
 
@@ -124,10 +111,7 @@ unsafe extern "C" fn data_source_handle_send(
 }
 
 // the owned clipboard has been replaced by some other app
-unsafe extern "C" fn data_source_handle_cancelled(
-    _data: *mut c_void,
-    data_source: *mut wl_data_source,
-) {
+unsafe extern "C" fn data_source_handle_cancelled(_data: *mut c_void, data_source: *mut wl_data_source) {
     let ctx = CLIPBOARD.get_mut().unwrap();
     assert!(ctx.data_source == Some(data_source));
     ctx.destroy_data_source();
@@ -142,12 +126,7 @@ impl WaylandClipboard {
         // initialize the global context
         unsafe {
             CLIPBOARD
-                .set(ClipboardContext {
-                    display,
-                    content: String::new(),
-                    data_source: None,
-                    data_offer: None,
-                })
+                .set(ClipboardContext { display, content: String::new(), data_source: None, data_offer: None })
                 .unwrap();
         }
         WaylandClipboard {}

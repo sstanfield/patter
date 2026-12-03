@@ -73,16 +73,8 @@ impl WaylandPayload {
     // the implementation is translated from glfw
     unsafe fn poll_new_event(&mut self, blocking: bool) {
         let mut fds = [
-            libc::pollfd {
-                fd: (self.client.wl_display_get_fd)(self.display),
-                events: libc::POLLIN,
-                revents: 0,
-            },
-            libc::pollfd {
-                fd: self.keyboard_context.timerfd,
-                events: libc::POLLIN,
-                revents: 0,
-            },
+            libc::pollfd { fd: (self.client.wl_display_get_fd)(self.display), events: libc::POLLIN, revents: 0 },
+            libc::pollfd { fd: self.keyboard_context.timerfd, events: libc::POLLIN, revents: 0 },
         ];
         (self.client.wl_display_flush)(self.display);
         while (self.client.wl_display_prepare_read)(self.display) != 0 {
@@ -100,14 +92,7 @@ impl WaylandPayload {
             if fds[1].revents & libc::POLLIN == 1 {
                 let mut count: [libc::size_t; 1] = [0];
                 let n_bits = core::mem::size_of::<libc::size_t>();
-                assert_eq!(
-                    libc::read(
-                        self.keyboard_context.timerfd,
-                        count.as_mut_ptr() as _,
-                        n_bits
-                    ),
-                    n_bits as _
-                );
+                assert_eq!(libc::read(self.keyboard_context.timerfd, count.as_mut_ptr() as _, n_bits), n_bits as _);
                 for _ in 0..count[0] {
                     self.keyboard_context.generate_key_repeat_events(
                         &mut self.xkb,
@@ -130,18 +115,9 @@ impl WaylandPayload {
             libc::EPROTO => {
                 let mut interface: *const wl_interface = std::ptr::null();
                 let mut id = 0;
-                let code = (self.client.wl_display_get_protocol_error)(
-                    self.display,
-                    &mut interface,
-                    &mut id,
-                );
-                let name = core::ffi::CStr::from_ptr((*interface).name)
-                    .to_str()
-                    .unwrap();
-                panic!(
-                    "Wayland protocol error at {}#{} with code {}",
-                    name, id, code
-                )
+                let code = (self.client.wl_display_get_protocol_error)(self.display, &mut interface, &mut id);
+                let name = core::ffi::CStr::from_ptr((*interface).name).to_str().unwrap();
+                panic!("Wayland protocol error at {}#{} with code {}", name, id, code)
             }
             _ => {
                 panic!("Wayland display error with code {}", errno)
@@ -191,11 +167,7 @@ impl WaylandPayload {
                 std::ptr::null_mut::<wl_output>()
             );
         } else {
-            wl_request!(
-                self.client,
-                self.xdg_toplevel,
-                extensions::xdg_shell::xdg_toplevel::unset_fullscreen
-            );
+            wl_request!(self.client, self.xdg_toplevel, extensions::xdg_shell::xdg_toplevel::unset_fullscreen);
         }
     }
 }
@@ -209,10 +181,7 @@ pub enum RepeatInfo {
 impl Default for RepeatInfo {
     // default value copied from winit
     fn default() -> Self {
-        Self::Repeat {
-            delay: Duration::from_millis(200),
-            gap: Duration::from_millis(40),
-        }
+        Self::Repeat { delay: Duration::from_millis(200), gap: Duration::from_millis(40) }
     }
 }
 
@@ -229,14 +198,8 @@ struct KeyboardContext {
 
 fn new_itimerspec() -> libc::itimerspec {
     libc::itimerspec {
-        it_interval: libc::timespec {
-            tv_sec: 0,
-            tv_nsec: 0,
-        },
-        it_value: libc::timespec {
-            tv_sec: 0,
-            tv_nsec: 0,
-        },
+        it_interval: libc::timespec { tv_sec: 0, tv_nsec: 0 },
+        it_value: libc::timespec { tv_sec: 0, tv_nsec: 0 },
     }
 }
 
@@ -362,15 +325,7 @@ impl PointerContext {
                 );
             }
         } else {
-            wl_request!(
-                client,
-                self.pointer,
-                WL_POINTER_SET_CURSOR,
-                serial,
-                std::ptr::null_mut::<wl_surface>(),
-                0,
-                0
-            );
+            wl_request!(client, self.pointer, WL_POINTER_SET_CURSOR, serial, std::ptr::null_mut::<wl_surface>(), 0, 0);
         }
     }
     fn handle_enter(&mut self, client: &mut LibWaylandClient, serial: core::ffi::c_uint) {
@@ -423,8 +378,7 @@ impl PointerContext {
                         self.pointer
                     );
                     assert!(!self.relative_pointer.is_null());
-                    (RELATIVE_POINTER_LISTENER.relative_motion) =
-                        relative_pointer_handle_relative_motion;
+                    (RELATIVE_POINTER_LISTENER.relative_motion) = relative_pointer_handle_relative_motion;
                     (display.client.wl_proxy_add_listener)(
                         self.relative_pointer as _,
                         &RELATIVE_POINTER_LISTENER as *const _ as _,
@@ -469,12 +423,8 @@ unsafe extern "C" fn seat_handle_capabilities(
     let display: &mut WaylandPayload = &mut *(data as *mut _);
 
     if caps & wl_seat_capability_WL_SEAT_CAPABILITY_POINTER != 0 {
-        display.pointer_context.pointer = wl_request_constructor!(
-            display.client,
-            seat,
-            WL_SEAT_GET_POINTER,
-            display.client.wl_pointer_interface
-        );
+        display.pointer_context.pointer =
+            wl_request_constructor!(display.client, seat, WL_SEAT_GET_POINTER, display.client.wl_pointer_interface);
         assert!(!display.pointer_context.pointer.is_null());
         POINTER_LISTENER.enter = pointer_handle_enter;
         POINTER_LISTENER.axis = pointer_handle_axis;
@@ -489,12 +439,8 @@ unsafe extern "C" fn seat_handle_capabilities(
     }
 
     if caps & wl_seat_capability_WL_SEAT_CAPABILITY_KEYBOARD != 0 {
-        display.keyboard = wl_request_constructor!(
-            display.client,
-            seat,
-            WL_SEAT_GET_KEYBOARD,
-            display.client.wl_keyboard_interface
-        );
+        display.keyboard =
+            wl_request_constructor!(display.client, seat, WL_SEAT_GET_KEYBOARD, display.client.wl_keyboard_interface);
         assert!(!display.keyboard.is_null());
         KEYBOARD_LISTENER.enter = keyboard_handle_enter;
         KEYBOARD_LISTENER.keymap = keyboard_handle_keymap;
@@ -502,30 +448,18 @@ unsafe extern "C" fn seat_handle_capabilities(
         KEYBOARD_LISTENER.key = keyboard_handle_key;
         KEYBOARD_LISTENER.modifiers = keyboard_handle_modifiers;
         KEYBOARD_LISTENER.leave = keyboard_handle_leave;
-        (display.client.wl_proxy_add_listener)(
-            display.keyboard as _,
-            &KEYBOARD_LISTENER as *const _ as _,
-            data,
-        );
+        (display.client.wl_proxy_add_listener)(display.keyboard as _, &KEYBOARD_LISTENER as *const _ as _, data);
     }
 
     if caps & wl_seat_capability_WL_SEAT_CAPABILITY_TOUCH != 0 {
-        display.touch = wl_request_constructor!(
-            display.client,
-            seat,
-            WL_SEAT_GET_TOUCH,
-            display.client.wl_touch_interface
-        );
+        display.touch =
+            wl_request_constructor!(display.client, seat, WL_SEAT_GET_TOUCH, display.client.wl_touch_interface);
         assert!(!display.touch.is_null());
         TOUCH_LISTENER.down = touch_handle_down;
         TOUCH_LISTENER.up = touch_handle_up;
         TOUCH_LISTENER.motion = touch_handle_motion;
         TOUCH_LISTENER.cancel = touch_handle_cancel;
-        (display.client.wl_proxy_add_listener)(
-            display.touch as _,
-            &TOUCH_LISTENER as *const _ as _,
-            data,
-        );
+        (display.client.wl_proxy_add_listener)(display.touch as _, &TOUCH_LISTENER as *const _ as _, data);
     }
 }
 
@@ -552,22 +486,12 @@ unsafe extern "C" fn keyboard_handle_keymap(
     size: u32,
 ) {
     let display: &mut WaylandPayload = &mut *(data as *mut _);
-    let map_shm = libc::mmap(
-        std::ptr::null_mut::<std::ffi::c_void>(),
-        size as usize,
-        libc::PROT_READ,
-        libc::MAP_PRIVATE,
-        fd,
-        0,
-    );
+    let map_shm =
+        libc::mmap(std::ptr::null_mut::<std::ffi::c_void>(), size as usize, libc::PROT_READ, libc::MAP_PRIVATE, fd, 0);
     assert!(map_shm != libc::MAP_FAILED);
     (display.xkb.xkb_keymap_unref)(display.keymap.xkb_keymap);
-    display.keymap.xkb_keymap = (display.xkb.xkb_keymap_new_from_string)(
-        display.xkb_context,
-        map_shm as *mut libc::FILE,
-        1,
-        0,
-    );
+    display.keymap.xkb_keymap =
+        (display.xkb.xkb_keymap_new_from_string)(display.xkb_context, map_shm as *mut libc::FILE, 1, 0);
     libc::munmap(map_shm, size as usize);
     libc::close(fd);
     display.keymap.cache_mod_indices(&mut display.xkb);
@@ -651,15 +575,7 @@ unsafe extern "C" fn keyboard_handle_modifiers(
     group: u32,
 ) {
     let display: &mut WaylandPayload = &mut *(data as *mut _);
-    (display.xkb.xkb_state_update_mask)(
-        display.xkb_state,
-        mods_depressed,
-        mods_latched,
-        mods_locked,
-        0,
-        0,
-        group,
-    );
+    (display.xkb.xkb_state_update_mask)(display.xkb_state, mods_depressed, mods_latched, mods_locked, 0, 0, group);
 }
 unsafe extern "C" fn keyboard_handle_repeat_info(
     data: *mut ::core::ffi::c_void,
@@ -689,9 +605,7 @@ unsafe extern "C" fn pointer_handle_enter(
     let display: &mut WaylandPayload = &mut *(data as *mut _);
     display.focused_window = surface;
     if surface == display.surface {
-        display
-            .pointer_context
-            .handle_enter(&mut display.client, serial);
+        display.pointer_context.handle_enter(&mut display.client, serial);
     }
 }
 
@@ -739,9 +653,7 @@ unsafe extern "C" fn pointer_handle_button(
             274 => MouseButton::Middle,
             _ => MouseButton::Unknown,
         };
-        display
-            .events
-            .push(WaylandEvent::PointerButton(button, state == 1));
+        display.events.push(WaylandEvent::PointerButton(button, state == 1));
     }
 }
 unsafe extern "C" fn pointer_handle_axis(
@@ -815,12 +727,7 @@ unsafe extern "C" fn touch_handle_down(
         let x = wl_fixed_to_double(x) * d.dpi_scale;
         let y = wl_fixed_to_double(y) * d.dpi_scale;
         display.touch_positions.insert(id, (x, y));
-        display.events.push(WaylandEvent::Touch(
-            crate::TouchPhase::Started,
-            id as _,
-            x,
-            y,
-        ));
+        display.events.push(WaylandEvent::Touch(crate::TouchPhase::Started, id as _, x, y));
     }
 }
 
@@ -838,9 +745,7 @@ unsafe extern "C" fn touch_handle_motion(
         let x = wl_fixed_to_double(x) * d.dpi_scale;
         let y = wl_fixed_to_double(y) * d.dpi_scale;
         display.touch_positions.insert(id, (x, y));
-        display
-            .events
-            .push(WaylandEvent::Touch(crate::TouchPhase::Moved, id as _, x, y));
+        display.events.push(WaylandEvent::Touch(crate::TouchPhase::Moved, id as _, x, y));
     }
 }
 
@@ -854,9 +759,7 @@ unsafe extern "C" fn touch_handle_up(
     let display: &mut WaylandPayload = &mut *(data as *mut _);
     if display.focused_window == display.surface {
         if let Some((x, y)) = display.touch_positions.remove(&id) {
-            display
-                .events
-                .push(WaylandEvent::Touch(crate::TouchPhase::Ended, id as _, x, y));
+            display.events.push(WaylandEvent::Touch(crate::TouchPhase::Ended, id as _, x, y));
         }
     }
 }
@@ -864,12 +767,7 @@ unsafe extern "C" fn touch_handle_up(
 unsafe extern "C" fn touch_handle_cancel(data: *mut std::ffi::c_void, _touch: *mut wl_touch) {
     let display: &mut WaylandPayload = &mut *(data as *mut _);
     for (id, (x, y)) in display.touch_positions.drain() {
-        display.events.push(WaylandEvent::Touch(
-            crate::TouchPhase::Cancelled,
-            id as _,
-            x,
-            y,
-        ));
+        display.events.push(WaylandEvent::Touch(crate::TouchPhase::Cancelled, id as _, x, y));
     }
 }
 
@@ -885,12 +783,9 @@ unsafe extern "C" fn registry_add_object(
     let interface = std::ffi::CStr::from_ptr(interface).to_str().unwrap();
     match interface {
         "wl_output" => {
-            let wl_output: *mut wl_output = display.client.wl_registry_bind(
-                registry,
-                name,
-                display.client.wl_output_interface,
-                3.min(version),
-            ) as _;
+            let wl_output: *mut wl_output =
+                display.client.wl_registry_bind(registry, name, display.client.wl_output_interface, 3.min(version))
+                    as _;
             assert!(!wl_output.is_null());
             OUTPUT_LISTENER.scale = output_handle_scale;
             (display.client.wl_proxy_add_listener)(
@@ -900,12 +795,9 @@ unsafe extern "C" fn registry_add_object(
             );
         }
         "wl_compositor" => {
-            display.compositor = display.client.wl_registry_bind(
-                registry,
-                name,
-                display.client.wl_compositor_interface,
-                3.min(version),
-            ) as _;
+            display.compositor =
+                display.client.wl_registry_bind(registry, name, display.client.wl_compositor_interface, 3.min(version))
+                    as _;
             assert!(!display.compositor.is_null());
             display.surface = wl_request_constructor!(
                 display.client,
@@ -916,21 +808,13 @@ unsafe extern "C" fn registry_add_object(
             assert!(!display.surface.is_null());
         }
         "wl_subcompositor" => {
-            display.subcompositor = display.client.wl_registry_bind(
-                registry,
-                name,
-                display.client.wl_subcompositor_interface,
-                1,
-            ) as _;
+            display.subcompositor =
+                display.client.wl_registry_bind(registry, name, display.client.wl_subcompositor_interface, 1) as _;
             assert!(!display.subcompositor.is_null());
         }
         "xdg_wm_base" => {
-            display.xdg_wm_base = display.client.wl_registry_bind(
-                registry,
-                name,
-                &extensions::xdg_shell::xdg_wm_base_interface,
-                1,
-            ) as _;
+            display.xdg_wm_base =
+                display.client.wl_registry_bind(registry, name, &extensions::xdg_shell::xdg_wm_base_interface, 1) as _;
             assert!(!display.xdg_wm_base.is_null());
             XDG_WM_BASE_LISTENER.ping = xdg_wm_base_handle_ping;
             (display.client.wl_proxy_add_listener)(
@@ -948,12 +832,9 @@ unsafe extern "C" fn registry_add_object(
             ) as _;
         }
         "wp_viewporter" => {
-            display.viewporter = display.client.wl_registry_bind(
-                registry,
-                name,
-                &extensions::viewporter::wp_viewporter_interface,
-                1,
-            ) as _;
+            display.viewporter =
+                display.client.wl_registry_bind(registry, name, &extensions::viewporter::wp_viewporter_interface, 1)
+                    as _;
         }
         "wp_cursor_shape_manager_v1" => {
             display.pointer_context.cursor_shape_manager = display.client.wl_registry_bind(
@@ -980,35 +861,20 @@ unsafe extern "C" fn registry_add_object(
             ) as _;
         }
         "wl_shm" => {
-            display.shm =
-                display
-                    .client
-                    .wl_registry_bind(registry, name, display.client.wl_shm_interface, 1)
-                    as _;
+            display.shm = display.client.wl_registry_bind(registry, name, display.client.wl_shm_interface, 1) as _;
         }
         "wl_seat" => {
             let seat_version = 4.min(version);
-            display.seat = display.client.wl_registry_bind(
-                registry,
-                name,
-                display.client.wl_seat_interface,
-                seat_version,
-            ) as _;
+            display.seat =
+                display.client.wl_registry_bind(registry, name, display.client.wl_seat_interface, seat_version) as _;
             assert!(!display.seat.is_null());
             SEAT_LISTENER.capabilities = seat_handle_capabilities;
-            (display.client.wl_proxy_add_listener)(
-                display.seat as _,
-                &SEAT_LISTENER as *const _ as _,
-                data,
-            );
+            (display.client.wl_proxy_add_listener)(display.seat as _, &SEAT_LISTENER as *const _ as _, data);
         }
         "wl_data_device_manager" => {
-            display.data_device_manager = display.client.wl_registry_bind(
-                registry,
-                name,
-                display.client.wl_data_device_manager_interface,
-                3,
-            ) as _;
+            display.data_device_manager =
+                display.client.wl_registry_bind(registry, name, display.client.wl_data_device_manager_interface, 3)
+                    as _;
             assert!(!display.data_device_manager.is_null());
         }
 
@@ -1024,12 +890,7 @@ unsafe extern "C" fn xdg_wm_base_handle_ping(
     assert!(!data.is_null());
     let payload: &mut WaylandPayload = &mut *(data as *mut _);
 
-    wl_request!(
-        payload.client,
-        toplevel,
-        extensions::xdg_shell::xdg_wm_base::pong,
-        serial
-    );
+    wl_request!(payload.client, toplevel, extensions::xdg_shell::xdg_wm_base::pong, serial);
 }
 
 unsafe extern "C" fn data_device_handle_data_offer(
@@ -1040,11 +901,7 @@ unsafe extern "C" fn data_device_handle_data_offer(
     DATA_OFFER_LISTENER.source_actions = drag_n_drop::data_offer_handle_source_actions;
     let display: &mut WaylandPayload = &mut *(data as *mut _);
     assert_eq!(data_device, display.data_device);
-    (display.client.wl_proxy_add_listener)(
-        data_offer as _,
-        &DATA_OFFER_LISTENER as *const _ as _,
-        data,
-    );
+    (display.client.wl_proxy_add_listener)(data_offer as _, &DATA_OFFER_LISTENER as *const _ as _, data);
 }
 
 pub fn run<F>(conf: &crate::conf::Conf, f: &mut Option<F>) -> Option<()>
@@ -1062,12 +919,8 @@ where
             return None;
         }
 
-        let registry: *mut wl_registry = wl_request_constructor!(
-            client,
-            wdisplay,
-            WL_DISPLAY_GET_REGISTRY,
-            client.wl_registry_interface
-        );
+        let registry: *mut wl_registry =
+            wl_request_constructor!(client, wdisplay, WL_DISPLAY_GET_REGISTRY, client.wl_registry_interface);
         assert!(!registry.is_null());
 
         let xkb_context = (xkb.xkb_context_new)(0);
@@ -1140,25 +993,13 @@ where
         {
             // At this point we have been told the dpi_scale
             let d = crate::native_display().try_lock().unwrap();
-            display.egl_window = (display.egl.wl_egl_window_create)(
-                display.surface as _,
-                d.screen_width,
-                d.screen_height,
-            );
-            wl_request!(
-                display.client,
-                display.surface,
-                WL_SURFACE_SET_BUFFER_SCALE,
-                d.dpi_scale as i32
-            );
+            display.egl_window =
+                (display.egl.wl_egl_window_create)(display.surface as _, d.screen_width, d.screen_height);
+            wl_request!(display.client, display.surface, WL_SURFACE_SET_BUFFER_SCALE, d.dpi_scale as i32);
         }
 
-        let egl_surface = (libegl.eglCreateWindowSurface)(
-            egl_display,
-            config,
-            display.egl_window as _,
-            std::ptr::null_mut(),
-        );
+        let egl_surface =
+            (libegl.eglCreateWindowSurface)(egl_display, config, display.egl_window as _, std::ptr::null_mut());
 
         if egl_surface.is_null() {
             // == EGL_NO_SURFACE
@@ -1180,11 +1021,7 @@ where
         display.decorations = decorations::Decorations::new(&mut display, conf);
         assert!(!display.xdg_toplevel.is_null());
 
-        display.decorations.set_title(
-            &mut display.client,
-            display.xdg_toplevel,
-            conf.window_title.as_str(),
-        );
+        display.decorations.set_title(&mut display.client, display.xdg_toplevel, conf.window_title.as_str());
 
         let wm_class = std::ffi::CString::new(conf.platform.linux_wm_class).unwrap();
         wl_request!(
@@ -1195,17 +1032,10 @@ where
         );
 
         if !conf.window_resizable {
-            for set_size in [
-                extensions::xdg_shell::xdg_toplevel::set_max_size,
-                extensions::xdg_shell::xdg_toplevel::set_min_size,
-            ] {
-                wl_request!(
-                    display.client,
-                    display.xdg_toplevel,
-                    set_size,
-                    conf.window_width,
-                    conf.window_height
-                );
+            for set_size in
+                [extensions::xdg_shell::xdg_toplevel::set_max_size, extensions::xdg_shell::xdg_toplevel::set_min_size]
+            {
+                wl_request!(display.client, display.xdg_toplevel, set_size, conf.window_width, conf.window_height);
             }
         }
 
@@ -1232,9 +1062,7 @@ where
                     Request::ScheduleUpdate => display.update_requested = true,
                     Request::SetMouseCursor(icon) => {
                         cursor_icon = icon;
-                        display
-                            .pointer_context
-                            .set_cursor(&mut display.client, cursor_visible.then_some(cursor_icon));
+                        display.pointer_context.set_cursor(&mut display.client, cursor_visible.then_some(cursor_icon));
                     }
                     Request::SetCursorGrab(grab) => {
                         let payload = &mut display as *mut _ as _;
@@ -1242,9 +1070,7 @@ where
                     }
                     Request::ShowMouse(show) => {
                         cursor_visible = show;
-                        display
-                            .pointer_context
-                            .set_cursor(&mut display.client, cursor_visible.then_some(cursor_icon));
+                        display.pointer_context.set_cursor(&mut display.client, cursor_visible.then_some(cursor_icon));
                     }
                     // TODO: implement the other events
                     _ => (),
@@ -1261,12 +1087,8 @@ where
                     WaylandEvent::KeyDown(keycode, keymods, repeat) => {
                         event_handler.key_down_event(keycode, keymods, repeat)
                     }
-                    WaylandEvent::KeyUp(keycode, keymods) => {
-                        event_handler.key_up_event(keycode, keymods)
-                    }
-                    WaylandEvent::Char(chr, keymods, repeat) => {
-                        event_handler.char_event(chr, keymods, repeat)
-                    }
+                    WaylandEvent::KeyUp(keycode, keymods) => event_handler.key_up_event(keycode, keymods),
+                    WaylandEvent::Char(chr, keymods, repeat) => event_handler.char_event(chr, keymods, repeat),
                     WaylandEvent::PointerMotion(x, y) => {
                         event_handler.mouse_motion_event(x, y);
                     }
@@ -1282,12 +1104,8 @@ where
                         }
                     }
                     WaylandEvent::PointerAxis(x, y) => event_handler.mouse_wheel_event(x, y),
-                    WaylandEvent::Touch(phase, id, x, y) => {
-                        event_handler.touch_event(phase, id, x, y)
-                    }
-                    WaylandEvent::Resize(width, height) => {
-                        event_handler.resize_event(width, height)
-                    }
+                    WaylandEvent::Touch(phase, id, x, y) => event_handler.touch_event(phase, id, x, y),
+                    WaylandEvent::Resize(width, height) => event_handler.resize_event(width, height),
                     WaylandEvent::WindowMinimized => event_handler.window_minimized_event(),
                     WaylandEvent::WindowRestored => event_handler.window_restored_event(),
                     WaylandEvent::FilesDropped(filenames) => {

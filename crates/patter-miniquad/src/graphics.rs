@@ -71,18 +71,11 @@ pub struct UniformBlockLayout {
 
 impl UniformDesc {
     pub fn new(name: &str, uniform_type: UniformType) -> UniformDesc {
-        UniformDesc {
-            name: name.to_string(),
-            uniform_type,
-            array_count: 1,
-        }
+        UniformDesc { name: name.to_string(), uniform_type, array_count: 1 }
     }
 
     pub fn array(self, array_count: usize) -> UniformDesc {
-        UniformDesc {
-            array_count,
-            ..self
-        }
+        UniformDesc { array_count, ..self }
     }
 }
 
@@ -218,11 +211,7 @@ pub struct BufferLayout {
 
 impl Default for BufferLayout {
     fn default() -> BufferLayout {
-        BufferLayout {
-            stride: 0,
-            step_func: VertexStep::PerVertex,
-            step_rate: 1,
-        }
+        BufferLayout { stride: 0, step_func: VertexStep::PerVertex, step_rate: 1 }
     }
 }
 
@@ -247,17 +236,8 @@ impl VertexAttribute {
         Self::with_buffer(name, format, 0)
     }
 
-    pub const fn with_buffer(
-        name: &'static str,
-        format: VertexFormat,
-        buffer_index: usize,
-    ) -> VertexAttribute {
-        VertexAttribute {
-            name,
-            format,
-            buffer_index,
-            gl_pass_as_float: true,
-        }
+    pub const fn with_buffer(name: &'static str, format: VertexFormat, buffer_index: usize) -> VertexAttribute {
+        VertexAttribute { name, format, buffer_index, gl_pass_as_float: true }
     }
 }
 
@@ -302,10 +282,9 @@ impl From<std::ffi::NulError> for ShaderError {
 impl Display for ShaderError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::CompilationError {
-                shader_type,
-                error_message,
-            } => write!(f, "{shader_type} shader error:\n{error_message}"),
+            Self::CompilationError { shader_type, error_message } => {
+                write!(f, "{shader_type} shader error:\n{error_message}")
+            }
             Self::LinkError(msg) => write!(f, "Link shader error:\n{msg}"),
             Self::FFINulError(e) => write!(f, "{e}"),
         }
@@ -466,11 +445,7 @@ pub struct BlendState {
 
 impl BlendState {
     pub fn new(equation: Equation, sfactor: BlendFactor, dfactor: BlendFactor) -> BlendState {
-        BlendState {
-            equation,
-            sfactor,
-            dfactor,
-        }
+        BlendState { equation, sfactor, dfactor }
     }
 }
 
@@ -539,30 +514,18 @@ type ColorMask = (bool, bool, bool, bool);
 
 pub enum PassAction {
     Nothing,
-    Clear {
-        color: Option<(f32, f32, f32, f32)>,
-        depth: Option<f32>,
-        stencil: Option<i32>,
-    },
+    Clear { color: Option<(f32, f32, f32, f32)>, depth: Option<f32>, stencil: Option<i32> },
 }
 
 impl PassAction {
     pub fn clear_color(r: f32, g: f32, b: f32, a: f32) -> PassAction {
-        PassAction::Clear {
-            color: Some((r, g, b, a)),
-            depth: Some(1.),
-            stencil: None,
-        }
+        PassAction::Clear { color: Some((r, g, b, a)), depth: Some(1.), stencil: None }
     }
 }
 
 impl Default for PassAction {
     fn default() -> PassAction {
-        PassAction::Clear {
-            color: Some((0.0, 0.0, 0.0, 0.0)),
-            depth: Some(1.),
-            stencil: None,
-        }
+        PassAction::Clear { color: Some((0.0, 0.0, 0.0, 0.0)), depth: Some(1.), stencil: None }
     }
 }
 
@@ -586,10 +549,7 @@ pub struct Features {
 
 impl Default for Features {
     fn default() -> Features {
-        Features {
-            instancing: true,
-            resolve_attachments: true,
-        }
+        Features { instancing: true, resolve_attachments: true }
     }
 }
 
@@ -998,10 +958,7 @@ impl<'a> BufferSource<'a> {
     /// For vertex buffers it is OK to use `empty::<u8>(byte_size);`
     pub fn empty<T>(size: usize) -> BufferSource<'a> {
         let element_size = std::mem::size_of::<T>();
-        BufferSource::Empty {
-            size: size * std::mem::size_of::<T>(),
-            element_size,
-        }
+        BufferSource::Empty { size: size * std::mem::size_of::<T>(), element_size }
     }
 
     pub fn slice<T>(data: &'a [T]) -> BufferSource<'a> {
@@ -1090,9 +1047,7 @@ impl ContextInfo {
     pub fn has_integer_attributes(&self) -> bool {
         match self.backend {
             Backend::Metal => true,
-            Backend::OpenGl => {
-                self.glsl_support.v150 | self.glsl_support.v300es | self.glsl_support.v330
-            }
+            Backend::OpenGl => self.glsl_support.v150 | self.glsl_support.v300es | self.glsl_support.v330,
         }
     }
 }
@@ -1123,25 +1078,12 @@ pub trait RenderingBackend {
     /// let shader = ctx.new_shader(ShaderSource::Glsl {...}, ...);
     /// ```
     /// for GL-only.
-    fn new_shader(
-        &mut self,
-        shader: ShaderSource,
-        meta: ShaderMeta,
-    ) -> Result<ShaderId, ShaderError>;
-    fn new_texture(
-        &mut self,
-        access: TextureAccess,
-        data: TextureSource,
-        params: TextureParams,
-    ) -> TextureId;
+    fn new_shader(&mut self, shader: ShaderSource, meta: ShaderMeta) -> Result<ShaderId, ShaderError>;
+    fn new_texture(&mut self, access: TextureAccess, data: TextureSource, params: TextureParams) -> TextureId;
     fn new_render_texture(&mut self, params: TextureParams) -> TextureId {
         self.new_texture(TextureAccess::RenderTarget, TextureSource::Empty, params)
     }
-    fn new_texture_from_data_and_format(
-        &mut self,
-        bytes: &[u8],
-        params: TextureParams,
-    ) -> TextureId {
+    fn new_texture_from_data_and_format(&mut self, bytes: &[u8], params: TextureParams) -> TextureId {
         self.new_texture(TextureAccess::Static, TextureSource::Bytes(bytes), params)
     }
     fn new_texture_from_rgba8(&mut self, width: u16, height: u16, bytes: &[u8]) -> TextureId {
@@ -1178,21 +1120,11 @@ pub trait RenderingBackend {
         let (width, height) = self.texture_size(texture);
         self.texture_update_part(texture, 0 as _, 0 as _, width as _, height as _, bytes)
     }
-    fn texture_set_filter(
-        &mut self,
-        texture: TextureId,
-        filter: FilterMode,
-        mipmap_filter: MipmapFilterMode,
-    ) {
+    fn texture_set_filter(&mut self, texture: TextureId, filter: FilterMode, mipmap_filter: MipmapFilterMode) {
         self.texture_set_min_filter(texture, filter, mipmap_filter);
         self.texture_set_mag_filter(texture, filter);
     }
-    fn texture_set_min_filter(
-        &mut self,
-        texture: TextureId,
-        filter: FilterMode,
-        mipmap_filter: MipmapFilterMode,
-    );
+    fn texture_set_min_filter(&mut self, texture: TextureId, filter: FilterMode, mipmap_filter: MipmapFilterMode);
     fn texture_set_mag_filter(&mut self, texture: TextureId, filter: FilterMode);
     fn texture_set_wrap(&mut self, texture: TextureId, wrap_x: TextureWrap, wrap_y: TextureWrap);
     /// Metal-specific note: if texture was created without `params.generate_mipmaps`
@@ -1212,11 +1144,7 @@ pub trait RenderingBackend {
         height: i32,
         bytes: &[u8],
     );
-    fn new_render_pass(
-        &mut self,
-        color_img: TextureId,
-        depth_img: Option<TextureId>,
-    ) -> RenderPass {
+    fn new_render_pass(&mut self, color_img: TextureId, depth_img: Option<TextureId>) -> RenderPass {
         self.new_render_pass_mrt(&[color_img], None, depth_img)
     }
     /// Same as "new_render_pass", but allows multiple color attachments.
@@ -1278,8 +1206,7 @@ pub trait RenderingBackend {
     ///        BufferSource::slice(&vertices),
     ///    );
     /// ```
-    fn new_buffer(&mut self, type_: BufferType, usage: BufferUsage, data: BufferSource)
-        -> BufferId;
+    fn new_buffer(&mut self, type_: BufferType, usage: BufferUsage, data: BufferSource) -> BufferId;
     fn buffer_update(&mut self, buffer: BufferId, data: BufferSource);
 
     /// Size of buffer in bytes.
@@ -1329,11 +1256,7 @@ pub trait RenderingBackend {
     );
 
     fn apply_bindings(&mut self, bindings: &Bindings) {
-        self.apply_bindings_from_slice(
-            &bindings.vertex_buffers,
-            bindings.index_buffer,
-            &bindings.images,
-        );
+        self.apply_bindings_from_slice(&bindings.vertex_buffers, bindings.index_buffer, &bindings.images);
     }
 
     fn apply_uniforms(&mut self, uniforms: UniformsSource) {
@@ -1341,12 +1264,7 @@ pub trait RenderingBackend {
     }
     fn apply_uniforms_from_bytes(&mut self, uniform_ptr: *const u8, size: usize);
 
-    fn clear(
-        &mut self,
-        color: Option<(f32, f32, f32, f32)>,
-        depth: Option<f32>,
-        stencil: Option<i32>,
-    );
+    fn clear(&mut self, color: Option<(f32, f32, f32, f32)>, depth: Option<f32>, stencil: Option<i32>);
     /// start rendering to the default frame buffer
     fn begin_default_pass(&mut self, action: PassAction);
     /// start rendering to an offscreen framebuffer

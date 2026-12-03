@@ -39,13 +39,7 @@ pub(super) unsafe extern "C" fn data_device_handle_enter(
     display.drag_n_drop.data_offer = Some(data_offer);
     // only accept utf8 strings
     let mime_type = std::ffi::CString::new("UTF8_STRING").unwrap();
-    wl_request!(
-        display.client,
-        data_offer,
-        WL_DATA_OFFER_ACCEPT,
-        serial,
-        mime_type.as_ptr()
-    );
+    wl_request!(display.client, data_offer, WL_DATA_OFFER_ACCEPT, serial, mime_type.as_ptr());
 }
 
 pub(super) unsafe extern "C" fn data_device_handle_leave(
@@ -66,11 +60,7 @@ pub(super) unsafe extern "C" fn data_device_handle_drop(
     assert_eq!(data_device, display.data_device);
     if let Some(data_offer) = display.drag_n_drop.data_offer {
         let mime_type = std::ffi::CString::new("UTF8_STRING").unwrap();
-        if let Some(bytes) =
-            display
-                .client
-                .data_offer_receive(display.display, data_offer, mime_type.as_ptr())
-        {
+        if let Some(bytes) = display.client.data_offer_receive(display.display, data_offer, mime_type.as_ptr()) {
             // Doing `data_offer.finish` here sometimes causes "premature finish error"
             // No idea why so we just delete the data_offer directly
             // wl_request!(display.client, data_offer, WL_DATA_OFFER_FINISH);

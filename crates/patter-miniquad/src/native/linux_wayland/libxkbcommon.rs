@@ -81,13 +81,7 @@ pub mod libxkbcommon_ex {
 
     impl Default for XkbKeymap {
         fn default() -> Self {
-            XkbKeymap {
-                xkb_keymap: std::ptr::null_mut(),
-                shift: 0,
-                ctrl: 0,
-                alt: 0,
-                logo: 0,
-            }
+            XkbKeymap { xkb_keymap: std::ptr::null_mut(), shift: 0, ctrl: 0, alt: 0, logo: 0 }
         }
     }
 
@@ -102,11 +96,7 @@ pub mod libxkbcommon_ex {
             let logo = std::ffi::CString::new(XKB_MOD_NAME_LOGO).unwrap();
             self.logo = (libxkb.xkb_keymap_mod_get_index)(self.xkb_keymap, logo.as_ptr());
         }
-        pub unsafe fn get_keymods(
-            &self,
-            libxkb: &mut LibXkbCommon,
-            xkb_state: *mut xkb_state,
-        ) -> KeyMods {
+        pub unsafe fn get_keymods(&self, libxkb: &mut LibXkbCommon, xkb_state: *mut xkb_state) -> KeyMods {
             let mut mods = KeyMods::default();
             let is_active = libxkb.xkb_state_mod_index_is_active;
             if (is_active)(xkb_state, self.shift, XKB_STATE_MODS_EFFECTIVE) == 1 {

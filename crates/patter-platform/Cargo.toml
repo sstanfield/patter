@@ -9,8 +9,8 @@ publish = false
 
 [dependencies]
 patter-keys = { path = "../patter-keys" }
-# Pinned like Turbo Ferret's; see tf-updates.md for what patter needs from it.
-miniquad = "=0.4.11"
+# patter's own copy of miniquad 0.4.11 (D-102), trimmed to what patter runs on.
+miniquad = { package = "patter-miniquad", path = "../patter-miniquad" }
 
 # The native macOS backend (decision D-52): AppKit window and events, a
 # CAMetalLayer for patter-render-metal.

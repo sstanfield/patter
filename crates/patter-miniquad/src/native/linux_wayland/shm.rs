@@ -1,6 +1,6 @@
 use super::libwayland_client::{
-    wl_buffer, wl_proxy, wl_shm, wl_shm_format_WL_SHM_FORMAT_ARGB8888, wl_shm_pool,
-    LibWaylandClient, WL_SHM_CREATE_POOL, WL_SHM_POOL_CREATE_BUFFER, WL_SHM_POOL_DESTROY,
+    wl_buffer, wl_proxy, wl_shm, wl_shm_format_WL_SHM_FORMAT_ARGB8888, wl_shm_pool, LibWaylandClient,
+    WL_SHM_CREATE_POOL, WL_SHM_POOL_CREATE_BUFFER, WL_SHM_POOL_DESTROY,
 };
 use crate::wl_request_constructor;
 
@@ -50,28 +50,16 @@ pub unsafe fn create_shm_buffer(
     if fd < 0 {
         panic!("Failed to create temporary file");
     }
-    let data = libc::mmap(
-        std::ptr::null_mut(),
-        length as _,
-        libc::PROT_READ | libc::PROT_WRITE,
-        libc::MAP_SHARED,
-        fd,
-        0,
-    );
+    let data =
+        libc::mmap(std::ptr::null_mut(), length as _, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_SHARED, fd, 0);
 
     if data == -1 as _ {
         libc::close(fd);
         panic!("Failed to mmap temporary file");
     }
 
-    let pool = wl_request_constructor!(
-        libwayland,
-        shm,
-        WL_SHM_CREATE_POOL,
-        libwayland.wl_shm_pool_interface,
-        fd,
-        length
-    );
+    let pool =
+        wl_request_constructor!(libwayland, shm, WL_SHM_CREATE_POOL, libwayland.wl_shm_pool_interface, fd, length);
     libc::close(fd);
 
     let target = data as *mut u8;

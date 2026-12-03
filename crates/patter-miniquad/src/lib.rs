@@ -1,10 +1,32 @@
-#![doc = include_str!("../README.md")]
+//! patter's window and OpenGL layer for X11 and Wayland: a trimmed copy of
+//! miniquad 0.4.11 by Fedor Logachev and its contributors
+//! (<https://github.com/not-fl3/miniquad>, MIT OR Apache-2.0). `VENDORED.md`
+//! next to the manifest says what was taken and why; upstream's own
+//! description is `README.upstream.md`.
+//!
+//! The library keeps the name `miniquad`. patter uses it through
+//! `patter-platform` (`mq.rs`: the window, events, the clipboard) and
+//! `patter-render-miniquad` (the OpenGL renderer).
 #![allow(
     clippy::collapsible_if,
     clippy::collapsible_else_if,
     clippy::unused_unit,
     clippy::identity_op,
     clippy::missing_safety_doc
+)]
+// What clippy says of upstream's code beyond the lints upstream allowed
+// itself (above). Each line here is a debt: the review of this crate
+// (D-102) removes them one by one, with the code they hide.
+#![allow(
+    clippy::not_unsafe_ptr_arg_deref,
+    clippy::unnecessary_map_or,
+    clippy::needless_range_loop,
+    clippy::mut_from_ref,
+    clippy::result_large_err,
+    clippy::missing_transmute_annotations,
+    clippy::macro_metavars_in_unsafe,
+    clippy::collapsible_match,
+    clippy::unnecessary_unwrap
 )]
 
 pub mod conf;
@@ -34,10 +56,7 @@ pub(crate) struct ResourceManager<T> {
 
 impl<T> Default for ResourceManager<T> {
     fn default() -> Self {
-        Self {
-            id: 0,
-            resources: HashMap::new(),
-        }
+        Self { id: 0, resources: HashMap::new() }
     }
 }
 
@@ -71,9 +90,7 @@ pub mod date {
     pub fn now() -> f64 {
         use std::time::SystemTime;
 
-        let time = SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap_or_else(|e| panic!("{}", e));
+        let time = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_else(|e| panic!("{}", e));
         time.as_secs_f64()
     }
 }
@@ -85,14 +102,11 @@ use std::sync::{Mutex, OnceLock};
 static NATIVE_DISPLAY: OnceLock<Mutex<native::NativeDisplayData>> = OnceLock::new();
 
 fn set_display(display: native::NativeDisplayData) {
-    NATIVE_DISPLAY
-        .set(Mutex::new(display))
-        .unwrap_or_else(|_| panic!("NATIVE_DISPLAY already set"));
+    NATIVE_DISPLAY.set(Mutex::new(display)).unwrap_or_else(|_| panic!("NATIVE_DISPLAY already set"));
 }
 fn native_display() -> &'static Mutex<native::NativeDisplayData> {
-    NATIVE_DISPLAY
-        .get()
-        .expect("Backend has not initialized NATIVE_DISPLAY yet.") //|| Mutex::new(Default::default()))
+    NATIVE_DISPLAY.get().expect("Backend has not initialized NATIVE_DISPLAY yet.")
+    //|| Mutex::new(Default::default()))
 }
 
 /// Window and associated to window rendering context related functions.
@@ -191,9 +205,7 @@ pub mod window {
     /// TODO: implement window focus events
     pub fn set_cursor_grab(grab: bool) {
         let d = native_display().lock().unwrap();
-        d.native_requests
-            .send(native::Request::SetCursorGrab(grab))
-            .unwrap();
+        d.native_requests.send(native::Request::SetCursorGrab(grab)).unwrap();
     }
 
     /// With `conf.platform.blocking_event_loop`, `schedule_update` called from an
@@ -203,43 +215,30 @@ pub mod window {
     /// Does nothing without `conf.platform.blocking_event_loop`.
     pub fn schedule_update() {
         let d = native_display().lock().unwrap();
-        d.native_requests
-            .send(native::Request::ScheduleUpdate)
-            .unwrap();
+        d.native_requests.send(native::Request::ScheduleUpdate).unwrap();
     }
 
     /// Show or hide the mouse cursor
     pub fn show_mouse(shown: bool) {
         let d = native_display().lock().unwrap();
-        d.native_requests
-            .send(native::Request::ShowMouse(shown))
-            .unwrap();
+        d.native_requests.send(native::Request::ShowMouse(shown)).unwrap();
     }
 
     /// Set the mouse cursor icon.
     pub fn set_mouse_cursor(cursor_icon: CursorIcon) {
         let d = native_display().lock().unwrap();
-        d.native_requests
-            .send(native::Request::SetMouseCursor(cursor_icon))
-            .unwrap();
+        d.native_requests.send(native::Request::SetMouseCursor(cursor_icon)).unwrap();
     }
 
     /// Set the application's window size.
     pub fn set_window_size(new_width: u32, new_height: u32) {
         let d = native_display().lock().unwrap();
-        d.native_requests
-            .send(native::Request::SetWindowSize {
-                new_width,
-                new_height,
-            })
-            .unwrap();
+        d.native_requests.send(native::Request::SetWindowSize { new_width, new_height }).unwrap();
     }
 
     pub fn set_window_position(new_x: u32, new_y: u32) {
         let d = native_display().lock().unwrap();
-        d.native_requests
-            .send(native::Request::SetWindowPosition { new_x, new_y })
-            .unwrap();
+        d.native_requests.send(native::Request::SetWindowPosition { new_x, new_y }).unwrap();
     }
 
     /// Get the position of the window.
@@ -252,9 +251,7 @@ pub mod window {
 
     pub fn set_fullscreen(fullscreen: bool) {
         let d = native_display().lock().unwrap();
-        d.native_requests
-            .send(native::Request::SetFullscreen(fullscreen))
-            .unwrap();
+        d.native_requests.send(native::Request::SetFullscreen(fullscreen)).unwrap();
     }
 
     /// Get current OS clipboard value
@@ -285,9 +282,7 @@ pub mod window {
     /// Only works on Android right now.
     pub fn show_keyboard(show: bool) {
         let d = native_display().lock().unwrap();
-        d.native_requests
-            .send(native::Request::ShowKeyboard(show))
-            .unwrap();
+        d.native_requests.send(native::Request::ShowKeyboard(show)).unwrap();
     }
 
     /// Set the position of the IME candidate window.
@@ -296,9 +291,7 @@ pub mod window {
     /// candidate window near the insertion point.
     pub fn set_ime_position(x: i32, y: i32) {
         let d = native_display().lock().unwrap();
-        d.native_requests
-            .send(native::Request::SetImePosition { x, y })
-            .unwrap();
+        d.native_requests.send(native::Request::SetImePosition { x, y }).unwrap();
     }
 
     /// Enable or disable IME (Input Method Editor) for the window.
@@ -310,9 +303,7 @@ pub mod window {
     /// * `enabled` - `true` to enable IME (for text input), `false` to disable (for game controls)
     pub fn set_ime_enabled(enabled: bool) {
         let d = native_display().lock().unwrap();
-        d.native_requests
-            .send(native::Request::SetImeEnabled(enabled))
-            .unwrap();
+        d.native_requests.send(native::Request::SetImeEnabled(enabled)).unwrap();
     }
 
     #[cfg(target_vendor = "apple")]
@@ -353,12 +344,8 @@ where
         let mut f = Some(f);
         let f = &mut f;
         match conf.platform.linux_backend {
-            conf::LinuxBackend::X11Only => {
-                native::linux_x11::run(&conf, f).expect("X11 backend failed")
-            }
-            conf::LinuxBackend::WaylandOnly => {
-                native::linux_wayland::run(&conf, f).expect("Wayland backend failed")
-            }
+            conf::LinuxBackend::X11Only => native::linux_x11::run(&conf, f).expect("X11 backend failed"),
+            conf::LinuxBackend::WaylandOnly => native::linux_wayland::run(&conf, f).expect("Wayland backend failed"),
             conf::LinuxBackend::X11WithWaylandFallback => {
                 if let Err(err) = native::linux_x11::run(&conf, f) {
                     eprintln!("{err:?}");

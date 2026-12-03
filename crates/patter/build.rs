@@ -51,7 +51,7 @@ fn main() {
     println!("cargo:rustc-env=PATTER_BUILD={}", build());
     let read = |name: &str| std::fs::read_to_string(root.join(name)).unwrap_or_default();
     println!("cargo:rustc-env=PATTER_TURBO_FERRET={}", turbo_ferret(&read("Cargo.toml")).unwrap_or_default());
-    println!("cargo:rustc-env=PATTER_MINIQUAD={}", locked(&read("Cargo.lock"), "miniquad").unwrap_or_default());
+    println!("cargo:rustc-env=PATTER_MINIQUAD={}", locked(&read("Cargo.lock"), "patter-miniquad").unwrap_or_default());
 }
 
 /// What `PATTER_BUILD` says (the module's doc).

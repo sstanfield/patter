@@ -250,11 +250,7 @@ pub struct Icon {
 
 impl Icon {
     pub fn miniquad_logo() -> Icon {
-        Icon {
-            small: crate::default_icon::SMALL,
-            medium: crate::default_icon::MEDIUM,
-            big: crate::default_icon::BIG,
-        }
+        Icon { small: crate::default_icon::SMALL, medium: crate::default_icon::MEDIUM, big: crate::default_icon::BIG }
     }
 }
 // Printing 64x64 array with a default formatter is not meaningfull,

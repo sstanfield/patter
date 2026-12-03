@@ -77,18 +77,10 @@ impl From<BlendFactor> for MTLBlendFactor {
             BlendFactor::Value(BlendValue::SourceAlpha) => MTLBlendFactor::SourceAlpha,
             BlendFactor::Value(BlendValue::DestinationColor) => MTLBlendFactor::DestinationColor,
             BlendFactor::Value(BlendValue::DestinationAlpha) => MTLBlendFactor::DestinationAlpha,
-            BlendFactor::OneMinusValue(BlendValue::SourceColor) => {
-                MTLBlendFactor::OneMinusSourceColor
-            }
-            BlendFactor::OneMinusValue(BlendValue::SourceAlpha) => {
-                MTLBlendFactor::OneMinusSourceAlpha
-            }
-            BlendFactor::OneMinusValue(BlendValue::DestinationColor) => {
-                MTLBlendFactor::OneMinusDestinationColor
-            }
-            BlendFactor::OneMinusValue(BlendValue::DestinationAlpha) => {
-                MTLBlendFactor::OneMinusDestinationAlpha
-            }
+            BlendFactor::OneMinusValue(BlendValue::SourceColor) => MTLBlendFactor::OneMinusSourceColor,
+            BlendFactor::OneMinusValue(BlendValue::SourceAlpha) => MTLBlendFactor::OneMinusSourceAlpha,
+            BlendFactor::OneMinusValue(BlendValue::DestinationColor) => MTLBlendFactor::OneMinusDestinationColor,
+            BlendFactor::OneMinusValue(BlendValue::DestinationAlpha) => MTLBlendFactor::OneMinusDestinationAlpha,
             BlendFactor::SourceAlphaSaturate => MTLBlendFactor::SourceAlphaSaturated,
         }
     }
@@ -317,8 +309,7 @@ impl MetalContext {
                     panic!("capture failed (probably missing Info.plist, read the comment near this panic)");
                 }
 
-                let capture_descriptor =
-                    msg_send_![msg_send_![class![MTLCaptureDescriptor], alloc], init];
+                let capture_descriptor = msg_send_![msg_send_![class![MTLCaptureDescriptor], alloc], init];
                 msg_send_![capture_descriptor, setCaptureObject: device];
                 msg_send_![
                     capture_descriptor,
@@ -339,10 +330,7 @@ impl MetalContext {
             }
 
             #[cfg(target_os = "macos")]
-            let options = {
-                MTLResourceOptions::CPUCacheModeWriteCombined
-                    | MTLResourceOptions::StorageModeManaged
-            };
+            let options = { MTLResourceOptions::CPUCacheModeWriteCombined | MTLResourceOptions::StorageModeManaged };
 
             let uniform_buffers = [
                 msg_send![device, newBufferWithLength:MAX_UNIFORM_BUFFER_SIZE
@@ -380,10 +368,7 @@ impl RenderingBackend for MetalContext {
             backend: Backend::Metal,
             gl_version_string: Default::default(),
             glsl_support: Default::default(),
-            features: Features {
-                instancing: true,
-                resolve_attachments: false,
-            },
+            features: Features { instancing: true, resolve_attachments: false },
         }
     }
     fn buffer_size(&mut self, buffer: BufferId) -> usize {
@@ -409,20 +394,10 @@ impl RenderingBackend for MetalContext {
         assert!(self.render_encoder.is_some());
 
         let (_, screen_height) = crate::window::screen_size();
-        let r = MTLScissorRect {
-            x: x as _,
-            y: (screen_height as i32 - (y + h)) as u64,
-            width: w as _,
-            height: h as _,
-        };
+        let r = MTLScissorRect { x: x as _, y: (screen_height as i32 - (y + h)) as u64, width: w as _, height: h as _ };
         unsafe { msg_send_![self.render_encoder.unwrap(), setScissorRect: r] };
     }
-    fn texture_set_min_filter(
-        &mut self,
-        texture: TextureId,
-        filter: FilterMode,
-        mipmap_filter: MipmapFilterMode,
-    ) {
+    fn texture_set_min_filter(&mut self, texture: TextureId, filter: FilterMode, mipmap_filter: MipmapFilterMode) {
         let texture = self.textures.get_mut(texture);
 
         let filter = match filter {
@@ -481,13 +456,7 @@ impl RenderingBackend for MetalContext {
             msg_send_![self.device, newSamplerStateWithDescriptor: texture.sampler_descriptor]
         };
     }
-    fn texture_resize(
-        &mut self,
-        _texture: TextureId,
-        _width: u32,
-        _height: u32,
-        _bytes: Option<&[u8]>,
-    ) {
+    fn texture_resize(&mut self, _texture: TextureId, _width: u32, _height: u32, _bytes: Option<&[u8]>) {
         unimplemented!()
     }
     fn texture_read_pixels(&mut self, _texture: TextureId, _bytes: &mut [u8]) {
@@ -514,18 +483,9 @@ impl RenderingBackend for MetalContext {
         RawId::Metal(texture.texture)
     }
 
-    fn clear(
-        &mut self,
-        color: Option<(f32, f32, f32, f32)>,
-        depth: Option<f32>,
-        stencil: Option<i32>,
-    ) {
+    fn clear(&mut self, color: Option<(f32, f32, f32, f32)>, depth: Option<f32>, stencil: Option<i32>) {
         // TODO: begin_pass/end_pass works, but is far from optimal
-        self.begin_default_pass(PassAction::Clear {
-            color,
-            depth,
-            stencil,
-        });
+        self.begin_default_pass(PassAction::Clear { color, depth, stencil });
         self.end_render_pass();
     }
 
@@ -539,13 +499,13 @@ impl RenderingBackend for MetalContext {
             unimplemented!("resolve textures are not yet implemented on metal");
         }
         unsafe {
-            let render_pass_desc =
-                msg_send_![class!(MTLRenderPassDescriptor), renderPassDescriptor];
+            let render_pass_desc = msg_send_![class!(MTLRenderPassDescriptor), renderPassDescriptor];
             msg_send_![render_pass_desc, retain];
             assert!(!render_pass_desc.is_null());
             for (i, color_img) in color_img.iter().enumerate() {
                 let color_texture = self.textures.get(*color_img).texture;
-                let color_attachment = msg_send_![msg_send_![render_pass_desc, colorAttachments], objectAtIndexedSubscript:i];
+                let color_attachment =
+                    msg_send_![msg_send_![render_pass_desc, colorAttachments], objectAtIndexedSubscript:i];
                 msg_send_![color_attachment, setTexture: color_texture];
                 msg_send_![color_attachment, setLoadAction: MTLLoadAction::Clear];
                 msg_send_![color_attachment, setStoreAction: MTLStoreAction::Store];
@@ -562,11 +522,7 @@ impl RenderingBackend for MetalContext {
                 let stencil_attachment = msg_send_![render_pass_desc, stencilAttachment];
                 msg_send_![stencil_attachment, setTexture: depth_texture];
             }
-            let pass = RenderPassInternal {
-                render_pass_desc,
-                texture: color_img.to_vec(),
-                _depth_texture: depth_img,
-            };
+            let pass = RenderPassInternal { render_pass_desc, texture: color_img.to_vec(), _depth_texture: depth_img };
 
             self.passes.push(pass);
 
@@ -604,8 +560,7 @@ impl RenderingBackend for MetalContext {
                 }
             } else {
                 #[cfg(target_os = "macos")]
-                let options = MTLResourceOptions::CPUCacheModeWriteCombined
-                    | MTLResourceOptions::StorageModeManaged;
+                let options = MTLResourceOptions::CPUCacheModeWriteCombined | MTLResourceOptions::StorageModeManaged;
                 unsafe {
                     msg_send![self.device,
                               newBufferWithLength:size
@@ -618,12 +573,7 @@ impl RenderingBackend for MetalContext {
             }
             raw[i] = buffer;
         }
-        let buffer = Buffer {
-            raw,
-            size,
-            value: 0,
-            next_value: 0,
-        };
+        let buffer = Buffer { raw, size, value: 0, next_value: 0 };
         self.buffers.push(buffer);
         BufferId(self.buffers.len() - 1)
     }
@@ -646,11 +596,7 @@ impl RenderingBackend for MetalContext {
         buffer.value = buffer.next_value;
     }
 
-    fn new_shader(
-        &mut self,
-        shader: ShaderSource,
-        _meta: ShaderMeta,
-    ) -> Result<ShaderId, ShaderError> {
+    fn new_shader(&mut self, shader: ShaderSource, _meta: ShaderMeta) -> Result<ShaderId, ShaderError> {
         unsafe {
             let program = match shader {
                 ShaderSource::Msl { program } => program,
@@ -670,25 +616,19 @@ impl RenderingBackend for MetalContext {
                 panic!("Shader {}", string);
             }
 
-            let vertex_function: ObjcId = msg_send![library, newFunctionWithName: apple_util::str_to_nsstring("vertexShader")];
+            let vertex_function: ObjcId =
+                msg_send![library, newFunctionWithName: apple_util::str_to_nsstring("vertexShader")];
             assert!(!vertex_function.is_null());
-            let fragment_function: ObjcId = msg_send![library, newFunctionWithName: apple_util::str_to_nsstring("fragmentShader")];
+            let fragment_function: ObjcId =
+                msg_send![library, newFunctionWithName: apple_util::str_to_nsstring("fragmentShader")];
             assert!(!fragment_function.is_null());
-            let shader = ShaderInternal {
-                vertex_function,
-                fragment_function,
-            };
+            let shader = ShaderInternal { vertex_function, fragment_function };
             self.shaders.push(shader);
             Ok(ShaderId(self.shaders.len() - 1))
         }
     }
 
-    fn new_texture(
-        &mut self,
-        access: TextureAccess,
-        bytes: TextureSource,
-        params: TextureParams,
-    ) -> TextureId {
+    fn new_texture(&mut self, access: TextureAccess, bytes: TextureSource, params: TextureParams) -> TextureId {
         let descriptor = unsafe {
             msg_send_![class!(MTLTextureDescriptor),
                        texture2DDescriptorWithPixelFormat:MTLPixelFormat::from(params.format)
@@ -765,47 +705,24 @@ impl RenderingBackend for MetalContext {
             ];
             let raw_texture = msg_send_![self.device, newTextureWithDescriptor: descriptor];
             msg_send_![raw_texture, retain];
-            self.textures.0.push(Texture {
-                sampler: sampler_state,
-                texture: raw_texture,
-                sampler_descriptor,
-                params,
-            });
+            self.textures.0.push(Texture { sampler: sampler_state, texture: raw_texture, sampler_descriptor, params });
             TextureId(TextureIdInner::Managed(self.textures.0.len() - 1))
         };
 
         match bytes {
             TextureSource::Empty => {}
             TextureSource::Bytes(bytes) => {
-                assert_eq!(
-                    params.format.size(params.width, params.height) as usize,
-                    bytes.len()
-                );
+                assert_eq!(params.format.size(params.width, params.height) as usize, bytes.len());
 
-                self.texture_update_part(
-                    texture,
-                    0,
-                    0,
-                    params.width as _,
-                    params.height as _,
-                    bytes,
-                );
+                self.texture_update_part(texture, 0, 0, params.width as _, params.height as _, bytes);
             }
             TextureSource::Array(array) => {
                 for (n, face) in array.iter().enumerate() {
                     for (mipmap_level, bytes) in face.iter().enumerate() {
                         let raw_texture = self.textures.get(texture).texture;
                         let region = MTLRegion {
-                            origin: MTLOrigin {
-                                x: 0_u64,
-                                y: 0_u64,
-                                z: 0,
-                            },
-                            size: MTLSize {
-                                width: params.width as u64,
-                                height: params.height as u64,
-                                depth: 1,
-                            },
+                            origin: MTLOrigin { x: 0_u64, y: 0_u64, z: 0 },
+                            size: MTLSize { width: params.width as u64, height: params.height as u64, depth: 1 },
                         };
                         assert!(bytes.len() as u32 == params.width * params.height * 4);
                         unsafe {
@@ -835,16 +752,8 @@ impl RenderingBackend for MetalContext {
     ) {
         let raw_texture = self.textures.get(texture).texture;
         let region = MTLRegion {
-            origin: MTLOrigin {
-                x: x_offset as u64,
-                y: y_offset as u64,
-                z: 0,
-            },
-            size: MTLSize {
-                width: width as u64,
-                height: height as u64,
-                depth: 1,
-            },
+            origin: MTLOrigin { x: x_offset as u64, y: y_offset as u64, z: 0 },
+            size: MTLSize { width: width as u64, height: height as u64, depth: 1 },
         };
         unsafe {
             msg_send_![raw_texture, replaceRegion:region
@@ -864,8 +773,7 @@ impl RenderingBackend for MetalContext {
         unsafe {
             let shader_internal = &self.shaders[shader.0];
 
-            let vertex_descriptor: ObjcId =
-                msg_send![class!(MTLVertexDescriptor), vertexDescriptor];
+            let vertex_descriptor: ObjcId = msg_send![class!(MTLVertexDescriptor), vertexDescriptor];
 
             let attribute = |i, buffer_index, offset, format: MTLVertexFormat| {
                 let mtl_attribute_desc = msg_send_![
@@ -890,23 +798,14 @@ impl RenderingBackend for MetalContext {
             let mut offsets = [0u64; 50];
             for (i, a) in attributes.iter().enumerate() {
                 let offset = &mut offsets[a.buffer_index];
-                attribute(
-                    i as u64,
-                    a.buffer_index as u64 + 1,
-                    *offset,
-                    a.format.into(),
-                );
+                attribute(i as u64, a.buffer_index as u64 + 1, *offset, a.format.into());
                 *offset += a.format.size_bytes() as u64;
             }
             for (i, buffer) in buffer_layout.iter().enumerate() {
                 layout(
                     i as u64 + 1,
                     buffer.step_func,
-                    if buffer.stride == 0 {
-                        offsets[i]
-                    } else {
-                        buffer.stride as u64
-                    },
+                    if buffer.stride == 0 { offsets[i] } else { buffer.stride as u64 },
                     buffer.step_rate as u64,
                 );
             }
@@ -923,16 +822,8 @@ impl RenderingBackend for MetalContext {
                 if let Some(color_blend) = params.color_blend {
                     msg_send_![color_attachment, setBlendingEnabled: true];
 
-                    let BlendState {
-                        equation: eq_rgb,
-                        sfactor: src_rgb,
-                        dfactor: dst_rgb,
-                    } = color_blend;
-                    let BlendState {
-                        equation: eq_alpha,
-                        sfactor: src_alpha,
-                        dfactor: dst_alpha,
-                    } = color_blend;
+                    let BlendState { equation: eq_rgb, sfactor: src_rgb, dfactor: dst_rgb } = color_blend;
+                    let BlendState { equation: eq_alpha, sfactor: src_alpha, dfactor: dst_alpha } = color_blend;
                     msg_send_![
                         color_attachment,
                         setRgbBlendOperation: MTLBlendOperation::from(eq_rgb)
@@ -1033,10 +924,7 @@ impl RenderingBackend for MetalContext {
     }
 
     fn apply_pipeline(&mut self, pipeline: &Pipeline) {
-        assert!(
-            self.render_encoder.is_some(),
-            "apply_pipeline before begin_pass"
-        );
+        assert!(self.render_encoder.is_some(), "apply_pipeline before begin_pass");
         let render_encoder = self.render_encoder.unwrap();
 
         unsafe {
@@ -1056,10 +944,7 @@ impl RenderingBackend for MetalContext {
         index_buffer: BufferId,
         textures: &[TextureId],
     ) {
-        assert!(
-            self.render_encoder.is_some(),
-            "apply_bindings before begin_pass"
-        );
+        assert!(self.render_encoder.is_some(), "apply_bindings before begin_pass");
 
         unsafe {
             let render_encoder = self.render_encoder.unwrap();
@@ -1078,9 +963,7 @@ impl RenderingBackend for MetalContext {
             let img_count = textures.len();
             if img_count > 0 {
                 for (n, img) in textures.iter().enumerate() {
-                    let Texture {
-                        sampler, texture, ..
-                    } = self.textures.get(*img);
+                    let Texture { sampler, texture, .. } = self.textures.get(*img);
                     msg_send_![render_encoder, setFragmentSamplerState:sampler
                                atIndex:n
                     ];
@@ -1093,14 +976,8 @@ impl RenderingBackend for MetalContext {
     }
 
     fn apply_uniforms_from_bytes(&mut self, uniform_ptr: *const u8, size: usize) {
-        assert!(
-            self.current_pipeline.is_some(),
-            "apply_uniforms before apply_pipeline"
-        );
-        assert!(
-            self.render_encoder.is_some(),
-            "apply_uniforms before begin_pass"
-        );
+        assert!(self.current_pipeline.is_some(), "apply_uniforms before apply_pipeline");
+        assert!(self.render_encoder.is_some(), "apply_uniforms before begin_pass");
 
         let render_encoder = self.render_encoder.unwrap();
 
@@ -1113,11 +990,7 @@ impl RenderingBackend for MetalContext {
         let buffer = self.uniform_buffers[self.current_frame_index];
         unsafe {
             let dest: *mut std::ffi::c_void = msg_send![buffer, contents];
-            std::ptr::copy(
-                uniform_ptr as _,
-                dest.add(self.current_ub_offset as usize),
-                size,
-            );
+            std::ptr::copy(uniform_ptr as _, dest.add(self.current_ub_offset as usize), size);
 
             #[cfg(target_os = "macos")]
             msg_send_![buffer, didModifyRange:NSRange::new(0, size as u64)];
@@ -1147,11 +1020,7 @@ impl RenderingBackend for MetalContext {
             let (descriptor, _, _) = match pass {
                 None => {
                     let (screen_width, screen_height) = crate::window::screen_size();
-                    (
-                        msg_send_![self.view, currentRenderPassDescriptor],
-                        screen_width as f64,
-                        screen_height as f64,
-                    )
+                    (msg_send_![self.view, currentRenderPassDescriptor], screen_width as f64, screen_height as f64)
                 }
                 Some(pass) => {
                     let pass = &self.passes[pass.0];
@@ -1216,10 +1085,7 @@ impl RenderingBackend for MetalContext {
     }
 
     fn end_render_pass(&mut self) {
-        assert!(
-            self.render_encoder.is_some(),
-            "end_render_pass unpaired with begin_render_pass!"
-        );
+        assert!(self.render_encoder.is_some(), "end_render_pass unpaired with begin_render_pass!");
 
         let render_encoder = self.render_encoder.unwrap();
         unsafe { msg_send_!(render_encoder, endEncoding) };
