@@ -18,8 +18,11 @@
 //! (`PATTER_BLOCKING`, D-105), each in a process of its own: one window to
 //! a process. Needs sway, swaymsg, wtype, wl-copy and wl-paste, and skips
 //! without any of them (`cargo test -p patter-miniquad --test wayland`; no
-//! display is needed, and none is used). The compose part needs libX11's
-//! Compose file for en_US.UTF-8, and is left out without it.
+//! display is needed, and none is used). sway draws on the processor and
+//! the window's EGL is Mesa's software one, as on a machine with no GPU
+//! (CI runs it so); patter itself was also tried by hand on the GPU. The
+//! compose part needs libX11's Compose file for en_US.UTF-8, and is left
+//! out without it.
 #![cfg(target_os = "linux")]
 
 use std::path::{Path, PathBuf};
@@ -214,6 +217,10 @@ impl Sway {
             .env("XDG_RUNTIME_DIR", &dir)
             .env("WLR_BACKENDS", "headless")
             .env("WLR_LIBINPUT_NO_DEVICES", "1")
+            // Drawn on the processor, as on a machine with no GPU (CI):
+            // the same test everywhere. The window's EGL is software too
+            // (`LIBGL_ALWAYS_SOFTWARE`, for the child).
+            .env("WLR_RENDERER", "pixman")
             .env_remove("DISPLAY")
             .env_remove("WAYLAND_DISPLAY")
             .stdin(Stdio::null())
@@ -294,6 +301,7 @@ fn the_window_on_a_real_compositor() {
             .args(["--exact", "the_window_on_a_real_compositor", "--nocapture", "--test-threads=1"])
             .env(CHILD, if waits { "1" } else { "0" })
             .env("LC_ALL", "en_US.UTF-8")
+            .env("LIBGL_ALWAYS_SOFTWARE", "1")
             .spawn()
             .expect("the test's own binary");
         let ended = until(Duration::from_secs(40), || matches!(window.try_wait(), Ok(Some(_))));
