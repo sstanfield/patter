@@ -39,7 +39,7 @@ mod selection;
 mod term;
 
 pub use cell::{Attrs, Cell, CellChar, Color, ColorKind, UnderlineStyle};
-pub use modes::{BitSet, CursorShape, CursorView, Damage, Modes, MouseEncoding, MouseTracking};
+pub use modes::{BitSet, CursorShape, CursorView, Damage, KEY_PASSTHROUGH, Modes, MouseEncoding, MouseTracking};
 pub use palette::{Palette, Rgb, parse_color_spec};
 /// The Unicode version of the width and segmentation tables.
 pub use patter_unicode::UNICODE_VERSION;

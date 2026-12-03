@@ -163,6 +163,7 @@ take effect the next time patter starts.
 | `osc52` | `"copy"` | Clipboard access for programs: `"off"`, `"copy"` (set it), `"copy-paste"` (also read it) |
 | `paste_sanitize` | true | Remove control characters from pastes (when the program doesn't use bracketed paste) |
 | `copy_on_select` | false | Selecting also copies to the clipboard (it always sets the primary selection) |
+| `key_passthrough` | true | A program may ask for the session's keys (copy, find, select all, scrolling, prompt jumps) and Cmd chords (mode 7288; pitter asks): section 7. false: patter keeps them |
 | `confirm_close` | true | Ask before closing while a program other than the shell runs (also the program given with `-e`, unless it is a shell) |
 | `confirm_multiline_paste` | false | Ask before pasting several lines into a program that does not use bracketed paste |
 | `word_separators` | ``" \t`'\"()[]{}<>\|,;│"`` | Characters that end a word for double-click selection |
@@ -282,8 +283,19 @@ Option+f move by word in the shell):
 With `PATTER_BACKEND=miniquad` patter can't tell the two Option keys
 apart, so `"left"` and `"right"` act as `"both"` there.
 
-**Cmd** never reaches the program. Cmd+Q quits, Cmd+H hides, Cmd+Opt+H
-hides other apps, Cmd+M minimizes, and the rest are the key bindings above.
+**Cmd** never reaches the program, with one exception. Cmd+Q quits,
+Cmd+H hides, Cmd+Opt+H hides other apps, Cmd+M minimizes, and the rest
+are the key bindings above.
+
+**The exception: programs that ask for patter's keys.** A program can ask
+(mode 7288; pitter does, section 11.8) for the keys patter would use on
+the session itself: copy (while patter has no selection of its own),
+find, select all, the six scroll actions and the prompt jumps, in both
+columns of the table above. While it asks, those keys go to the program
+instead, and so do Cmd chords patter binds to nothing (Cmd+D, Cmd+T ...).
+The window's keys stay patter's: paste, new window, the font sizes,
+reload, Help, About, and the menu's. `key_passthrough = false` keeps
+every key patter's.
 
 **Input methods (macOS).** Input sources for Japanese, Chinese, Korean and
 other languages work:
@@ -350,7 +362,9 @@ get clicks, drags, motion and the wheel, including Ctrl and Alt, in the
 X10, SGR and SGR-pixel formats (modes 1000, 1002, 1003, 1006, 1016).
 
 - **Hold Shift to take the mouse back:** with Shift, dragging selects in
-  patter and the wheel scrolls patter's scrollback.
+  patter and the wheel scrolls patter's scrollback. A program can keep
+  Shift for itself (`CSI > 1 s`, XTSHIFTESCAPE, as in xterm; pitter does):
+  then Shift+drag reaches it with Shift held.
 - **The pointer shows who has the mouse:** an arrow over a program that
   has it, the I-beam where a drag selects.
 
@@ -555,6 +569,9 @@ on. The complete list, each sequence with its test, is
     on: Ctrl+I and Tab, Ctrl+[ and Escape and the like are told apart, and
     programs can ask for key releases;
   - bracketed paste (2004) and focus reporting (1004);
+  - patter's keys for the session and Cmd chords (mode 7288, section 4),
+    and Shift with the mouse (XTSHIFTESCAPE, section 5), which pitter
+    uses;
   - mouse reporting, as in section 5;
   - application cursor keys and keypad.
 - **Synchronized output (2026):** programs can draw a frame at a time
@@ -642,10 +659,10 @@ programs running in sessions while no terminal shows them, and draws
 them into any terminal that attaches, as tmux does: patter, xterm, a
 terminal over ssh. Its terminal core is patter's. The plan is
 [design/multiplexer-plan.md](../design/multiplexer-plan.md); this is its
-fifth step (P5): sessions of windows of split panes, a status row, the
-mouse, commands, `pitter.conf`, and patter's interface in each pane
-(selecting, copying, searching, links). Not yet: patter passing its own
-keys through (P6).
+sixth step (P6): sessions of windows of split panes, a status row, the
+mouse, commands, `pitter.conf`, patter's interface in each pane
+(selecting, copying, searching, links), and patter's own keys acting on
+the pane, also in a pitter inside a pitter (11.8).
 
 ### 11.1 Commands
 
@@ -698,6 +715,7 @@ another key; the status row shows the leader while it waits.
 | leader `pageup` | Scroll the pane back a page |
 | leader `/` | Find in the pane (11.6) |
 | leader `y` | Copy the pane's selection to the clipboard |
+| leader `i` | Keys to the pitter inside this pane, or to this one (11.8) |
 | leader leader, or leader `a` | Send the leader key itself to the program |
 | leader then any other key | Nothing (both are dropped) |
 
@@ -715,13 +733,14 @@ in your terminal and encodes keys again for each program):
 | `shift+pageup` / `shift+pagedown`, `shift+home` / `shift+end`, `ctrl+shift+up` / `down` | Scroll the pane, as patter does |
 | `ctrl+shift+z` / `ctrl+shift+x` | The previous / next prompt (OSC 133), as patter |
 | `ctrl+shift+c` / `ctrl+shift+a` / `ctrl+shift+f` | Copy, select all, find, as patter |
+| `ctrl+shift+o` | Keys to the pitter inside this pane, or to this one (11.8) |
 
-On macOS the server also binds `cmd+d`, `cmd+shift+d`, `cmd+w`, `cmd+t`,
-`cmd+]`, `cmd+[`, `cmd+shift+enter`, `cmd+1` to `cmd+9`, `cmd+c`,
-`cmd+a`, `cmd+f`; no terminal sends
-Cmd to programs yet (patter will, P6). In patter, the keys patter uses
-itself (`shift+pageup`, `ctrl+shift+z` ...) act on patter's own scrollback
-for now.
+pitter also binds `cmd+d`, `cmd+shift+d`, `cmd+w`, `cmd+t`, `cmd+]`,
+`cmd+[`, `cmd+shift+enter`, `cmd+1` to `cmd+9`, `cmd+c`, `cmd+a`,
+`cmd+f`, `cmd+up` / `cmd+down` (scroll a line), `cmd+shift+up` /
+`cmd+shift+down` (the prompts). Only patter sends Cmd to a program, and
+only to one that asks, as pitter does (11.8); these work on every
+system, so patter on a Mac reaches a pitter over ssh on Linux.
 
 ### 11.3 Commands for bindings and the command line
 
@@ -735,7 +754,7 @@ for now.
 `reload_config`, `scroll_page_up`, `scroll_page_down`, `scroll_line_up`,
 `scroll_line_down`, `scroll_top`, `scroll_bottom`, `previous_prompt`,
 `next_prompt`, `clear_scrollback`, `reset`, `copy`, `select_all`,
-`find`, and `none` (in a binding:
+`find`, `toggle_inner`, and `none` (in a binding:
 removes a default). On the command line `-` and `_` are the same.
 
 ### 11.4 pitter.conf
@@ -786,8 +805,11 @@ With `mouse = true`, pitter asks your terminal for presses and drags:
 - **The middle button** pastes pitter's last selection into the pane
   (pitter cannot read your terminal's clipboard; paste that with your
   terminal's own paste key).
-- **Your terminal's own selection** is still there with Shift held, in
-  most terminals (patter included), across panes and dividers.
+- **Shift** takes the mouse back from a pane's program, as in patter:
+  Shift+drag selects in the pane. pitter asks your terminal for Shift
+  (XTSHIFTESCAPE) to see it; patter and xterm give it. In other
+  terminals Shift+drag is still the terminal's own selection, across
+  panes and dividers; with `mouse = false` it is in patter too.
 
 ### 11.6 Copy, select all, find, links
 
@@ -842,3 +864,30 @@ With `mouse = true`, pitter asks your terminal for presses and drags:
   `/tmp/pitter-<uid>/<name>`. The directory must be yours alone (mode
   0700); pitter refuses one that is not. A socket's path must be shorter
   than about 100 bytes.
+
+### 11.8 patter's keys, and a pitter in a pitter
+
+**In patter, patter's keys act on the active pane.** pitter asks patter
+for its session keys (section 4's exception): Cmd+F (Ctrl+Shift+F) finds
+in the pane, Cmd+C copies the pane's selection, Cmd+A selects the pane's
+history, Shift+PageUp, Cmd+Up and the like scroll the pane,
+Cmd+Shift+Up / Down jump between its prompts. The Cmd chords of 11.2
+work too. Paste, new window and the font sizes stay patter's. After
+detaching, patter has its keys back. With `key_passthrough = false` in
+`patter.conf`, patter keeps them all (use the leader's keys and the
+`ctrl+shift` chords).
+
+**A pitter in a pane** (on another machine over ssh, or here): the outer
+pitter sees that the program in the pane asked for its keys and passes
+its own chords on: `cmd+d`, `ctrl+shift+d`, `cmd+f` ... act on the
+inner pitter, at any depth. Its status row says `keys: inner` at the
+right end.
+
+- **The leader's keys stay the outer pitter's.** The leader typed twice
+  sends it in: `ctrl+a ctrl+a d` detaches the inner one.
+- **`ctrl+shift+o`** (leader `i`, `toggle_inner`) keeps the chords in the
+  outer pitter for that pane (`keys: here`); again to give them back.
+- **Copy** with a selection the outer pitter made in that pane stays
+  the outer pitter's.
+- **A click on another pane** of the outer pitter leaves the inner one:
+  keys follow the active pane.

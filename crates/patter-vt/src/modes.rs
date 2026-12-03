@@ -68,7 +68,21 @@ pub struct Modes {
     /// flags (1 disambiguate, 2 event types, 4 alternate keys, 8 all keys as
     /// escape codes, 16 associated text); 0 means the legacy encoding.
     pub kitty_keyboard: u8,
+    /// Key pass-through ([`KEY_PASSTHROUGH`], patter's own, D-85): the
+    /// program asks for the chords its terminal would act on itself for the
+    /// session (copy, find, scrolling ...) and for Cmd chords, sent as
+    /// `CSI u` ([`crate::input::encode_passthrough`]). The embedder applies
+    /// it; the core only keeps it.
+    pub key_passthrough: bool,
+    /// XTSHIFTESCAPE (`CSI > 1 s` or `2`): Shift with the mouse is the
+    /// program's (a modifier in its reports), not the terminal's way to take
+    /// the mouse back.
+    pub shift_escape: bool,
 }
+
+/// The DEC private mode number of [`Modes::key_passthrough`]: "PATT" on a
+/// phone keypad; checked against the modes other terminals use (D-91).
+pub const KEY_PASSTHROUGH: u16 = 7288;
 
 impl Default for Modes {
     fn default() -> Self {
@@ -90,6 +104,8 @@ impl Default for Modes {
             synchronized_output: false,
             grapheme_clusters: false,
             kitty_keyboard: 0,
+            key_passthrough: false,
+            shift_escape: false,
         }
     }
 }

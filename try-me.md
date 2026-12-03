@@ -515,7 +515,7 @@ Each should look and behave as it does in iTerm2:
 - [ ] Throughput against alacritty: `time cat bigfile` in each (the plan
       wants patter within 1.5×).
 
-## 12. pitter, the multiplexer (P3 to P5, new)
+## 12. pitter, the multiplexer (P3 to P6, new)
 
 Build it: `cargo build --release -p pitter`. It runs anywhere; try it in
 patter first, then in another terminal (Terminal.app or xterm), and over
@@ -539,8 +539,9 @@ ssh on the Linux machine. Commands and keys: manual section 11.
       (`pitter ls` says `no server running`).
 - [ ] `sleep 300 & exit` ends the session (`[exited]`).
 - [ ] In vim or htop with the mouse on (`:set mouse=a` in vim): clicks and
-      the wheel reach the program. Selecting text in the terminal works
-      with Shift held (pitter has the mouse otherwise).
+      the wheel reach the program. With Shift held, a drag selects (in
+      patter and xterm: pitter's selection in the pane, P6; in other
+      terminals: the terminal's own).
 - [ ] Paste a few lines (bracketed paste in the shell; in vim's insert
       mode): they arrive once, intact.
 - [ ] `printf '\e]2;hello\a'` sets the window title; `printf '\a'` rings;
@@ -594,9 +595,9 @@ P5 (selection, copy, find and links in a pane):
       current match stays on the same text.
 - [ ] In a pane of a split: drag over some text. It shows in reverse
       video, only inside the pane, and `cmd+v` (or ctrl+shift+v) in patter
-      pastes it after copy (`ctrl+shift+c` in patter goes to patter for
-      now: use `ctrl+a y`). Does the primary selection get it (Linux:
-      middle-click in another program)?
+      pastes it after copy (`cmd+c`, `ctrl+shift+c` or `ctrl+a y`). Does
+      the primary selection get it (Linux: middle-click in another
+      program)?
 - [ ] Double click a word, triple click a line, Alt+drag a block, in the
       right pane of a split; drag past the pane's top edge with history
       behind it: it scrolls.
@@ -610,6 +611,38 @@ P5 (selection, copy, find and links in a pane):
 - [ ] In Terminal.app or xterm: copying (`ctrl+a y`) reaches the system
       clipboard only if the terminal allows OSC 52 (Terminal.app: no;
       xterm: with `allowWindowOps`). Expected.
+
+P6 (patter's keys in pitter, and a pitter inside a pitter; D-91). patter
+0.3.0 or later, pitter 0.4.0 or later:
+
+- [ ] In patter, in a pane of a split: every chord that acts on the
+      session in patter acts on the pane instead: `cmd+f` (ctrl+shift+f)
+      finds in the pane, `cmd+c` copies the pane's selection,
+      `cmd+a` selects the pane's history, `shift+pageup` / `cmd+up` /
+      `shift+home` scroll the pane, `cmd+shift+up` / `down` jump between
+      the pane's prompts (with shell integration). Window chords stay
+      patter's: `cmd+v` pastes, `cmd+n` opens a window, `cmd+=` makes the
+      font bigger.
+- [ ] In patter on macOS: `cmd+d` / `cmd+shift+d` split, `cmd+w` closes
+      the pane, `cmd+t` makes a window, `cmd+1` to `cmd+9` choose one,
+      `cmd+]` / `cmd+[` move between panes, `cmd+shift+enter` zooms.
+      Cmd+Q, Cmd+H, Cmd+M still do what the menu says.
+- [ ] Shift+drag in a pane where vim has the mouse: pitter selects in the
+      pane (not patter across the dividers). With `mouse = false` in
+      `pitter.conf` (and `ctrl+a r`): patter's own selection again.
+- [ ] Detach (`ctrl+a d`): `cmd+f` and Shift+drag are patter's again.
+- [ ] `key_passthrough = false` in patter.conf, reload: `cmd+f` opens
+      patter's own search bar over pitter; `cmd+d` does nothing.
+- [ ] A pitter inside a pitter: in a pane, `ssh` to the Linux machine and
+      run pitter there (or locally: `pitter -S /tmp/pt/inner new`). The
+      outer status row says `keys: inner`. `cmd+d`, `ctrl+shift+d`,
+      `cmd+f`, `cmd+c` act on the inner pitter; `ctrl+a` sequences act on
+      the outer one (`ctrl+a ctrl+a` then a key: the inner one).
+      `ctrl+shift+o` (or `ctrl+a i`): `keys: here`, and the same chords
+      act on the outer one; again to go back. Clicking another outer pane
+      leaves the inner one.
+- [ ] Over ssh: does the inner pitter on Linux take `cmd+d` from patter on
+      the Mac (it binds Cmd chords on Linux too)?
 
 ## What to send back
 

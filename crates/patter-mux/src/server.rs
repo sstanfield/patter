@@ -80,9 +80,10 @@ const WHEEL_LINES: usize = 3;
 const MAX_MATCHES: usize = 20_000;
 
 /// Sent to the outer terminal on attach: save the title, the alternate
-/// screen, bracketed paste, focus reports, a fresh kitty flags entry
+/// screen, bracketed paste, focus reports, a fresh kitty flags entry, key
+/// pass-through (patter then sends its session chords and Cmd: D-91)
 /// (`pitter`'s client undoes all of it on leaving).
-const SETUP: &[u8] = b"\x1b[22;0t\x1b[?1049h\x1b[?2004h\x1b[?1004h\x1b[>0u";
+const SETUP: &[u8] = b"\x1b[22;0t\x1b[?1049h\x1b[?2004h\x1b[?1004h\x1b[>0u\x1b[?7288h";
 
 type ClientId = u64;
 
@@ -217,6 +218,8 @@ struct Outer {
     mouse: MouseTracking,
     kitty: u8,
     title: Option<String>,
+    /// XTSHIFTESCAPE asked for (Shift+drag reaches pitter).
+    shift_escape: bool,
 }
 
 struct Client {
@@ -265,6 +268,9 @@ struct PaneEntry {
     program: String,
     /// The mouse in it: the selection, drags, reports to its program.
     gestures: patter_session::gestures::Gestures,
+    /// Its program asked for pitter's keys (mode 7288: a pitter inside),
+    /// but `toggle_inner` keeps them here.
+    keys_outer: bool,
 }
 
 /// Bookkeeping per session that is not the model's.
@@ -648,7 +654,8 @@ impl Server {
         let name = Path::new(&cfg.program).file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         self.next_pane += 1;
         let program = name.trim_start_matches('-').into();
-        self.panes.insert(pid, PaneEntry { pane, title: String::new(), program, gestures: Default::default() });
+        let gestures = Default::default();
+        self.panes.insert(pid, PaneEntry { pane, title: String::new(), program, gestures, keys_outer: false });
         Ok(pid)
     }
 
@@ -768,6 +775,23 @@ impl Server {
         {
             let (code, mods) = chord_of(k);
             let was_pending = !c.matcher.pending().is_empty();
+            // A pitter inside the active pane asked for the keys (9.3): a
+            // chord bound here by itself goes to it, but for toggle_inner;
+            // the leader's sequences stay here (the leader twice sends it in).
+            if !was_pending
+                && let Some(pid) = self.model.active(sid)
+                && self.keys_inward(pid)
+                && let Some(cmd) = self.direct_binding(code, mods)
+                && *cmd != Command::ToggleInner
+                && !(*cmd == Command::Copy && self.panes.get(&pid).is_some_and(|e| e.gestures.selection().is_some()))
+            {
+                let out = patter_session::keys::passthrough(code, mods);
+                if let Some(e) = self.panes.get(&pid) {
+                    e.pane.send(out);
+                }
+                return;
+            }
+            let Some(c) = self.clients.get_mut(&id) else { return };
             match c.matcher.key(&self.bindings, code, mods) {
                 Step::Action(i) => {
                     c.dirty |= was_pending;
@@ -807,7 +831,15 @@ impl Server {
                     if scrolled {
                         g.term.scroll_display(ScrollDelta::Bottom);
                     }
-                    encode_for_pane(&k, g.term.modes(), &mut out);
+                    if g.term.modes().key_passthrough && k.mods.has(VtMods::SUPER) {
+                        // Cmd goes on only to a program that asked (as patter).
+                        if k.action != KeyAction::Release {
+                            let (code, mods) = chord_of(&k);
+                            out = patter_session::keys::passthrough(code, mods);
+                        }
+                    } else {
+                        encode_for_pane(&k, g.term.modes(), &mut out);
+                    }
                     scrolled
                 };
                 e.pane.send(out);
@@ -919,6 +951,19 @@ impl Server {
         self.to_pane(p, |modes, out| {
             encode_mouse(ev, modes, out);
         });
+    }
+
+    /// Pane `p`'s program asked for pitter's keys and they are not kept
+    /// here (`toggle_inner`).
+    fn keys_inward(&self, p: PaneId) -> bool {
+        self.panes.get(&p).is_some_and(|e| !e.keys_outer && e.pane.shared.lock_main().term.modes().key_passthrough)
+    }
+
+    /// The command bound to this chord alone (not a sequence), if any.
+    fn direct_binding(&self, code: KeyCode, mods: patter_keys::Mods) -> Option<&Command> {
+        let chord = Chord { key: code, mods };
+        let i = self.bindings.iter().rev().find(|(s, _)| s.0.len() == 1 && s.0[0] == chord)?.1;
+        Some(&self.commands[i]).filter(|c| **c != Command::None)
     }
 
     /// A press, motion or release in (or dragged from) pane `p`: patter's
@@ -1267,6 +1312,21 @@ impl Server {
                     self.selected(id, pane);
                 }
             }
+            Command::ToggleInner => {
+                let Some(e) = self.panes.get_mut(&pane) else { return Ok(String::new()) };
+                e.keys_outer = !e.keys_outer;
+                let asked = e.pane.shared.lock_main().term.modes().key_passthrough;
+                let text = match (asked, e.keys_outer) {
+                    (false, _) => "this pane's program does not ask for pitter's keys",
+                    (true, true) => "keys: this pitter",
+                    (true, false) => "keys: the pitter inside",
+                };
+                if let Some(c) = client.and_then(|id| self.clients.get_mut(&id)) {
+                    c.message = Some((text.to_string(), Instant::now() + MESSAGE_TIME));
+                }
+                self.mark_dirty(sid);
+                return Ok(format!("{text}\n"));
+            }
             Command::Find => {
                 let to = client.or_else(|| self.meta.get(&sid).and_then(|m| m.active));
                 let Some(c) = to.and_then(|id| self.clients.get_mut(&id)) else {
@@ -1438,6 +1498,12 @@ impl Server {
             right: String::new(),
         });
         let title = self.pane_name(active);
+        // Where the keys go when a pitter runs in the active pane.
+        let inner = self.panes.get(&active).map(|e| {
+            let modes = *e.pane.shared.lock_main().term.modes();
+            (modes.key_passthrough.then_some(!e.keys_outer), modes.shift_escape)
+        });
+        let (keys_inner, active_shift) = inner.unwrap_or((None, false));
         let Some(c) = self.clients.get_mut(&id) else { return };
         let mut cursor = None;
         let mut any_motion = false;
@@ -1488,7 +1554,11 @@ impl Server {
             st.right = if !c.matcher.pending().is_empty() {
                 Sequence(c.matcher.pending().to_vec()).label(false)
             } else {
-                c.message.as_ref().map(|(m, _)| m.clone()).unwrap_or_default()
+                c.message.as_ref().map(|(m, _)| m.clone()).unwrap_or_else(|| match keys_inner {
+                    Some(true) => String::from("keys: inner"),
+                    Some(false) => String::from("keys: here"),
+                    None => String::new(),
+                })
             };
             c.status_spans = draw_status(&mut c.frame, row as usize, st);
         }
@@ -1519,6 +1589,13 @@ impl Server {
         if c.outer.kitty != kitty {
             out.extend_from_slice(format!("\x1b[={kitty};1u").as_bytes());
             c.outer.kitty = kitty;
+        }
+        // Shift+drag is pitter's when it has the mouse (its panes apply the
+        // same rule one level down); else as the active pane asked.
+        let shift_escape = self.cfg.mouse || active_shift;
+        if c.outer.shift_escape != shift_escape {
+            out.extend_from_slice(if shift_escape { b"\x1b[>1s" } else { b"\x1b[>0s" });
+            c.outer.shift_escape = shift_escape;
         }
         if c.outer.title.as_deref() != Some(title.as_str()) {
             out.extend_from_slice(b"\x1b]2;");

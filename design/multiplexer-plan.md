@@ -5,8 +5,8 @@
 pitter itself, and one private mode by which a terminal hands its shortcuts
 to the program inside it (D-84, D-85 in `design/decisions.md`). The first
 draft's native client, where patter mirrored the server's terminals, is
-dropped; section 1 says why. P0 to P5 are implemented (2026-12-02; what
-changed on the way: D-87 to D-90). Section 3 is the
+dropped; section 1 says why. P0 to P6 are implemented (2026-12-02; what
+changed on the way: D-87 to D-91). Section 3 is the
 check of the current code; section 14 lists the decisions, all made (D-86). "pitter" is the working name; milestones are P0 to
 P7 so they are not confused with patter's M0 to M9.*
 

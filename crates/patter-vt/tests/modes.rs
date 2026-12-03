@@ -165,6 +165,7 @@ fn decrqm_reports_every_mode() {
         ("2004", b"\x1b[?2004h", "1"),
         ("2026", b"\x1b[?2026h", "1"),
         ("2027", b"", "2"),
+        ("7288", b"\x1b[?7288h", "1"),
         ("9", b"", "4"),
         ("1001", b"", "4"),
         ("1005", b"", "4"),
@@ -179,4 +180,40 @@ fn decrqm_reports_every_mode() {
     assert_eq!(replies(b"\x1b[4h\x1b[4$p"), "^[[4;1$y");
     assert_eq!(replies(b"\x1b[20$p"), "^[[20;2$y");
     assert_eq!(replies(b"\x1b[3$p"), "^[[3;0$y");
+}
+
+/// Key pass-through (7288, D-91): set and reset by the program, answered by
+/// DECRQM, ended by RIS; permanently reset when the embedder does not allow
+/// it (patter's `key_passthrough = false`).
+#[test]
+fn key_passthrough_mode() {
+    let mut t = term(4, 2);
+    t.advance(b"\x1b[?7288h", &mut Rec::default());
+    assert!(t.modes().key_passthrough);
+    t.advance(b"\x1b[?7288l", &mut Rec::default());
+    assert!(!t.modes().key_passthrough);
+    t.advance(b"\x1b[?7288h\x1bc", &mut Rec::default());
+    assert!(!t.modes().key_passthrough, "RIS ends it");
+
+    let off = patter_vt::TermOptions { key_passthrough: false, ..Default::default() };
+    let mut t = term_with(4, 2, off);
+    let mut rec = Rec::default();
+    t.advance(b"\x1b[?7288h\x1b[?7288$p", &mut rec);
+    assert!(!t.modes().key_passthrough);
+    assert_eq!(rec.reply(), "^[[?7288;4$y");
+}
+
+/// XTSHIFTESCAPE (`CSI > Ps s`): 1 and 2 give Shift with the mouse to the
+/// program, 0 and 3 to the terminal; RIS gives it back; plain `CSI s`
+/// still saves the cursor.
+#[test]
+fn xtshiftescape() {
+    let mut t = term(4, 2);
+    for (seq, want) in [(&b"\x1b[>1s"[..], true), (b"\x1b[>0s", false), (b"\x1b[>2s", true), (b"\x1b[>3s", false)] {
+        t.advance(seq, &mut Rec::default());
+        assert_eq!(t.modes().shift_escape, want, "{seq:?}");
+    }
+    t.advance(b"\x1b[>1s\x1bc", &mut Rec::default());
+    assert!(!t.modes().shift_escape, "RIS");
+    check(snap(b"\x1b[2;3H\x1b[>1s\x1b[1;1H\x1b[sab\x1b[ux", 4, 2), "|xb··|\n|····|\ncursor 1,0 visible block");
 }

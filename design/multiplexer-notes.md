@@ -4,11 +4,11 @@
 mind while patter settles, so a multiplexer can share its code and its
 interfaces. Add to it when a change touches these seams.*
 
-*2026-12-02, later: P0 to P5 are built (`patter-keys`, `patter-session`,
+*2026-12-02, later: P0 to P6 are built (`patter-keys`, `patter-session`,
 `input::decode`, `patter-render-vt`, `patter-mux`, `pitter`; P4's
 layout, model, commands and status row in `patter-mux`, D-89; P5's
-gestures, kept search and row text, D-90: seams 6, 7 and 22 done); seam
-21's mode is still ahead (P6).*
+gestures, kept search and row text, D-90: seams 6, 7 and 22 done; P6's
+key pass-through, D-91: seam 21 done).*
 
 *2026-12-02: the plan now exists, `design/multiplexer-plan.md`. Steve chose
 its shape the same day (D-84, D-85): pitter is a generic server that draws
@@ -163,6 +163,11 @@ builds on and which are only patter's own, should it ever want panes.*
     a bit in the core's `Modes` with the policy in the embedder, which
     means the actions must be told apart as the session's (copy, find,
     scrolling, prompt jumps) or the window's (paste, fonts, new window).
+    *Done with P6 (D-91): `Modes::key_passthrough` (mode 7288) and
+    `shift_escape` (XTSHIFTESCAPE) in the core, `input::encode_passthrough`
+    for the bytes, `Action::is_session` and `config::passes_through` in
+    patter, `keys::passthrough` in `patter-session`; pitter honours both
+    per pane and passes its own chords to a pitter inside.*
 22. **(check) The mouse gestures are in `app.rs`**, in pixels: what a
     drag, a release, the wheel and a drag past the edge do. The press
     policy (`mouse.rs`) is already pure; the rest must be a state machine

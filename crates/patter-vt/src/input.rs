@@ -307,6 +307,30 @@ fn kitty_code(key: Key) -> Option<(u32, u8)> {
     })
 }
 
+/// A chord passed to the program under key pass-through
+/// ([`Modes::key_passthrough`]): always kitty's `CSI code ; mods u` form
+/// (`CSI 1 ; mods A` for the arrows ...) with every modifier, Super
+/// included, whatever keyboard flags are in force (`ctrl+shift+c` in the
+/// legacy encoding would be an interrupt). `key` is the key's own, without
+/// Shift (`Key::Char('c')` for ctrl+shift+c).
+pub fn encode_passthrough(key: Key, mods: Mods, out: &mut Vec<u8>) {
+    let Some((code, form)) = kitty_code(key) else { return };
+    out.extend_from_slice(b"\x1b[");
+    let letter = form != b'u' && form != b'~';
+    if !letter {
+        push_num(out, code);
+    }
+    let m = 1 + (mods.0 & 15) as u32;
+    if m != 1 {
+        if letter {
+            out.push(b'1');
+        }
+        out.push(b';');
+        push_num(out, m);
+    }
+    out.push(form);
+}
+
 /// Encodes a key event with the kitty keyboard protocol, for enhancement
 /// `flags` (`Modes::kitty_keyboard`, not 0; see the protocol's spec at
 /// sw.kovidgoyal.net/kitty/keyboard-protocol). Checked against kitty's own

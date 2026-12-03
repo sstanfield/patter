@@ -81,6 +81,10 @@ pub struct TermOptions {
     /// The name XTVERSION reports before the version: the program's that
     /// embeds the core (`patter` by default; pitter's panes say `pitter`).
     pub program: String,
+    /// Programs may set key pass-through ([`Modes::key_passthrough`]);
+    /// false: the mode is permanently reset (patter's `key_passthrough`
+    /// setting).
+    pub key_passthrough: bool,
 }
 
 impl Default for TermOptions {
@@ -95,6 +99,7 @@ impl Default for TermOptions {
             cursor_shape: CursorShape::Block,
             version: String::from(VERSION),
             program: String::from("patter"),
+            key_passthrough: true,
         }
     }
 }
@@ -369,6 +374,9 @@ impl Terminal {
             st.cursor_shape = opts.cursor_shape;
         }
         let keep = (st.opts.scrollback_lines, st.opts.limits);
+        if !opts.key_passthrough {
+            st.modes.key_passthrough = false;
+        }
         st.opts = opts;
         (st.opts.scrollback_lines, st.opts.limits) = keep;
         st.damage_all = true;
@@ -1678,6 +1686,9 @@ impl Perform for Handler<'_> {
                 }
             }
             ([], b's') => self.st.save_cursor(),
+            // XTSHIFTESCAPE: 1 and 2 let the program have Shift with the
+            // mouse; 0 and 3 (and nothing) leave it the terminal's.
+            ([b'>'], b's') => self.st.modes.shift_escape = matches!(params.value(0), 1 | 2),
             ([], b'u') => self.st.restore_cursor(),
             ([b'>'], b'u') => self.st.kitty_push(params.value(0)),
             ([b'<'], b'u') => self.st.kitty_pop(params.value_or(0, 1)),
@@ -1981,6 +1992,7 @@ impl Handler<'_> {
                     st.modes.synchronized_output = on;
                 }
                 2027 => st.modes.grapheme_clusters = on,
+                crate::modes::KEY_PASSTHROUGH => st.modes.key_passthrough = on && st.opts.key_passthrough,
                 n => st.ignored(|| format!("CSI ? {n} {}", if on { 'h' } else { 'l' })),
             }
         }
@@ -2015,6 +2027,8 @@ impl Handler<'_> {
             2004 => b(m.bracketed_paste),
             2026 => b(m.synchronized_output),
             2027 => b(m.grapheme_clusters),
+            crate::modes::KEY_PASSTHROUGH if !self.st.opts.key_passthrough => 4,
+            crate::modes::KEY_PASSTHROUGH => b(m.key_passthrough),
             9 | 1001 | 1005 | 1015 => 4,
             _ => 0,
         }

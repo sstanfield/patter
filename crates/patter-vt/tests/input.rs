@@ -211,3 +211,23 @@ fn focus_reporting() {
     encode_focus(false, &m, &mut out);
     assert_eq!(out, b"\x1b[I\x1b[O");
 }
+
+/// Chords passed under key pass-through (D-91): `CSI u` with every
+/// modifier, Super included, whatever the keyboard flags.
+#[test]
+fn passthrough_encoding() {
+    use patter_vt::input::{Key, Mods, encode_passthrough};
+    let enc = |k, m| {
+        let mut out = Vec::new();
+        encode_passthrough(k, m, &mut out);
+        String::from_utf8(out).unwrap().replace('\x1b', "^[")
+    };
+    let (s, c, sup) = (Mods::SHIFT, Mods::CTRL, Mods::SUPER);
+    assert_eq!(enc(Key::Char('c'), Mods(c.0 | s.0)), "^[[99;6u");
+    assert_eq!(enc(Key::Char('d'), sup), "^[[100;9u");
+    assert_eq!(enc(Key::Char('d'), Mods(sup.0 | s.0)), "^[[100;10u");
+    assert_eq!(enc(Key::PageUp, s), "^[[5;2~");
+    assert_eq!(enc(Key::Up, Mods(c.0 | s.0)), "^[[1;6A");
+    assert_eq!(enc(Key::Up, Mods::NONE), "^[[A");
+    assert_eq!(enc(Key::Enter, Mods(sup.0 | s.0)), "^[[13;10u");
+}

@@ -86,7 +86,10 @@ impl Gestures {
         let reporting = term.modes().mouse != MouseTracking::None;
         let line = term.view_top() + p.row;
         let clicks = if button == MouseButton::Left { self.clicks.press(now, (line, p.col)) } else { 1 };
-        match press(button, clicks, mods, reporting, self.selection.is_some()) {
+        // With XTSHIFTESCAPE the program has Shift too: it no longer takes
+        // the mouse back (the report still carries it).
+        let policy = if reporting && term.modes().shift_escape { Mods { shift: false, ..mods } } else { mods };
+        match press(button, clicks, policy, reporting, self.selection.is_some()) {
             Press::Report => {
                 let b = vt_button(button);
                 if !self.reported.contains(&b) {
@@ -140,7 +143,8 @@ impl Gestures {
         }
         let key = motion_key(term, p);
         let reporting = term.modes().mouse != MouseTracking::None;
-        if reporting && self.last_motion != Some(key) && (!self.reported.is_empty() || !mods.shift) {
+        let shift_takes = mods.shift && !term.modes().shift_escape;
+        if reporting && self.last_motion != Some(key) && (!self.reported.is_empty() || !shift_takes) {
             self.last_motion = Some(key);
             let b = self.reported.first().copied().unwrap_or(VtButton::None);
             report(term, MouseEventKind::Motion, b, p, mods, &mut out.to_program);
@@ -362,6 +366,27 @@ mod tests {
         let out = g.press(&t, left, Pointer::cell(0, 0), shift, now + Duration::from_secs(1));
         assert!(out.to_program.is_empty() && g.selecting());
         assert!(g.press(&t, MouseButton::Middle, Pointer::cell(0, 0), shift, now).paste_primary);
+    }
+
+    /// XTSHIFTESCAPE: Shift no longer takes the mouse from a program that
+    /// asked for it (pitter uses this to see Shift+drag, D-91); it is in the
+    /// report instead.
+    #[test]
+    fn shift_escape_leaves_shift_to_the_program() {
+        let t = term("\x1b[?1002h\x1b[?1006h\x1b[>1sx");
+        let mut g = Gestures::default();
+        let shift = Mods { shift: true, ..NONE };
+        let out = g.press(&t, MouseButton::Left, Pointer::cell(0, 0), shift, Instant::now());
+        assert_eq!(out.to_program, b"\x1b[<4;1;1M");
+        assert!(g.selection().is_none());
+        assert_eq!(g.motion(&t, Pointer::cell(0, 1), shift).to_program, b"\x1b[<36;2;1M");
+        // Not reporting: Shift+click still extends a selection.
+        let t = term("hello");
+        let mut g = Gestures::default();
+        let _ = g.press(&t, MouseButton::Left, Pointer::cell(0, 0), NONE, Instant::now());
+        let _ = g.release(&t, MouseButton::Left, Pointer::cell(0, 0), NONE);
+        let _ = g.press(&t, MouseButton::Left, Pointer::cell(0, 3), shift, Instant::now() + Duration::from_secs(1));
+        assert_eq!(g.text(&t, SEP), "hell");
     }
 
     /// Dragging below the grid scrolls back to the live screen, line by

@@ -69,6 +69,7 @@ Parameters in `<>`; a missing or 0 count means 1.
 | `$ p`, `? $ p` | DECRQM | `modes.rs` `decrqm_reports_every_mode` |
 | `r` | DECSTBM | `decstbm_sets_region_and_homes` |
 | `s` `u` | SCOSC, SCORC | `scosc_scorc` |
+| `> s` | XTSHIFTESCAPE: 1 and 2 give Shift with the mouse to the program (a modifier in its reports), 0 and 3 to the terminal (D-91); RIS clears it | `modes.rs` `xtshiftescape`; `gestures.rs` `shift_escape_leaves_shift_to_the_program`; pitter `nesting.rs` `shift_with_the_mouse_for_a_program_that_asks` |
 | `t` | XTWINOPS 14, 18, 22, 23 (no move/resize/iconify) | `xtwinops_size_reports_and_title_stack` |
 | `SP q` | DECSCUSR 0 to 6 (0: the configured shape) | `decscusr_sets_cursor_shape`, `decscusr_zero_and_ris_restore_the_configured_shape` |
 | `> q` | XTVERSION `DCS > \| patter <version> ST` (patter's version, D-82; the embedder's name and version: `pitter <version>` in pitter's panes) | `xtversion`, `the_version_reported_is_the_programs` |
@@ -93,6 +94,7 @@ All reportable with DECRQM (`modes.rs` `decrqm_reports_every_mode`).
 | 1000, 1002, 1003 | mouse tracking | `mouse_modes` |
 | 1006, 1016 | SGR, SGR-pixels encoding | `mouse_modes` |
 | 1004, 2004, 2026, 2027 | focus, bracketed paste, synchronized output (updates counted: `sync_updates`), grapheme clusters | `focus_bracketed_paste_sync_grapheme_modes`, `synchronized_updates_are_counted` |
+| 7288 | key pass-through, patter's own (D-85, D-91): the terminal sends the chords of its session actions and Cmd chords to the program as `CSI u` with every modifier (`input.rs` `passthrough_encoding`); permanently reset with `key_passthrough = false`; RIS clears it | `key_passthrough_mode`; patter `config.rs` `passthrough_with_the_mode`; pitter `nesting.rs` |
 | 9, 1001, 1005, 1015 | not supported; DECRQM says permanently reset | `unsupported_mouse_encodings_are_ignored` |
 
 ## SGR (6.5)

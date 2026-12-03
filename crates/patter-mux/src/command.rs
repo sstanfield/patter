@@ -81,6 +81,9 @@ pub enum Command {
     SelectAll,
     /// Search the active pane: a prompt in the status row.
     Find,
+    /// The active pane's program asked for pitter's keys (it is a pitter
+    /// too): give them to it, or keep them here (D-91).
+    ToggleInner,
     /// Nothing: removes a default binding (the key goes to the program).
     None,
 }
@@ -120,6 +123,7 @@ const SIMPLE: &[(&str, Command)] = &[
     ("copy", Command::Copy),
     ("select_all", Command::SelectAll),
     ("find", Command::Find),
+    ("toggle_inner", Command::ToggleInner),
     ("none", Command::None),
 ];
 
@@ -240,6 +244,7 @@ pub const DEFAULT_BINDINGS: &[(&str, &str)] = &[
     ("leader pageup", "scroll_page_up"),
     ("leader /", "find"),
     ("leader y", "copy"),
+    ("leader i", "toggle_inner"),
     ("ctrl+shift+d", "split_right"),
     ("ctrl+shift+e", "split_down"),
     ("ctrl+shift+w", "close_pane"),
@@ -247,6 +252,7 @@ pub const DEFAULT_BINDINGS: &[(&str, &str)] = &[
     ("ctrl+shift+]", "next_pane"),
     ("ctrl+shift+[", "previous_pane"),
     ("ctrl+shift+enter", "zoom"),
+    ("ctrl+shift+o", "toggle_inner"),
     // patter's.
     ("shift+pageup", "scroll_page_up"),
     ("shift+pagedown", "scroll_page_down"),
@@ -261,9 +267,10 @@ pub const DEFAULT_BINDINGS: &[(&str, &str)] = &[
     ("ctrl+shift+f", "find"),
 ];
 
-/// Added on macOS (they reach pitter only through patter's pass-through
-/// mode, P6: Cmd is never sent otherwise).
-pub const MACOS_BINDINGS: &[(&str, &str)] = &[
+/// Cmd chords. They reach pitter only through key pass-through (patter
+/// sends Cmd only while pitter's mode 7288 is set), so they are bound on
+/// every system: patter on a Mac reaches a pitter over ssh on Linux.
+pub const CMD_BINDINGS: &[(&str, &str)] = &[
     ("cmd+d", "split_right"),
     ("cmd+shift+d", "split_down"),
     ("cmd+w", "close_pane"),
@@ -344,10 +351,9 @@ impl Default for Config {
 
 impl Config {
     fn default_bindings(&self) -> Vec<(Sequence, Command)> {
-        let mac: &[(&str, &str)] = if cfg!(target_os = "macos") { MACOS_BINDINGS } else { &[] };
         DEFAULT_BINDINGS
             .iter()
-            .chain(mac)
+            .chain(CMD_BINDINGS)
             .map(|(k, c)| {
                 (sequence(k, &self.leader).expect("default binding"), Command::parse(c).expect("default command"))
             })
@@ -447,7 +453,8 @@ pub const DEFAULT_CONFIG: &str = r##"# pitter configuration. Location: $XDG_CONF
 # pitter takes the mouse: a click focuses a pane, dragging a divider
 # resizes, the wheel scrolls a pane, dragging selects in a pane (double
 # click: words, triple: lines, Alt: a block); programs that ask for the
-# mouse still get it. Most terminals select their own text with Shift held.
+# mouse still get it, and Shift takes it back. In terminals other than
+# patter and xterm, Shift+drag selects the terminal's own text.
 # mouse = true
 
 # A selection made with the mouse also goes to the clipboard, not only to
@@ -464,6 +471,9 @@ pub const DEFAULT_CONFIG: &str = r##"# pitter configuration. Location: $XDG_CONF
 # "leader d" = "detach"
 # "leader %" = "split_right"
 # "ctrl+shift+d" = "split_right"
+# A pitter running in a pane that asked for the keys gets the chords bound
+# here by themselves; toggle_inner keeps them here (leader keys stay here).
+# "ctrl+shift+o" = "toggle_inner"
 "##;
 
 #[cfg(test)]
@@ -525,7 +535,7 @@ mod tests {
 
     #[test]
     fn every_default_binding_reads() {
-        for (k, c) in DEFAULT_BINDINGS.iter().chain(MACOS_BINDINGS) {
+        for (k, c) in DEFAULT_BINDINGS.iter().chain(CMD_BINDINGS) {
             assert!(sequence(k, DEFAULT_LEADER).is_some(), "{k}");
             assert!(Command::parse(c).is_ok(), "{c}");
         }

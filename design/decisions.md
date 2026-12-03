@@ -1869,7 +1869,7 @@ is resized under it; the popups still do not follow a configuration reload
 (the "Later" list above), so a reloaded key binding shows in the menu and
 in Help (both are built when opened) but new colors do not.
 
-## The multiplexer, pitter (2026-12-02; P0 to P5 done)
+## The multiplexer, pitter (2026-12-02; P0 to P6 done)
 
 The plan is `design/multiplexer-plan.md`; these are the decisions Steve
 has made on it, then the ones made while building it.
@@ -2160,6 +2160,63 @@ the plan.** Steve: "You may proceed on P5." pitter 0.3.0, patter 0.2.4.
   Select all includes the blank rows at the end, as patter's does.
 - **Not done**: the context menu (as planned), a question before
   `close_pane` (the prompt could ask now; left as D-89 says).
+
+**D-91 P6 as built: key pass-through, Shift with the mouse, nesting; and
+what departs from the plan.** Steve: "Great, start on P6." patter 0.3.0,
+pitter 0.4.0.
+
+- **The mode is 7288** ("PATT" on a phone's keypad): not among the modes
+  of xterm (1 to 1070, 2001 to 2005), contour, foot and the 2026-2048
+  proposals (2026, 2027, 2031, 2033, 2048), mintty (77xx, 8452), conpty
+  (9001), kitty (19997) or foot (737769), as of 2026-12-02 (foot's
+  ctlseqs page and the others' documents; there is no registry). The bit
+  is `Modes::key_passthrough`, the number `patter_vt::KEY_PASSTHROUGH`;
+  DECRQM answers 1 or 2, or 4 when the embedder refuses it
+  (`TermOptions::key_passthrough`, patter's `key_passthrough = false`;
+  a reload that turns it off also clears it). RIS ends it.
+- **What patter passes** while it is set: a chord bound to a session
+  action (`Action::is_session`: copy, find, select all, the six scroll
+  actions, the prompt jumps), copy only when patter has no selection of
+  its own, and a Cmd chord bound to nothing. Window actions never pass.
+  The bytes are `CSI code ; mods u` (`CSI 1 ; mods A` for the arrows)
+  with every modifier, Super included, whatever the keyboard flags
+  (`patter_vt::input::encode_passthrough`); no release follows, as for
+  any key a binding took. The decision is `config::passes_through`, pure
+  and tested; the macOS menu's own Cmd keys never reach the key path.
+- **XTSHIFTESCAPE** (`CSI > Ps s`): 1 and 2 set `Modes::shift_escape`, 0
+  and 3 clear it (xterm's 1, "conditionally", has nothing to be
+  conditional on here). While set and the program has the mouse, Shift no
+  longer takes it back: presses, drags, the wheel and the pointer's shape
+  treat Shift as a modifier for the report. The policy is in
+  `patter_session::gestures` (both programs) and patter's wheel and icon.
+- **Departure: in patter over pitter, Shift+drag is pitter's selection**
+  (in the pane, through OSC 52), not patter's across panes and dividers.
+  That is S-6 as decided; the manual says to set pitter's `mouse = false`
+  for patter's own selection.
+- **pitter sets 7288 on its terminal with the attach sequence, and
+  `CSI > 1 s` while it has the mouse** (`mouse = true`; with `false`, as
+  the active pane asks); the client clears both on leaving. Per pane it
+  honours both with the same code: a Cmd chord bound to nothing reaches a
+  pane whose program set 7288 (dropped otherwise, as before), and
+  Shift+drag reaches a pane's program that set XTSHIFTESCAPE.
+- **Nesting (S-5)**: while the active pane's program has 7288 set and
+  the pane is not toggled, a chord bound in pitter by itself (not a
+  leader sequence) goes to the program as `CSI u`, but `toggle_inner`,
+  and copy while pitter has a selection in that pane. Leader sequences
+  stay pitter's (leader twice sends the leader in, as before). So in
+  patter, `cmd+d` acts on the innermost pitter, and a click on another
+  pane leaves it (keys follow the active pane). `toggle_inner`
+  (`ctrl+shift+o`, leader `i`; the plan named no chord) switches that
+  pane; the state is the pane's, shared by its clients. The status row's
+  right end says `keys: inner` or `keys: here` when the active pane's
+  program asked and nothing else is shown there.
+- **The Cmd bindings are pitter's on every system** (`MACOS_BINDINGS`
+  became `CMD_BINDINGS`): Cmd reaches pitter only from a terminal that
+  passes it, and patter on a Mac may run pitter on Linux over ssh.
+  patter binds Cmd on macOS only; the keys' agreement test compares the
+  Cmd chords there.
+- **Not done**: the hand-back of a chord the inner pitter cannot use
+  (later, as the plan says).
 
 ## Review (2026-12-01, after M8)
 

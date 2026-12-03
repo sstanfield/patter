@@ -411,6 +411,15 @@ impl Term {
         self.blink_epoch = Instant::now();
     }
 
+    /// Under key pass-through (D-91): a chord bound to a session action
+    /// goes to the program instead (copy only when there is nothing to copy
+    /// here), and so does a Cmd chord bound to nothing.
+    fn passes(&self, bound: Option<Action>, mods: Mods) -> bool {
+        // (The selection is looked at only for copy: it locks the terminal.)
+        let selected = bound == Some(Action::Copy) && !self.selection_text().is_empty();
+        crate::config::passes_through(bound, mods.logo, selected)
+    }
+
     fn scroll(&mut self, delta: ScrollDelta) {
         self.shared.lock_main().term.scroll_display(delta);
         self.request_frame();
@@ -673,13 +682,15 @@ impl Term {
     }
 
     /// The I-beam where a drag selects; the arrow where the program has
-    /// the mouse (Shift takes it back: the I-beam again).
+    /// the mouse (Shift takes it back: the I-beam again, unless the
+    /// program has Shift too: XTSHIFTESCAPE).
     fn update_icon(&mut self, platform: &mut dyn Platform) {
         self.update_hover();
-        let reporting = self.shared.lock_main().term.modes().mouse != MouseTracking::None;
+        let modes = *self.shared.lock_main().term.modes();
+        let reporting = modes.mouse != MouseTracking::None;
         let want = if self.hover.is_some() {
             CursorIcon::Pointer
-        } else if reporting && !self.mods.shift {
+        } else if reporting && (!self.mods.shift || modes.shift_escape) {
             CursorIcon::Default
         } else {
             CursorIcon::Text
@@ -791,7 +802,9 @@ impl Term {
         let mut g = self.shared.lock_main();
         let modes = *g.term.modes();
         let mut out = Vec::new();
-        if modes.mouse != MouseTracking::None && !mods.shift {
+        // Shift takes the wheel back, unless the program has Shift too.
+        let shift_takes = mods.shift && !modes.shift_escape;
+        if modes.mouse != MouseTracking::None && !shift_takes {
             // One wheel event per notch, at the pointer.
             let p = self.grid_pos(self.pointer.0, self.pointer.1);
             let button = if n > 0 { VtButton::WheelUp } else { VtButton::WheelDown };
@@ -808,7 +821,7 @@ impl Term {
                 };
                 encode_mouse(ev, &modes, &mut out);
             }
-        } else if modes.alt_screen && !mods.shift {
+        } else if modes.alt_screen && !shift_takes {
             // Alternate scroll: arrows, so less and vim scroll.
             let key = if n > 0 { Key::Up } else { Key::Down };
             for _ in 0..n.unsigned_abs() {
@@ -1141,12 +1154,16 @@ impl App for Term {
                 if let Some(used) = self.popup_key(key, mods, platform) {
                     return used;
                 }
-                let out = {
-                    let g = self.shared.lock_main();
-                    let modes = *g.term.modes();
-                    drop(g);
-                    self.keyboard.key(key, mods, repeat, self.cfg.bound(key, mods), &modes)
-                };
+                let modes = *self.shared.lock_main().term.modes();
+                let bound = self.cfg.bound(key, mods);
+                if modes.key_passthrough && self.passes(bound, mods) {
+                    let out = patter_session::keys::passthrough(key, mods);
+                    if !out.is_empty() {
+                        self.send_input(out);
+                        return true;
+                    }
+                }
+                let out = self.keyboard.key(key, mods, repeat, bound, &modes);
                 used = out.used();
                 match out {
                     Outcome::Action(a) => self.action(a, platform),

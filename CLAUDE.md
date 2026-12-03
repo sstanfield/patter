@@ -79,8 +79,13 @@ commit locally, never push (give him the command if asked). Run
   (D-90, pitter 0.3.0, patter 0.2.4): selection, copy (OSC 52), find,
   links in a pane; patter's mouse code is now
   `patter_session::gestures` (Steve to re-check the M5 mouse items), its
-  search bar `patter_vt::search::Search`. Next: P6 (the pass-through mode
-  and nesting), when Steve says.
+  search bar `patter_vt::search::Search`. Steve said start on P6: done
+  (D-91, pitter 0.4.0, patter 0.3.0): key pass-through (mode 7288: patter
+  sends its session chords and Cmd to a program that asks; setting
+  `key_passthrough`), XTSHIFTESCAPE, pitter honouring both per pane and
+  passing its chords to a pitter inside (`toggle_inner`); tests in
+  `crates/pitter/tests/nesting.rs`. Next: P7 (polish: `pitter.1`, packaging,
+  measurements), when Steve says.
 - **Post-M8 review done** (2026-12-01, "Review (2026-12-01, after M8)" in
   `design/decisions.md`): 14 bugs fixed, each with its test.
 - **Post-M9 review done** (2026-12-01, "Review (2026-12-01, after M9)"): 16
@@ -132,7 +137,7 @@ commit locally, never push (give him the command if asked). Run
 | `crates/patter-keys` | Keys, modifiers, mouse buttons, chords and binding tables (generic over the action), leader sequences. No dependencies, no window system (pitter uses it) |
 | `crates/patter-session` | What a terminal session needs besides a window, shared with pitter: the I/O threads (`io.rs`), the keyboard and mouse-press policy, the mouse as a state machine in cells (`gestures.rs`: selection, drags, reports; patter's and pitter's), the configuration file format (`conf.rs`), the terminfo entry |
 | `crates/patter-mux` | pitter's server: the protocol (`proto.rs`), socket paths and their checks (`paths.rs`), a pane (`pane.rs`), a window's splits (`layout.rs`), sessions and windows (`model.rs`, pure), commands, default bindings and `pitter.conf` (`command.rs`), dividers and the status row (`compose.rs`), keys from the outer terminal (`keys.rs`), the server (`server.rs`). No `unsafe` |
-| `crates/pitter` | The multiplexer's binary (its own version): command line, the client (`client.rs`), the hidden `__server`. End-to-end tests: `tests/session.rs` (P3), `tests/multiplex.rs` (P4), `tests/interface.rs` (P5), harness in `tests/common/` |
+| `crates/pitter` | The multiplexer's binary (its own version): command line, the client (`client.rs`), the hidden `__server`. End-to-end tests: `tests/session.rs` (P3), `tests/multiplex.rs` (P4), `tests/interface.rs` (P5), `tests/nesting.rs` (P6), harness in `tests/common/` |
 | `crates/patter-platform` | Window, events, clipboard, wakeups (`Platform`/`App` traits): native AppKit on macOS (`macos.rs`, objc2), miniquad 0.4.11 on X11/Wayland and as the macOS fallback (`mq.rs`), X11 PRIMARY (`x11_primary.rs`). `unsafe` allowed (Objective-C, Xlib) |
 | `crates/patter-render-metal` | GPU `Renderer` on Metal (macOS; empty elsewhere). `unsafe` allowed (Metal calls). Test `check`: Metal vs soft renderer on the golden scenes, no window needed |
 | `crates/patter-render-miniquad` | GPU `Renderer` on OpenGL (instanced, GLSL 100), for X11/Wayland. Example `check`: GL vs soft renderer on the golden scenes |

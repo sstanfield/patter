@@ -81,7 +81,40 @@ pub enum Action {
     None,
 }
 
+/// Under key pass-through: does a chord go to the program? Yes if it is
+/// bound to a session action (copy only with nothing `selected` here), or
+/// bound to nothing and held with Cmd (`logo`).
+pub fn passes_through(bound: Option<Action>, logo: bool, selected: bool) -> bool {
+    match bound {
+        Some(Action::Copy) => !selected,
+        Some(a) => a.is_session(),
+        None => logo,
+    }
+}
+
 impl Action {
+    /// A session action (D-91): what the terminal does to the session
+    /// shown, which a program under key pass-through (pitter) does to its
+    /// own focused pane instead. The others are the window's (pastes, which
+    /// read the clipboard; fonts; windows; configuration; Help, About) and
+    /// are never passed.
+    pub fn is_session(self) -> bool {
+        matches!(
+            self,
+            Action::Copy
+                | Action::Find
+                | Action::SelectAll
+                | Action::ScrollPageUp
+                | Action::ScrollPageDown
+                | Action::ScrollLineUp
+                | Action::ScrollLineDown
+                | Action::ScrollTop
+                | Action::ScrollBottom
+                | Action::PreviousPrompt
+                | Action::NextPrompt
+        )
+    }
+
     const NAMES: [(&str, Action); 21] = [
         ("find", Action::Find),
         ("copy", Action::Copy),
@@ -180,6 +213,9 @@ pub struct Config {
     pub copy_on_select: bool,
     /// Characters that end a word for double-click selection.
     pub word_separators: String,
+    /// Programs may ask for the session's chords (key pass-through, D-91):
+    /// pitter then gets copy, find, scrolling and Cmd chords.
+    pub key_passthrough: bool,
     /// Ask before closing while a program other than the shell runs.
     pub confirm_close: bool,
     /// Ask before pasting several lines into a program that does not use
@@ -263,6 +299,7 @@ impl Default for Config {
             bell: Bell::Visual,
             osc52: Osc52::Copy,
             paste_sanitize: true,
+            key_passthrough: true,
             copy_on_select: false,
             word_separators: patter_vt::DEFAULT_WORD_SEPARATORS.to_string(),
             confirm_close: true,
@@ -342,6 +379,7 @@ impl Config {
             }
             ("", "paste_sanitize") => self.paste_sanitize = want_bool(v)?,
             ("", "copy_on_select") => self.copy_on_select = want_bool(v)?,
+            ("", "key_passthrough") => self.key_passthrough = want_bool(v)?,
             ("", "word_separators") => self.word_separators = want_str(v)?.to_string(),
             ("", "confirm_close") => self.confirm_close = want_bool(v)?,
             ("", "confirm_multiline_paste") => self.confirm_multiline_paste = want_bool(v)?,
@@ -433,6 +471,7 @@ impl Config {
             cursor_shape: self.cursor_shape,
             // patter's version (XTVERSION, DA2), not the core crate's.
             version: String::from(crate::about::VERSION),
+            key_passthrough: self.key_passthrough,
             ..patter_vt::TermOptions::default()
         }
     }
@@ -541,6 +580,10 @@ pub const DEFAULT_CONFIG: &str = r##"# patter configuration. Location: $XDG_CONF
 # copy_on_select = false
 # Characters that end a word for double-click selection.
 # word_separators = " \t`'\"()[]{}<>|,;│"
+# Programs may ask for the keys patter would use on this session (copy,
+# find, select all, scrolling, prompt jumps) and for Cmd chords: pitter
+# asks, so they act in its focused pane. false: patter keeps them.
+# key_passthrough = true
 # Ask before closing the window while a program other than the shell runs.
 # confirm_close = true
 # Ask before pasting several lines into a program without bracketed paste.
@@ -587,11 +630,13 @@ mod tests {
     /// take the same chords in both (the multiplexer plan's S-3, S-8).
     #[test]
     fn default_keys_agree_with_pitters() {
-        use patter_mux::command::{DEFAULT_BINDINGS, MACOS_BINDINGS};
+        use patter_mux::command::{CMD_BINDINGS, DEFAULT_BINDINGS};
         let ours = super::default_keybindings();
         let name = |a: &super::Action| super::Action::NAMES.iter().find(|(_, x)| x == a).map(|(n, _)| *n);
         // Both programs add their Cmd chords on macOS only.
-        let mac: &[(&str, &str)] = if cfg!(target_os = "macos") { MACOS_BINDINGS } else { &[] };
+        // pitter binds its Cmd chords everywhere (they come only from a
+        // patter that passes them); patter binds Cmd on macOS only.
+        let mac: &[(&str, &str)] = if cfg!(target_os = "macos") { CMD_BINDINGS } else { &[] };
         let pitter: Vec<(Chord, &str)> = DEFAULT_BINDINGS
             .iter()
             .chain(mac)
@@ -850,6 +895,41 @@ mod tests {
     }
 
     /// Every key of the default file (`--print-default-config`) is in the
+    /// Key pass-through (D-91): with the mode set, the default chords of
+    /// the session actions and Cmd chords bound to nothing reach the
+    /// program as `CSI u`; the window's never do; copy stays patter's while
+    /// it has a selection. Without the mode nothing changes (the caller
+    /// only asks when the mode is set).
+    #[test]
+    fn passthrough_with_the_mode() {
+        let c = Config::default();
+        let chord = |s: &str| Chord::parse(s).unwrap();
+        let passes = |s: &str, selected: bool| {
+            let k = chord(s);
+            passes_through(c.bound(k.key, k.mods), k.mods.logo, selected)
+        };
+        for s in ["ctrl+shift+c", "ctrl+shift+f", "ctrl+shift+a", "shift+pageup", "ctrl+shift+z", "ctrl+shift+up"] {
+            assert!(passes(s, false), "{s} is a session action");
+        }
+        assert!(!passes("ctrl+shift+c", true), "copy with a selection is patter's");
+        for s in ["ctrl+shift+v", "ctrl+shift+n", "ctrl+shift+equal", "ctrl+shift+r"] {
+            if Chord::parse(s).is_some() {
+                assert!(!passes(s, false), "{s} is the window's");
+            }
+        }
+        assert!(passes("cmd+d", false) && passes("cmd+shift+enter", false), "Cmd chords bound to nothing");
+        assert!(!passes("ctrl+d", false), "a plain key is not passed (it is typed as usual)");
+        if cfg!(target_os = "macos") {
+            assert!(passes("cmd+f", false) && passes("cmd+c", false));
+            assert!(!passes("cmd+v", false) && !passes("cmd+n", false) && !passes("cmd+equal", false));
+        }
+        // The bytes: kitty's form, every modifier.
+        let k = chord("ctrl+shift+c");
+        assert_eq!(patter_session::keys::passthrough(k.key, k.mods), b"\x1b[99;6u");
+        let k = chord("cmd+shift+d");
+        assert_eq!(patter_session::keys::passthrough(k.key, k.mods), b"\x1b[100;10u");
+    }
+
     /// README's and the manual's tables (M9 acceptance: the README documents
     /// every key).
     #[test]

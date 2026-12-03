@@ -222,6 +222,22 @@ fn kitty_on(modes: &Modes) -> bool {
     modes.kitty_keyboard & 9 != 0
 }
 
+/// A chord passed to the program under key pass-through (the core's
+/// `encode_passthrough`, D-91): the key without Shift, every modifier, Cmd
+/// included; empty for a key with no code (a modifier alone).
+pub fn passthrough(key: KeyCode, mods: Mods) -> Vec<u8> {
+    let k = match key {
+        KeyCode::Char(c) => Key::Char(c.to_lowercase().next().unwrap_or(c)),
+        k => match vt_key(k) {
+            Some(k) => k,
+            None => return Vec::new(),
+        },
+    };
+    let mut out = Vec::new();
+    patter_vt::input::encode_passthrough(k, vt_mods(mods), &mut out);
+    out
+}
+
 fn vt_mods(m: Mods) -> VtMods {
     let mut v = VtMods::NONE;
     if m.shift {

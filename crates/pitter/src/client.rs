@@ -15,7 +15,8 @@ use patter_mux::proto::{Hello, Msg, read_msg, write_msg};
 /// the end of a synchronized update, mouse and focus reports, bracketed
 /// paste off, the kitty flags of before (pop), no link, plain colors, the
 /// cursor back, the main screen and the saved title.
-const TEARDOWN: &[u8] = b"\x1b[?2026l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?1006l\x1b[?1004l\x1b[?2004l\x1b[<u\
+const TEARDOWN: &[u8] =
+    b"\x1b[?7288l\x1b[>0s\x1b[?2026l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?1006l\x1b[?1004l\x1b[?2004l\x1b[<u\
 \x1b]8;;\x1b\\\x1b[0m\x1b[?25h\x1b[0 q\x1b[?1049l\x1b[23;0t";
 
 /// How to start a server if none answers.

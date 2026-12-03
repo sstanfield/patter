@@ -589,7 +589,9 @@ pitter. No pixels, fonts or window system.
   D-43); `Timers` (a thread that wakes the main thread at deadlines).
 - `keys.rs`: key and text events to actions or bytes (D-47); pure and unit
   tested. `Outcome::used` is what `Term::event` returns for a key: the
-  platform drops a used key's text (D-53).
+  platform drops a used key's text (D-53). `passthrough(key, mods)`: a
+  chord as key pass-through sends it (P6, D-91: `CSI u`, every modifier,
+  Cmd included; the core's `input::encode_passthrough`).
 - `mouse.rs`: click counting (`Clicks`) and what a press does (`press`:
   report, select which kind, extend, paste the primary, nothing); pure.
 - `gestures.rs` (P5, D-90): the mouse as a state machine in cells,
@@ -600,7 +602,9 @@ pitter. No pixels, fonts or window system.
   redraw, keep scrolling (call again after `AUTOSCROLL`). A `Pointer`
   with a `boundary` (patter, from pixels) selects to the nearer cell
   edge; without (pitter, cells only) the cell pressed and the one under
-  the pointer are both in (`pressed`).
+  the pointer are both in (`pressed`). Shift takes the mouse back from a
+  reporting program unless it set XTSHIFTESCAPE (`Modes::shift_escape`);
+  patter's wheel and pointer shape follow the same rule.
 - `conf.rs`: the configuration file format (a TOML subset; patter's and
   pitter's), `default_paths`, the `want_*` readers, `Report`.
 - `terminfo.rs`: `TERM` detection and `--install-terminfo`.
@@ -679,7 +683,9 @@ pitter. No pixels, fonts or window system.
 - `config.rs`: `Config` with defaults (the file format is
   `patter_session::conf`'s), keybindings (`action`, `bound`: without the
   removed ones, `shortcuts`), `DEFAULT_CONFIG` for
-  `--print-default-config`.
+  `--print-default-config`. `Action::is_session` and `passes_through`:
+  what key pass-through hands to the program (D-91; `Term::passes` asks
+  only while the mode is set).
 - `fonts.rs`: faces from paths or family names (discovery's index is built
   only if a family name is used), styled faces from the regular face's own
   `.ttc` (`sibling`), the built-in defaults and fallbacks per platform (the
@@ -691,7 +697,9 @@ pitter. No pixels, fonts or window system.
 - **A new action:** add it to `config::Action` and `Action::NAMES`, handle it
   in `Term::action`, and list it in `DEFAULT_CONFIG` (a test parses that
   file). If users should find it, give it a line in `about::help_text`
-  (it shows once it has a key) and the manual's table.
+  (it shows once it has a key) and the manual's table. Decide whether it
+  is the session's (`Action::is_session`: pitter does it to a pane under
+  key pass-through) or the window's.
 - **A new menu entry:** a `MenuItem` with its label and id (`popups.rs`),
   its place in `menu_items` and its action in `menu_action`, or its own
   arm in `Term::menu_choice` (`app/ui.rs`). The key shows by itself. The
@@ -756,7 +764,7 @@ panes; P5: patter's selection, copy, find and links in a pane). `#![forbid(unsaf
   removing a window picks the last window, else the next.
 - `command.rs`: `Command` (one enum, `parse` from `split_right`,
   `select-window 3`, `rename_window "a b"`), `DEFAULT_BINDINGS` and
-  `MACOS_BINDINGS` (keys with `leader` for the leader key), `Config`
+  `CMD_BINDINGS` (keys with `leader` for the leader key), `Config`
   (`pitter.conf`: the leader is read first, then the defaults are made
   with it, then the file's bindings appended), `load`,
   `DEFAULT_CONFIG`. patter's `config.rs` has a test holding its default
@@ -784,10 +792,14 @@ panes; P5: patter's selection, copy, find and links in a pane). `#![forbid(unsaf
     `model.sizes`, focus in/out go to panes that asked (mode 1004), the
     session's clients are marked dirty. Forgetting it leaves a pane at a
     stale size.
-  - Keys: the client's `Decoder`, then its `SequenceMatcher` over the
-    bindings (indexes into `commands`: the matcher wants `Copy`), else the
-    active pane (`encode_for_pane`; a scrolled-back pane returns to the
-    live screen).
+  - Keys: the client's `Decoder`; if the active pane's program set key
+    pass-through (7288) and the pane is not toggled (`keys_outer`,
+    `toggle_inner`), a chord bound here by itself goes to it as `CSI u`
+    (`keys_inward`, `direct_binding`; not `toggle_inner`, not copy with a
+    selection there). Else its `SequenceMatcher` over the bindings
+    (indexes into `commands`: the matcher wants `Copy`), else the active
+    pane (`encode_for_pane`; a Cmd chord as `CSI u` only to a pane in
+    7288; a scrolled-back pane returns to the live screen).
   - Commands: `run_command(client, Target { sid, pane }, cmd)`; keys
     target the active pane, the command line `-t` (`%N`, `name:N`,
     `name`) or the pane `PITTER` names. Only the commands that act
@@ -814,7 +826,10 @@ panes; P5: patter's selection, copy, find and links in a pane). `#![forbid(unsaf
     (with the cursor in it). The outer terminal's modes follow: mouse 1002 (1003 while a
     shown program wants all motion; the active pane's own mode with
     `mouse = false`), kitty flags = the active pane's `| 1` (so
-    `ctrl+shift+d` is told from `ctrl+d`), the title = the active pane's.
+    `ctrl+shift+d` is told from `ctrl+d`), XTSHIFTESCAPE 1 while pitter
+    has the mouse (or the active pane asked), the title = the active
+    pane's. `SETUP` sets 7288 (key pass-through) once; the client's
+    `TEARDOWN` clears it and XTSHIFTESCAPE.
   - Pacing: a frame at once after a quiet spell, then at most one per 16
     ms; none while more than 1 MiB waits for a client (skipping is safe:
     the renderer diffs against what it sent), `Drained` resumes.
@@ -855,7 +870,9 @@ a `patter-vt` terminal; a private socket directory and an empty
 `pitter.conf` per test, never the user's); `session.rs` P3's acceptance;
 `multiplex.rs` P4's, with screens written by hand (`wait_screen`);
 `interface.rs` P5's (mouse reports sent as the outer terminal's bytes;
-clipboard stores, reverse video, colours and links read from its cells).
+clipboard stores, reverse video, colours and links read from its cells);
+`nesting.rs` P6's (keys as patter sends them under 7288; a program in a
+pane shows what it got through `od -c`; a real pitter inside a pitter).
 
 The harness keeps a private socket directory per test in `$TMPDIR` if it is
 short, else `/tmp` (a socket path must be under about 100 bytes; macOS's
