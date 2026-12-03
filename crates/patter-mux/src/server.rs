@@ -20,18 +20,25 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use patter_keys::{Chord, Sequence, SequenceMatcher, Step};
+use patter_keys::{Chord, KeyCode, Sequence, SequenceMatcher, Step};
 use patter_pty::{PtyConfig, WinSize};
-use patter_render_vt::{Caps, Frame, VtRenderer, pane_cursor};
+use patter_render_vt::{Caps, CursorState, Frame, VtRenderer, pane_cursor};
+use patter_session::gestures::{AUTOSCROLL, Outcome as GestureOutcome, Pointer};
 use patter_vt::input::decode::{Decoder, Input};
 use patter_vt::input::{
     Key, KeyAction, Mods as VtMods, MouseButton, MouseEvent, MouseEventKind, encode_focus, encode_key, encode_mouse,
     encode_paste,
 };
-use patter_vt::{MouseTracking, Osc52, ScrollDelta, TermOptions, osc52_reply};
+use patter_vt::links::text_links;
+use patter_vt::search::{Match, Search};
+use patter_vt::{
+    Attrs, ClipboardKind, CursorShape, Hyperlink, MouseTracking, Osc52, ScrollDelta, TermOptions, Terminal, osc52_reply,
+};
 
 use crate::command::{Command, Config, clean_name};
-use crate::compose::{Status, WindowLabel, draw_dividers, draw_outside, draw_status};
+use crate::compose::{
+    MATCH, MATCH_CURRENT, Status, WindowLabel, draw_dividers, draw_outside, draw_prompt, draw_status,
+};
 use crate::keys::{chord_of, encode_for_pane, key_input};
 use crate::layout::{Divider, Placed, Split};
 use crate::model::{Model, Removed, SessionId, Window};
@@ -69,6 +76,8 @@ const MAX_PANES: usize = 2000;
 const MESSAGE_TIME: Duration = Duration::from_secs(4);
 /// Lines the wheel scrolls per notch (patter's).
 const WHEEL_LINES: usize = 3;
+/// Most matches a search keeps (patter's).
+const MAX_MATCHES: usize = 20_000;
 
 /// Sent to the outer terminal on attach: save the title, the alternate
 /// screen, bracketed paste, focus reports, a fresh kitty flags entry
@@ -234,6 +243,17 @@ struct Client {
     status_spans: Vec<(u16, u16, u32)>,
     /// A message for the status row, until then.
     message: Option<(String, Instant)>,
+    /// The find prompt, while it is open.
+    find: Option<Find>,
+    /// A drag selecting beyond a pane's edge: the pane, where the pointer
+    /// is, when the view scrolls next.
+    autoscroll: Option<(PaneId, Pointer, Instant)>,
+}
+
+/// A search a client is making in a pane (the find prompt).
+struct Find {
+    pane: PaneId,
+    search: Search,
 }
 
 /// A pane and what the server knows of it.
@@ -243,6 +263,8 @@ struct PaneEntry {
     title: String,
     /// What it runs (its window's name when it sets no title).
     program: String,
+    /// The mouse in it: the selection, drags, reports to its program.
+    gestures: patter_session::gestures::Gestures,
 }
 
 /// Bookkeeping per session that is not the model's.
@@ -278,6 +300,8 @@ struct Server {
     /// The bindings, as indexes into `commands` (the matcher wants `Copy`).
     bindings: Vec<(Sequence, usize)>,
     commands: Vec<Command>,
+    /// The last selection made (what a middle click pastes).
+    primary: String,
     next_client: ClientId,
     next_pane: PaneId,
     started: Instant,
@@ -300,6 +324,7 @@ impl Server {
             panes: BTreeMap::new(),
             bindings: Vec::new(),
             commands: Vec::new(),
+            primary: String::new(),
             next_client: 1,
             next_pane: 0,
             started: Instant::now(),
@@ -368,6 +393,9 @@ impl Server {
             if let Some((_, t)) = &c.message {
                 at(*t);
             }
+            if let Some((_, _, t)) = &c.autoscroll {
+                at(*t);
+            }
             if c.dirty && !c.out.waiting.load(Ordering::Acquire) {
                 at(c.last_frame.map_or_else(Instant::now, |l| l + FRAME_INTERVAL));
             }
@@ -386,6 +414,13 @@ impl Server {
                 c.message = None;
                 c.dirty = true;
             }
+            if let Some((pane, ptr, t)) = c.autoscroll
+                && t <= now
+            {
+                c.autoscroll = None;
+                self.autoscroll(id, pane, ptr);
+            }
+            let Some(c) = self.clients.get_mut(&id) else { continue };
             if c.esc_at.is_some_and(|t| t <= now) {
                 c.esc_at = None;
                 let mut evs = Vec::new();
@@ -455,6 +490,8 @@ impl Server {
             mouse_pane: None,
             status_spans: Vec::new(),
             message: None,
+            find: None,
+            autoscroll: None,
         };
         self.clients.insert(id, client);
     }
@@ -610,7 +647,8 @@ impl Server {
         .map_err(|e| format!("{}: {e}", cfg.program))?;
         let name = Path::new(&cfg.program).file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         self.next_pane += 1;
-        self.panes.insert(pid, PaneEntry { pane, title: String::new(), program: name.trim_start_matches('-').into() });
+        let program = name.trim_start_matches('-').into();
+        self.panes.insert(pid, PaneEntry { pane, title: String::new(), program, gestures: Default::default() });
         Ok(pid)
     }
 
@@ -713,6 +751,18 @@ impl Server {
     fn input_event(&mut self, id: ClientId, ev: Input) {
         let Some(c) = self.clients.get_mut(&id) else { return };
         let State::Attached(sid) = c.state else { return };
+        if c.find.is_some() {
+            match &ev {
+                Input::Key(k) if k.action != KeyAction::Release => return self.find_key(id, k),
+                Input::Key(_) => return,
+                Input::Paste(b) => {
+                    let text = String::from_utf8_lossy(b);
+                    let line = text.lines().next().unwrap_or_default().to_string();
+                    return self.find_edit(id, |t| t.push_str(&line));
+                }
+                _ => {}
+            }
+        }
         if let Input::Key(k) = &ev
             && k.action != KeyAction::Release
         {
@@ -820,7 +870,7 @@ impl Server {
                 if self.model.focus_pane(p) {
                     self.changed(sid, before);
                 }
-                self.mouse_to(&placed, p, m, false);
+                self.pane_mouse(id, &placed, p, m);
             }
             MouseEventKind::Motion => {
                 if let Some(d) = &c.drag {
@@ -829,20 +879,21 @@ impl Server {
                     self.model.place_divider(sid, &path, area, pos);
                     self.changed(sid, None);
                 } else if let Some(p) = c.mouse_pane {
-                    self.mouse_to(&placed, p, m, true);
+                    self.pane_mouse(id, &placed, p, m);
                 } else if let Some(p) = placed.pane_at(m.col, m.row) {
-                    self.mouse_to(&placed, p, m, false);
+                    self.pane_mouse(id, &placed, p, m);
                 }
             }
             MouseEventKind::Release => {
                 if c.drag.take().is_some() {
                     return;
                 }
+                c.autoscroll = None;
                 match c.mouse_pane.take() {
-                    Some(p) => self.mouse_to(&placed, p, m, true),
+                    Some(p) => self.pane_mouse(id, &placed, p, m),
                     None => {
                         if let Some(p) = placed.pane_at(m.col, m.row) {
-                            self.mouse_to(&placed, p, m, false);
+                            self.pane_mouse(id, &placed, p, m);
                         }
                     }
                 }
@@ -868,6 +919,158 @@ impl Server {
         self.to_pane(p, |modes, out| {
             encode_mouse(ev, modes, out);
         });
+    }
+
+    /// A press, motion or release in (or dragged from) pane `p`: patter's
+    /// gestures, in the pane's cells (`patter_session::gestures`).
+    fn pane_mouse(&mut self, id: ClientId, placed: &Placed, p: PaneId, m: MouseEvent) {
+        let Some(r) = placed.rect(p) else { return };
+        let below = |v: u16, start: u16, len: u16| -> i32 {
+            if v < start {
+                -i32::from(start - v)
+            } else if v >= start + len {
+                i32::from(v - (start + len)) + 1
+            } else {
+                0
+            }
+        };
+        let ptr = Pointer {
+            outside: below(m.row, r.y, r.h),
+            ..Pointer::cell(
+                usize::from(m.row.saturating_sub(r.y).min(r.h.saturating_sub(1))),
+                usize::from(m.col.saturating_sub(r.x).min(r.w.saturating_sub(1))),
+            )
+        };
+        let mods = key_mods(m.mods);
+        let Some(e) = self.panes.get_mut(&p) else { return };
+        let out = {
+            let g = e.pane.shared.lock_main();
+            match (m.kind, key_button(m.button)) {
+                (MouseEventKind::Press, Some(b)) => e.gestures.press(&g.term, b, ptr, mods, Instant::now()),
+                (MouseEventKind::Release, Some(b)) => e.gestures.release(&g.term, b, ptr, mods),
+                (MouseEventKind::Motion, _) => e.gestures.motion(&g.term, ptr, mods),
+                _ => GestureOutcome::default(),
+            }
+        };
+        self.gesture(id, p, ptr, out);
+    }
+
+    /// Acts on what the gestures of pane `p` asked for.
+    fn gesture(&mut self, id: ClientId, p: PaneId, ptr: Pointer, out: GestureOutcome) {
+        if let Some(e) = self.panes.get(&p)
+            && !out.to_program.is_empty()
+        {
+            e.pane.send(out.to_program);
+        }
+        if out.paste_primary && !self.primary.is_empty() {
+            let text = self.primary.clone();
+            self.to_pane(p, |m, o| encode_paste(&text, m, true, o));
+        }
+        if out.selected {
+            self.selected(id, p);
+        }
+        if let Some(c) = self.clients.get_mut(&id) {
+            c.dirty |= out.redraw;
+            c.autoscroll = match c.autoscroll {
+                _ if !out.autoscroll => None,
+                Some((_, _, t)) => Some((p, ptr, t)),
+                None => Some((p, ptr, Instant::now() + AUTOSCROLL)),
+            };
+        }
+        if out.redraw
+            && let Some((sid, _)) = self.model.find_pane(p)
+        {
+            self.mark_dirty(sid);
+        }
+    }
+
+    /// A drag beyond pane `p`'s edge: its view scrolls a step.
+    fn autoscroll(&mut self, id: ClientId, p: PaneId, ptr: Pointer) {
+        let Some(e) = self.panes.get_mut(&p) else { return };
+        let out = e.gestures.autoscroll(&mut e.pane.shared.lock_main().term, ptr);
+        self.gesture(id, p, ptr, out);
+    }
+
+    /// A selection was made in pane `p` (a drag ended, select all): it is
+    /// what a middle click pastes, and goes to the terminal's primary
+    /// selection (and its clipboard with `copy_on_select`).
+    fn selected(&mut self, id: ClientId, p: PaneId) {
+        let Some(e) = self.panes.get(&p) else { return };
+        let text = e.gestures.text(&e.pane.shared.lock_main().term, &self.cfg.word_separators);
+        if text.is_empty() {
+            return;
+        }
+        let Some(c) = self.clients.get_mut(&id) else { return };
+        c.pending.extend_from_slice(&osc52_reply(ClipboardKind::Primary, text.as_bytes()));
+        if self.cfg.copy_on_select {
+            c.pending.extend_from_slice(&osc52_reply(ClipboardKind::Clipboard, text.as_bytes()));
+        }
+        c.dirty = true;
+        self.primary = text;
+    }
+
+    /// A key while the find prompt is open: typing searches, Enter (and Up)
+    /// goes to the next older match, Shift+Enter (and Down) the next newer,
+    /// Escape closes it.
+    fn find_key(&mut self, id: ClientId, k: &patter_vt::input::decode::KeyInput) {
+        let (code, mods) = chord_of(k);
+        match code {
+            KeyCode::Escape => {
+                if let Some(c) = self.clients.get_mut(&id) {
+                    c.find = None;
+                    c.dirty = true;
+                }
+            }
+            KeyCode::Enter | KeyCode::KpEnter => self.find_step(id, mods.shift),
+            KeyCode::Up => self.find_step(id, false),
+            KeyCode::Down => self.find_step(id, true),
+            KeyCode::Backspace => self.find_edit(id, |t| {
+                t.pop();
+            }),
+            KeyCode::Char('u') if mods.ctrl => self.find_edit(id, String::clear),
+            _ if !k.text.is_empty() && !k.text.chars().any(char::is_control) => {
+                let text = k.text.clone();
+                self.find_edit(id, |t| t.push_str(&text));
+            }
+            _ => {}
+        }
+    }
+
+    /// The find prompt's text changed: the matches are found again and the
+    /// newest one at or above the bottom of the view is shown.
+    fn find_edit(&mut self, id: ClientId, f: impl FnOnce(&mut String)) {
+        let Some(c) = self.clients.get_mut(&id) else { return };
+        let Some(find) = &mut c.find else { return };
+        c.dirty = true;
+        let mut text = find.search.text().to_string();
+        f(&mut text);
+        if text.chars().count() > 200 {
+            return;
+        }
+        find.search.set_text(&text);
+        let Some(e) = self.panes.get(&find.pane) else { return };
+        let mut g = e.pane.shared.lock_main();
+        find.search.update(&g.term);
+        let bottom = g.term.view_top() + g.term.size().rows as usize;
+        let ms = find.search.matches();
+        let at = ms.iter().rposition(|m| m.start.0 < bottom).or_else(|| ms.len().checked_sub(1));
+        find.search.set_current(at);
+        if let Some(m) = find.search.current_match() {
+            show_match(&mut g.term, m);
+        }
+    }
+
+    fn find_step(&mut self, id: ClientId, newer: bool) {
+        let Some(c) = self.clients.get_mut(&id) else { return };
+        let Some(find) = &mut c.find else { return };
+        c.dirty = true;
+        let Some(e) = self.panes.get(&find.pane) else { return };
+        let mut g = e.pane.shared.lock_main();
+        find.search.update(&g.term);
+        find.search.step(newer);
+        if let Some(m) = find.search.current_match() {
+            show_match(&mut g.term, m);
+        }
     }
 
     /// The wheel over pane `p`: to its program if it asked for the mouse,
@@ -1042,6 +1245,35 @@ impl Server {
                     term.reset(host);
                 }
             }
+            Command::Copy => {
+                let Some(e) = self.panes.get(&pane) else { return Ok(String::new()) };
+                let text = e.gestures.text(&e.pane.shared.lock_main().term, &self.cfg.word_separators);
+                if text.is_empty() {
+                    return Err(String::from("nothing selected"));
+                }
+                let to = client.or_else(|| self.meta.get(&sid).and_then(|m| m.active));
+                let Some(c) = to.and_then(|id| self.clients.get_mut(&id)) else {
+                    return Err(String::from("no terminal to copy to"));
+                };
+                c.pending.extend_from_slice(&osc52_reply(ClipboardKind::Clipboard, text.as_bytes()));
+                c.dirty = true;
+                return Ok(String::new());
+            }
+            Command::SelectAll => {
+                let Some(e) = self.panes.get_mut(&pane) else { return Ok(String::new()) };
+                if e.gestures.select_all(&e.pane.shared.lock_main().term)
+                    && let Some(id) = client.or_else(|| self.meta.get(&sid).and_then(|m| m.active))
+                {
+                    self.selected(id, pane);
+                }
+            }
+            Command::Find => {
+                let to = client.or_else(|| self.meta.get(&sid).and_then(|m| m.active));
+                let Some(c) = to.and_then(|id| self.clients.get_mut(&id)) else {
+                    return Err(String::from("no terminal to search in"));
+                };
+                c.find = Some(Find { pane, search: Search::new(MAX_MATCHES) });
+            }
             Command::None => {}
         }
         self.changed(sid, before);
@@ -1210,11 +1442,19 @@ impl Server {
         let mut cursor = None;
         let mut any_motion = false;
         let (mut active_mouse, mut active_kitty) = (MouseTracking::None, 0);
+        let links = c.renderer.caps().hyperlinks;
+        if c.find.as_ref().is_some_and(|f| !self.panes.contains_key(&f.pane)) {
+            c.find = None;
+        }
         c.frame.clear();
         for (pid, r) in &placed.panes {
-            let Some(e) = self.panes.get(pid) else { continue };
+            let Some(e) = self.panes.get_mut(pid) else { continue };
             let g = e.pane.shared.lock_main();
-            c.frame.put_pane(&g.term, (r.x as usize, r.y as usize), (r.w as usize, r.h as usize));
+            let (at, size) = ((r.x as usize, r.y as usize), (r.w as usize, r.h as usize));
+            c.frame.put_pane(&g.term, at, size);
+            let selection = e.gestures.spans(&g.term, &self.cfg.word_separators);
+            let search = c.find.as_mut().filter(|f| f.pane == *pid).map(|f| &mut f.search);
+            overlays(&mut c.frame, &g.term, at, size, links, &selection, search);
             let modes = g.term.modes();
             any_motion |= modes.mouse == MouseTracking::AnyMotion;
             if *pid == active {
@@ -1230,6 +1470,20 @@ impl Server {
         let seen =
             |col: usize, row: usize| region.contains(col as u16, row as u16) && area.contains(col as u16, row as u16);
         cursor = cursor.filter(|k| seen(k.col, k.row));
+        if let Some(f) = &c.find {
+            // The prompt, on the status row (or the last row without one).
+            let row = status_row.unwrap_or(rows.saturating_sub(1)) as usize;
+            let n = f.search.matches().len();
+            let right = match (f.search.text().is_empty(), f.search.current()) {
+                (true, _) => String::new(),
+                (false, _) if n == 0 => String::from("no matches"),
+                (false, Some(i)) => format!("{}/{n}", i + 1),
+                (false, None) => format!("{n}"),
+            };
+            let col = draw_prompt(&mut c.frame, row, "find: ", f.search.text(), &right);
+            cursor = Some(CursorState { col, row, shape: CursorShape::Bar, blinking: false });
+            status = None;
+        }
         if let (Some(row), Some(st)) = (status_row, status.as_mut()) {
             st.right = if !c.matcher.pending().is_empty() {
                 Sequence(c.matcher.pending().to_vec()).label(false)
@@ -1431,5 +1685,92 @@ impl Server {
         }
         let sid = self.new_session(&name, &program, &cwd, (cols, rows))?;
         Ok(format!("{}\n", self.model.sessions[&sid].name))
+    }
+}
+
+/// What pitter shows over a pane at `at` of `size` cells: the URLs in its
+/// text as links (`links`: the terminal takes OSC 8), the selection
+/// (`selection`: view rows and columns) in reverse video, the matches of a
+/// search in the find colours.
+fn overlays(
+    frame: &mut Frame,
+    term: &Terminal,
+    at: (usize, usize),
+    size: (usize, usize),
+    links: bool,
+    selection: &[(usize, usize, usize)],
+    search: Option<&mut Search>,
+) {
+    let cols = term.size().cols as usize;
+    let rows = (term.size().rows as usize).min(size.1);
+    let w = size.0.min(cols);
+    let top = term.view_top();
+    let mut each = |m: &Match, f: &mut dyn FnMut(&mut patter_render_vt::VCell)| {
+        for vr in 0..rows {
+            if let Some((c0, c1)) = m.columns(top + vr, cols) {
+                for x in c0..c1.min(w) {
+                    f(frame.cell_mut(at.0 + x, at.1 + vr));
+                }
+            }
+        }
+    };
+    if links && rows > 0 {
+        for l in text_links(term, top, top + rows - 1) {
+            let link = Arc::new(Hyperlink { id: None, uri: l.uri });
+            each(&l.range, &mut |c| {
+                if c.link.is_none() {
+                    c.link = Some(link.clone());
+                }
+            });
+        }
+    }
+    for &(vr, c0, c1) in selection {
+        let m = Match { start: (top + vr, c0), end: (top + vr, c1) };
+        each(&m, &mut |c| c.attrs ^= Attrs::INVERSE);
+    }
+    if let Some(search) = search {
+        search.update(term);
+        let current = search.current_match();
+        for m in search.visible(top, rows) {
+            let (fg, bg) = if Some(*m) == current { MATCH_CURRENT } else { MATCH };
+            each(m, &mut |c| {
+                c.fg = fg;
+                c.bg = bg;
+                c.attrs &= !Attrs::INVERSE;
+            });
+        }
+    }
+}
+
+/// Scrolls `term`'s view so that match `m` shows, a third of the way down
+/// if it was out of view (patter's search bar does the same).
+fn show_match(term: &mut Terminal, m: Match) {
+    let rows = term.size().rows as usize;
+    let top = term.view_top();
+    if m.start.0 < top || m.start.0 >= top + rows {
+        let sb = term.line_count() - rows;
+        let want = m.start.0.saturating_sub(rows / 3).min(sb);
+        term.scroll_display(ScrollDelta::Lines(top as isize - want as isize));
+    }
+}
+
+/// The outer terminal's mouse modifiers as key modifiers.
+fn key_mods(m: VtMods) -> patter_keys::Mods {
+    patter_keys::Mods {
+        shift: m.has(VtMods::SHIFT),
+        alt: m.has(VtMods::ALT),
+        ctrl: m.has(VtMods::CTRL),
+        logo: m.has(VtMods::SUPER),
+        ..patter_keys::Mods::default()
+    }
+}
+
+/// A button the gestures know (the wheel is handled apart).
+fn key_button(b: MouseButton) -> Option<patter_keys::MouseButton> {
+    match b {
+        MouseButton::Left => Some(patter_keys::MouseButton::Left),
+        MouseButton::Middle => Some(patter_keys::MouseButton::Middle),
+        MouseButton::Right => Some(patter_keys::MouseButton::Right),
+        _ => None,
     }
 }

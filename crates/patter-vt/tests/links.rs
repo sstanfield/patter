@@ -118,3 +118,29 @@ fn trailing_brackets_are_balanced() {
     assert_eq!(uri("https://a.b/(x)],", 3).as_deref(), Some("https://a.b/(x)"));
     assert_eq!(uri("https://a.b/x)).", 3).as_deref(), Some("https://a.b/x"));
 }
+
+/// URLs in plain text over a range of lines, for pitter's OSC 8: each
+/// once, one that wraps is found from either of its rows, an OSC 8 link is
+/// left alone (it is already one), and a scheme alone is nothing.
+#[test]
+fn text_links_over_lines() {
+    use patter_vt::links::text_links;
+    let mut t = term(20, 5);
+    t.advance(
+        b"see https://a.b/c.\r\nx https://example.org/long/path y\r\n\x1b]8;;https://z\x1b\\https://q.r\x1b]8;;\x1b\\ \r\nhttps:// no",
+        &mut patter_vt::NoHost,
+    );
+    let all = text_links(&t, 0, 4);
+    let found: Vec<(&str, Match)> = all.iter().map(|l| (l.uri.as_str(), l.range)).collect();
+    assert_eq!(
+        found,
+        [
+            ("https://a.b/c", Match { start: (0, 4), end: (0, 17) }),
+            ("https://example.org/long/path", Match { start: (1, 2), end: (2, 11) }),
+        ]
+    );
+    // From the second row of the one that wraps.
+    let from_second: Vec<String> = text_links(&t, 2, 2).into_iter().map(|l| l.uri).collect();
+    assert_eq!(from_second, ["https://example.org/long/path"]);
+    assert!(text_links(&t, 3, 4).is_empty());
+}

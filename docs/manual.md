@@ -642,9 +642,10 @@ programs running in sessions while no terminal shows them, and draws
 them into any terminal that attaches, as tmux does: patter, xterm, a
 terminal over ssh. Its terminal core is patter's. The plan is
 [design/multiplexer-plan.md](../design/multiplexer-plan.md); this is its
-fourth step (P4): sessions of windows of split panes, a status row, the
-mouse, commands, `pitter.conf`. Not yet: selecting and copying text in a
-pane, search (P5), patter passing its own keys through (P6).
+fifth step (P5): sessions of windows of split panes, a status row, the
+mouse, commands, `pitter.conf`, and patter's interface in each pane
+(selecting, copying, searching, links). Not yet: patter passing its own
+keys through (P6).
 
 ### 11.1 Commands
 
@@ -695,6 +696,8 @@ another key; the status row shows the leader while it waits.
 | leader `&` | Close the window (every pane in it) |
 | leader `r` | Read `pitter.conf` again |
 | leader `pageup` | Scroll the pane back a page |
+| leader `/` | Find in the pane (11.6) |
+| leader `y` | Copy the pane's selection to the clipboard |
 | leader leader, or leader `a` | Send the leader key itself to the program |
 | leader then any other key | Nothing (both are dropped) |
 
@@ -711,9 +714,11 @@ in your terminal and encodes keys again for each program):
 | `ctrl+shift+enter` | Zoom |
 | `shift+pageup` / `shift+pagedown`, `shift+home` / `shift+end`, `ctrl+shift+up` / `down` | Scroll the pane, as patter does |
 | `ctrl+shift+z` / `ctrl+shift+x` | The previous / next prompt (OSC 133), as patter |
+| `ctrl+shift+c` / `ctrl+shift+a` / `ctrl+shift+f` | Copy, select all, find, as patter |
 
 On macOS the server also binds `cmd+d`, `cmd+shift+d`, `cmd+w`, `cmd+t`,
-`cmd+]`, `cmd+[`, `cmd+shift+enter`, `cmd+1` to `cmd+9`; no terminal sends
+`cmd+]`, `cmd+[`, `cmd+shift+enter`, `cmd+1` to `cmd+9`, `cmd+c`,
+`cmd+a`, `cmd+f`; no terminal sends
 Cmd to programs yet (patter will, P6). In patter, the keys patter uses
 itself (`shift+pageup`, `ctrl+shift+z` ...) act on patter's own scrollback
 for now.
@@ -729,7 +734,8 @@ for now.
 `rename_session name`, `detach`, `kill_session`, `send_leader`,
 `reload_config`, `scroll_page_up`, `scroll_page_down`, `scroll_line_up`,
 `scroll_line_down`, `scroll_top`, `scroll_bottom`, `previous_prompt`,
-`next_prompt`, `clear_scrollback`, `reset`, and `none` (in a binding:
+`next_prompt`, `clear_scrollback`, `reset`, `copy`, `select_all`,
+`find`, and `none` (in a binding:
 removes a default). On the command line `-` and `_` are the same.
 
 ### 11.4 pitter.conf
@@ -749,6 +755,8 @@ reload-config`; the rest of the file still applies.
 | `scrollback_lines` | `10000` | History per pane |
 | `osc52` | `"copy"` | `"copy"`: programs' clipboard stores reach your terminal; `"off"`: dropped |
 | `mouse` | `true` | pitter takes the mouse (11.5); `false`: your terminal keeps it, and the active pane's program gets it if it asks |
+| `copy_on_select` | `false` | A selection made with the mouse also goes to the clipboard, not only to the primary selection |
+| `word_separators` | patter's | What ends a word for a double click |
 
 `[keybindings]` binds keys to commands: `"leader v" = "split_right"`,
 `"ctrl+shift+d" = "none"`, `"leader m" = "select_window 3"`. `leader`
@@ -766,10 +774,38 @@ With `mouse = true`, pitter asks your terminal for presses and drags:
   arrows on the alternate screen (less, vim); otherwise it scrolls the
   pane's history (any key returns to the live screen).
 - **A click on a window's name** in the status row chooses it.
-- **Selecting text** is your terminal's own with Shift held (in most
-  terminals, patter included); pitter's own selection is P5.
+- **Selecting text** in a pane, as in patter: drag to select (the cells
+  pressed and released are both in), double click for a word, triple
+  click for the line, Alt+drag for a block; dragging past the pane's top
+  or bottom scrolls its history. A program that asked for the mouse gets
+  it instead. The selection shows in reverse video and stays inside its
+  pane. On release it goes to your terminal's primary selection (and to
+  its clipboard with `copy_on_select`) through OSC 52, so your terminal
+  must allow programs to set the clipboard (patter does by default; in
+  xterm `allowWindowOps`, in kitty `clipboard_control`).
+- **The middle button** pastes pitter's last selection into the pane
+  (pitter cannot read your terminal's clipboard; paste that with your
+  terminal's own paste key).
+- **Your terminal's own selection** is still there with Shift held, in
+  most terminals (patter included), across panes and dividers.
 
-### 11.6 How it behaves
+### 11.6 Copy, select all, find, links
+
+- **Copy** (`ctrl+shift+c`, leader `y`) sends the selection to your
+  terminal's clipboard (OSC 52). **Select all** (`ctrl+shift+a`) selects
+  the pane's whole history and screen.
+- **Find** (`ctrl+shift+f`, leader `/`) opens a prompt in the status row
+  (on the last row if there is none) for the active pane. Typing
+  searches as you type: without capitals, case is ignored. Matches show
+  yellow; the current one red, with its number at the right (`3/7`), and
+  the pane scrolls to it. Enter or Up goes to the next older match,
+  Shift+Enter or Down to the next newer; Backspace and `ctrl+u` edit; a
+  paste adds its first line; Escape closes the prompt.
+- **Links**: URLs in a pane's text (`https://`, `http://`, `file://`)
+  reach your terminal as OSC 8 links, as programs' own links do, so it
+  can open them (in patter: Cmd+click on macOS, Ctrl+click elsewhere).
+
+### 11.7 How it behaves
 
 - **Sessions** are named `0`, `1`, ... unless named with `-s`; windows are
   numbered from 1, the lowest free number. A pane closes when its program

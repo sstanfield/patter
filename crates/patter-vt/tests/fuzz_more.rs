@@ -272,6 +272,9 @@ fn poke_readers(t: &Terminal, rng: &mut Rng) {
             }
         }
     }
+    for l in patter_vt::links::text_links(t, 0, n.saturating_sub(1)) {
+        assert!(l.range.start <= l.range.end && l.range.end.0 < n && l.range.end.1 <= cols, "text link {l:?}");
+    }
     for kind in [SelectionKind::Cells, SelectionKind::Words, SelectionKind::Lines, SelectionKind::Block] {
         let a = (rng.below(n as u64) as usize, rng.below(cols as u64 + 1) as usize);
         let b = (rng.below(n as u64) as usize, rng.below(cols as u64 + 1) as usize);
@@ -312,6 +315,9 @@ fn run_ext(seed: u64, steps: usize) {
     };
     let mut t = Terminal::new(GridSize::new(1 + rng.below(12) as u16, 1 + rng.below(8) as u16), opts);
     let mut buf = Vec::new();
+    // A search kept across every step finds what a fresh one does (seam 7).
+    let mut kept = patter_vt::search::Search::new(50);
+    kept.set_text("a");
     for step in 0..steps {
         let what = rng.below(100);
         let desc = if what < 85 {
@@ -332,6 +338,8 @@ fn run_ext(seed: u64, steps: usize) {
             d
         };
         check_all(&t, &desc);
+        kept.update(&t);
+        assert_eq!(kept.matches(), patter_vt::search::find_all(&t, "a", 50), "{desc}: the kept search");
     }
 }
 

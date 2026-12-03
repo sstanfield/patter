@@ -96,6 +96,16 @@ impl Selection {
         self.kind
     }
 
+    /// Where it began (the end that stays while it is extended).
+    pub fn start(&self) -> Anchor {
+        self.start
+    }
+
+    /// The end that moves.
+    pub fn end(&self) -> Anchor {
+        self.end
+    }
+
     /// Moves the end (dragging, Shift+click); false if it was there already.
     pub fn extend(&mut self, to: Anchor) -> bool {
         if to == self.end {
@@ -195,7 +205,7 @@ impl Selection {
             // A wide character that did not fit in the last column wrapped
             // and left that cell empty: not a space in the text.
             let c1 = if joined && c1 == cols && skipped_last_cell(term, line) { c1 - 1 } else { c1 };
-            push_cells(row, c0, c1, &mut out);
+            crate::search::row_chars(row, cols, c0..c1, |ch, _, _| out.push(ch));
             let joined = joined && r.columns(line, cols).is_some_and(|(_, e)| e == cols);
             if !joined {
                 out.truncate(out.trim_end_matches(' ').len());
@@ -216,21 +226,6 @@ fn skipped_last_cell(term: &Terminal, line: usize) -> bool {
     // (Not in one column: there the mark, moved by DCH, is on the only
     // cell, and `cols - 1 - 1` underflowed in the word search.)
     row.wrapped() && cols > 1 && row.cell(cols - 1).attrs.has(crate::Attrs::WRAP_PAD)
-}
-
-/// The text of cells `[c0, c1)`: spacers skipped, empty cells as spaces.
-fn push_cells(row: &Row, c0: usize, c1: usize, out: &mut String) {
-    for col in c0..c1 {
-        let cell = row.cell(col);
-        if cell.is_spacer() {
-            continue;
-        }
-        match row.text_of(cell.ch) {
-            CellText::Empty => out.push(' '),
-            CellText::Char(c) => out.push(c),
-            CellText::Cluster(s) => out.push_str(s),
-        }
-    }
 }
 
 /// A start boundary inside a wide character moves before it.

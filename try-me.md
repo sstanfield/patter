@@ -515,7 +515,7 @@ Each should look and behave as it does in iTerm2:
 - [ ] Throughput against alacritty: `time cat bigfile` in each (the plan
       wants patter within 1.5×).
 
-## 12. pitter, the multiplexer (P3 and P4, new)
+## 12. pitter, the multiplexer (P3 to P5, new)
 
 Build it: `cargo build --release -p pitter`. It runs anywhere; try it in
 patter first, then in another terminal (Terminal.app or xterm), and over
@@ -540,8 +540,7 @@ ssh on the Linux machine. Commands and keys: manual section 11.
 - [ ] `sleep 300 & exit` ends the session (`[exited]`).
 - [ ] In vim or htop with the mouse on (`:set mouse=a` in vim): clicks and
       the wheel reach the program. Selecting text in the terminal works
-      with Shift held (pitter has the mouse otherwise; P5 brings its own
-      selection).
+      with Shift held (pitter has the mouse otherwise).
 - [ ] Paste a few lines (bracketed paste in the shell; in vim's insert
       mode): they arrive once, intact.
 - [ ] `printf '\e]2;hello\a'` sets the window title; `printf '\a'` rings;
@@ -582,6 +581,35 @@ P4 (splits, windows, status row, mouse, commands, `pitter.conf`):
       row.
 - [ ] vim in a split pane: `ESC` is prompt (no lag), `ctrl+v` and
       `ctrl+w` reach vim, colours and the cursor's shape are right.
+
+P5 (selection, copy, find and links in a pane):
+
+- [ ] **patter first, without pitter:** patter's mouse code moved into a
+      shared crate (no change meant). Run section 6's and section 7's
+      mouse items again: drag, double and triple click, Alt+drag,
+      Shift+click to extend, dragging past the top or bottom scrolls,
+      the middle button pastes, mouse reports to vim and htop. And the
+      search bar (section 8's items): it now keeps its matches across
+      output; with a full scrollback and output still coming, the
+      current match stays on the same text.
+- [ ] In a pane of a split: drag over some text. It shows in reverse
+      video, only inside the pane, and `cmd+v` (or ctrl+shift+v) in patter
+      pastes it after copy (`ctrl+shift+c` in patter goes to patter for
+      now: use `ctrl+a y`). Does the primary selection get it (Linux:
+      middle-click in another program)?
+- [ ] Double click a word, triple click a line, Alt+drag a block, in the
+      right pane of a split; drag past the pane's top edge with history
+      behind it: it scrolls.
+- [ ] Middle click in a pane pastes the last selection made in pitter.
+- [ ] `ctrl+a /`: the prompt replaces the status row; type a word that is
+      on screen and in the history: yellow matches, the current one red,
+      `n/m` at the right; Enter and Shift+Enter move and scroll; Escape
+      closes. Is the colour choice readable?
+- [ ] `echo https://example.org`: Cmd+click (Ctrl+click on Linux) on it in
+      patter opens it, through pitter.
+- [ ] In Terminal.app or xterm: copying (`ctrl+a y`) reaches the system
+      clipboard only if the terminal allows OSC 52 (Terminal.app: no;
+      xterm: with `allowWindowOps`). Expected.
 
 ## What to send back
 

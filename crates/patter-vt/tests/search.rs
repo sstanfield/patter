@@ -72,3 +72,69 @@ fn the_limit_keeps_the_newest_matches() {
     // A limit inside one logical line keeps its last matches.
     assert_eq!(find_all(&t, "hit", 1)[0].start, (screen_line, 14));
 }
+
+/// Seam 7 (the multiplexer notes): a search kept across output. Lines that
+/// did not change are not scanned again, new and changed ones are, and the
+/// result is always what a fresh search finds.
+#[test]
+fn a_kept_search_follows_output() {
+    use patter_vt::search::Search;
+    let opts = TermOptions { scrollback_lines: 1000, ..TermOptions::default() };
+    let mut t = Terminal::new(GridSize::new(12, 4), opts);
+    let mut s = Search::new(100);
+    s.set_text("ab");
+    t.advance(b"ab\r\nxx ab ab\r\nzz", &mut NoHost);
+    assert!(s.update(&t));
+    assert_eq!(s.matches(), [m(0, 0, 0, 2), m(1, 3, 1, 5), m(1, 6, 1, 8)]);
+    assert!(!s.update(&t), "nothing changed");
+    // A line changes (the last match goes), another is written.
+    t.advance(b"\x1b[2;7HXX\x1b[4;1Hab", &mut NoHost);
+    assert!(s.update(&t));
+    assert_eq!(s.matches(), [m(0, 0, 0, 2), m(1, 3, 1, 5), m(3, 0, 3, 2)]);
+    assert_eq!(s.matches(), find_all(&t, "ab", 100));
+    // A line wraps into the next: one logical line, matched across.
+    t.advance(b"\r\n0123456789xa", &mut NoHost);
+    s.update(&t);
+    t.advance(b"b", &mut NoHost);
+    s.update(&t);
+    assert_eq!(s.matches(), find_all(&t, "ab", 100));
+    assert_eq!(s.matches().last(), Some(&m(4, 11, 5, 1)));
+}
+
+/// The current match is held by its row, so it stays the same text when
+/// the scrollback is full and every line number shifts; a match that goes
+/// away leaves no current one.
+#[test]
+fn the_current_match_follows_its_row() {
+    use patter_vt::search::Search;
+    let opts = TermOptions { scrollback_lines: 5, ..TermOptions::default() };
+    let mut t = Terminal::new(GridSize::new(10, 3), opts);
+    for i in 0..8 {
+        t.advance(format!("row {i}\r\n").as_bytes(), &mut NoHost);
+    }
+    let mut s = Search::new(100);
+    s.set_text("row 6");
+    s.update(&t);
+    s.set_current(Some(0));
+    let before = s.current_match().unwrap();
+    t.advance(b"more\r\nand more\r\n", &mut NoHost); // the scrollback is full: lines shift
+    s.update(&t);
+    let after = s.current_match().unwrap();
+    assert_eq!(after.start.0 + 2, before.start.0, "the same row, two lines up now");
+    // Stepping from it, and round.
+    s.set_text("row");
+    s.update(&t);
+    let n = s.matches().len();
+    assert_eq!(s.current(), None);
+    s.step(false);
+    assert_eq!(s.current(), Some(n - 1), "from none: the newest");
+    s.step(true);
+    assert_eq!(s.current(), Some(0), "round to the oldest");
+    // Its row scrolls out of the scrollback: no current match.
+    for _ in 0..20 {
+        t.advance(b"x\r\n", &mut NoHost);
+    }
+    s.update(&t);
+    assert_eq!(s.current(), None);
+    assert!(s.matches().is_empty());
+}

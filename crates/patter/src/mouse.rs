@@ -1,6 +1,6 @@
-//! Where the pointer is in the grid, in pixels (`PLAN.md` 10.2). Click
-//! counting and what a press does are `patter_session::mouse`'s (pitter
-//! uses them too); `app.rs` applies the decisions.
+//! Where the pointer is in the grid, in pixels (`PLAN.md` 10.2). What the
+//! mouse then does (clicks, drags, the selection, reports to the program)
+//! is `patter_session::gestures`' (pitter's too); `app.rs` feeds it.
 
 use patter_render::{CellMetrics, Insets};
 

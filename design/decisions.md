@@ -1869,7 +1869,7 @@ is resized under it; the popups still do not follow a configuration reload
 (the "Later" list above), so a reloaded key binding shows in the menu and
 in Help (both are built when opened) but new colors do not.
 
-## The multiplexer, pitter (2026-12-02; P0 to P4 done)
+## The multiplexer, pitter (2026-12-02; P0 to P5 done)
 
 The plan is `design/multiplexer-plan.md`; these are the decisions Steve
 has made on it, then the ones made while building it.
@@ -2105,6 +2105,61 @@ configuration reloaded that is not UTF-8; the core failing) made
 `eprintln!` panic and ended every session. The server now points it at
 `/dev/null` once it listens (`patter_pty::stderr_to_null`; test
 `the_server_outlives_its_standard_error`); pitter 0.2.1.
+
+**D-90 P5 as built: patter's interface in a pane; and what departs from
+the plan.** Steve: "You may proceed on P5." pitter 0.3.0, patter 0.2.4.
+
+- **The gestures left `app.rs`** for `patter_session::gestures`: a state
+  machine fed with cells (press, release, motion, scrolling while a drag
+  is past an edge, select all, the selection's spans and text), giving an
+  `Outcome` (bytes for the program, paste the primary, copy the
+  selection, redraw, keep scrolling). patter feeds it its pixel position
+  (the nearer cell boundary) and keeps links, icons and timers; no change
+  of behaviour is meant, and `try-me.md` asks for the M5 mouse items
+  again.
+- **Known by cells only, a drag includes both the cell pressed and the
+  cell under the pointer**, whichever way it goes (the gestures keep the
+  pressed cell and rebuild the selection around it). The plan's half
+  cells from SGR-pixel reports are not done: pitter asks its terminal for
+  cell reports (1006), which every terminal has.
+- **One selection per pane**, shared by the clients that show it, in
+  reverse video (the outer terminal's colours are unknown, reverse reads
+  in all of them). Click counting is per pane too.
+- **On release the selection goes to the terminal's primary selection**
+  (OSC 52 `p`, and `c` too with `copy_on_select`, a setting now), as
+  patter does with its own. **The middle button pastes pitter's last
+  selection** into the pane: the plan said paste is not pitter's, which
+  holds for the terminal's paste key, but with pitter holding the mouse a
+  middle click would otherwise do nothing, and pitter cannot read the
+  terminal's clipboard (reads are never asked for).
+- **Find is a client's prompt** on the status row (the last row with
+  `status = "off"`), for the pane active when it opened. Typing searches
+  at once (smart case); matches yellow, the current red, `n/m` at the
+  right (patter's bar has no count yet: M6's "not done"). Enter and Up
+  go older, Shift+Enter and Down newer, Escape closes; keys go to the
+  prompt while it is open, so the leader does not act there.
+- **Seam 7: `patter_vt::search::Search`** keeps matches per logical line
+  keyed by its rows' ids and `seq`s and rescans only lines that changed;
+  its current match is held by its row, so it stays on the same text
+  once the scrollback is full and line numbers shift. pitter's prompt and
+  patter's search bar both use it (`find_all` is a one-shot on top). The
+  fuzz test keeps one across every step and compares it with a fresh
+  search.
+- **Seam 6: `search::row_chars`** is the one place cells become text:
+  search, links and selection copy read through it (the selection's own
+  copy of the loop is gone).
+- **URLs in plain text become OSC 8 links** for the terminal
+  (`links::text_links`, each logical line in view scanned once), when it
+  takes OSC 8 (anything but the Linux console and the like): the terminal
+  opens them its own way. Programs' own links are left as they are.
+- **Bindings**: `copy` (`ctrl+shift+c`, `cmd+c`, leader `y`),
+  `select_all` (`ctrl+shift+a`, `cmd+a`), `find` (`ctrl+shift+f`,
+  `cmd+f`, leader `/`): patter's chords for the shared actions (the
+  tables' test holds them together). tmux's leader `[` (copy mode) is not
+  used: copy mode is later (S-7), and `[` copying at once would surprise.
+  Select all includes the blank rows at the end, as patter's does.
+- **Not done**: the context menu (as planned), a question before
+  `close_pane` (the prompt could ask now; left as D-89 says).
 
 ## Review (2026-12-01, after M8)
 

@@ -4,7 +4,7 @@
 
 use patter_platform::{ClipboardKind, KeyCode, Mods, MouseButton, Platform};
 use patter_render::Span;
-use patter_vt::search::{Match, find_all};
+use patter_vt::search::{Match, Search};
 use patter_vt::{MouseTracking, ScrollDelta, Terminal};
 
 use super::Term;
@@ -14,13 +14,10 @@ use crate::popups::{Dialog, MenuEntry, MenuItem, UiEvent};
 /// Most matches kept (a search for "e" in a long scrollback).
 const MAX_MATCHES: usize = 20_000;
 
-/// The search bar's state.
-#[derive(Debug, Default)]
-pub(super) struct Search {
-    pub text: String,
-    pub matches: Vec<Match>,
-    /// Index in `matches` of the current one.
-    pub current: Option<usize>,
+/// The search bar's state: kept across output, rescanning only the rows
+/// that changed (`patter_vt::search::Search`, shared with pitter).
+pub(super) fn new_search() -> Search {
+    Search::new(MAX_MATCHES)
 }
 
 /// Link schemes "Open Link" opens (`PLAN.md` 11.4).
@@ -170,7 +167,7 @@ impl Term {
                 UiEvent::Menu(item) => self.menu_choice(item, platform),
                 UiEvent::SearchText(t) => self.search_for(&t),
                 UiEvent::SearchNext { newer } => self.search_step(newer),
-                UiEvent::SearchClosed => self.search = Search::default(),
+                UiEvent::SearchClosed => self.search = new_search(),
                 UiEvent::Answer(d, yes) => self.answered(d, yes, platform),
                 UiEvent::CopyAbout => {
                     let text = crate::about::about_text(&self.about_state());
@@ -230,14 +227,14 @@ impl Term {
     /// as bytes through the parser, which may be in the middle of the
     /// program's own sequence).
     fn terminal_changed(&mut self) {
-        self.selection = None;
+        self.gestures.clear();
         self.dirty = true;
         self.request_frame();
     }
 
     /// Opens the search bar (Find).
     pub(super) fn open_search(&mut self) {
-        let text = self.search.text.clone();
+        let text = self.search.text().to_string();
         if let Some(p) = &mut self.popups {
             p.open_search(&text);
             self.dirty = true;
@@ -246,46 +243,37 @@ impl Term {
     }
 
     fn search_for(&mut self, text: &str) {
-        self.search.text = text.to_string();
+        self.search.set_text(text);
         self.refresh_search();
         // The newest match at or above the bottom of the view.
         let g = self.shared.lock_main();
         let bottom = g.term.view_top() + g.term.size().rows as usize;
         drop(g);
-        self.search.current = self.search.matches.iter().rposition(|m| m.start.0 < bottom);
-        if self.search.current.is_none() && !self.search.matches.is_empty() {
-            self.search.current = Some(self.search.matches.len() - 1);
-        }
+        let ms = self.search.matches();
+        let at = ms.iter().rposition(|m| m.start.0 < bottom).or_else(|| ms.len().checked_sub(1));
+        self.search.set_current(at);
         self.show_current_match();
     }
 
-    /// Recomputes the matches (the text or the terminal changed), keeping
-    /// the current one if it is still there.
+    /// Brings the matches up to date (the text or the terminal changed),
+    /// keeping the current one if it is still there, else the newest.
     pub(super) fn refresh_search(&mut self) {
-        let old = self.search.current.and_then(|i| self.search.matches.get(i).copied());
-        let g = self.shared.lock_main();
-        self.search.matches = find_all(&g.term, &self.search.text, MAX_MATCHES);
-        drop(g);
-        self.search.current = old
-            .and_then(|m| self.search.matches.iter().position(|n| *n == m))
-            .or_else(|| self.search.matches.len().checked_sub(1));
+        self.search.update(&self.shared.lock_main().term);
+        if self.search.current().is_none() {
+            self.search.set_current(self.search.matches().len().checked_sub(1));
+        }
         self.dirty = true;
     }
 
     /// Enter: the next older match (Shift: newer), wrapping around.
     fn search_step(&mut self, newer: bool) {
-        let n = self.search.matches.len();
-        if n == 0 {
-            return;
-        }
-        let i = self.search.current.unwrap_or(n - 1);
-        self.search.current = Some(if newer { (i + 1) % n } else { (i + n - 1) % n });
+        self.search.step(newer);
         self.show_current_match();
     }
 
     /// Scrolls the view so the current match shows.
     fn show_current_match(&mut self) {
-        let Some(m) = self.search.current.and_then(|i| self.search.matches.get(i).copied()) else { return };
+        let Some(m) = self.search.current_match() else { return };
         let mut g = self.shared.lock_main();
         let rows = g.term.size().rows as usize;
         let top = g.term.view_top();
@@ -303,7 +291,7 @@ impl Term {
 
     /// The matches in view, and the current one, for the frame.
     pub(super) fn search_spans(&self, term: &Terminal) -> (Vec<Span>, Option<Span>) {
-        if self.search.matches.is_empty() {
+        if self.search.matches().is_empty() {
             return (Vec::new(), None);
         }
         let (cols, rows) = (term.size().cols as usize, term.size().rows as usize);
@@ -314,10 +302,8 @@ impl Term {
                 Some(Span { row: v as u16, col0: c0 as u16, col1: c1 as u16 })
             })
         };
-        let first = self.search.matches.partition_point(|m| m.end.0 < top);
-        let in_view = self.search.matches[first..].iter().copied().take_while(|m| m.start.0 < top + rows);
-        let all = in_view.flat_map(spans_of).collect();
-        let current = self.search.current.and_then(|i| self.search.matches.get(i).copied());
+        let all = self.search.visible(top, rows).iter().copied().flat_map(spans_of).collect();
+        let current = self.search.current_match();
         let current = current.and_then(|m| spans_of(m).next());
         (all, current)
     }

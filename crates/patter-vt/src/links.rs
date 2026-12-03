@@ -86,6 +86,41 @@ pub fn link_at(term: &Terminal, line: usize, col: usize) -> Option<Link> {
     Some(Link { uri: l.chars[a..b].iter().collect(), range: range(a, b) })
 }
 
+/// The URLs written as plain text (not OSC 8 links) on absolute lines
+/// `[first, last]`, each once, oldest first: what a multiplexer passes on as
+/// OSC 8 so that the terminal it runs in can open them.
+pub fn text_links(term: &Terminal, first: usize, last: usize) -> Vec<Link> {
+    let mut out: Vec<Link> = Vec::new();
+    let mut line = first;
+    while line <= last {
+        let Some(l) = logical_line(term, line) else { break };
+        let covered = l.cells.last().map_or(line, |c| c.0);
+        let mut i = 0;
+        while i < l.chars.len() {
+            let scheme = TEXT_SCHEMES.iter().find(|p| l.chars[i..].iter().take(p.len()).copied().eq(p.chars()));
+            let Some(p) = scheme else {
+                i += 1;
+                continue;
+            };
+            let at = (i + p.len()).min(l.chars.len() - 1);
+            match url_around(&l.chars, at) {
+                Some((a, b)) if a == i && l.links[a..b].iter().all(Option::is_none) => {
+                    let (l0, c0, _) = l.cells[a];
+                    let (l1, c1, w1) = l.cells[b - 1];
+                    let range = Match { start: (l0, c0), end: (l1, c1 + w1) };
+                    if range.end.0 >= first && range.start.0 <= last && !out.iter().any(|o| o.range == range) {
+                        out.push(Link { uri: l.chars[a..b].iter().collect(), range });
+                    }
+                    i = b;
+                }
+                _ => i += p.len(),
+            }
+        }
+        line = covered.max(line) + 1;
+    }
+    out
+}
+
 /// A character that can be part of a URL found in text.
 fn url_char(c: char) -> bool {
     !c.is_whitespace() && !c.is_control() && !matches!(c, '<' | '>' | '"' | '`' | '{' | '}' | '|' | '\\' | '^')

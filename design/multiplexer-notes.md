@@ -4,10 +4,11 @@
 mind while patter settles, so a multiplexer can share its code and its
 interfaces. Add to it when a change touches these seams.*
 
-*2026-12-02, later: P0 to P4 are built (`patter-keys`, `patter-session`,
+*2026-12-02, later: P0 to P5 are built (`patter-keys`, `patter-session`,
 `input::decode`, `patter-render-vt`, `patter-mux`, `pitter`; P4's
-layout, model, commands and status row in `patter-mux`, D-89); seam 21's
-mode and seam 22's gestures are still ahead (P5, P6).*
+layout, model, commands and status row in `patter-mux`, D-89; P5's
+gestures, kept search and row text, D-90: seams 6, 7 and 22 done); seam
+21's mode is still ahead (P6).*
 
 *2026-12-02: the plan now exists, `design/multiplexer-plan.md`. Steve chose
 its shape the same day (D-84, D-85): pitter is a generic server that draws
@@ -77,11 +78,15 @@ builds on and which are only patter's own, should it ever want panes.*
    drifted (links did not skip a wide character's padding until the
    after-M9 review). `search::push_row` is now shared by search and links;
    selection and copy should use it too, as one `patter-vt` API a
-   multiplexer's copy mode would reuse.
+   multiplexer's copy mode would reuse. *Done with P5 (D-90):
+   `search::row_chars` is the one loop; search, links and selection copy
+   read cells through it.*
 7. **Incremental search keyed by rows.** `find_all` rescans everything on
    each damaged frame and reports absolute line numbers, which shift once
    the scrollback is full. Keyed by `(RowId, seq)` and rescanning only
    changed rows, it would be cheaper and stable, and a pane could own it.
+   *Done with P5 (D-90): `search::Search`, used by patter's search bar
+   and pitter's find prompt.*
 8. **Per-pane state now in the window.** Besides the terminal and PTY,
    these belong to a pane: the link hover, the context menu's link, prompt
    jumps, the search, and `Keyboard`'s set of keys whose press the program
@@ -162,6 +167,8 @@ builds on and which are only patter's own, should it ever want panes.*
     drag, a release, the wheel and a drag past the edge do. The press
     policy (`mouse.rs`) is already pure; the rest must be a state machine
     fed with cells for pitter to select as patter does.
+    *Done with P5 (D-90): `patter_session::gestures`, used by patter (from
+    pixels) and pitter (from cells).*
 
 ## Which seams the plan uses
 

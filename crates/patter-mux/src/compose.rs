@@ -40,6 +40,11 @@ pub struct Status {
     pub right: String,
 }
 
+/// A match of the find prompt: foreground and background.
+pub const MATCH: (Color, Color) = (Color::indexed(0), Color::indexed(3));
+/// The current match.
+pub const MATCH_CURRENT: (Color, Color) = (Color::indexed(15), Color::indexed(1));
+
 /// Names are cut to this many columns in the status row.
 const NAME_MAX: usize = 24;
 
@@ -87,6 +92,32 @@ pub fn draw_status(frame: &mut Frame, row: usize, s: &Status) -> Vec<(u16, u16, 
         frame.put_str(cols - right_w, row, &right, &style, right_w);
     }
     spans
+}
+
+/// Draws a prompt on `row` in the status row's colors: `label`, then
+/// `text` (its end, if it is too long), `right` at the right end. Returns
+/// the column after the text, for the cursor.
+pub fn draw_prompt(frame: &mut Frame, row: usize, label: &str, text: &str, right: &str) -> usize {
+    let cols = frame.cols();
+    let style = VCell::styled(' ', STATUS_FG, STATUS_BG, 0);
+    frame.fill((0, row), (cols, 1), &style);
+    let right = cut(right, cols / 3);
+    let right_w: usize = right.chars().map(|c| patter_unicode::width(c).cells(false) as usize).sum();
+    let room = cols.saturating_sub(if right_w > 0 { right_w + 1 } else { 0 }).saturating_sub(1);
+    let x = frame.put_str(0, row, label, &style, room);
+    // The end of the text, with room for the cursor after it.
+    let width = |s: &str| s.chars().map(|c| patter_unicode::width(c).cells(false) as usize).sum::<usize>();
+    let mut shown = text;
+    while width(shown) > room.saturating_sub(x) {
+        let mut cs = shown.chars();
+        cs.next();
+        shown = cs.as_str();
+    }
+    let x = x + frame.put_str(x, row, shown, &style, room.saturating_sub(x));
+    if right_w > 0 {
+        frame.put_str(cols - right_w, row, &right, &style, right_w);
+    }
+    x.min(cols.saturating_sub(1))
 }
 
 /// Draws the dividers of `placed`; those along the active pane's edges in

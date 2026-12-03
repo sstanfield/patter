@@ -62,6 +62,8 @@ regenerate, and list any new difference from `unicode-width` in
 | `input.rs` | `encode_key`, `encode_kitty_key`, `encode_mouse`, `encode_paste`, `encode_focus` |
 | `input/decode.rs` | The way back, for a program that is itself a terminal (pitter): `Decoder::feed` turns bytes into `Input` (keys, mouse, paste pieces of at most 1 MiB, focus, and replies to queries whole); incremental; a lone ESC waits for `flush` (the caller's short timeout). Typed characters are `Key::Char` as typed (`'A'`), kitty reports the key's own (`'a'` with Shift). `CSI 1;m R` is a cursor report, never F3 |
 | `selection.rs` | `Selection` (D-57): anchors by `RowId`, resolved to absolute lines (`Terminal::line`/`find_row`); words, lines, blocks; the copy text; `still_valid` |
+| `search.rs` | `row_chars`: the one place cells become text (spacers and wrap padding skipped, clusters whole): search, links and selection copy read through it (seam 6). `Search` (D-90, seam 7): matches kept per logical line keyed by its rows' `(RowId, seq)`, rescanning only lines that changed; the current match held by its row. `find_all`: a one-shot |
+| `links.rs` | `link_at` (an OSC 8 link, else a URL in the text around a cell); `text_links` (every plain-text URL on some lines, for pitter's OSC 8) |
 | `debug.rs` | `snapshot` (the test format), `scrollback_text` |
 
 ### Data flow
@@ -574,6 +576,61 @@ table of bindings generic over the program's action type; `Sequence` and
 What a terminal session needs besides a window, used by patter and by
 pitter. No pixels, fonts or window system.
 
+- `io.rs`: `SharedLock` (the terminal and `HostState`, which collects what
+  `advance` reports: replies, title, bell, OSC 52, OSC 7); the reader thread
+  (only reads, into a `ReadQueue` of at most 1 MiB) and the parser thread
+  (takes up to 64 KiB, lock, parse, unlock, hand replies to the writer,
+  wake). Two threads because a macOS PTY holds about 1 KiB: parsing between
+  reads stalled the child (see "Closing the CJK gap" in decisions.md);
+  `Writer` (a thread that owns the PTY's write side; everything for the child
+  goes through it, in order; `send_reply` for answers to the program's
+  queries, dropped while more than 1 MiB of replies waits: use it for
+  anything a program can ask for in a loop); `FrameWaker` (coalesces wakes and paces them,
+  D-43); `Timers` (a thread that wakes the main thread at deadlines).
+- `keys.rs`: key and text events to actions or bytes (D-47); pure and unit
+  tested. `Outcome::used` is what `Term::event` returns for a key: the
+  platform drops a used key's text (D-53).
+- `mouse.rs`: click counting (`Clicks`) and what a press does (`press`:
+  report, select which kind, extend, paste the primary, nothing); pure.
+- `gestures.rs` (P5, D-90): the mouse as a state machine in cells,
+  `Gestures` per terminal: `press`, `release`, `motion`, `autoscroll`
+  (a drag past an edge), `select_all`, `spans` (each frame; drops a
+  selection whose rows changed), `text`. Each returns an `Outcome`: bytes
+  for the program, paste the primary, a selection made (copy it),
+  redraw, keep scrolling (call again after `AUTOSCROLL`). A `Pointer`
+  with a `boundary` (patter, from pixels) selects to the nearer cell
+  edge; without (pitter, cells only) the cell pressed and the one under
+  the pointer are both in (`pressed`).
+- `conf.rs`: the configuration file format (a TOML subset; patter's and
+  pitter's), `default_paths`, the `want_*` readers, `Report`.
+- `terminfo.rs`: `TERM` detection and `--install-terminfo`.
+
+## The application (`crates/patter`)
+
+- `main.rs`: command line, configuration, fonts, the terminal and the child
+  are all set up before the window opens (the child starts early); then
+  `patter_platform::run` with an `app::Term`.
+- `build.rs` and `about.rs` (D-82): the build script stamps the commit
+  (`+` if the sources differ from it), the profile, target, time and
+  compiler, and the Turbo Ferret and miniquad versions into the program
+  as `PATTER_*` environment variables; `about.rs` has them as constants,
+  `line()` for `--version`, and the text of the About window
+  (`about_text(&State)`: `Term::about_state` fills the window's part) and
+  of the Help window (`help_text(&Config, mac)`: the keys as bound now).
+  Both texts are columns made with spaces (the UI's font has one width)
+  and pure: their tests read them line by line. The version is this
+  crate's own (`Cargo.toml`), and the one programs are told too
+  (`TermOptions::version` for XTVERSION and DA2, `TERM_PROGRAM_VERSION`).
+- `links.rs`: what a click on a link does (D-78): `target(uri, hostname)`
+  gives `Url` (http, https, mailto: to the opener), `File { path, reveal }`
+  (a file of this machine, resolved; `reveal` when opening could run it)
+  or `Elsewhere` (another machine: a message). Pure but for the file
+  checks; `Term::open_link` (`app/ui.rs`) applies it through
+  `Platform::open_url` / `open_path`. Add a scheme here, nowhere else.
+  `describe(uri, hostname)` is the same in words, for the status line
+  (D-81): `Term` keeps it with the hovered link (`hover_status`, set in
+  `update_hover`) and with the link the context menu was opened on
+  (`menu_status`), each with the row it goes over (`status_on_top`).
 - `app.rs`: `Term` handles events and draws. It holds the renderer as a
   `Box<dyn WindowRenderer>`, made by `renderer_for` from the window's `Gpu`
   (Metal on macOS, OpenGL with miniquad). `draw` takes host effects
@@ -611,12 +668,13 @@ pitter. No pixels, fonts or window system.
   is not answered by keys (`Popups::key`). `draw` paints the UI each frame while it is `active` and
   rebuilds the frame then.
 - `mouse.rs`: pointer to grid (`grid_pos`: cell, nearest boundary, rows
-  outside for autoscroll); pure and unit tested (D-58). `app.rs` applies
-  it with `patter_session`'s `keys`, `mouse` and `io`: `mouse_down`/`up`/
-  `move`, `report` (to the program, when it asked), the selection
-  (`selection_spans` each frame drops a stale one), `autoscroll`,
-  `update_icon`, `paste`, `finish_selection` (primary, and clipboard with
-  `copy_on_select`). OSC 52 queries queued by the reader thread are
+  outside for autoscroll); pure and unit tested (D-58). `app.rs` feeds
+  it to `patter_session::gestures` (`pointer_at`; `mouse_down`/`up`/
+  `move`, `autoscroll`) and acts on the outcome (`gesture`: bytes to the
+  program, `paste`, `finish_selection`: primary, and clipboard with
+  `copy_on_select`); links under the link modifier and `update_icon`
+  stay here. The search bar's state is a `patter_vt::search::Search`
+  (`app/ui.rs`). OSC 52 queries queued by the reader thread are
   answered in `host_effects`.
 - `config.rs`: `Config` with defaults (the file format is
   `patter_session::conf`'s), keybindings (`action`, `bound`: without the
@@ -663,7 +721,7 @@ pitter. No pixels, fonts or window system.
 ## patter-mux
 
 pitter's server (the multiplexer plan; P4: sessions of windows of split
-panes). `#![forbid(unsafe_code)]`; the syscalls are `patter-pty`'s.
+panes; P5: patter's selection, copy, find and links in a pane). `#![forbid(unsafe_code)]`; the syscalls are `patter-pty`'s.
 
 - `proto.rs`: frames `u32 len | u8 type | payload`, little-endian, at most
   16 MiB; `Msg` (`Hello`, `Welcome`, `Refuse`, `Input`, `Resize`, `Detach`,
@@ -706,7 +764,8 @@ panes). `#![forbid(unsafe_code)]`; the syscalls are `patter-pty`'s.
   pane actions on the same chords).
 - `compose.rs`: what pitter draws itself into a `Frame`: dividers
   (junctions from the four neighbours; green next to the active pane),
-  the status row (returns where each window's label is, for clicks),
+  the status row (returns where each window's label is, for clicks), the
+  find prompt (`draw_prompt`; `MATCH` and `MATCH_CURRENT` colours),
   dots where a bigger client's rows are outside the session.
 - `keys.rs`: `chord_of` (a decoded key as a `patter-keys` chord; a symbol
   with Shift alone is its shifted character, so `%` matches however it
@@ -737,12 +796,22 @@ panes). `#![forbid(unsafe_code)]`; the syscalls are `patter-pty`'s.
   - Mouse (`mouse = true`): the status row picks windows; a press on a
     divider starts a drag (`Divider` kept in the client; motion calls
     `place_divider`), elsewhere focuses the pane and keeps it as
-    `mouse_pane` for the motion and release (clamped to it); the wheel is
-    patter's rule (program, arrows on the alternate screen, scrollback).
-    Events reach a program in its own cells, only if it asked.
-  - Drawing (`render`): panes copied in (`put_pane`), then dividers,
-    dots, the status row (per client: its own width, message, the leader
-    waiting). The outer terminal's modes follow: mouse 1002 (1003 while a
+    `mouse_pane` for the motion and release; the wheel is patter's rule
+    (program, arrows on the alternate screen, scrollback). Presses,
+    motion and releases go through the pane's `Gestures` (`pane_mouse`,
+    in the pane's cells, `outside` when the drag left it); `gesture`
+    acts on the outcome (bytes to the program, `selected`: OSC 52 to the
+    client and `primary` for middle clicks, the client's `autoscroll`
+    deadline). With `mouse = false` the active pane's program alone gets
+    the mouse (`mouse_to`).
+  - The find prompt is the client's (`Find`: the pane and a `Search`);
+    while it is open every key goes to `find_key`.
+  - Drawing (`render`): panes copied in (`put_pane`) with `overlays`
+    (plain-text URLs as OSC 8 links when the client's terminal takes
+    them, the pane's selection in reverse video, the find prompt's
+    matches), then dividers, dots, the status row (per client: its own
+    width, message, the leader waiting) or the find prompt in its place
+    (with the cursor in it). The outer terminal's modes follow: mouse 1002 (1003 while a
     shown program wants all motion; the active pane's own mode with
     `mouse = false`), kitty flags = the active pane's `| 1` (so
     `ctrl+shift+d` is told from `ctrl+d`), the title = the active pane's.
@@ -784,10 +853,11 @@ pane (`PITTER`: socket, server pid, session, pane).
 Tests (`tests/`): `common/mod.rs` is the harness (pitter on a pty feeding
 a `patter-vt` terminal; a private socket directory and an empty
 `pitter.conf` per test, never the user's); `session.rs` P3's acceptance;
-`multiplex.rs` P4's, with screens written by hand (`wait_screen`).
+`multiplex.rs` P4's, with screens written by hand (`wait_screen`);
+`interface.rs` P5's (mouse reports sent as the outer terminal's bytes;
+clipboard stores, reverse video, colours and links read from its cells).
 
-Tests (`tests/session.rs`): the client on a `Pty` feeding a `patter-vt`
-terminal, a private socket directory per test in `$TMPDIR` if it is
+The harness keeps a private socket directory per test in `$TMPDIR` if it is
 short, else `/tmp` (a socket path must be under about 100 bytes; macOS's
 temporary directory is too long),
 `Server`'s drop kills the server. `Tty::paused` stops reading the client's

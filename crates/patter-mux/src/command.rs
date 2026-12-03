@@ -75,6 +75,12 @@ pub enum Command {
     ClearScrollback,
     /// Reset the active pane's terminal.
     Reset,
+    /// The active pane's selection to the clipboard (OSC 52 to the terminal).
+    Copy,
+    /// Select all of the active pane, scrollback included.
+    SelectAll,
+    /// Search the active pane: a prompt in the status row.
+    Find,
     /// Nothing: removes a default binding (the key goes to the program).
     None,
 }
@@ -111,6 +117,9 @@ const SIMPLE: &[(&str, Command)] = &[
     ("next_prompt", Command::NextPrompt),
     ("clear_scrollback", Command::ClearScrollback),
     ("reset", Command::Reset),
+    ("copy", Command::Copy),
+    ("select_all", Command::SelectAll),
+    ("find", Command::Find),
     ("none", Command::None),
 ];
 
@@ -229,6 +238,8 @@ pub const DEFAULT_BINDINGS: &[(&str, &str)] = &[
     ("leader 9", "select_window 9"),
     ("leader r", "reload_config"),
     ("leader pageup", "scroll_page_up"),
+    ("leader /", "find"),
+    ("leader y", "copy"),
     ("ctrl+shift+d", "split_right"),
     ("ctrl+shift+e", "split_down"),
     ("ctrl+shift+w", "close_pane"),
@@ -245,6 +256,9 @@ pub const DEFAULT_BINDINGS: &[(&str, &str)] = &[
     ("ctrl+shift+down", "scroll_line_down"),
     ("ctrl+shift+z", "previous_prompt"),
     ("ctrl+shift+x", "next_prompt"),
+    ("ctrl+shift+c", "copy"),
+    ("ctrl+shift+a", "select_all"),
+    ("ctrl+shift+f", "find"),
 ];
 
 /// Added on macOS (they reach pitter only through patter's pass-through
@@ -270,6 +284,9 @@ pub const MACOS_BINDINGS: &[(&str, &str)] = &[
     ("cmd+down", "scroll_line_down"),
     ("cmd+shift+up", "previous_prompt"),
     ("cmd+shift+down", "next_prompt"),
+    ("cmd+c", "copy"),
+    ("cmd+a", "select_all"),
+    ("cmd+f", "find"),
 ];
 
 /// The default leader.
@@ -295,8 +312,13 @@ pub struct Config {
     /// OSC 52 stores from programs reach the terminal.
     pub osc52: bool,
     /// pitter uses the mouse: a click focuses a pane, a drag moves a
-    /// divider, the wheel scrolls a pane.
+    /// divider, the wheel scrolls a pane, a drag selects.
     pub mouse: bool,
+    /// A selection made with the mouse also goes to the clipboard (it
+    /// always goes to the primary selection).
+    pub copy_on_select: bool,
+    /// What ends a word for double-click selection (patter's setting).
+    pub word_separators: String,
     /// The bindings: keys (with `leader` resolved) and what they do; later
     /// entries win.
     pub bindings: Vec<(Sequence, Command)>,
@@ -311,15 +333,14 @@ impl Default for Config {
             scrollback_lines: 10_000,
             osc52: true,
             mouse: true,
+            copy_on_select: false,
+            word_separators: patter_vt::DEFAULT_WORD_SEPARATORS.to_string(),
             bindings: Vec::new(),
         };
         c.bindings = c.default_bindings();
         c
     }
 }
-
-/// Accepted now, used by a later milestone (no warning).
-const LATER: &[&str] = &["copy_on_select"];
 
 impl Config {
     fn default_bindings(&self) -> Vec<(Sequence, Command)> {
@@ -368,7 +389,8 @@ impl Config {
             ("", "scrollback_lines") => self.scrollback_lines = want_int(v, 0, 1_000_000)? as usize,
             ("", "osc52") => self.osc52 = one_of(v, &[("off", false), ("copy", true)])?,
             ("", "mouse") => self.mouse = want_bool(v)?,
-            ("", k) if LATER.contains(&k) => {}
+            ("", "copy_on_select") => self.copy_on_select = want_bool(v)?,
+            ("", "word_separators") => self.word_separators = want_str(v)?.to_string(),
             ("keybindings", keys) => {
                 let seq = sequence(keys, &self.leader).ok_or_else(|| format!("cannot read the keys `{keys}`"))?;
                 let cmd = Command::parse(want_str(v)?)?;
@@ -423,9 +445,17 @@ pub const DEFAULT_CONFIG: &str = r##"# pitter configuration. Location: $XDG_CONF
 # osc52 = "copy"
 
 # pitter takes the mouse: a click focuses a pane, dragging a divider
-# resizes, the wheel scrolls a pane (programs that ask for the mouse still
-# get it). Most terminals select their own text with Shift held.
+# resizes, the wheel scrolls a pane, dragging selects in a pane (double
+# click: words, triple: lines, Alt: a block); programs that ask for the
+# mouse still get it. Most terminals select their own text with Shift held.
 # mouse = true
+
+# A selection made with the mouse also goes to the clipboard, not only to
+# the primary selection (both through OSC 52: the terminal must allow it).
+# copy_on_select = false
+
+# What ends a word for double-click selection.
+# word_separators = " \t`'\"()[]{}<>|,;│"
 
 # [keybindings]: keys = "command". `leader` is the leader key; "none"
 # removes a default binding. Commands with an argument: "select_window 3",

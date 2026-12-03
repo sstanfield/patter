@@ -9,6 +9,8 @@
 //!   encodings, macOS Option) or to the program's own actions.
 //! - [`mouse`]: what a press does (select, report, paste) and click
 //!   counting.
+//! - [`gestures`]: the mouse as a state machine in cells: drags, releases,
+//!   motion reports, the selection, scrolling while dragging past an edge.
 //! - [`conf`]: the configuration file format (patter's and pitter's).
 //! - [`terminfo`]: the `patter` terminfo entry, finding and installing it.
 
@@ -16,6 +18,7 @@
 #![warn(missing_docs)]
 
 pub mod conf;
+pub mod gestures;
 pub mod io;
 pub mod keys;
 pub mod mouse;

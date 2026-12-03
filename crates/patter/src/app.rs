@@ -11,15 +11,15 @@ use patter_render_miniquad::MiniquadRenderer;
 use patter_vt::input::{
     Key, MouseButton as VtButton, MouseEvent, MouseEventKind, encode_focus, encode_key, encode_mouse, encode_paste,
 };
-use patter_vt::{Anchor, GridSize, MouseTracking, ScrollDelta, Selection, SelectionKind, Terminal};
+use patter_vt::{GridSize, MouseTracking, ScrollDelta, Terminal};
 
 use crate::config::{Action, Bell, Config};
 use crate::fonts::{FontSet, pixel_size};
 use crate::popups::{Popups, Theme};
+use patter_session::gestures::{AUTOSCROLL, Gestures, Outcome as GestureOutcome, Pointer};
 use patter_session::io::Shared;
 use patter_session::io::{FrameWaker, SharedLock, Timers, Writer, spawn_reader};
 use patter_session::keys::{Keyboard, Outcome};
-use patter_session::mouse::{Clicks, Press};
 
 pub(crate) mod ui;
 use crate::mouse::{GridPos, grid_pos};
@@ -39,8 +39,6 @@ const BLINK: Duration = Duration::from_millis(500);
 const FRAME_INTERVAL: Duration = Duration::from_micros(8_333);
 /// Lines per wheel notch.
 const WHEEL_LINES: f32 = 3.0;
-/// How often a drag outside the grid scrolls the selection.
-const AUTOSCROLL: Duration = Duration::from_millis(50);
 
 /// A configuration reload was asked for (SIGUSR1); the main thread
 /// reloads at its next frame.
@@ -158,16 +156,9 @@ pub struct Term {
     wheel: f32,
     title: String,
     stats: Option<Stats>,
-    /// The selection (`PLAN.md` 10.4).
-    selection: Option<Selection>,
-    /// A drag is extending the selection.
-    selecting: bool,
-    clicks: Clicks,
-    /// Buttons whose press the program was told about, in press order
-    /// (their releases are reported too; motion carries the first).
-    reported: Vec<VtButton>,
-    /// Where the last motion report was (per cell, or per pixel in mode 1016).
-    last_motion: Option<(u32, u32)>,
+    /// The mouse: the selection (`PLAN.md` 10.4), drags, reports to the
+    /// program (`patter_session::gestures`, shared with pitter).
+    gestures: Gestures,
     /// When a drag outside the grid scrolls next.
     next_autoscroll: Option<Instant>,
     /// When `--hold` next checks whether the child exited.
@@ -185,7 +176,7 @@ pub struct Term {
     /// The popups (always present since they take the loaded fonts; still
     /// an `Option` from when they read the font file again).
     popups: Option<Popups>,
-    search: ui::Search,
+    search: patter_vt::search::Search,
     /// OSC 52 reads allowed for this window (asked once).
     osc52_allowed: Option<bool>,
     /// OSC 52 reads waiting for that answer.
@@ -304,18 +295,14 @@ impl Term {
             default_title: s.title.clone(),
             title: s.title,
             stats: s.stats.then(Stats::default),
-            selection: None,
-            selecting: false,
-            clicks: Clicks::default(),
-            reported: Vec::new(),
-            last_motion: None,
+            gestures: Gestures::default(),
             next_autoscroll: None,
             exit_poll_at: None,
             pty_px: (0, 0),
             icon: CursorIcon::Text,
             mods: Mods::default(),
             popups,
-            search: ui::Search::default(),
+            search: ui::new_search(),
             osc52_allowed: None,
             pending_queries: Vec::new(),
             pending_paste: None,
@@ -442,13 +429,8 @@ impl Term {
             Action::Find => self.open_search(),
             Action::PastePrimary => self.paste(ClipboardKind::Primary, platform),
             Action::SelectAll => {
-                {
-                    let g = self.shared.lock_main();
-                    let last = g.term.line_count().saturating_sub(1);
-                    let (Some(first), Some(end)) = (g.term.line(0), g.term.line(last)) else { return };
-                    let mut s = Selection::new(SelectionKind::Cells, Anchor { row: first.id(), col: 0 });
-                    s.extend(Anchor { row: end.id(), col: g.term.size().cols as usize });
-                    self.selection = Some(s);
+                if !self.gestures.select_all(&self.shared.lock_main().term) {
+                    return;
                 }
                 self.selection_changed();
                 self.finish_selection(platform);
@@ -579,8 +561,7 @@ impl Term {
     }
 
     fn selection_text(&self) -> String {
-        let Some(s) = &self.selection else { return String::new() };
-        s.text(&self.shared.lock_main().term, &self.cfg.word_separators)
+        self.gestures.text(&self.shared.lock_main().term, &self.cfg.word_separators)
     }
 
     fn selection_changed(&mut self) {
@@ -605,31 +586,31 @@ impl Term {
         grid_pos(x, y, self.builder.options().padding, self.fonts.metrics(), self.grid)
     }
 
-    /// An anchor for a selection of `kind` at `p` (view row `p.row`).
-    fn anchor(term: &Terminal, p: GridPos, kind: SelectionKind) -> Option<Anchor> {
-        let row = term.line(term.view_top() + p.row)?.id();
-        let col = match kind {
-            SelectionKind::Cells | SelectionKind::Block => p.boundary,
-            SelectionKind::Words | SelectionKind::Lines => p.col,
-        };
-        Some(Anchor { row, col })
+    /// The pointer for the gestures: in cells, with the boundary the
+    /// pixels say is nearer.
+    fn pointer_at(&self, x: f32, y: f32) -> Pointer {
+        let p = self.grid_pos(x, y);
+        Pointer { row: p.row, col: p.col, boundary: Some(p.boundary), px: p.px, py: p.py, outside: p.outside }
     }
 
-    /// Tells the program about a mouse event (it asked for them).
-    fn report(&mut self, kind: MouseEventKind, button: VtButton, p: GridPos, mods: Mods) {
-        let ev = MouseEvent {
-            kind,
-            button,
-            col: p.col as u16,
-            row: p.row as u16,
-            px: p.px,
-            py: p.py,
-            mods: patter_session::mouse::vt_mods(mods),
-        };
-        let mut out = Vec::new();
-        let modes = *self.shared.lock_main().term.modes();
-        if encode_mouse(ev, &modes, &mut out) {
-            self.writer.send(out);
+    /// Acts on what a mouse event asked for.
+    fn gesture(&mut self, out: GestureOutcome, platform: &mut dyn Platform) {
+        if !out.to_program.is_empty() {
+            self.writer.send(out.to_program);
+        }
+        if out.redraw {
+            self.selection_changed();
+        }
+        if out.selected {
+            self.finish_selection(platform);
+        }
+        if out.paste_primary {
+            self.paste(ClipboardKind::Primary, platform);
+        }
+        if out.autoscroll && self.next_autoscroll.is_none() {
+            let at = Instant::now() + AUTOSCROLL;
+            self.next_autoscroll = Some(at);
+            self.timers.at(at);
         }
     }
 
@@ -645,122 +626,50 @@ impl Term {
             self.open_link(&link.uri, platform);
             return;
         }
-        let p = self.grid_pos(x, y);
-        let (reporting, line) = {
-            let g = self.shared.lock_main();
-            (g.term.modes().mouse != MouseTracking::None, g.term.view_top() + p.row)
-        };
-        let clicks = if button == MouseButton::Left { self.clicks.press(Instant::now(), (line, p.col)) } else { 1 };
-        match patter_session::mouse::press(button, clicks, mods, reporting, self.selection.is_some()) {
-            Press::Report => {
-                let b = vt_button(button);
-                if !self.reported.contains(&b) {
-                    self.reported.push(b);
-                }
-                self.last_motion = Some(self.motion_key(p));
-                self.report(MouseEventKind::Press, b, p, mods);
-            }
-            Press::Select(kind) => {
-                let a = Self::anchor(&self.shared.lock_main().term, p, kind);
-                self.selection = a.map(|a| Selection::new(kind, a));
-                self.selecting = self.selection.is_some();
-                self.selection_changed();
-            }
-            Press::Extend => {
-                let kind = self.selection.as_ref().map_or(SelectionKind::Cells, Selection::kind);
-                let a = Self::anchor(&self.shared.lock_main().term, p, kind);
-                if let (Some(s), Some(a)) = (&mut self.selection, a) {
-                    s.extend(a);
-                    self.selecting = true;
-                }
-                self.selection_changed();
-            }
-            Press::PastePrimary => self.paste(ClipboardKind::Primary, platform),
-            Press::Nothing => {}
-        }
+        let p = self.pointer_at(x, y);
+        let out = self.gestures.press(&self.shared.lock_main().term, button, p, mods, Instant::now());
+        self.gesture(out, platform);
     }
 
     fn mouse_up(&mut self, button: MouseButton, x: f32, y: f32, mods: Mods, platform: &mut dyn Platform) {
         self.pointer = (x, y);
         self.mods = mods;
-        let p = self.grid_pos(x, y);
-        let b = vt_button(button);
-        if let Some(i) = self.reported.iter().position(|r| *r == b) {
-            self.reported.remove(i);
-            self.report(MouseEventKind::Release, b, p, mods);
-        }
-        if self.selecting && button == MouseButton::Left {
-            self.selecting = false;
-            self.finish_selection(platform);
-        }
+        let p = self.pointer_at(x, y);
+        let out = self.gestures.release(&self.shared.lock_main().term, button, p, mods);
+        self.gesture(out, platform);
     }
 
     fn mouse_move(&mut self, x: f32, y: f32, mods: Mods, platform: &mut dyn Platform) {
         self.pointer = (x, y);
         self.mods = mods;
         self.update_icon(platform);
-        let p = self.grid_pos(x, y);
-        if self.selecting {
-            self.extend_selection(p);
-            if p.outside != 0 && self.next_autoscroll.is_none() {
-                let at = Instant::now() + AUTOSCROLL;
-                self.next_autoscroll = Some(at);
-                self.timers.at(at);
-            }
-            return;
-        }
-        let key = self.motion_key(p);
-        let reporting = self.shared.lock_main().term.modes().mouse != MouseTracking::None;
-        if reporting && self.last_motion != Some(key) && (!self.reported.is_empty() || !mods.shift) {
-            self.last_motion = Some(key);
-            self.report(MouseEventKind::Motion, self.reported.first().copied().unwrap_or(VtButton::None), p, mods);
-        }
-    }
-
-    /// Motion is reported once per cell, or per pixel when the program asked
-    /// for pixel coordinates (1016).
-    fn motion_key(&self, p: GridPos) -> (u32, u32) {
-        let pixels = self.shared.lock_main().term.modes().mouse_encoding == patter_vt::MouseEncoding::SgrPixels;
-        if pixels { (p.px, p.py) } else { (p.col as u32, p.row as u32) }
-    }
-
-    /// Moves the selection's end to `p`; redraws only if it moved.
-    fn extend_selection(&mut self, p: GridPos) {
-        let Some(kind) = self.selection.as_ref().map(Selection::kind) else { return };
-        let a = Self::anchor(&self.shared.lock_main().term, p, kind);
-        if let (Some(s), Some(a)) = (&mut self.selection, a)
-            && s.extend(a)
-        {
-            self.selection_changed();
-        }
+        let p = self.pointer_at(x, y);
+        let out = self.gestures.motion(&self.shared.lock_main().term, p, mods);
+        self.gesture(out, platform);
     }
 
     /// Dragging a selection above or below the grid scrolls: one step every
     /// `AUTOSCROLL`, more lines the further away, and nothing (no redraw)
     /// when the view cannot scroll further.
     fn autoscroll(&mut self, now: Instant) {
-        let p = self.grid_pos(self.pointer.0, self.pointer.1);
-        if !self.selecting || p.outside == 0 {
+        if !self.gestures.selecting() {
             self.next_autoscroll = None;
             return;
         }
         if self.next_autoscroll.is_some_and(|t| now < t) {
             return; // its timer is armed
         }
-        let lines = (-p.outside).clamp(-10, 10) as isize;
-        let moved = {
-            let mut g = self.shared.lock_main();
-            let before = g.term.display_offset();
-            g.term.scroll_display(ScrollDelta::Lines(lines));
-            g.term.display_offset() != before
-        };
-        if moved {
+        let p = self.pointer_at(self.pointer.0, self.pointer.1);
+        let out = self.gestures.autoscroll(&mut self.shared.lock_main().term, p);
+        if out.redraw {
             self.dirty = true;
         }
-        self.extend_selection(p);
-        let at = now + AUTOSCROLL;
-        self.next_autoscroll = Some(at);
-        self.timers.at(at);
+        self.next_autoscroll = None;
+        if out.autoscroll {
+            let at = now + AUTOSCROLL;
+            self.next_autoscroll = Some(at);
+            self.timers.at(at);
+        }
     }
 
     /// The I-beam where a drag selects; the arrow where the program has
@@ -789,8 +698,11 @@ impl Term {
     /// Looks for a link under the pointer while the link modifier is held.
     fn update_hover(&mut self) {
         let popup = self.popups.as_ref().is_some_and(Popups::is_open);
-        let hover =
-            if Self::link_modifier(self.mods) && !popup && !self.selecting { self.link_at(self.pointer) } else { None };
+        let hover = if Self::link_modifier(self.mods) && !popup && !self.gestures.selecting() {
+            self.link_at(self.pointer)
+        } else {
+            None
+        };
         let top = self.status_top(self.pointer);
         if hover != self.hover {
             self.hover_status = hover.as_ref().map(|l| (Self::link_status(&l.uri), top));
@@ -1037,34 +949,6 @@ impl Term {
             );
             *st = Stats { since: Some(now), parsed_at_start: parsed, ..Stats::default() };
         }
-    }
-}
-
-/// The selection's cells in view rows, for the frame. A selection whose
-/// rows changed or went away is dropped (`PLAN.md` 10.4).
-fn selection_spans(selection: &mut Option<Selection>, term: &Terminal, separators: &str) -> Vec<Span> {
-    let Some(s) = selection else { return Vec::new() };
-    if !s.still_valid(term, separators) {
-        *selection = None;
-        return Vec::new();
-    }
-    let Some(r) = s.resolve(term, separators) else { return Vec::new() };
-    let (cols, rows) = (term.size().cols as usize, term.size().rows as usize);
-    let top = term.view_top();
-    (0..rows)
-        .filter_map(|v| {
-            let (c0, c1) = r.columns(top + v, cols)?;
-            Some(Span { row: v as u16, col0: c0 as u16, col1: c1 as u16 })
-        })
-        .collect()
-}
-
-fn vt_button(b: MouseButton) -> VtButton {
-    match b {
-        MouseButton::Left => VtButton::Left,
-        MouseButton::Middle => VtButton::Middle,
-        MouseButton::Right => VtButton::Right,
-        MouseButton::Other => VtButton::None,
     }
 }
 
@@ -1328,9 +1212,8 @@ impl App for Term {
                     // Not `send_input`: a focus report must not move the
                     // view back to the live screen.
                     self.writer.send(out);
-                    if !focused && self.selecting {
-                        // The button's release may go to another window.
-                        self.selecting = false;
+                    // The button's release may go to another window.
+                    if !focused && self.gestures.end_drag() {
                         self.finish_selection(platform);
                     }
                     if !focused {
@@ -1401,7 +1284,7 @@ impl App for Term {
         if ui_active {
             self.dirty = true;
         }
-        if damaged && !self.search.text.is_empty() {
+        if damaged && !self.search.text().is_empty() {
             drop(g);
             self.refresh_search();
             g = self.shared.lock_main();
@@ -1418,10 +1301,12 @@ impl App for Term {
             self.dirty = false;
             self.drawn_viewport = self.viewport;
             let area = self.cursor_cell(&g.term);
-            let spans = selection_spans(&mut self.selection, &g.term, &self.cfg.word_separators);
-            if self.selection.is_none() {
-                self.selecting = false;
-            }
+            let spans: Vec<Span> = self
+                .gestures
+                .spans(&g.term, &self.cfg.word_separators)
+                .into_iter()
+                .map(|(row, c0, c1)| Span { row: row as u16, col0: c0 as u16, col1: c1 as u16 })
+                .collect();
             let (search, search_current) = self.search_spans(&g.term);
             let link = self.hover_spans(&g.term);
             // Where the link under the pointer leads, or the one the open
