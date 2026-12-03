@@ -25,78 +25,45 @@ test, are in `design/escape-sequences.md`.
 
 ## Where things stand (picking up after a break)
 
-Last updated 2026-12-03 (the review of the copy of miniquad, **stopped
-half way: Wayland's fixes are not in**; before that miniquad taken into
-the tree, and the fourth review). Steve pushes; commit locally, never push
-(give him the command if asked). Run `git log --oneline origin/main..` to
-see what he has not pushed yet.
+Last updated 2026-12-03 (the review of the copy of miniquad, finished:
+Wayland on a real compositor; before that miniquad taken into the tree,
+and the fourth review). Steve pushes; commit locally, never push (give
+him the command if asked). Run `git log --oneline origin/main..` to see
+what he has not pushed yet.
 
 - **Waiting on Steve:** working through `try-me.md` (M4 to M9 by hand,
-  macOS first, then X11; section 12 is pitter, section 13 is what the
-  fourth review changed). His reports come back as bug fixes; record each
-  in `design/decisions.md` next to the decision it touches. He uses patter
+  macOS first, then X11; section 11 is Linux, with what the copy's review
+  changed; section 12 is pitter, section 13 is what the fourth review
+  changed). His reports come back as bug fixes; record each in
+  `design/decisions.md` next to the decision it touches. He uses patter
   and pitter daily on the Mac.
-- **Versions:** patter 0.4.12, pitter 0.6.2 (each has its own; see "Rules").
-- **Unfinished, pick up here: the review of the copy** ("Review
-  (2026-12-03, the copy of miniquad)" in `design/decisions.md`, D-111 to
-  D-117). Done and committed: the OpenGL layer, X11 (the clipboard
-  rewritten, key codes, errors, no drops), what the two backends share
-  (which one started, `try_start`, the clipboard's lock), start-up
-  errors with the EGL fallback run for the first time, safety comments
-  outside Wayland. **Not done**, in this order:
-  1. Wayland: nineteen findings with failing tests, listed in that
-     section's "Wayland: found, not yet fixed", which also says exactly
-     what state the fixes are in. In short: branch
-     `worktree-agent-a0e794b28ea1a53a3` (worktree
-     `.claude/worktrees/agent-a0e794b28ea1a53a3`; main merged in at
-     05925c0, so merge main again first) holds the tests (commit
-     `cface6d`), then fixes that were **written and never compiled or
-     run** (`cb3e00c`, which does not build), and in `wip/` the new body
-     of `linux_wayland.rs` as text, not spliced in. Treat all of it as a
-     draft by someone else: read it, make it build, run the tests on
-     Linux (`cargo test -p patter-miniquad --lib -- linux_wayland`),
-     then take it into main with `git diff main <branch> | git apply`.
-     Do not remove that worktree or branch until then.
-  2. Compose and dead keys, one module for X11 and Wayland
-     (`native/compose.rs` on xkbcommon, drafted on the Wayland branch,
-     never compiled); X11's failing test is kept as
-     `wip/x11-compose-test.rs.txt` on that branch (it goes to
-     `crates/patter-miniquad/tests/compose.rs`), and X11's wiring is not
-     written.
-  3. Drag and drop out of the Wayland backend, then `files_dropped_event`
-     and `window::dropped_file_*` out of the copy (D-116).
-  4. `// SAFETY:` on the Wayland blocks, then
-     `#![deny(clippy::undocumented_unsafe_blocks)]` and the last allowed
-     lint in the copy's `lib.rs`; edition 2018 to 2024; M-4.
-  5. Record what was done in that Review section, `try-me.md` section 11,
-     the manual (dead keys), and remove the worktrees, their branches and
-     `~/claude-patter/review-*`.
-- **miniquad is patter's own now** (2026-12-03, D-102 to D-110, "miniquad
-  in the tree" in `design/decisions.md`): `crates/patter-miniquad` is
-  miniquad 0.4.11 cut down to X11 and Wayland (Android, iOS, wasm, Windows
-  and macOS removed; the macOS fallback `PATTER_BACKEND=miniquad` is gone
-  with it). A Windows port, when there is one, is Win32 and Direct3D 11
-  (D-103; Steve has no Windows machine now). The event loop on X11 now
-  waits and any thread can wake it (D-105: idle CPU is 0, M-1 and M-9
-  closed; Wayland has the wake but still draws every vsync by default,
-  until it has been tried under a compositor). Steve has not yet used the
-  waiting loop by hand on X11 (try-me section 11). The window's title
-  follows the program on X11 and Wayland (D-106, M-2 closed). A second
-  trim took out what a terminal does not use (D-107: no libXi, no
-  miniquad logo as the X11 icon; patter's own icon there is offered,
-  not done). Focus is told as focus on X11 and Wayland, without the
-  keyboard grabs of a window manager's chords (D-108, M-3 closed), and
-  a keypad key is named by what it does: digits type under the kitty
-  protocol, and with Num Lock off the keypad is Home and the arrows
-  (D-109, M-10 closed). A deleted texture leaves the binding cache, so
-  the OpenGL renderer frees what it no longer uses (D-110, M-7 closed).
-  Still open in the copy: the scale event (M-4, blocks nothing), and the
-  rest of its review (the bullet above).
-  Wayland can be tested under a real compositor once Steve installs one
-  on the Linux machine (asked: `sudo pacman -S sway weston wtype grim
-  wl-clipboard xdotool`; on 2026-12-03 that had not gone through, check
-  `command -v sway weston` first). Until then its tests are the
-  reviewer's: a compositor played over a socket pair.
+- **Versions:** patter 0.5.6, pitter 0.6.2 (each has its own; see "Rules").
+- **miniquad is patter's own now, and reviewed** (2026-12-03). Taken into
+  the tree as `crates/patter-miniquad` (D-102 to D-110, "miniquad in the
+  tree" in `design/decisions.md`): miniquad 0.4.11 cut down to X11 and
+  Wayland, the macOS fallback `PATTER_BACKEND=miniquad` gone. A Windows
+  port, when there is one, is Win32 and Direct3D 11 (D-103; Steve has no
+  Windows machine now). Then reviewed ("Review (2026-12-03, the copy of
+  miniquad)", D-111 to D-122): the OpenGL layer, X11 (the clipboard
+  rewritten, X errors, key codes, no drops) and Wayland (the reviewer's
+  nineteen findings, a draft fix taken in after reading; frames paced
+  by the compositor, which fixed a hidden window that heard nothing).
+  Dead keys and Compose work on both (D-121). Both loops wait by default
+  (idle CPU 0, D-105, D-120). Every `unsafe` block has its comment
+  (denied otherwise), and the crate is on edition 2024 (D-122). The
+  tf-updates M-n items are all closed. Its "Later" list has what was
+  seen and not done: Wayland's `set_window_size` and wheel unit, input
+  methods, upstream's five allowed lints. Steve has not used X11's
+  changes by hand yet (try-me section 11).
+- **Wayland is tested under a real compositor** now (sway and weston are on
+  the Linux machine): `tests/wayland.rs` starts a headless sway itself and
+  runs in CI. To drive patter there by hand, the Linux machine has
+  `~/claude-patter/wl-session.sh` (source it: a headless sway on a
+  private runtime directory, `WAYLAND_DISPLAY` set, `$SWAY_PID` to kill)
+  and `~/claude-patter/wl-patter-check.sh` (patter typed into, compose,
+  both clipboards, the close, the close while hidden). Keep a keyboard
+  on the seat while `wtype` types (`wtype -s 600000 -k Shift_L &`), or
+  its first keys are lost; screenshots with `PATTER_SCREENSHOT`.
 - **The fourth review** (2026-12-02, "Review (2026-12-02, fourth: ...)" in
   `design/decisions.md`): five reviewers over the whole workspace, pitter
   for the first time. Some sixty fixes, each with its test: two ways a
@@ -111,15 +78,15 @@ see what he has not pushed yet.
   resets as xterm, keypad text under the kitty protocol (Linux followed
   in D-109). Decisions D-95 to D-101. Its
   "Later" list holds what was seen and not done. CI had never passed (the
-  toolchain step); fixed. On Steve's push of 2026-12-03 (d4304cd) the
-  Ubuntu jobs passed for the first time, every step, the copy's tests
-  under Xvfb among them; the macOS jobs got no runner from GitHub that
-  day ("not acquired by Runner"), so macOS on CI is still unconfirmed
-  (`gh run list`, then `gh run view <id>`).
-- **Linux:** Steve's X11 machine can be used over ssh (see the memory note
-  "Linux test machine"): run the tests there, not only
-  `cargo check --target x86_64-unknown-linux-gnu`. Still by hand for Steve:
-  `try-me.md` section 11.
+  toolchain step); fixed. Steve's push of 2026-12-03 (905dacd) was the
+  first all green, macOS included (`gh run list`, then `gh run view
+  <id>`). The sway test runs in CI from the commits after it.
+- **Linux:** Steve's machine (X11, with sway and weston for Wayland) can
+  be used over ssh (see the memory note "Linux test machine"): run the
+  tests there, not only `cargo check --target x86_64-unknown-linux-gnu`.
+  Build into one shared directory (`CARGO_TARGET_DIR=~/claude-patter/target`):
+  its disk was full on 2026-12-03, and most of it is Steve's. Still by
+  hand for Steve: `try-me.md` section 11.
 - **Turbo Ferret's font work is in** (D-65, pinned at `7c44927`): every
   face of a `.ttc`, CFF `.otf` fonts, CJK fallbacks, lazy fallback loading,
   fallback fonts in the popups, color glyphs (T-5). Open: memory of big
@@ -143,8 +110,8 @@ see what he has not pushed yet.
   Steve's tmux settings (D-93; manual 11.9 maps tmux to pitter).
 - **Known gaps (by design for now):** each milestone's "Not done" lists in
   `design/decisions.md` (M6: no match count in the search bar; the context
-  menu leaves out Open Link when there is none). Wayland draws every vsync
-  (idle CPU is not 0 there, D-105). Helix is untested (not installed).
+  menu leaves out Open Link when there is none). No input method on
+  Linux (compose and dead keys work). Helix is untested (not installed).
 
 ## Layout
 
@@ -166,7 +133,7 @@ see what he has not pushed yet.
 | `crates/pitter` | The multiplexer's binary (its own version): command line, the client (`client.rs`), the hidden `__server`. End-to-end tests: `tests/session.rs` (P3), `tests/multiplex.rs` (P4), `tests/interface.rs` (P5), `tests/nesting.rs` (P6), `tests/settings.rs` (D-93), `tests/copy_mode.rs` (D-94), and from the fourth review `tests/boundaries.rs` (socket, descriptors, signals, stalled clients), `tests/protocol.rs` (a peer that speaks the protocol itself), `tests/outer.rs` (what reaches the outer terminal), `tests/routing.rs` (mouse, focus, bindings, sizes); `tests/measure.rs` (P7, ignored: measurements), harness in `tests/common/` |
 | `crates/patter-platform` | Window, events, clipboard, wakeups (`Platform`/`App` traits): native AppKit on macOS (`macos.rs`, objc2), patter's miniquad on X11/Wayland (`mq.rs`, Linux only), X11 PRIMARY (`x11_primary.rs`), opening and revealing files, whether a file is a Finder alias (`resolves_elsewhere`). `unsafe` allowed (Objective-C, Xlib) |
 | `crates/patter-render-metal` | GPU `Renderer` on Metal (macOS; empty elsewhere). `unsafe` allowed (Metal calls). Test `check`: Metal vs soft renderer on the golden scenes, no window needed |
-| `crates/patter-miniquad` | patter's copy of miniquad 0.4.11 (D-102), cut down to X11 and Wayland with OpenGL; the library is still called `miniquad`; empty off Linux. `VENDORED.md` says where it came from; its licences and attributions stay. `unsafe` allowed (Xlib, Wayland, GL), not yet with a `// SAFETY:` comment per block; upstream's clippy lints are allowed by name in `lib.rs` as a list of debts for its review |
+| `crates/patter-miniquad` | patter's copy of miniquad 0.4.11 (D-102), cut down to X11 and Wayland with OpenGL; the library is still called `miniquad`; empty off Linux. `VENDORED.md` says where it came from; its licences and attributions stay. `unsafe` allowed (Xlib, Wayland, GL), each block with its `// SAFETY:` comment; an `unsafe fn`'s body works under the function's contract (D-122). `native/compose.rs`: dead keys and Compose for both backends. Wayland's unit tests are a compositor over a socket pair (`--lib -- linux_wayland`); `tests/wayland.rs` a real headless sway |
 | `crates/patter-render-miniquad` | GPU `Renderer` on OpenGL (instanced, GLSL 100), for X11/Wayland (Linux only; empty elsewhere). Example `check`: GL vs soft renderer on the golden scenes, on Linux under Xvfb |
 | `crates/patter` | The application: command line (`cli.rs`), configuration and its reload (`config.rs`), font choice (`fonts.rs`), frame pacing, keys, the window's side of the mouse, what a link opens (`links.rs`), popups (`popups.rs` owns Turbo Ferret's `Ui`; `app/ui.rs` the terminal's side), the version stamp (`build.rs`) and the About and Help texts (`about.rs`). Tests of the bundle's files and the stamp: `tests/packaging_and_stamp.rs` |
 | `terminfo/patter.terminfo` | The terminfo entry (`patter --install-terminfo`) |
@@ -240,12 +207,15 @@ xvfb-run -a cargo test -p patter-miniquad --test wake         # Linux: a waiting
 xvfb-run -a cargo test -p patter-miniquad --test title        # Linux: the title changed while the window is open (needs xwininfo)
 xvfb-run -a cargo test -p patter-miniquad --test input        # Linux: focus and the keypad, driven over a second X connection (needs xwininfo)
 xvfb-run -a cargo test -p patter-miniquad --test texture      # Linux: a texture made after another was deleted holds its own pixels (a GL context under Xvfb)
+cargo test -p patter-miniquad --lib -- linux_wayland           # Linux: the Wayland backend against a compositor played over a socket pair (no display needed)
+cargo test -p patter-miniquad --test wayland                   # Linux: a window on a headless sway the test starts, driven with wtype, wl-copy, wl-paste, swaymsg (skips without sway)
+xvfb-run -a cargo test -p patter-miniquad --test compose       # Linux: a dead key then e is é on X11
 cargo +nightly fuzz run advance -- -max_len=4096             # in crates/patter-vt/fuzz; seed corpus/advance from tests/corpus
 ```
 
 Variables some tests and the program read: `PATTER_BLOCKING=1` or `0` (the
 event loop on Linux waits for events and wakes, or draws every vsync; the
-default is to wait on X11 and not on Wayland, D-105), `FUZZ_SEED`, `REFLOW_RUNS`,
+default is to wait, D-105 and D-120), `FUZZ_SEED`, `REFLOW_RUNS`,
 `CACHE_FUZZ_STEPS`, `MORX_FUZZ_ITER` (longer or repeatable runs of the
 tests that name them), `KEY_GAP_MS` (pitter's `measure`).
 
@@ -265,8 +235,8 @@ tests that name them), `KEY_GAP_MS` (pitter's `measure`).
   crates: `patter-pty`, `patter-platform` and `patter-render-metal`, each
   block there with a `// SAFETY:` comment (enforced with
   `#![deny(clippy::undocumented_unsafe_blocks)]`), and `patter-miniquad`,
-  which came without them (D-102): new and changed blocks there get the
-  comment, and its review adds the rest. A system call another
+  the same since its review, except that an `unsafe fn`'s body there is
+  not a block of its own (D-122). A system call another
   crate needs (pitter's included) gets a safe function in `patter-pty`.
   (Tools may use it for test harnesses, e.g. the counting allocator in
   `tools/vtreplay/tests`.)
@@ -347,12 +317,14 @@ tests that name them), `KEY_GAP_MS` (pitter's `measure`).
    must fall back to `State::print`.
 10. **The window's back buffer is not kept**: every `App::draw` draws the
    whole window (`redraw_last()` when nothing changed). Draws happen after
-   events and on wakes, and on X11 only then: its loop waits (D-105), so
-   whatever changes the picture without an event (a timer, an animation,
-   output) must wake it (`Waker`), or the window shows the old frame until
-   the pointer moves. A wake is a byte on a pipe the loop waits on
-   (`patter-miniquad`'s `native/wake.rs`); Wayland has it too but still
-   draws every vsync by default. macOS wakes through a run-loop source.
+   events and on wakes, and on X11 and Wayland only then: their loops wait
+   (D-105, D-120), so whatever changes the picture without an event (a
+   timer, an animation, output) must wake it (`Waker`), or the window
+   shows the old frame until the pointer moves. A wake is a byte on a pipe
+   the loop waits on (`patter-miniquad`'s `native/wake.rs`). On Wayland a
+   frame is shown only when the compositor asks for one (D-119): never
+   let EGL wait (swap interval 0), or a hidden window hears nothing.
+   macOS wakes through a run-loop source.
    AppKit calls back into the view while the application runs (setting the
    window size resizes the view at once): `macos.rs` queues those events
    (`post`); never call the `App` from a view method directly.

@@ -13,7 +13,8 @@ patter's own to fix, in its tree. They stay listed here until they are
 fixed. Fixed in the copy so far (see "Done" below): M-1 and M-9 (the event
 loop waits and any thread can wake it, D-105), M-2 (the title, D-106), M-3
 (focus, D-108), M-10 (the keypad, D-109) and M-7 (texture deletion,
-D-110). Open: M-4, which blocks nothing. The copy's other changes are in
+D-110); M-4 (a scale event) is closed as not needed. None is open. The
+copy's other changes, its review's among them (D-111 to D-122), are in
 its `VENDORED.md`.
 
 The items also still describe upstream miniquad 0.4.11, which Turbo
@@ -35,7 +36,6 @@ Open, most important first:
 |---|---|---|
 | T-7 | Fonts over shared or mapped bytes | memory: 295 MB resident once an Apple emoji is shown (85 MB without); index scans peak at 440 MB |
 | M-8 | macOS activation and the "minimized" events | not patter's any more: the macOS fallback is gone (D-104). Upstream only |
-| M-4 | Scale-factor change event | nothing (patter checks on resize) |
 | M-5, M-6 | PRIMARY / clipboard, IME preedit | nothing in patter now; Turbo Ferret's own use |
 | T-6 | Small font items (UI face in a `.ttc`, name language, copies) | nothing |
 | T-8 | Emoji ligatures (`GSUB`, `morx`) could move into `turbo-ferret-ttf` | nothing (patter has its own, D-67) |
@@ -51,8 +51,8 @@ Done (kept here as one line each; the details are in Turbo Ferret's
 - **M-1** Wake the waiting event loop from another thread: in patter's
   copy, `crates/patter-miniquad/src/native/wake.rs` (D-105, 2026-12-03).
   The loops wait on the display and on a pipe that `schedule_update`
-  writes to. X11 waits by default (idle CPU 0%, the M4 criterion); Wayland
-  only with `PATTER_BLOCKING=1` until it has been run under a compositor.
+  writes to. Both wait by default (idle CPU 0%, the M4 criterion): X11
+  since D-105, Wayland since D-120, once it had been run under sway.
 - **M-9** `schedule_update` from another thread could panic the main loop:
   with M-1, same file (D-105, 2026-12-03). It takes no lock now, and the
   loops take the display's with `lock()`, not `try_lock().unwrap()`.
@@ -78,6 +78,11 @@ Done (kept here as one line each; the details are in Turbo Ferret's
   (the `clear_texture_bindings` call in `delete_texture` is commented
   out); Turbo Ferret's own renderer works around it since `7c44927` by
   leaving its white texture bound after each submission.
+- **M-4** A scale-change event: closed as not needed (2026-12-03, in the
+  copy's review). patter's `Resize` comes with every change of scale: the
+  copy's Wayland backend always sends one with a new scale (the review's
+  F10 test checks it), and X11 has one scale for a window's life.
+  Upstream has such an event on macOS only.
 
 ## Show stoppers
 
@@ -91,14 +96,6 @@ Upstream's macOS loop, which the copy does not have, needs a wake of its
 own (an application-defined `NSEvent` posted to `NSApp`).
 
 ## Needed for M4 behaviour (not blocking acceptance)
-
-### M-4 Scale-factor changes (miniquad)
-
-**Need.** Moving the window to a monitor with another scale must recompute
-the font size (`PLAN.md` 8.2). **Now.** patter checks `dpi_scale()` on every
-resize event (X11 has a single scale; on macOS, where miniquad sends one
-when the backing scale changes, patter no longer uses it). **Change.** A
-`scale_changed_event(scale)` would make this explicit.
 
 ### M-8 macOS activation and the "minimized" events (miniquad)
 

@@ -1,8 +1,9 @@
 # patter: decisions and status
 
 *The record of what was decided, what departs from `PLAN.md` and why, and where
-things stand. Last updated 2026-12-02 (M0 to M9 and the multiplexer built,
-four reviews done; the newest entries are "Review (2026-12-02, fourth: ...)").*
+things stand. Last updated 2026-12-03 (M0 to M9 and the multiplexer built,
+four reviews done, miniquad taken into the tree and reviewed; the newest
+entries are "Review (2026-12-03, the copy of miniquad)", D-111 to D-122).*
 
 ## Status
 
@@ -12,7 +13,7 @@ four reviews done; the newest entries are "Review (2026-12-02, fourth: ...)").*
 | M1 Terminal core, headless | Done 2026-11-30 | Throughput targets met after a short optimization pass (see "Measurements") |
 | M2 PTY and headless shim | Done 2026-11-30 | macOS and Linux pass (Linux on the X11 machine since 2026-12-02) |
 | M3 Fonts, glyph cache, soft renderer | Done 2026-11-30 | Frame times recorded on Steve's M1 Max only; the X11 machine at M4 |
-| M4 First window | Implemented 2026-11-30, awaiting Steve's day of use | macOS verified here; X11 runs non-blocking until miniquad can be woken (tf-updates.md M-1). See "M4 status" |
+| M4 First window | Implemented 2026-11-30, awaiting Steve's day of use | macOS verified here; X11 and Wayland wait for events since patter's copy of miniquad can be woken (D-105, D-120). See "M4 status" |
 | Detour: native macOS window, Metal renderer (D-52) | Implemented 2026-11-30, awaiting Steve's use | Metal identical to the soft renderer on all golden scenes (a test now); Steve's daily driver. miniquad stays for X11/Wayland, since 2026-12-03 as patter's own copy (D-102); its macOS fallback is gone (D-104) |
 | M5 Selection, clipboard, mouse | Implemented 2026-11-30, awaiting Steve's checklist (`try-me.md`) | Copy formatting and gestures unit tested; X11 PRIMARY tested under Xvfb in CI only |
 | M6 Popups with Turbo Ferret | Implemented 2026-12-01, awaiting Steve's checklist (`try-me.md`) | UI drawn by patter's own renderers, identical on soft/Metal/GL; golden images of the menu, search bar and a message window |
@@ -24,6 +25,7 @@ four reviews done; the newest entries are "Review (2026-12-02, fourth: ...)").*
 | Version stamp, About and Help (D-82, D-83) | Done 2026-12-01 | patter has its own version, bumped with every change to the program |
 | The multiplexer, pitter: P0 to P7 (D-84 to D-92) | Built 2026-12-02, awaiting Steve's daily use | Its section below; then his tmux settings (D-93) and copy mode with vi's keys (D-94) |
 | Fourth review: all of patter and pitter, security, CI | Done 2026-12-02 | pitter reviewed for the first time; D-95 on. Its section below, with its "Later" list |
+| miniquad taken into the tree (D-102 to D-110) and reviewed (D-111 to D-122) | Done 2026-12-03 | The OpenGL layer, X11 and Wayland, the last also on a real compositor (sway, weston); CI runs a headless sway. Steve's X11 checks by hand: `try-me.md` section 11 |
 
 ### M0 acceptance
 
@@ -2831,7 +2833,8 @@ X11, open since M4).
   loops, but the waiting loop has been run only on X11 (under Xvfb, and
   Steve's machine is X11). Wayland keeps drawing every vsync until it has
   been tried under a compositor; `PATTER_BLOCKING=1` turns the waiting
-  loop on there, `PATTER_BLOCKING=0` gives X11 the old one.
+  loop on there, `PATTER_BLOCKING=0` gives X11 the old one. (Wayland
+  waits by default too since D-120, once it had been tried under sway.)
 - **Measured** (the X11 machine, Xvfb, release build, a shell idle at its
   prompt for 5 seconds): 0 clock ticks of CPU with the waiting loop, 1104
   with the loop that draws every frame (software OpenGL with no vsync
@@ -3002,9 +3005,14 @@ Upstream's default on Linux is X11, and little of what follows for Wayland
 can have been met there often; the X11 findings are mostly in the
 clipboard, which a game uses rarely and a terminal all day. Every fix has
 a test that failed without it unless it says "by reading". patter 0.4.7
-to 0.4.12; pitter is untouched. **Not finished: Wayland's fixes are not in
-the tree** (see "Wayland: found, not yet fixed" below), and with them the
-last steps of making the copy patter's own.
+to 0.5.6; pitter is untouched. It took two sessions, both on 2026-12-03.
+The first fixed the OpenGL layer and X11 and stopped half way through
+Wayland, whose fixes the reviewer had written and never compiled. The
+second came once a compositor was on the Linux machine (sway and weston,
+headless): it read that draft as a stranger's patch, made it build, took
+it in, and ran the backend and patter on a real compositor, which found
+F12 for certain and the AltGr slip below. `tests/wayland.rs` now runs a
+headless sway in CI.
 
 ### Decisions
 
@@ -3064,8 +3072,8 @@ never got its window.
   error like a missing library.
 
 **D-114 A selection is a conversation with another program, and the
-window does not trust the other side of it.** (X11 here; Wayland's
-clipboard has the same faults and is not fixed yet.) The owner of the clipboard may be slow, stopped, gone or
+window does not trust the other side of it.** (X11 here; Wayland's is
+D-118.) The owner of the clipboard may be slow, stopped, gone or
 hostile, and the read ran on the event thread:
 
 - Each step of a read waits one second at most (`READ_WAIT`) and a read
@@ -3111,10 +3119,11 @@ when it opens the display and keeps it.
 XDND, accepted whatever was dragged onto it, read every dropped file
 whole into memory on the event thread, and never told the source it was
 done; patter did nothing with a drop, so the user saw "accepted" and
-then nothing. Any client could start one with three messages. The X11
-backend no longer speaks XDND. Still to do: the same for Wayland's drag
-and drop, and then `files_dropped_event` and `window::dropped_file_*`
-go from the copy's interface. Dropping a
+then nothing. Any client could start one with three messages. The copy
+no longer speaks XDND, and on Wayland an offer dragged over the window
+is destroyed unanswered, which refuses it (upstream asked for it as
+`UTF8_STRING` and read it as paths). `files_dropped_event` and
+`window::dropped_file_*` are gone from the copy's interface. Dropping a
 file to paste its path is a feature to build when it is wanted, on all
 three systems.
 
@@ -3126,7 +3135,115 @@ asserted that an answer came, so a key event with a code no keyboard has
 `FocusOut`, a grab's included: a key released while the keyboard was
 elsewhere was a repeat at its next press for good (under the kitty
 protocol a repeat with no press). AltGr (`ISO_Level3_Shift`,
-`Mode_switch`) is no Alt: a click with it held was an Alt+click.
+`Mode_switch`) is no Alt: a click with it held was an Alt+click. (Wayland
+had the same slip, found under sway: fixed the same way, test
+`altgr_is_no_alt`.)
+
+**D-118 Wayland's clipboard, as X11's (D-114): bounded, and in the
+names Wayland programs use.**
+
+- Text is offered and asked for as `text/plain;charset=utf-8` and
+  `text/plain`, then X11's `UTF8_STRING`, `STRING` and `TEXT`. Upstream
+  knew `UTF8_STRING` only, so nothing came from a program that offers
+  only the Wayland names, and Qt programs saw nothing (F7).
+- The window's own copy is recognised by a type only its source offers
+  (`application/x-miniquad-window-<pid>-<time>`) and pasted from
+  memory. Asking the compositor sent the request back to this very
+  thread, which then waited for itself once the text was longer than a
+  pipe holds (F3).
+- Another program's text costs no round trip: a flush, then a read of
+  the pipe that ends at one second of silence, five seconds in all or
+  32 MiB, and then nothing is pasted. Upstream read to the end, on the
+  event thread, without a limit (F4). Its round trip also ran every
+  listener in the middle of the application's event (F14).
+- What was copied here is written to each reader on a thread of its
+  own: at most eight at once, and a reader that takes nothing for ten
+  seconds is given up. Upstream wrote once on the event thread and
+  ignored a short write.
+- A copy claims the selection with the serial of the last key, button or
+  keyboard focus, or at the first keyboard focus when there has been
+  none. Upstream had none to give, so a copy before any key did nothing.
+- An offer that is replaced is destroyed; upstream kept every one.
+
+Tests: the reviewer's (F3, F4, F7, the leaked offers), and under sway
+`tests/wayland.rs`: a paste of `wl-copy`'s text, and the window's copy
+read by `wl-paste`. patter by hand under sway: Ctrl+Shift+V, and OSC 52
+read by `wl-paste`.
+
+**D-119 On Wayland a frame waits for the compositor in the loop, not
+in EGL (F12).** With a swap interval of 1, Mesa waits in
+`eglSwapBuffers` until the compositor asks for the next frame, and a
+compositor does not ask a window it does not show (on another
+workspace, minimized). The loop sat there and heard nothing: the close
+button, the compositor's pings, keys. Under sway, patter hidden and then
+closed stayed open until its workspace was shown again, in either
+loop. Now:
+
+- EGL's swap interval is 0, and each frame shown asks for a
+  `wl_surface.frame` callback.
+- `plan` (pure, unit-tested) decides each turn. A frame is shown when
+  the compositor has asked for one and there is something to show; until
+  then the loop waits in `poll`, where it hears everything. A
+  configuration's `swap_interval` of 0 still means no waiting at all.
+- After 100 ms without an ask (`FRAME_STALL`), the window is taken to be
+  out of sight. A frame the application asks for is then drawn unseen,
+  at most that often, and shown at the next ask: patter's own work in
+  `draw` goes on while hidden (the title, the bell, the end of the
+  session).
+- In the loop that does not wait, a frame is drawn at each ask (about
+  62 a second under sway when shown) and none while hidden, where it
+  used to spin in EGL.
+
+Tests: `a_frame_shown_asks_for_the_next_and_the_answer_lets_one_be_shown`,
+`the_loop_draws_when_asked_and_waits_otherwise`, and `tests/wayland.rs`.
+Hidden, a redraw is asked for and must come, then the window is closed
+and must end; with EGL waiting as before it is still open after 40 s.
+The F10 test also needed a frame (`before_swap`) before it looked for
+`set_buffer_scale`. A new scale is sent with the first buffer drawn at
+it, because sent with the configure's commit it met the old buffer, and
+a buffer whose size is no multiple of the scale is a protocol error
+that ends the connection. Under sway: 1→2→1→2 while running, and
+401 by 301 at scale 2 (an 802 by 602 buffer).
+
+**D-120 The loop waits for events on Wayland too.** D-105 left Wayland
+drawing every vsync by default until the waiting loop had been tried
+under a compositor. It has been, under sway: `tests/wayland.rs` passes
+with either loop, and so does patter itself, driven by hand (typing,
+compose, paste, OSC 52, output with no input, the close, the close
+while hidden). Idle and shown, the old default drew about 62 frames a
+second; the waiting loop draws none. `PATTER_BLOCKING=0` still asks for
+the other, on either system.
+
+**D-121 Dead keys and the Compose key, on X11 and on Wayland.** Neither
+backend had any: a key's keysym went straight to its character, so a
+dead key typed nothing and the letter after it came out bare, and the
+Compose key did nothing (F9; X11's reviewer found the same).
+`native/compose.rs` feeds each key press's keysym to xkbcommon's compose
+tables (`xkb_compose`, from the libxkbcommon both backends load already:
+no new dependency), for the locale of `LC_ALL`, `LC_CTYPE` or `LANG`,
+falling back to "C". A sequence begun is forgotten when the keyboard
+leaves. The key's own event is sent as before; only its text changes.
+Not done: an input method (XIM, or Wayland's text-input), for the
+languages that need one. Tests: `compose.rs`'s, expected by hand from
+libX11's `en_US.UTF-8/Compose` (é, É, ´, ©, ﬀ, —; a sequence that leads
+nowhere types nothing); X11's reviewer's `tests/compose.rs`; and under
+sway `tests/wayland.rs` and patter by hand (`dead_acute e`,
+`Multi_key o c`, à, ü).
+
+**D-122 In the copy, an `unsafe fn`'s body works under the function's
+contract.** Edition 2024 (D-25's edition, which the copy moved to from
+upstream's 2018) warns about an unsafe operation in an `unsafe fn`
+outside a block of its own (`unsafe_op_in_unsafe_fn`), so every such
+body would need a block. In patter's other three crates with `unsafe`,
+each block carries its `// SAFETY:` comment. The copy has some ninety
+`unsafe fn`s, most of them callbacks that are calls into the window
+system's libraries from end to end. A block around each body would only
+repeat its function's contract, so the lint stays allowed there, with
+that reason in `lib.rs`. Every block that is written has its comment,
+and `clippy::undocumented_unsafe_blocks` is denied as in the other three
+crates. The Wayland protocol tables, which upstream made `static mut`
+only because they hold raw pointers, are plain statics: nothing ever
+wrote to them.
 
 ### Fixed besides, by area
 
@@ -3151,11 +3268,22 @@ the fullscreen state (test `fullscreen`, which is the window manager).
 `XCreateFontCursor`'s argument is an unsigned int (a short on the stack
 of an aarch64 call).
 
-**The copy as patter's own code.** Five of the six lints it allowed by
-name are gone with the code they hid (the sixth is a macro of the
-Wayland extension tables). Every `unsafe` block outside the Wayland
-backend has its `// SAFETY:` comment, sixty-five of them; writing them
-found that
+**Wayland** (besides the findings below). libdecor's callback tables are
+as long as libdecor's, with the popup callback it calls without
+looking. A decoration the compositor leaves to the window is said on
+standard error. The close button is an event in the queue, not a flag
+set under the display's lock where a waiting loop did not look. A
+keyboard map is read with its length (it need not end with a NUL), and
+one that does not compile leaves the last one in place. A repeat delay
+of 0 is a gap's wait, not a timer that never fires. A touch device
+taken away cancels its touches. A monitor that goes is released.
+
+**The copy as patter's own code.** The six lints it allowed by name as
+debts are gone with the code they hid (the last with the `static mut`
+protocol tables, D-122). Every `unsafe` block has its `// SAFETY:`
+comment, and the crate denies blocks without one. It is on edition 2024,
+and its tests set the environment in blocks that say why nothing reads it
+then. Writing the comments found that
 `Module::get_symbol` copied a pointer's bytes into any type it was asked
 for, and that `gl_info` read the version string without looking whether
 there was one.
@@ -3180,6 +3308,12 @@ there was one.
   every request, the extension tables, the keyboard (key before text,
   the keypad, focus), the balance of `prepare_read` and `cancel_read`,
   the wake.
+- Wayland on a real compositor (sway 1.12 and weston 15, headless, on the
+  Linux machine): the renderer against the software renderer, every
+  golden scene, under each; patter by hand under sway (the screen, keys,
+  compose, both clipboards, scales, an odd size, the close, hidden or
+  not, idle CPU); and the whole of `tests/wayland.rs` on sway's software
+  renderer as CI has it.
 
 ### Later (seen, not done)
 
@@ -3189,114 +3323,86 @@ there was one.
   can overflow a `u32`; framebuffer completeness is not looked at; the
   renderer panics on a popup bitmap update of the wrong length (its own
   caller's sizes are right).
-- X11: no compose, no dead keys and no input method
-  (the reviewer's test is kept outside the tree until compose exists:
-  see Wayland F9, one module for both);
+- X11: no input method (XIM; compose and dead keys work, D-121);
   sending a big clipboard in pieces; a PRIMARY sent by INCR is refused
   after its owner was told to start (the owner waits for its timeout);
   `create_window`'s check cannot fire; a GLX context that cannot be
   made after the window exists is still a panic; `--version` and About
   name the window system from the environment, before a window says.
-- The copy as patter's own, after Wayland: `// SAFETY:` comments on the
-  Wayland backend's blocks (56, 46 of them one macro in
-  `extensions.rs`), then `#![deny(clippy::undocumented_unsafe_blocks)]`
-  and the last allowed lint; edition 2018 to 2024 (every `unsafe fn`
-  body then needs its own blocks: the two backends are mostly `unsafe
-  fn`); the scale event (M-4).
+- Wayland: `window::set_window_size` is ignored. patter asks it once, to
+  bring a window that opened before its scale was known to the grid
+  asked for; a floating window on a desktop compositor may keep another.
+  It needs the toplevel's states, and libdecor's path, which GNOME uses.
+  The wheel's unit is assumed (10 a notch; compositors send 10 or 15):
+  the seat is bound at version 4, before `axis_discrete` and
+  `axis_value120`. No input method (text-input). Touch has not met a
+  real compositor.
+- X11 follows no change of `Xft.dpi` while the window is open (one scale
+  for its life).
+- The copy: upstream's own five allowed lints remain, chiefly
+  `missing_safety_doc` on seventeen public `unsafe fn`s of the GL layer
+  and the Xlib helpers, and `identity_op` and `collapsible_if`.
+- M-4 (a scale event) is closed as not needed: patter's `Resize` comes
+  with every change of scale (the Wayland backend always sends one; the
+  F10 test checks it), and X11 has one scale for a window's life.
 
-### Wayland: found, not yet fixed
+### Wayland: the findings and what became of them
 
-Nineteen findings, each with a failing test, in a test module appended to
-`linux_wayland.rs` on the branch `worktree-agent-a0e794b28ea1a53a3`
-(commit `cface6d`; worktree `.claude/worktrees/agent-a0e794b28ea1a53a3`;
-22 tests, 19 failing, about 10 s, no display needed:
-`cargo test -p patter-miniquad --lib -- linux_wayland` on Linux). The
-reviewer was then asked to fix them on that branch, with main merged in
-(`bef2379`, main at 05925c0), and was stopped when the session ended.
-What it left, by its own account, none of it compiled or run:
+The reviewer's tests are in `linux_wayland.rs`'s test module: a
+compositor played over a socket pair, each test in a child process of
+its own, no display needed (`cargo test -p patter-miniquad --lib --
+linux_wayland` on Linux). Twenty-two tests, nineteen of which failed.
+The reviewer then wrote fixes on its branch and was stopped before
+compiling any of them. The second session read that draft, made it
+build (two constants and an opcode it named and nobody had defined, the
+test helper brought to the new shapes), took it in, and added F12's fix
+and the tests below. All of the module's tests pass (46 with the
+frame-pacing and AltGr ones).
 
-- `cb3e00c` "WIP", which **does not build**: `clipboard.rs` (F3, F4, F7,
-  the leaked offers, a copy without a serial), `decorations.rs` and the
-  libdecor and decoration tables (F16, F17, the decoration listener,
-  close as an event), `native/compose.rs` (F9's module:
-  `Compose::new()`, `for_locale()`, `feed(keysym)` giving
-  `NotComposing`, `Composing`, `Text` or `Cancelled`, `reset()`), and
-  drag and drop removed. They are written against a new body of
-  `linux_wayland.rs` that is not in that commit.
-- `57d6948`: that new body as text, `wip/linux_wayland-head.rs.txt`
-  (1520 lines, to replace everything before the test module; it holds
-  F1, F5, F6, F8, F9's wiring, F10, F11, F13, F14, F18, repeat delay 0,
-  the compositor going away), and X11's compose test.
-- Not started: the test module's changes for the new shapes (its
-  `connect` must use `WaylandPayload::new(..)` then `listen()`; `told()`
-  must match `PointerButton(_, down, ..)`), and new tests for what the
-  fixes add. Two tests need a change for a reason: F10's needs a
-  `before_swap()` step before it looks for `set_buffer_scale` (the scale
-  is sent with the first buffer drawn for it; sent with the configure's
-  commit it meets the old buffer, a protocol error when that buffer's
-  size is odd), and F9's child needs `LC_ALL=en_US.UTF-8` (the Linux
-  machine's ssh environment has no locale).
-- Its design choices, to be judged when the diff is read: our own
-  selection is known by a private type the source offers
-  (`application/x-miniquad-window-<pid>-<time>`); a paste makes no round
-  trip, only a flush and a bounded read (1 s of silence, 5 s in all,
-  32 MiB); a copy claims with the last input serial, or at the first
-  keyboard enter when there is none yet. F12 and the wheel's unit were
-  left alone as told.
-
-Before the fixes, on the merged tree, the F2 and F15 tests pass and the
-other seventeen fail. To continue: merge main into the branch, read the
-draft as one reads a stranger's patch, splice the body in, make it
-build, run the tests on the Linux machine, and take what is right. Three of its findings are already fixed in main,
-without their tests: F2 (the clipboard's own lock, D-114), F15 (no
-multisampling by default, D-111) and F19 (`window_system`, D-113).
-
-By the reviewer's numbers, most severe first:
-
-- F1 **hang**: the key-repeat timer is a blocking descriptor read after
-  the events that may have disarmed it; a key released as it repeats
-  stops the loop for good.
-- F3 **hang**: pasting patter's own selection back, above 64 KiB (it
-  writes the whole text into a pipe it reads only afterwards). F4
-  **hang**: a paste waits without limit, on the event thread, for the
-  owner to close its end.
-- F5 **crash at start** when a global or capability is missing or late
-  (no seat, no data device manager, no pointer with cursor shapes):
-  start-up is two dispatches, not round trips. F6 **crash**: a keymap
-  that does not compile, or the `no_keymap` format.
-- F7: the clipboard is offered and asked for as `UTF8_STRING` only
-  (X11's name): nothing to paste in Qt programs, and nothing from
-  programs that offer `text/plain;charset=utf-8`.
-- F8: `wl_seat.capabilities` sent again makes a second keyboard: every
-  key twice after a mouse is plugged in.
-- F9: no compose, no dead keys (as X11). One module for both was asked
-  for (`native/compose.rs`, on xkbcommon's compose table); X11's failing
-  test waits in the reviewer's branch `worktree-agent-a36c0ede92d7cf356`
-  (`crates/patter-miniquad/tests/compose.rs`).
-- F10: the last output announced sets the scale, whichever the window is
-  on, with no resize event and no buffer scale.
-- F11: the waiting loop waits without flushing what the listeners it
-  just ran wanted to send (a pong, an ack): `PATTER_BLOCKING=1` only.
-- F12 **hang while hidden** (by reading; needs a compositor): with swap
-  interval 1 Mesa waits in `eglSwapBuffers` for a frame callback a
-  compositor does not send to a window it does not show.
-- F13: a click right after the pointer enters is at (0, 0).
-- F14 (by reading): a paste from a handler dispatches events into the
-  list the loop is draining.
-- F16: libdecor without a loadable plugin panics instead of giving a
-  bare window. F17: libdecor's callback structs are 3 and 1 pointers
-  long where libdecor's are 14 and 11.
-- F18: the repeat timer runs on after the keyboard leaves.
-- F20, smaller: data offers are never destroyed; a copy before any key
-  does nothing; `SetWindowSize` is ignored; no listener on the toplevel
-  decoration; repeat delay 0; drops are asked for as `UTF8_STRING` and
-  read as paths; the compositor going away is a panic; AltGr is Alt
-  (fixed on X11, D-117); the wheel's unit differs by compositor.
-
-Until this is done, patter on Wayland is as upstream left it, less the
-three fixes above. Steve's Linux machine has no compositor yet (the
-packages asked for were not installed: `sway weston wtype grim
-wl-clipboard xdotool`), so none of it has been seen on a real one.
+- F1 **hang**: the key-repeat timer was read blocking, after the events
+  that may have disarmed it; a key released as it repeated stopped the
+  loop for good. Now the timer descriptor does not block, and its count
+  is read once a turn.
+- F2: the clipboard had the display's lock. Fixed in the first session
+  (D-114).
+- F3 **hang**: pasting the window's own selection above 64 KiB. F4
+  **hang**: a paste waited without limit. Both D-118.
+- F5 **crash at start** when a global or capability was missing or late:
+  start-up was two dispatches. It is two round trips now, and everything
+  a compositor may lack is looked for before use; without
+  `wl_compositor` or `xdg_wm_base` there is no window, and the caller
+  may try X11. F6 **crash**: a keymap that did not compile, or the
+  `no_keymap` format. Both are refused with a message, and the last
+  keymap stays.
+- F7: the clipboard's names, D-118.
+- F8: `wl_seat.capabilities` sent again made a second keyboard (every
+  key twice after a mouse was plugged in). Each device is kept, or
+  released when it goes.
+- F9: compose and dead keys, D-121.
+- F10: the scale was that of whichever monitor was announced last, with
+  no resize and no buffer scale. It is now the largest of the monitors
+  the window is on, told to the application with a resize and sent with
+  the first buffer drawn at it (D-119).
+- F11: the waiting loop waited without flushing what its listeners had
+  asked to send (a pong, an ack). It flushes first.
+- F12 **hang while hidden**: confirmed under sway; D-119.
+- F13: a click right after the pointer entered was at (0, 0). The
+  enter's place is kept.
+- F14: a paste from a handler dispatched events into the list the loop
+  was draining. A paste no longer dispatches (D-118), and the loop takes
+  the list before it tells the application.
+- F15: multisampling by default. Fixed in the first session (D-111).
+- F16: libdecor without a loadable plugin panicked. It gives a bare
+  window now. F17: libdecor's callback structs were 3 and 1 pointers
+  long where libdecor's are 14 and 11; they are libdecor's length now.
+- F18: the repeat timer ran on after the keyboard left. It stops.
+- F19: the window system was guessed. Fixed in the first session
+  (D-113).
+- F20, smaller: offers are destroyed and a copy before any key works
+  (D-118); a listener on the toplevel decoration; a repeat delay of 0;
+  drops are refused (D-116); the compositor going away ends the loop
+  with a message instead of a panic; AltGr is no Alt (D-117). Not done:
+  `SetWindowSize`, and the wheel's unit (Later).
 
 ## Review (2026-12-01, after M8)
 

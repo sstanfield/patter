@@ -491,8 +491,8 @@ miniquad fallback there was removed, D-104):
   D-109); quit requests are
   cancelled and passed to the app. Mouse events get the
   modifiers tracked from key events (`held`). The loop waits for events
-  and wakes on X11 and draws every vsync on Wayland (`waits_by_default`;
-  `WindowConfig::blocking`, from `PATTER_BLOCKING`, overrides either), and
+  and wakes on X11 and on Wayland (`WAITS_BY_DEFAULT`, D-105 and D-120;
+  `WindowConfig::blocking`, from `PATTER_BLOCKING`, overrides it), and
   the `Waker` is `miniquad::window::schedule_update`, which takes no lock
   and needs no window (D-105). On X11 the clipboard's
   primary selection is `x11_primary.rs` (D-59): a second X connection on a
@@ -518,25 +518,29 @@ the licences (MIT OR Apache-2.0) are beside it. The only dependency is
 | `event.rs` | `EventHandler` (what the window calls), `KeyCode`, `KeyMods`, `MouseButton` |
 | `graphics.rs`, `graphics/gl.rs` | The OpenGL layer: `RenderingBackend` and `GlContext` (textures, buffers, shaders, pipelines, passes), with the binding cache in `graphics/gl/cache.rs` |
 | `native.rs` | What the two window backends share: `NativeDisplayData`, the request channel, the `Clipboard` trait |
-| `native/linux_x11.rs`, `native/linux_x11/` | The X11 backend: the loop, libX11 and GLX bindings, key codes, the clipboard, drag and drop (no libXi: D-107) |
-| `native/linux_wayland.rs`, `native/linux_wayland/` | The Wayland backend: libwayland and xkbcommon bindings, xdg-shell, decorations, the clipboard |
+| `native/linux_x11.rs`, `native/linux_x11/` | The X11 backend: the loop, libX11 and GLX bindings, key codes, the clipboard (D-114; no drag and drop, D-116; no libXi, D-107) |
+| `native/linux_wayland.rs`, `native/linux_wayland/` | The Wayland backend: libwayland and xkbcommon bindings, xdg-shell, decorations, the clipboard (D-118), the loop and its frames (`plan`, D-119); its unit tests are a compositor played over a socket pair |
+| `native/compose.rs` | Dead keys and the Compose key for both backends, on xkbcommon's compose tables (D-121) |
 | `native/wake.rs` | Waking the loop from any thread (patter's, not upstream's, D-105): a pipe the loops wait on next to the window system's connection, and the flag `schedule_update` sets |
 | `native/egl.rs` | EGL (Wayland, and X11 when asked) |
 | `native/gl.rs` | The GL bindings, loaded by name at start |
 | `native/module.rs` | Loads the system's libraries with `dlopen` (`declare_module!`), so one binary serves X11 and Wayland and links to neither |
 | `../tests/wake.rs` | Beside `src/`: opens a window whose loop waits; another thread counts the frames of an idle second (none) and of its wakes, then wakes it from four threads at once and orders the quit. Needs an X server, skips without `DISPLAY`: `xvfb-run -a cargo test -p patter-miniquad --test wake` |
+| `../tests/wayland.rs` | A headless sway that the test starts itself, and a window on it driven with `wtype`, `wl-copy`, `wl-paste` and `swaymsg`: keys, compose, both clipboards, scales, an odd size, the close while hidden; each loop in a child process. Skips without sway (CI installs it) |
+| `../tests/x11/` | The X11 tests' second connection to the server (libX11 by `dlopen`): selections, properties, client messages, key events, a stand-in window manager |
 
-What differs from the rest of the workspace, for now:
+What differs from the rest of the workspace:
 
-- **Lints:** upstream's code does not pass patter's clippy. `lib.rs`
-  allows the lints it trips by name, in two lists (the ones upstream
-  allowed itself, and the rest). The second list is a list of debts: the
-  review removes each line with the code it hides. Do not add to it.
-- **`unsafe`:** no `// SAFETY:` comments yet (upstream has none); the
-  review adds them.
+- **Lints:** `lib.rs` allows the five that upstream allowed itself
+  (chiefly `missing_safety_doc` on public `unsafe fn`s). The review's
+  list of debts is paid; do not start another.
+- **`unsafe`:** every block has its `// SAFETY:` comment, and
+  `clippy::undocumented_unsafe_blocks` is denied, as in the other crates
+  with `unsafe`. Unlike them, `unsafe_op_in_unsafe_fn` is allowed: an
+  `unsafe fn`'s body works under the function's contract (D-122). The
+  Wayland protocol tables are plain statics; keep them so.
 - **Doctests are off** (`doctest = false` in `Cargo.toml`): upstream's
   examples in doc comments open a window.
-- **Edition 2018**, upstream's.
 
 Changes so far: the X11 clipboard's text was a `static mut`; it is behind
 a lock (`linux_x11/clipboard.rs`). And the loop can be woken from any
@@ -566,8 +570,29 @@ server (`tests/x11/mod.rs` loads libX11 by name: it gives and takes the
 focus, grabs the keyboard, sends key events with and without Num Lock).
 `delete_texture` takes the texture out of the binding cache (D-110;
 `tests/texture.rs` draws with one texture, deletes it, makes another and
-reads it back). Open: the scale event (tf-updates.md M-4, which blocks
-nothing). From macOS the crate is type-checked and linted with
+reads it back).
+
+The review of the copy (D-111 to D-122) changed most of the rest; the
+parts to know before changing the code:
+
+- **Wayland's frames wait for the compositor in `poll`, never in EGL**
+  (D-119). EGL's swap interval is 0; `before_swap` asks for a
+  `wl_surface.frame` callback with each frame shown and sends a new
+  buffer scale with the first buffer drawn at it; `plan` decides each
+  turn whether to show a frame, draw one unseen (out of sight for
+  `FRAME_STALL`), or wait, and for how long. Anything that makes
+  `eglSwapBuffers` wait again brings back F12: a hidden window that
+  hears nothing.
+- **Nothing a compositor lacks is a panic.** Globals and devices are
+  looked for before use; start-up is round trips (`meet_compositor`); the
+  connection's end is `alive()`'s to tell, and ends the loop.
+- **The clipboards are conversations with other programs** (D-114,
+  D-118): bounded in time and size, and never a dispatch of the
+  display's events from inside an application's call.
+- **Keys:** both backends feed a press's keysym to `compose.rs` before
+  it becomes text, and name AltGr as no key (D-117, D-121).
+
+From macOS the crate is type-checked and linted with
 
 ```sh
 cargo clippy --target x86_64-unknown-linux-gnu -p patter-miniquad -p patter-platform -p patter-render-miniquad -p patter --all-targets -- -D warnings
@@ -876,7 +901,7 @@ pitter. No pixels, fonts or window system.
 - **Timings:** `patter --stats` prints frames, frame times and parse rate
   every second. `PATTER_BLOCKING=1|0` makes the event loop on X11 and
   Wayland wait for events and wakes (`1`) or draw every vsync (`0`); not
-  set, X11 waits and Wayland draws (D-105).
+  set, both wait (D-105, D-120).
   `PATTER_BACKEND=x11|wayland` picks the Linux window system.
 
 ## patter-mux
@@ -1144,14 +1169,13 @@ macOS).
   Nothing to change? `redraw_last()`.
 - **A wake that does not draw:** draws follow events and wakes. Anything
   that changes what is on screen without an event must wake
-  (`Term::request_frame`). On X11 the loop waits and a wake from another
-  thread ends the wait through a pipe (`patter-miniquad`'s
-  `native/wake.rs`, D-105), so there too nothing is drawn that neither an
-  event nor a wake asked for: a forgotten wake shows as a screen that is
-  stale until the next event (`PATTER_BLOCKING=0` gives the loop that
-  draws every vsync, to compare). Wayland still draws every vsync by
-  default, which hides a forgotten wake. On macOS (native) a plain mouse
-  move does not draw.
+  (`Term::request_frame`). On X11 and Wayland the loop waits and a wake
+  from another thread ends the wait through a pipe (`patter-miniquad`'s
+  `native/wake.rs`, D-105, D-120), so there too nothing is drawn that
+  neither an event nor a wake asked for: a forgotten wake shows as a
+  screen that is stale until the next event (`PATTER_BLOCKING=0` gives the
+  loop that draws every vsync, to compare). On macOS (native) a plain
+  mouse move does not draw.
 - **AppKit re-enters:** `NSWindow::setContentSize` (and other calls the app
   makes through `Platform`) can call the view's methods before returning.
   In `macos.rs` every event goes through `post()`, which queues while the

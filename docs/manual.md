@@ -298,6 +298,12 @@ does:
   keyboard protocol on (fish, neovim and helix turn it on), a keypad key
   that types a character still sends that character, unless the program
   asked for every key as an escape code.
+- **Dead keys and the Compose key** work on X11 and Wayland as in other
+  programs: an accent key, then e, types é; Compose, o, c types ©. The
+  sequences are your locale's (`LC_ALL`, `LC_CTYPE` or `LANG`), from the
+  system's Compose files and your `~/.XCompose`. macOS has its own (Option+e,
+  then e). An input method for languages that need one is not there yet
+  on Linux (section 9).
 - **Cursor keys:** in application cursor mode.
 
 On Linux, Alt+key sends ESC followed by the key.
@@ -379,10 +385,11 @@ middle-click in a browser, and the other way round. On macOS and Wayland
 it's patter's own. `copy_on_select = true` also puts every selection on the
 clipboard.
 
-On X11 a paste waits at most a second for the program that owns the
-clipboard; if that program gives no text (it holds a picture, or does not
-answer), nothing is pasted. patter does not take files or text dropped
-onto its window.
+On Linux a paste waits at most a second for the program that owns the
+clipboard to start or go on sending (five seconds in all on Wayland); if
+that program gives no text (it holds a picture, or does not answer),
+nothing is pasted. patter does not take files or text dropped onto its
+window.
 
 **Pasting.** Paste (Cmd+V, Ctrl+Shift+V, Shift+Insert, or the middle click
 for the primary selection) sends the text to the program:
@@ -661,20 +668,19 @@ on. The complete list, each sequence with its test, is
   patter's own copy of miniquad. The window sleeps when idle (0% CPU).
   Clipboard and PRIMARY selection are as in section 5.
 - **Linux, Wayland:** set `backend = "wayland"` (or
-  `PATTER_BACKEND=wayland`). It runs, but has had less testing. There's no
-  primary selection between programs.
-
-On Wayland patter still redraws at the display's rate even when idle, so
-it uses a little CPU. The event loop that sleeps is there too, but it has
-not been tried under a compositor yet, so it is not the default:
-`PATTER_BLOCKING=1` turns it on.
+  `PATTER_BACKEND=wayland`), or patter uses it by itself where there is no
+  X server. The same window code (patter's copy of miniquad), with OpenGL
+  through EGL; the window sleeps when idle (0% CPU) and draws only when
+  the compositor wants a frame, so it uses nothing while hidden. There's
+  no primary selection between programs. It has had less use than X11:
+  tried under sway and weston.
 
 Environment variables patter reads:
 
 | Variable | Effect |
 |---|---|
 | `PATTER_BACKEND` | `x11` / `wayland`: the window system on Linux. Not read on macOS |
-| `PATTER_BLOCKING` | The event loop on X11 and Wayland. `1`: it waits for events and output, and sleeps when idle. `0`: it redraws at the display's rate, idle or not. Not set: `1` on X11, `0` on Wayland. No effect on macOS |
+| `PATTER_BLOCKING` | The event loop on X11 and Wayland. `1`: it waits for events and output, and sleeps when idle. `0`: it redraws at the display's rate, idle or not. Not set: `1`. No effect on macOS |
 | `PATTER_SCREENSHOT` | `file.ppm`: when the program exits, write the final screen as an image (for bug reports and tests) |
 | `PATTER_SHOW` | `about` / `help`: open that window at start (with `PATTER_SCREENSHOT`, for tests) |
 | `XDG_CONFIG_HOME`, `HOME` | Where the configuration is looked for |
@@ -698,7 +704,10 @@ Not there yet (see PLAN.md section 15, "Later"):
 - Images in the terminal (sixel, the kitty graphics protocol).
 - Ligatures, and shaping for scripts that need it (Devanagari and others).
 - Windows.
-- Wayland has had less testing than X11.
+- Wayland has had less use than X11. A floating window may open at
+  another number of rows and columns than asked for (the compositor's
+  size is kept), and the wheel may scroll a little faster or slower than
+  on X11, depending on the compositor.
 
 ## 10. Troubleshooting
 

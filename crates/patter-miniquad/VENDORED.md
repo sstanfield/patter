@@ -60,12 +60,22 @@ Kept short; the commits and `design/decisions.md` have the detail.
   with Num Lock off (D-109).
 - `delete_texture` takes the texture's name out of the binding cache
   (D-110).
-- The review of the copy (D-111 to D-117, "Review (2026-12-03, the copy
+- The review of the copy (D-111 to D-122, "Review (2026-12-03, the copy
   of miniquad)"): a context's features from its version and extensions;
   no debug context, no multisampling unless asked; the GL layer's safe
   functions check sizes; `window::window_system`, `try_start` and errors
   where upstream panicked at start, with the GLX and EGL fallbacks both
   ways; the X11 clipboard rewritten (bounded waits, its own events only,
-  INCR, `TARGETS`); X errors ignored; no XDND; key codes from Xlib's own
-  map; safety comments outside the Wayland backend. Wayland's part of
-  that review is not in yet.
+  INCR, `TARGETS`); X errors ignored; key codes from Xlib's own map.
+  Wayland: start-up by round trips, nothing missing is a panic, one
+  device of each kind, the scale of the monitors the window is on, the
+  clipboard bounded and in Wayland's names, frames paced by the
+  compositor's frame callbacks (EGL's swap interval is 0), libdecor's
+  tables at libdecor's length, the compositor going away ends the loop.
+  Both: dead keys and the Compose key (`src/native/compose.rs`), AltGr is
+  no Alt, no drag and drop and no API for dropped files.
+- Edition 2024 (it was 2018). Every `unsafe` block has a `// SAFETY:`
+  comment and the crate denies blocks without one; an `unsafe fn`'s body
+  works under the function's contract (`unsafe_op_in_unsafe_fn` is
+  allowed, D-122). The Wayland protocol tables are plain statics, not
+  `static mut`.

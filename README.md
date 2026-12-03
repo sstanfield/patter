@@ -45,11 +45,9 @@ setting: [docs/manual.md](docs/manual.md).** It is built from:
 - **`tools/vtreplay`**: replays recorded terminal output into the core, prints
   the final screen or measures throughput.
 
-M4 to M9 and pitter are awaiting a day of use (`try-me.md`). On X11 the event loop sleeps when idle, as on
-macOS; on Wayland it still draws every frame, because the waiting loop has
-not been run under a compositor yet (`PATTER_BLOCKING=1` turns it on to
-try). For contributors and coding agents: start
-with [CLAUDE.md](CLAUDE.md).
+M4 to M9 and pitter are awaiting a day of use (`try-me.md`). On X11 and
+Wayland the event loop sleeps when idle, as on macOS. For contributors and
+coding agents: start with [CLAUDE.md](CLAUDE.md).
 
 ## Configuration
 

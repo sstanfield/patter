@@ -567,18 +567,18 @@ to check here.
       - Select more than 200 KB in patter (`seq 40000`, select all),
         middle-click in patter: it pastes (patter keeps what is too big
         to offer other programs).
-- [ ] Wayland (`PATTER_BACKEND=wayland`): starts and types. No focus events
-      expected there.
-- [ ] (new, D-105) Wayland, once a compositor is at hand:
-      `PATTER_BLOCKING=1 PATTER_BACKEND=wayland patter` runs the waiting
-      loop there (without the variable Wayland still draws every frame;
-      the waiting loop has not been run under a compositor). The same
-      checks as for X11 above: idle CPU about 0%, and nothing stale. If
-      it holds, say so: it can then be the default there too.
+- [ ] Wayland (`PATTER_BACKEND=wayland`), only if you use a Wayland
+      desktop (sway, GNOME, KDE); all of this was run under a headless
+      sway already, and by tests on CI: starts and types; idle CPU about
+      0% (it waits by default now, D-120) and nothing stale; on another
+      workspace and back, the window shows what happened meanwhile; its
+      close button works while it is on another workspace; paste from
+      and copy to other programs; dead keys and Compose (é, ©); a monitor
+      with another scale (text sharp, the grid recomputed).
 - [ ] Throughput against alacritty: `time cat bigfile` in each (the plan
       wants patter within 1.5×).
 
-After the review of the copy (2026-12-03, D-111 to D-117), on X11:
+After the review of the copy (2026-12-03, D-111 to D-122), on X11:
 
 - [ ] Copy in patter, paste in a Qt or KDE program, in a GTK program and
       in xterm: the text arrives in each (they ask `TARGETS` first).
@@ -599,7 +599,11 @@ After the review of the copy (2026-12-03, D-111 to D-117), on X11:
       shows it is not accepted (patter takes no drops).
 - [ ] `DISPLAY=:99 patter` (no such server) from a console or ssh: one
       line saying no window could be opened, exit status 1, no panic.
-- [ ] Dead keys and Compose do not work yet (known; with Wayland's fixes).
+- [ ] (new, D-121) Dead keys and Compose: with a layout that has dead
+      keys (`setxkbmap us intl`), ' then e types é and ' then space a
+      plain '; with a Compose key (`setxkbmap -option compose:ralt`),
+      Compose o c types ©. Shells, vim and fish all get the composed
+      character.
 
 ## 12. pitter, the multiplexer (P3 to P7, new)
 
