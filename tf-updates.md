@@ -5,22 +5,29 @@ patter copes until then, and a suggested change. "Show stopper" means an M4
 acceptance criterion cannot be met without it. Done items shrink to one
 line under "At a glance"; their write-ups are removed.*
 
-Turbo Ferret's window backend is miniquad (0.4.11); patter uses the same crate
-for its window. The miniquad items below are listed here because they reach
-both projects; the practical route is probably a fork
-(`sstanfield/miniquad`) carrying small patches, with patter and
-`turbo-ferret-miniquad` both depending on it, and the patches offered
-upstream.
+**Since 2026-12-03 (D-102) patter carries its own copy of miniquad** in
+`crates/patter-miniquad`: miniquad 0.4.11, cut down to X11 and Wayland with
+OpenGL (`VENDORED.md` there says where it came from). patter no longer
+depends on the crate from crates.io, so the miniquad items below (M-n) are
+patter's own to fix, in its tree. They stay listed here until they are
+fixed. None of the open ones is fixed yet; the one change made to the copy
+so far is that the X11 clipboard's text, a `static mut` upstream, is behind
+a lock.
 
-**Since D-52 (2026-11-30) patter on macOS has its own AppKit window and
-Metal renderer.** The miniquad items below now matter to patter on X11 and
-Wayland, and on macOS only for the `PATTER_BACKEND=miniquad` fallback (and
-to Turbo Ferret everywhere). macOS-only items (M-8, the macOS halves of M-1,
-M-2 and M-5) no longer affect patter's default build. On X11, patter now
-takes miniquad's "minimized"/"restored" events as focus out/in (D-54),
-which covers M-3 there until miniquad has real focus events.
+The items also still describe upstream miniquad 0.4.11, which Turbo
+Ferret's demo backend (`turbo-ferret-miniquad`) uses and stays on, should
+Steve want them there. Turbo Ferret is not involved in patter's copy:
+patter draws Turbo Ferret's popups with its own renderers.
 
-## At a glance (2026-12-01)
+**On macOS patter does not use miniquad at all.** It has had its own AppKit
+window and Metal renderer since D-52 (2026-11-30), and the miniquad
+fallback there (`PATTER_BACKEND=miniquad`) was removed on 2026-12-03
+(D-104). M-8 and the macOS halves of M-1, M-2 and M-5 no longer concern
+patter; their text is kept for upstream. On X11, patter takes miniquad's
+"minimized"/"restored" events as focus out/in (D-54), which covers M-3
+there until the copy has real focus events.
+
+## At a glance (2026-12-03)
 
 Open, most important first:
 
@@ -30,7 +37,7 @@ Open, most important first:
 | T-7 | Fonts over shared or mapped bytes | memory: 295 MB resident once an Apple emoji is shown (85 MB without); index scans peak at 440 MB |
 | M-3 | Focus in/out events | focus reporting, hollow cursor on X11/Wayland (D-54 approximates) |
 | M-2 | Set the window title at runtime | OSC 0/2 on X11/Wayland |
-| M-8 | macOS activation and the "minimized" events | nothing (patter works around it; macOS fallback only) |
+| M-8 | macOS activation and the "minimized" events | not patter's any more: the macOS fallback is gone (D-104). Upstream only |
 | M-7 | `delete_texture` leaves a stale binding | nothing (patter never deletes textures) |
 | M-9 | `schedule_update` from another thread can panic the main loop (`try_lock().unwrap()`) | nothing now (patter no longer calls it on X11/Wayland); it comes back with M-1 |
 | M-10 | Whether a key event types text (Num Lock) | keypad digits as text under the kitty keyboard protocol on X11/Wayland |
@@ -65,12 +72,13 @@ non-blocking loop (vsync paced): every frame is drawn 60 times a second even
 when idle, so "idle CPU 0%" (M4 acceptance) cannot be met on X11, Steve's
 daily driver.
 
-**What patter does now.** macOS: after `schedule_update()`, the waker posts
-an `NSApplicationDefined` event (`[NSApp postEvent:atStart:]`, documented as
-safe from any thread), which wakes the loop; the next iteration sees the
-request and draws. X11 and Wayland: the non-blocking loop
+**What patter does now.** X11 and Wayland: the non-blocking loop
 (`blocking_event_loop = false`, `swap_interval = 1`); `PATTER_BLOCKING=1`
-forces blocking mode once miniquad can wake.
+forces blocking mode once the copy can wake. macOS: patter's own window
+wakes through a run-loop source and does not use miniquad. (While patter
+had the macOS fallback, its waker posted an `NSApplicationDefined` event
+after `schedule_update()`, `[NSApp postEvent:atStart:]`, documented as safe
+from any thread; the loop woke, saw the request and drew.)
 
 **Suggested change.** Make `schedule_update()` wake the loop:
 - X11: a pipe (or eventfd) created at startup; `schedule_update` writes a
@@ -81,8 +89,8 @@ forces blocking mode once miniquad can wake.
   needs no X calls off the main thread.)
 - Wayland: add the same pipe as a third `pollfd` next to the display fd and
   the key-repeat timerfd.
-- macOS: post an application-defined `NSEvent` (as patter does now; moving it
-  into miniquad removes patter's Objective-C call).
+- macOS (upstream only; patter's copy has no macOS code): post an
+  application-defined `NSEvent`, as patter's fallback did.
 - Keep the request channel; the wake is only to end the wait.
 
 ## Needed for M4 behaviour (not blocking acceptance)
@@ -91,8 +99,9 @@ forces blocking mode once miniquad can wake.
 
 **Need.** OSC 0/2 set the title (shells show the directory, vim the file).
 miniquad 0.4.11 takes the title only from `Conf::window_title`.
-**Now.** macOS: patter sets it with `[[view window] setTitle:]`. X11/Wayland:
-the title stays "patter". **Change.** `window::set_window_title(&str)`
+**Now.** X11/Wayland: the title stays "patter". (macOS: patter's own
+window sets it; the fallback did with `[[view window] setTitle:]`.)
+**Change.** `window::set_window_title(&str)`
 (X11 `XStoreName` + `_NET_WM_NAME`, Wayland `xdg_toplevel_set_title`, macOS
 `setTitle:`).
 
@@ -102,8 +111,8 @@ the title stays "patter". **Change.** `window::set_window_title(&str)`
 cursor when unfocused, stopping the blink timer when unfocused. miniquad
 0.4.11's `EventHandler` has no focus callback. **Now.** X11: miniquad's
 "minimized" / "restored" events are taken as focus out / in (D-54, see
-M-8). Wayland and the macOS fallback: the window is always treated as
-focused; mode 1004 sends nothing. **Change.** `window_focus_event(
+M-8). Wayland: the window is always treated as focused; mode 1004 sends
+nothing. **Change.** `window_focus_event(
 focused: bool)` (X11 `FocusIn`/`FocusOut`, Wayland `wl_keyboard.enter/leave`,
 macOS `windowDidBecomeKey`/`windowDidResignKey`).
 
@@ -111,9 +120,9 @@ macOS `windowDidBecomeKey`/`windowDidResignKey`).
 
 **Need.** Moving the window to a monitor with another scale must recompute
 the font size (`PLAN.md` 8.2). **Now.** patter checks `dpi_scale()` on every
-resize event (macOS sends one when the backing scale changes; X11 has a
-single scale). **Change.** A `scale_changed_event(scale)` would make this
-explicit.
+resize event (X11 has a single scale; on macOS, where miniquad sends one
+when the backing scale changes, patter no longer uses it). **Change.** A
+`scale_changed_event(scale)` would make this explicit.
 
 ### M-7 `delete_texture` leaves a stale binding cache entry (miniquad GL backend)
 
@@ -135,6 +144,11 @@ the miniquad bug itself is still there.
 
 ### M-8 macOS activation and the "minimized" events (miniquad)
 
+**Not patter's any more** (2026-12-03, D-104): the macOS fallback that
+needed this is gone, so the macOS part below describes upstream miniquad
+and what patter did while it had the fallback; on X11 the two events are
+still taken as focus (M-3).
+
 **Bugs.** (1) The window started behind the terminal that launched it:
 miniquad activates with `NSRunningApplication activateWithOptions:
 IgnoringOtherApps`, an option macOS 14+ ignores. (2) `window_minimized_event`
@@ -142,11 +156,11 @@ IgnoringOtherApps`, an option macOS 14+ ignores. (2) `window_minimized_event`
 window resigns / becomes key **and when it moves** (`windowDidMove:` calls
 `window_minimized_event`); on X11 they are FocusOut / FocusIn. patter
 stopped drawing while "minimized", so after a move (macOS) or in any
-unfocused window (X11) typed text seemed not to arrive. **Now.** patter
-calls `[NSApp activateIgnoringOtherApps:YES]` (deprecated, still effective
-on macOS 15.8, unlike the cooperative `activate`) and orders its window
-front on the first frame, and ignores both events, except on X11, where
-they are focus (M-3). **Change.** Activate with
+unfocused window (X11) typed text seemed not to arrive. **Then.** patter's
+fallback called `[NSApp activateIgnoringOtherApps:YES]` (deprecated, still
+effective on macOS 15.8, unlike the cooperative `activate`), ordered its
+window front on the first frame and ignored both events. **Now.** On X11
+the two events are focus (M-3). **Change.** Activate with
 `activateIgnoringOtherApps:` (or launch through LaunchServices); remove the
 `window_minimized_event` call from `windowDidMove:`; report focus as focus
 (M-3) and minimizing only from `windowDidMiniaturize:` / X11 `UnmapNotify`
@@ -163,8 +177,8 @@ Called from another thread (which is its purpose), it can hold the lock at
 the moment the main loop's `try_lock` runs: `WouldBlock`, the `unwrap`
 panics, the window is gone. Rare (the lock is held some 60 ns per wake),
 but a terminal wakes thousands of times a second under output. **Now.**
-patter calls `schedule_update` only when miniquad's loop blocks (macOS
-fallback, or `PATTER_BLOCKING=1`); on X11/Wayland the loop does not block
+patter calls `schedule_update` only when miniquad's loop blocks
+(`PATTER_BLOCKING=1`); by default the loop on X11/Wayland does not block
 (M-1) and the call did nothing there anyway. **Change.** `lock()` instead
 of `try_lock().unwrap()` in the main loops (or keep the wake flag in an
 atomic outside the mutex). Needed before M-1 is useful: a blocking loop is

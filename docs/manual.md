@@ -109,7 +109,7 @@ patter [options] [-e command [args...]]
 | `--print-default-config` | Print a configuration file with every setting at its default |
 | `--list-fonts` | List the fonts patter can find |
 | `-c class` (also `--class`) | The window class on X11, the app id on Wayland (default `patter`, which the desktop entry expects); ignored on macOS |
-| `-v`, `--version` | The version and what it was built from: `patter 0.3.1 (main f07e363, release, aarch64-apple-darwin, 2026-12-02 18:05 UTC, rustc 1.100.1)`. A `+` after the commit means the sources had changes that were not committed. The branch and commit are left out when the sources were not a git repository of their own (unpacked from an archive, or inside some other repository) |
+| `-v`, `--version` | The version and what it was built from: `patter 0.4.0 (main e401bf9, release, aarch64-apple-darwin, 2026-12-03 18:05 UTC, rustc 1.100.1)`. A `+` after the commit means the sources had changes that were not committed. The branch and commit are left out when the sources were not a git repository of their own (unpacked from an archive, or inside some other repository) |
 | `-h`, `--help` | Help |
 
 The command runs in a pseudo-terminal with these in its environment:
@@ -313,9 +313,6 @@ Option+f move by word in the shell):
 | `"left"` | Left Option is Alt, right Option types characters |
 | `"right"` | Right Option is Alt, left Option types characters |
 
-With `PATTER_BACKEND=miniquad` patter can't tell the two Option keys
-apart, so `"left"` and `"right"` act as `"both"` there.
-
 **Cmd** never reaches the program, with one exception. Cmd+Q quits,
 Cmd+H hides, Cmd+Opt+H hides other apps, Cmd+M minimizes, and the rest
 are the key bindings above.
@@ -487,7 +484,8 @@ section in short. *About patter* shows what you are running:
 - the version, the commit it was built from (and whether the sources had
   uncommitted changes), the build profile and target, when it was built
   and with which compiler; the Unicode version of its tables and the
-  Turbo Ferret commit;
+  Turbo Ferret commit; on Linux also the version of miniquad that
+  patter's copy began as (`miniquad 0.4.11 (patter's copy)`);
 - this window: the renderer and the graphics device, the window system,
   the size in pixels and the scale, the grid and the cell size, the font
   and its size, how much scrollback is in use, the program running in it
@@ -653,21 +651,23 @@ on. The complete list, each sequence with its test, is
   - The window stops drawing while hidden or minimized, but keeps up with
     the program.
   - Colours are treated as sRGB.
-- **Linux, X11:** a miniquad window drawn with OpenGL 3.3. Clipboard and
-  PRIMARY selection are as in section 5.
+- **Linux, X11:** a window drawn with OpenGL 3.3. The window code is
+  patter's own copy of miniquad. Clipboard and PRIMARY selection are as in
+  section 5.
 - **Linux, Wayland:** set `backend = "wayland"` (or
   `PATTER_BACKEND=wayland`). It runs, but has had less testing. There's no
   primary selection between programs, and no focus events.
 
 On X11 and Wayland patter redraws at the display's rate even when idle, so
-it uses a little CPU. Fixing that needs a small change in miniquad.
+it uses a little CPU. The fix belongs in patter's copy of miniquad and is
+not made yet.
 
 Environment variables patter reads:
 
 | Variable | Effect |
 |---|---|
-| `PATTER_BACKEND` | `x11` / `wayland` (Linux); `miniquad` (macOS: the OpenGL window instead of the native one, as a fallback) |
-| `PATTER_BLOCKING` | `1` / `0`: force the miniquad event loop to wait for events, or not |
+| `PATTER_BACKEND` | `x11` / `wayland`: the window system on Linux. Not read on macOS |
+| `PATTER_BLOCKING` | `1` / `0`: force the event loop on X11 and Wayland to wait for events, or not |
 | `PATTER_SCREENSHOT` | `file.ppm`: when the program exits, write the final screen as an image (for bug reports and tests) |
 | `PATTER_SHOW` | `about` / `help`: open that window at start (with `PATTER_SCREENSHOT`, for tests) |
 | `XDG_CONFIG_HOME`, `HOME` | Where the configuration is looked for |
@@ -707,9 +707,6 @@ Not there yet (see PLAN.md section 15, "Later"):
   (`file:line:column: message`).
 - **It feels slow:** `patter --stats` prints frame times and throughput
   every second. Include its output in a report.
-- **macOS: something is wrong with the window or drawing:** try
-  `PATTER_BACKEND=miniquad patter` and say whether the problem is there
-  too.
 - **Report a rendering problem with a picture:**
   `PATTER_SCREENSHOT=/tmp/s.ppm patter -e your-command` writes the final
   screen.

@@ -4,11 +4,12 @@ How the code works, how to change it, and what bites. Covers what exists
 (M0 to M9 and the multiplexer: P0 to P7, D-93, D-94): `patter-unicode`,
 `patter-vt`, `patter-pty`, the `shim` example, `patter-font`,
 `patter-render`, `patter-render-soft`, `patter-platform`,
-`patter-render-metal`, `patter-render-miniquad`, `patter-render-vt`,
+`patter-miniquad`, `patter-render-metal`, `patter-render-miniquad`,
+`patter-render-vt`,
 `patter-keys`, `patter-session`, the `patter` application, `patter-mux`,
 the `pitter` binary, `tools/ucdgen`, `tools/vtreplay`. The architecture of the whole terminal is `PLAN.md`
-section 2. What patter needs from Turbo Ferret and miniquad is in
-`tf-updates.md`.
+section 2. What patter needs from Turbo Ferret, and what is still to fix
+in its copy of miniquad, is in `tf-updates.md`.
 
 ## patter-unicode
 
@@ -198,9 +199,11 @@ overwriting `[a, b)` (or splitting at `a == b`), then mutate through
 
 ## patter-pty
 
-One of the three crates with `unsafe` (with `patter-platform` and
-`patter-render-metal`; every block has a `// SAFETY:` comment, enforced by
-`clippy::undocumented_unsafe_blocks`). `src/lib.rs` is the public,
+One of the four crates with `unsafe` (with `patter-platform`,
+`patter-render-metal` and `patter-miniquad`). In the first three every
+block has a `// SAFETY:` comment, enforced by
+`clippy::undocumented_unsafe_blocks`; `patter-miniquad` is, until its
+review, the one without (D-102). `src/lib.rs` is the public,
 platform-neutral API; `src/unix.rs` the implementation; `src/unsupported.rs`
 compiles on other targets and fails `spawn` with `Unsupported` (ConPTY later).
 
@@ -438,7 +441,9 @@ test fails if a scene has no test or an image no scene).
 window calls: `event`, `draw`), `PlatformEvent`, `KeyCode` and `Mods`
 (re-exported from `patter-keys`),
 `Clipboard`, `Waker`, `Gpu` (the drawing context the window comes with:
-`Gl` or `Metal`), `WindowConfig`, and `run()`, which picks the backend:
+`Gl` or `Metal`), `WindowConfig`, and `run()`, which starts the backend of
+the system it was built for (macOS has one, AppKit with Metal: the
+miniquad fallback there was removed, D-104):
 
 - **`macos.rs`** (macOS, D-52): an AppKit window and a `PatterView`
   (an `NSView` subclass defined with objc2's `define_class!`) backed by a
@@ -472,20 +477,67 @@ window calls: `event`, `draw`), `PlatformEvent`, `KeyCode` and `Mods`
   needs to know the backend. `firstRectForCharacterRange:` returns
   the cursor cell the app gave `set_ime_area`. The pasteboard is
   `NSPasteboard`, in process.
-- **`mq.rs`** (X11, Wayland; macOS with `PATTER_BACKEND=miniquad`): `run()`
-  drives an `App` from miniquad's `EventHandler`; key codes become `KeyCode`
+- **`mq.rs`** (X11 and Wayland; compiled on Linux only): `run()`
+  drives an `App` from miniquad's `EventHandler` (patter's copy,
+  `patter-miniquad` below); key codes become `KeyCode`
   (printable keys as their unshifted character: miniquad's key codes are X11
-  keysyms); text events drop control characters and macOS's private-use
-  function-key characters; X11's text is held back until its key event
+  keysyms); text events drop control characters (`is_function_key_char`,
+  shared with `macos.rs`, which needs its private-use range);
+  X11's text is held back until its key event
   (D-47), and the text of a key the app used is dropped (D-53); X11's
   "minimized"/"restored" are focus out/in (D-54); quit requests are
-  cancelled and passed to the app. `apple.rs`
-  (macOS fallback only): the wake event, the title, activation and content
-  size through miniquad's Objective-C helpers. Mouse events get the
+  cancelled and passed to the app. Mouse events get the
   modifiers tracked from key events (`held`). On X11 the clipboard's
   primary selection is `x11_primary.rs` (D-59): a second X connection on a
   thread of its own that owns PRIMARY and asks its owner, with libX11
   loaded by `dlopen`.
+
+## patter-miniquad
+
+patter's own copy of miniquad 0.4.11 (D-102), cut down to X11 and Wayland
+with OpenGL: the window, the events and the GL layer that `mq.rs` and
+`patter-render-miniquad` use. The library is still named `miniquad`, so
+`miniquad::` in patter's code reads as before. The crate is empty on every
+system but Linux (`#![cfg(target_os = "linux")]` in `lib.rs`); Android,
+iOS, wasm, Windows and macOS are removed. `VENDORED.md` next to the
+manifest says where the code came from and what its first commit holds;
+the licences (MIT OR Apache-2.0) are beside it. The only dependency is
+`libc`.
+
+| File (`src/`) | What |
+|---|---|
+| `lib.rs` | `window::*` (size, scale, `schedule_update`, the clipboard, quit, the cursor: calls on the one window) and `start(conf, f)`, which opens the window and runs the loop |
+| `conf.rs` | `Conf`: title, size, `blocking_event_loop`, the Linux choices (X11 or Wayland first, GLX or EGL) |
+| `event.rs` | `EventHandler` (what the window calls), `KeyCode`, `KeyMods`, `MouseButton` |
+| `graphics.rs`, `graphics/gl.rs` | The OpenGL layer: `RenderingBackend` and `GlContext` (textures, buffers, shaders, pipelines, passes), with the binding cache in `graphics/gl/cache.rs` |
+| `native.rs` | What the two window backends share: `NativeDisplayData`, the request channel, the `Clipboard` trait |
+| `native/linux_x11.rs`, `native/linux_x11/` | The X11 backend: the loop, libX11 and GLX bindings, key codes, XInput, the clipboard, drag and drop |
+| `native/linux_wayland.rs`, `native/linux_wayland/` | The Wayland backend: libwayland and xkbcommon bindings, xdg-shell, decorations, the clipboard |
+| `native/egl.rs` | EGL (Wayland, and X11 when asked) |
+| `native/gl.rs` | The GL bindings, loaded by name at start |
+| `native/module.rs` | Loads the system's libraries with `dlopen` (`declare_module!`), so one binary serves X11 and Wayland and links to neither |
+
+What differs from the rest of the workspace, for now:
+
+- **Lints:** upstream's code does not pass patter's clippy. `lib.rs`
+  allows the lints it trips by name, in two lists (the ones upstream
+  allowed itself, and the rest). The second list is a list of debts: the
+  review removes each line with the code it hides. Do not add to it.
+- **`unsafe`:** no `// SAFETY:` comments yet (upstream has none); the
+  review adds them.
+- **Doctests are off** (`doctest = false` in `Cargo.toml`): upstream's
+  examples in doc comments open a window.
+- **Edition 2018**, upstream's.
+
+Changes so far: the X11 clipboard's text was a `static mut`; it is behind
+a lock (`linux_x11/clipboard.rs`). The open items (waking the loop, the
+title, focus, whether a key types, `delete_texture`: tf-updates.md M-1 to
+M-10) are to be fixed here, each with its test. From macOS the crate is
+type-checked and linted with
+
+```sh
+cargo clippy --target x86_64-unknown-linux-gnu -p patter-miniquad -p patter-platform -p patter-render-miniquad -p patter --all-targets -- -D warnings
+```
 
 ## patter-render-metal
 
@@ -523,7 +575,8 @@ device, not a window, so it runs in `cargo test` on any Mac.
 
 ## patter-render-miniquad
 
-`MiniquadRenderer` implements `Renderer` on miniquad's GL context: one unit
+`MiniquadRenderer` (Linux; the crate is empty elsewhere) implements
+`Renderer` on the GL context of `patter-miniquad`: one unit
 quad, three instanced pipelines (backgrounds, glyphs, decorations), one
 instance buffer per atlas page (miniquad has no base-instance draw). The
 shaders (GLSL 100, D-48) restate the soft renderer: cell geometry from the
@@ -538,8 +591,17 @@ blended as glyphs are, so the frame stays opaque); `set_offscreen()` and
 `read_offscreen()` render into a texture for the check and screenshots.
 
 `examples/check.rs` renders every golden scene with both renderers and
-compares (`tests/golden/check.rs`; needs a display, CI has none). Run it
-after any shader change, on X11 (and on macOS with the fallback).
+compares (`tests/golden/check.rs`). It needs a display, and a virtual one
+will do, so no window appears on anyone's screen. Run it after any shader
+change, on Linux:
+
+```sh
+xvfb-run -a -s "-screen 0 1600x1200x24" cargo run -p patter-render-miniquad --example check
+```
+
+Every scene must match with difference 0. It cannot run on macOS any more
+(D-104); there the Linux code is only type-checked and linted (the clippy
+command under `patter-miniquad` above).
 
 ## patter-render-vt
 
@@ -683,7 +745,7 @@ pitter. No pixels, fonts or window system.
   (`menu_status`), each with the row it goes over (`status_on_top`).
 - `app.rs`: `Term` handles events and draws. It holds the renderer as a
   `Box<dyn WindowRenderer>`, made by `renderer_for` from the window's `Gpu`
-  (Metal on macOS, OpenGL with miniquad). `draw` takes host effects
+  (Metal on macOS, OpenGL with miniquad on Linux). `draw` takes host effects
   (title, bell, clipboard, end of output), applies a pending relayout (grid
   and PTY size, at most once per frame), decides whether synchronized output
   holds the screen (150 ms at most), works out the cursor blink phase, and

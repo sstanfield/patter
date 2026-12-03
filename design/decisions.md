@@ -13,7 +13,7 @@ four reviews done; the newest entries are "Review (2026-12-02, fourth: ...)").*
 | M2 PTY and headless shim | Done 2026-11-30 | macOS and Linux pass (Linux on the X11 machine since 2026-12-02) |
 | M3 Fonts, glyph cache, soft renderer | Done 2026-11-30 | Frame times recorded on Steve's M1 Max only; the X11 machine at M4 |
 | M4 First window | Implemented 2026-11-30, awaiting Steve's day of use | macOS verified here; X11 runs non-blocking until miniquad can be woken (tf-updates.md M-1). See "M4 status" |
-| Detour: native macOS window, Metal renderer (D-52) | Implemented 2026-11-30, awaiting Steve's use | Metal identical to the soft renderer on all golden scenes (a test now); miniquad stays for X11/Wayland and as `PATTER_BACKEND=miniquad` on macOS |
+| Detour: native macOS window, Metal renderer (D-52) | Implemented 2026-11-30, awaiting Steve's use | Metal identical to the soft renderer on all golden scenes (a test now); Steve's daily driver. miniquad stays for X11/Wayland, since 2026-12-03 as patter's own copy (D-102); its macOS fallback is gone (D-104) |
 | M5 Selection, clipboard, mouse | Implemented 2026-11-30, awaiting Steve's checklist (`try-me.md`) | Copy formatting and gestures unit tested; X11 PRIMARY tested under Xvfb in CI only |
 | M6 Popups with Turbo Ferret | Implemented 2026-12-01, awaiting Steve's checklist (`try-me.md`) | UI drawn by patter's own renderers, identical on soft/Metal/GL; golden images of the menu, search bar and a message window |
 | Turbo Ferret font work (D-65) | Done 2026-12-01 | Pinned at `7c44927`: `.ttc` faces, CFF fonts, lazy fallbacks, UI fallback fonts. Color glyphs are in TF and wait for M7 |
@@ -657,7 +657,7 @@ whose view is backed by a `CAMetalLayer`, runs `NSApplication`'s loop, and
 draws with Metal (`patter-render-metal`). miniquad is no longer in the loop
 there. It stays for X11 and Wayland (OpenGL), and on macOS behind
 `PATTER_BACKEND=miniquad` (`WindowConfig::miniquad`) as a fallback for a
-release.
+release. (The fallback was removed on 2026-12-03: D-104.)
 
 Why: OpenGL on macOS is deprecated (and runs on Metal underneath: the GL
 renderer reports "OpenGL 4.1 Metal"), and owning the window removes the
@@ -2766,6 +2766,28 @@ the platform-independent crates build for Windows. No placeholder crate:
 an empty one proves less than that check. Steve has no Windows machine
 now; speed to a first window is not a goal ("max speed to first window is
 not a concern").
+
+**D-104 macOS is AppKit and Metal only: the miniquad fallback is gone**
+(amends D-52, which kept `PATTER_BACKEND=miniquad` "as a fallback for a
+while"). Steve, typing in the native window daily: "not sure we need to
+keep miniquad support in OSX anymore at all ... I like having two examples
+of the renderer and I think it gives us some finer Mac specific control".
+
+- There are still two GPU renderers, Metal and OpenGL, each held to the
+  software renderer on the golden scenes.
+- The fallback's last use was to run the OpenGL renderer on the Mac. That
+  check now runs on Linux under a virtual display, no window on anyone's
+  screen: `xvfb-run -a -s "-screen 0 1600x1200x24" cargo run -p
+  patter-render-miniquad --example check` (run on the X11 machine before
+  the cut: every scene equal, largest difference 0).
+- Gone with it: miniquad's macOS backend, its Apple bindings and its Metal
+  context (some 4,800 lines of the copy), the `objc-rs` dependency,
+  `patter-platform`'s `apple.rs` (workarounds for M-1, M-2 and M-8 on
+  macOS), the `pbcopy`/`pbpaste` clipboard, `WindowConfig::miniquad`. The
+  copy, `mq.rs` and `patter-render-miniquad` are compiled on Linux only;
+  from the Mac they are type-checked and linted with `--target
+  x86_64-unknown-linux-gnu`, and tested on the X11 machine.
+- `PATTER_BACKEND` now means `x11` or `wayland`. patter 0.4.0.
 
 ## Review (2026-12-01, after M8)
 

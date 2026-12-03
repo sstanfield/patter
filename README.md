@@ -31,10 +31,12 @@ setting: [docs/manual.md](docs/manual.md).** It is built from:
   italic, lazily loaded fallbacks, procedural box drawing), the frame builder and a software renderer whose
   golden images are in `tests/golden/`. Popups (Turbo Ferret's UI) are
   drawn by the same renderers (`tests/golden-ui/`).
-- **`patter-platform`, `patter-render-metal`, `patter-render-miniquad`,
-  `patter`**: the window (native AppKit on macOS, miniquad on X11 and
-  Wayland), the GPU renderers (Metal on macOS, OpenGL elsewhere; both checked
-  pixel for pixel against the software renderer), and the application.
+- **`patter-platform`, `patter-miniquad`, `patter-render-metal`,
+  `patter-render-miniquad`, `patter`**: the window (native AppKit on macOS;
+  on X11 and Wayland patter's own copy of miniquad 0.4.11, cut down to
+  those two), the GPU renderers (Metal on macOS, OpenGL on X11 and Wayland;
+  both checked pixel for pixel against the software renderer), and the
+  application.
 - **`patter-keys`, `patter-session`, `patter-render-vt`, `patter-mux`,
   `pitter`**: what a terminal session needs besides a window (keys, the
   mouse as cells, the I/O threads, the configuration format), shared by
@@ -44,7 +46,7 @@ setting: [docs/manual.md](docs/manual.md).** It is built from:
   the final screen or measures throughput.
 
 M4 to M9 and pitter are awaiting a day of use (`try-me.md`). On X11 and Wayland the event loop does not yet
-sleep when idle (it needs a small miniquad change, see
+sleep when idle (the change is to be made in patter's copy of miniquad, see
 [tf-updates.md](tf-updates.md)). For contributors and coding agents: start
 with [CLAUDE.md](CLAUDE.md).
 

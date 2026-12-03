@@ -9,8 +9,7 @@ too. Decisions referred to (D-nn) are in `design/decisions.md`.
 
 ```sh
 cargo build --release -p patter
-./target/release/patter                        # macOS: AppKit + Metal (the default)
-PATTER_BACKEND=miniquad ./target/release/patter   # macOS: the old miniquad + OpenGL path, to compare
+./target/release/patter                        # macOS: AppKit + Metal
 ./target/release/patter --stats                # frame timings on stderr
 patter --install-terminfo                      # once, so TERM=patter
 ```
@@ -55,9 +54,8 @@ compiles the shaders (cached after that). Nothing to report there.
 
 ## 2. Drawing
 
-- [ ] Colours: compare a theme or `ls --color` against the miniquad build
-      (`PATTER_BACKEND=miniquad`) and iTerm2. Patter tags its output as
-      sRGB (D-52). Say if one looks more right.
+- [ ] Colours: compare a theme or `ls --color` against iTerm2. Patter
+      tags its output as sRGB (D-52). Say if one looks more right.
 - [ ] Bold, italic, underline styles (`printf '\e[4:3mcurly\e[m \e[4:2mdouble\e[m \e[9mstrike\e[m\n'`),
       CJK (`echo 中文字`), box drawing (`tmux`, `htop`), Powerline symbols.
 - [ ] Visual bell: `printf '\a'` flashes once.
@@ -390,7 +388,8 @@ The menu's keys, Help and About (D-82, D-83, new; both platforms):
       Renderer (Metal and the GPU's name on macOS; OpenGL and the driver
       on Linux), Window (AppKit / X11 / Wayland, pixels, scale), Grid,
       Font, Scrollback, Program, TERM, Configuration. Are they right for
-      your window? On Linux there is a `miniquad` row too.
+      your window? On Linux there is a `miniquad` row too:
+      `0.4.11 (patter's copy)`.
 - [ ] Copy in About, then paste somewhere: the same text. Close and
       Escape close without touching the clipboard.
 - [ ] `echo $TERM_PROGRAM_VERSION` prints patter's version (it said
@@ -465,21 +464,27 @@ Each should look and behave as it does in iTerm2:
 
 ## 10. The miniquad fallback (macOS)
 
-- [ ] `PATTER_BACKEND=miniquad`: opens, types, resizes and quits as before.
-      Dead keys and input methods aren't expected to work there; keypad
-      digits still type once. Selection and Shift/Option+drag work (the
-      modifiers come from key events there).
+Removed on 2026-12-03 (D-104, patter 0.4.0): macOS is the AppKit window
+with Metal only, and `PATTER_BACKEND=miniquad` no longer exists. Nothing
+to check here.
 
 ## 11. Linux / X11 (the rest of the M4 day of use)
 
+- [ ] (new, D-102) patter now runs on its own copy of miniquad
+      (`crates/patter-miniquad`), not the one from crates.io. Everything
+      on Linux should be as before: start, type, resize, copy and paste,
+      the middle-click selection. Say if anything differs.
 - [ ] Builds and runs. Idle CPU isn't 0% yet (miniquad can't be woken from
-      another thread, tf-updates.md M-1): note the figure.
+      another thread, tf-updates.md M-1; to be fixed in patter's copy):
+      note the figure.
 - [ ] `cargo run -p patter-render-miniquad --example check`: says
       "all scenes match". If not, send the output and the images it names.
       (Your first run had 18 scenes one level off; text blending changed
       to whole bytes, D-77, which made them exact. The check now has two
       more lines, `flash` and `flash_red`, for the visual bell: please run
-      it once more.)
+      it once more.) It can now be run with no window on your screen,
+      under a virtual display:
+      `xvfb-run -a -s "-screen 0 1600x1200x24" cargo run -p patter-render-miniquad --example check`.
 - [ ] (new, D-80: Linux's own code path, which macOS does not run) `cargo test -p patter-pty`
       passes; and by hand: `sleep 300 &` then `exit` in bash: the window
       closes at once (it used to stay until the sleep ended).

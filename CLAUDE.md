@@ -6,14 +6,15 @@ milestone order); pitter's is `design/multiplexer-plan.md` (P0 to P7).
 Everything in both is built: **M0** to **M9** (the terminal core, PTY,
 fonts, renderers, the window, selection, popups with Turbo Ferret, emoji,
 reflow, the kitty keyboard protocol, links, packaging), the native macOS
-backend (AppKit window, Metal renderer; D-52; X11 and Wayland stay on
-miniquad and OpenGL), and **pitter** (D-84 to D-94: a server that draws
+backend (AppKit window, Metal renderer; D-52; X11 and Wayland are on
+OpenGL through patter's own copy of miniquad, `crates/patter-miniquad`,
+D-102), and **pitter** (D-84 to D-94: a server that draws
 into any terminal as tmux does, with patter's selection, find and links in
 each pane). M4 to M9 and pitter await Steve's checklist and daily use. What
 Steve should test by hand is in `try-me.md`; keep it current when a change
 needs a person to check it. Status, decisions and deviations from the plan
-are in `design/decisions.md`; what patter needs from Turbo Ferret and
-miniquad is in `tf-updates.md`.
+are in `design/decisions.md`; what patter needs from Turbo Ferret, and what
+is still open in the miniquad copy (M-n), is in `tf-updates.md`.
 
 **Read before changing anything substantial:** `design/codebase-guide.md` (how
 the code works, recipes, traps). For pitter also `design/multiplexer-plan.md`
@@ -24,8 +25,8 @@ test, are in `design/escape-sequences.md`.
 
 ## Where things stand (picking up after a break)
 
-Last updated 2026-12-02 (after the fourth review: all of patter and pitter,
-security, CI, every document). Steve pushes; commit locally, never push
+Last updated 2026-12-03 (miniquad taken into the tree; before that the
+fourth review: all of patter and pitter, security, CI, every document). Steve pushes; commit locally, never push
 (give him the command if asked). Run `git log --oneline origin/main..` to
 see what he has not pushed yet.
 
@@ -34,7 +35,19 @@ see what he has not pushed yet.
   fourth review changed). His reports come back as bug fixes; record each
   in `design/decisions.md` next to the decision it touches. He uses patter
   and pitter daily on the Mac.
-- **Versions:** patter 0.3.2, pitter 0.6.1 (each has its own; see "Rules").
+- **Versions:** patter 0.4.0, pitter 0.6.1 (each has its own; see "Rules").
+- **miniquad is patter's own now** (2026-12-03, D-102 to D-104, "miniquad
+  in the tree" in `design/decisions.md`): `crates/patter-miniquad` is
+  miniquad 0.4.11 cut down to X11 and Wayland (Android, iOS, wasm, Windows
+  and macOS removed; the macOS fallback `PATTER_BACKEND=miniquad` is gone
+  with it). A Windows port, when there is one, is Win32 and Direct3D 11
+  (D-103; Steve has no Windows machine now). What is open in the copy is
+  `tf-updates.md`'s M-n list (the event-loop wake, M-1 with M-9, first: it
+  is what idle CPU on X11 waits for), then its review (`unsafe` blocks
+  without `// SAFETY:`, the lints allowed by name in its `lib.rs`).
+  Wayland can be tested on the Linux machine once Steve installs a
+  compositor there (asked: `sway weston wtype grim wl-clipboard xdotool
+  xorg-xprop`).
 - **The fourth review** (2026-12-02, "Review (2026-12-02, fourth: ...)" in
   `design/decisions.md`): five reviewers over the whole workspace, pitter
   for the first time. Some sixty fixes, each with its test: two ways a
@@ -98,9 +111,10 @@ see what he has not pushed yet.
 | `crates/patter-session` | What a terminal session needs besides a window, shared with pitter: the I/O threads (`io.rs`), the keyboard and mouse-press policy, the mouse as a state machine in cells (`gestures.rs`: selection, drags, reports; patter's and pitter's), the configuration file format (`conf.rs`), the terminfo entry |
 | `crates/patter-mux` | pitter's server: the protocol (`proto.rs`), socket paths and their checks (`paths.rs`), a pane (`pane.rs`), a window's splits (`layout.rs`), sessions and windows (`model.rs`, pure), copy mode with vi's keys (`copy.rs`, pure), commands, default bindings and `pitter.conf` (`command.rs`), dividers and the status row (`compose.rs`), keys from the outer terminal (`keys.rs`), the server (`server.rs`). No `unsafe` |
 | `crates/pitter` | The multiplexer's binary (its own version): command line, the client (`client.rs`), the hidden `__server`. End-to-end tests: `tests/session.rs` (P3), `tests/multiplex.rs` (P4), `tests/interface.rs` (P5), `tests/nesting.rs` (P6), `tests/settings.rs` (D-93), `tests/copy_mode.rs` (D-94), and from the fourth review `tests/boundaries.rs` (socket, descriptors, signals, stalled clients), `tests/protocol.rs` (a peer that speaks the protocol itself), `tests/outer.rs` (what reaches the outer terminal), `tests/routing.rs` (mouse, focus, bindings, sizes); `tests/measure.rs` (P7, ignored: measurements), harness in `tests/common/` |
-| `crates/patter-platform` | Window, events, clipboard, wakeups (`Platform`/`App` traits): native AppKit on macOS (`macos.rs`, objc2; `apple.rs` is what both macOS backends share), miniquad 0.4.11 on X11/Wayland and as the macOS fallback (`mq.rs`), X11 PRIMARY (`x11_primary.rs`), opening and revealing files, whether a file is a Finder alias (`resolves_elsewhere`). `unsafe` allowed (Objective-C, Xlib) |
+| `crates/patter-platform` | Window, events, clipboard, wakeups (`Platform`/`App` traits): native AppKit on macOS (`macos.rs`, objc2), patter's miniquad on X11/Wayland (`mq.rs`, Linux only), X11 PRIMARY (`x11_primary.rs`), opening and revealing files, whether a file is a Finder alias (`resolves_elsewhere`). `unsafe` allowed (Objective-C, Xlib) |
 | `crates/patter-render-metal` | GPU `Renderer` on Metal (macOS; empty elsewhere). `unsafe` allowed (Metal calls). Test `check`: Metal vs soft renderer on the golden scenes, no window needed |
-| `crates/patter-render-miniquad` | GPU `Renderer` on OpenGL (instanced, GLSL 100), for X11/Wayland and the macOS fallback. Example `check`: GL vs soft renderer on the golden scenes |
+| `crates/patter-miniquad` | patter's copy of miniquad 0.4.11 (D-102), cut down to X11 and Wayland with OpenGL; the library is still called `miniquad`; empty off Linux. `VENDORED.md` says where it came from; its licences and attributions stay. `unsafe` allowed (Xlib, Wayland, GL), not yet with a `// SAFETY:` comment per block; upstream's clippy lints are allowed by name in `lib.rs` as a list of debts for its review |
+| `crates/patter-render-miniquad` | GPU `Renderer` on OpenGL (instanced, GLSL 100), for X11/Wayland (Linux only; empty elsewhere). Example `check`: GL vs soft renderer on the golden scenes, on Linux under Xvfb |
 | `crates/patter` | The application: command line (`cli.rs`), configuration and its reload (`config.rs`), font choice (`fonts.rs`), frame pacing, keys, the window's side of the mouse, what a link opens (`links.rs`), popups (`popups.rs` owns Turbo Ferret's `Ui`; `app/ui.rs` the terminal's side), the version stamp (`build.rs`) and the About and Help texts (`about.rs`). Tests of the bundle's files and the stamp: `tests/packaging_and_stamp.rs` |
 | `terminfo/patter.terminfo` | The terminfo entry (`patter --install-terminfo`) |
 | `tools/ucdgen` | Generates `patter-unicode/src/tables.rs` from the UCD (not published) |
@@ -150,8 +164,8 @@ cargo run -p pitter -- -S /tmp/pt/s new -- vim               # pitter by hand on
 cargo test --release -p pitter --test measure -- --ignored --nocapture --test-threads 1   # throughput, key delay, cost per pane vs tmux
 packaging/macos/make-app.sh                                  # target/release/Patter.app with pitter and the man pages
 mandoc -T lint -W warning docs/patter.1 docs/pitter.1        # the man pages stay clean
-cargo run -p patter-render-miniquad --example check          # OpenGL vs soft renderer, every golden scene (opens a window)
-PATTER_BACKEND=miniquad cargo run -p patter                  # macOS: the miniquad/OpenGL fallback instead of AppKit/Metal
+xvfb-run -a -s "-screen 0 1600x1200x24" cargo run -p patter-render-miniquad --example check   # Linux: OpenGL vs soft renderer, every golden scene (a virtual display: no window on screen)
+cargo clippy --target x86_64-unknown-linux-gnu -p patter-miniquad -p patter-platform -p patter-render-miniquad -p patter --all-targets -- -D warnings   # from macOS: lint the Linux-only code (the copy of miniquad, mq.rs, the GL renderer)
 cargo run --release -p patter -- --stats                     # the terminal, with frame timings on stderr
 PATTER_SCREENSHOT=/tmp/s.ppm cargo run -p patter -- -e sh -c 'ls --color'   # final screen as an image, no need to look at the window
 PATTER_SHOW=about PATTER_SCREENSHOT=/tmp/a.ppm cargo run -p patter -- -e sh -c 'sleep 0.7'   # the About window (or `help`) in that image
@@ -181,14 +195,18 @@ tests that name them), `KEY_GAP_MS` (pitter's `measure`).
   MSRV 1.96 (D-25: the release from about six months back, moved up as time
   passes unless a feature needs more). `rustfmt.toml`: width 120.
 - **Dependencies:** as few as possible; `PLAN.md` section 12 is the complete
-  allowed list. A new runtime dependency needs a numbered entry in
-  `design/decisions.md` and Steve's agreement. Dev-dependencies that are
+  allowed list (miniquad there is now the copy in the tree, D-102: change
+  it like any other crate of patter's, with a test, and say in
+  `tf-updates.md` when an M-n item is closed). A new runtime dependency
+  needs a numbered entry in `design/decisions.md` and Steve's agreement. Dev-dependencies that are
   test oracles (`vte`, `unicode-width`, `unicode-segmentation`) are pinned
   with `=`; `png` (golden images) is `0.17`.
-- **`unsafe`:** forbidden (`#![forbid(unsafe_code)]`) everywhere but three
+- **`unsafe`:** forbidden (`#![forbid(unsafe_code)]`) everywhere but four
   crates: `patter-pty`, `patter-platform` and `patter-render-metal`, each
   block there with a `// SAFETY:` comment (enforced with
-  `#![deny(clippy::undocumented_unsafe_blocks)]`). A system call another
+  `#![deny(clippy::undocumented_unsafe_blocks)]`), and `patter-miniquad`,
+  which came without them (D-102): new and changed blocks there get the
+  comment, and its review adds the rest. A system call another
   crate needs (pitter's included) gets a safe function in `patter-pty`.
   (Tools may use it for test harnesses, e.g. the counting allocator in
   `tools/vtreplay/tests`.)

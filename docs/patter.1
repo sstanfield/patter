@@ -1,4 +1,4 @@
-.Dd December 2, 2026
+.Dd December 3, 2026
 .Dt PATTER 1
 .Os
 .Sh NAME
@@ -120,15 +120,14 @@ Where the configuration file is looked for.
 .It Ev PATTER_BACKEND
 .Cm x11
 or
-.Cm wayland
-on Linux;
-.Cm miniquad
-on macOS for the OpenGL window instead of the native one.
+.Cm wayland :
+the window system on Linux.
+Not read on macOS.
 .It Ev PATTER_BLOCKING
 .Cm 1
 or
 .Cm 0 :
-make the miniquad event loop wait for events, or not.
+make the event loop on X11 and Wayland wait for events, or not.
 .It Ev PATTER_SCREENSHOT
 A file name: when the program exits, the final screen is written there
 as a PPM image (for bug reports and tests).
