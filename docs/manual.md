@@ -731,6 +731,7 @@ another key; the status row shows the leader while it waits.
 | leader `r` | Read `pitter.conf` again |
 | leader `pageup` | Scroll the pane back a page |
 | leader `/` | Find in the pane (11.6) |
+| leader `[` | Copy mode: select and copy with the keyboard, vi's keys (11.6) |
 | leader `y` | Copy the pane's selection to the clipboard |
 | leader `i` | Keys to the pitter inside this pane, or to this one (11.8) |
 | leader leader, or leader `a` | Send the leader key itself to the program |
@@ -772,7 +773,7 @@ system, so patter on a Mac reaches a pitter over ssh on Linux.
 `reload_config`, `scroll_page_up`, `scroll_page_down`, `scroll_line_up`,
 `scroll_line_down`, `scroll_top`, `scroll_bottom`, `previous_prompt`,
 `next_prompt`, `clear_scrollback`, `reset`, `copy`, `select_all`,
-`find`, `toggle_inner`, and `none` (in a binding:
+`find`, `copy_mode`, `toggle_inner`, and `none` (in a binding:
 removes a default). On the command line `-` and `_` are the same.
 
 ### 11.4 pitter.conf
@@ -872,6 +873,35 @@ With `mouse = true`, pitter asks your terminal for presses and drags:
   the pane scrolls to it. Enter or Up goes to the next older match,
   Shift+Enter or Down to the next newer; Backspace and `ctrl+u` edit; a
   paste adds its first line; Escape closes the prompt.
+- **Copy mode** (leader `[`; tmux's, with `mode-keys vi`) selects and
+  copies with the keyboard. A cursor starts where the program's is, and
+  moves over the screen and the history with vi's keys; the view follows
+  it, and `[3/120]` at the pane's top right says how many lines back the
+  view is, of how many. Keys go to copy mode, not to the program, until
+  it ends; the leader's keys still work, and so does the mouse.
+
+  | Keys | What they do |
+  |---|---|
+  | `h` `j` `k` `l`, arrows | A cell left, a line down, up, a cell right |
+  | `w` `b` `e`, `W` `B` `E` | The next word, the word's start, its end (the capitals: words between blanks) |
+  | `0` / `^` / `$`, `home` / `end` | The line's start / first character / last character |
+  | `H` / `M` / `L` | The view's top / middle / bottom line |
+  | `g` / `G` | The top of the history / the bottom of the screen |
+  | `ctrl+u` / `ctrl+d` | Half a page up / down |
+  | `ctrl+b` / `ctrl+f`, `pageup` / `pagedown` | A page up / down |
+  | `ctrl+y` / `ctrl+e` | The view a line up / down (the cursor stays) |
+  | a number first | That many times (`5j`) |
+  | `v` / `space` | Select from here, cell by cell (`v` again: no selection) |
+  | `V` | Select whole lines |
+  | `ctrl+v` | Select a rectangle |
+  | `o` | The cursor to the selection's other end |
+  | `y`, `enter` | Copy the selection (clipboard and primary selection) and leave |
+  | `/` / `?` | Search down / up: a prompt, Enter goes to the match |
+  | `n` / `N` | The next match the same way / the other way (wrapping) |
+  | `escape` | Drop the selection; without one, leave |
+  | `q`, `ctrl+c` | Leave |
+
+  Leaving returns the view to the bottom.
 - **Links**: URLs in a pane's text (`https://`, `http://`, `file://`)
   reach your terminal as OSC 8 links, as programs' own links do, so it
   can open them (in patter: Cmd+click on macOS, Ctrl+click elsewhere).
@@ -972,6 +1002,7 @@ equivalent. An example, setting by setting:
 | `set -g default-shell /usr/local/bin/slosh` | `shell = "/usr/local/bin/slosh"` |
 | `source ~/.tmux/solarized.rgb.dark` | `include = "solarized-dark.conf"` |
 | `status-style`, `window-status-style`, `window-status-current-style`, `message-style`, `mode-style`, `pane-border-style`, `pane-active-border-style`, `window-style`, `window-active-style` | `[colors]`: `status_*`, `window_*`, `current_window_*`, `message_*`, `selection_*`, `divider_*`, `active_divider_*`, `inactive_*` and `foreground` / `background` |
-| `set -g status-keys vi`, `setw -g mode-keys vi` | not yet: pitter has no command prompt or keyboard copy mode |
+| `setw -g mode-keys vi` | copy mode (leader `[`) always has vi's keys (11.6); `v` selects (tmux's `space`, which works too), `y` copies |
+| `set -g status-keys vi` | no equivalent: pitter has no command prompt (its find prompt edits as patter's) |
 | `display-panes-colour`, `clock-mode-colour` | no equivalent: pitter has neither |
 

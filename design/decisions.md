@@ -2314,8 +2314,39 @@ pitter has for it is the manual's 11.9.
 - **No equivalent**: `set-clipboard off` is `osc52 = "off"` for programs'
   copies only (pitter's own copies are why it sends OSC 52 at all);
   `display-panes` and the clock do not exist; `status-keys vi` has no
-  command prompt to apply to; `mode-keys vi` needs keyboard copy mode
-  (D-94).
+  command prompt to apply to; `mode-keys vi` is copy mode (D-94).
+
+**D-94 Copy mode, with vi's keys.** Steve's tmux file sets `mode-keys
+vi`; pitter had no keyboard copy mode (D-93 named this entry). pitter
+0.6.0.
+
+- **Leader `[`** (tmux's), command `copy_mode`. Per pane, as tmux: a
+  cursor over the pane's screen and history, starting at the program's
+  cursor; the keys go to it (after the bindings, so the leader still
+  works) and never to the program; the mouse still selects and scrolls.
+  `[offset/history]` at the pane's top right, in the message colors.
+  Leaving returns the view to the bottom, as tmux.
+- **The keys are vim's where tmux's differ**: `v` starts a selection
+  (tmux's default `v` toggles the rectangle; `space` starts one there,
+  and does here too), `ctrl+v` a rectangle, `V` lines, `o` the other
+  end, `y` or Enter copies and leaves, Escape drops the selection then
+  leaves. Words are vi's (letters, digits and `_` against punctuation),
+  not the double click's `word_separators`; a line's end ends a word, a
+  soft wrap does not. Counts work for motions. No emacs set: Steve uses
+  vi, and the arrows, Home, End and the page keys work anyway.
+- **Pure, in `patter-mux`'s `copy.rs`**: the cursor's row is held by id
+  (`RowId`), so it stays on its text while output scrolls; the selection
+  is an ordinary `Selection` given to the pane's `Gestures`
+  (`set_selection`, new), so drawing, copying and the primary selection
+  are the mouse's code. A copy sends the primary selection and the
+  clipboard, as the mouse's selection then leader `y`.
+- **Search**: `/` and `?` open the find prompt (labelled "search down"
+  / "search up"; matches show while typing); Enter closes it and moves
+  the cursor to the first match that way; `n` and `N` repeat it,
+  wrapping.
+- **Not done**: marks, `f`/`t` jumps, text objects, a jump list; copy
+  mode by dragging the wheel (tmux enters it on the wheel; pitter
+  scrolls without it).
 
 ### P7 measurements
 

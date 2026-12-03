@@ -191,6 +191,12 @@ impl Gestures {
         self.selection.take().is_some()
     }
 
+    /// Selects `s` (made with keys: pitter's copy mode).
+    pub fn set_selection(&mut self, s: Selection) {
+        self.selection = Some(s);
+        self.selecting = false;
+    }
+
     /// Selects every line, scrollback included; false if there are none.
     pub fn select_all(&mut self, term: &Terminal) -> bool {
         let last = term.line_count().saturating_sub(1);

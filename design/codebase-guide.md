@@ -775,6 +775,15 @@ panes; P5: patter's selection, copy, find and links in a pane). `#![forbid(unsaf
   `DEFAULT_CONFIG`. patter's `config.rs` has a test holding its default
   keys against these (pitter's direct chords unbound in patter; the shared
   pane actions on the same chords).
+- `copy.rs`: copy mode (D-94), pure: `CopyMode` holds a cursor (row by
+  id, so it stays on its text while output scrolls) and an anchor;
+  `key` moves it with vi's keys and scrolls the view after it, and says
+  what the server should do (`Outcome`: copy, leave, open the prompt);
+  `selection` is the `Selection` from anchor to cursor, which the server
+  hands to the pane's `Gestures` (`set_selection`), so it draws and
+  copies like the mouse's. Keys reach it in `input_event` after the
+  bindings did not match; the find prompt it opens (`Find::copy`) moves
+  its cursor on Enter.
 - `compose.rs`: `Colors` (`[colors]`, with the fall-backs: labels and
   messages to the status row, inactive panes to the panes) and
   `pane_colors` (a pane's default colors drawn as configured); what

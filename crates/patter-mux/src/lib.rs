@@ -10,6 +10,7 @@
 //!   only; tested alone).
 //! - [`command`]: commands, the default bindings, `pitter.conf`.
 //! - [`compose`]: what pitter draws itself (dividers, the status row).
+//! - [`copy`]: copy mode, with vi's keys (pure).
 //! - [`keys`]: keys from the outer terminal, as chords and as a pane's bytes.
 //! - [`server`]: the server.
 //!
@@ -21,6 +22,7 @@
 
 pub mod command;
 pub mod compose;
+pub mod copy;
 pub mod keys;
 pub mod layout;
 pub mod model;

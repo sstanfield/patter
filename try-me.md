@@ -677,6 +677,12 @@ Your tmux settings (D-93; manual 11.9). pitter 0.5.0 or later:
       `"select_window 1"` ... (macOS: patter's `macos_option_as_alt =
       "left"` or `"both"` for Alt). Leader `<` / `>` swap windows.
       Anything from your tmux habits missing?
+- [ ] Copy mode (D-94; manual 11.6): `ctrl+a [`, then your tmux vi
+      habits: `k`, `w`, `v`, `e`, `y` copies (paste with Cmd+V);
+      `V` lines, `ctrl+v` a block, `?text` Enter then `n`, `g` / `G`,
+      `ctrl+u` / `ctrl+d`, `q`. `[n/m]` at the top right. Do the keys
+      you use in tmux's copy mode work the same? (Deliberate: `v`
+      selects as in vim, not tmux's rectangle toggle.)
 
 ## What to send back
 

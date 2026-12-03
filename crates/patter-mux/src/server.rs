@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use patter_keys::{Chord, KeyCode, Sequence, SequenceMatcher, Step};
 use patter_pty::{PtyConfig, WinSize};
-use patter_render_vt::{Caps, CursorState, Frame, VtRenderer, pane_cursor};
+use patter_render_vt::{Caps, CursorState, Frame, VCell, VtRenderer, pane_cursor};
 use patter_session::gestures::{AUTOSCROLL, Outcome as GestureOutcome, Pointer};
 use patter_vt::input::decode::{Decoder, Input};
 use patter_vt::input::{
@@ -37,6 +37,7 @@ use patter_vt::{
 
 use crate::command::{Command, Config, TerminalColors, clean_name};
 use crate::compose::{Colors, Status, WindowLabel, draw_dividers, draw_outside, draw_prompt, draw_status, pane_colors};
+use crate::copy::{CopyMode, Outcome as CopyOutcome};
 use crate::keys::{chord_of, encode_for_pane, key_input};
 use crate::layout::{Divider, Placed, Rect, Split};
 use crate::model::{Model, Removed, SessionId, Window};
@@ -271,6 +272,8 @@ impl Client {
 struct Find {
     pane: PaneId,
     search: Search,
+    /// Opened by copy mode's `/` (down) or `?` (up): Enter moves its cursor.
+    copy: Option<bool>,
 }
 
 /// A pane and what the server knows of it.
@@ -285,6 +288,8 @@ struct PaneEntry {
     /// Its program asked for pitter's keys (mode 7288: a pitter inside),
     /// but `toggle_inner` keeps them here.
     keys_outer: bool,
+    /// Copy mode, while it is on (D-94).
+    copy: Option<CopyMode>,
 }
 
 /// Bookkeeping per session that is not the model's.
@@ -665,7 +670,8 @@ impl Server {
         self.next_pane += 1;
         let program = name.trim_start_matches('-').into();
         let gestures = Default::default();
-        self.panes.insert(pid, PaneEntry { pane, title: String::new(), program, gestures, keys_outer: false });
+        self.panes
+            .insert(pid, PaneEntry { pane, title: String::new(), program, gestures, keys_outer: false, copy: None });
         Ok(pid)
     }
 
@@ -856,6 +862,11 @@ impl Server {
                     return;
                 }
                 Step::NoMatch => {}
+            }
+            if let Some(pid) = self.model.active(sid)
+                && self.panes.get(&pid).is_some_and(|e| e.copy.is_some())
+            {
+                return self.copy_key(id, sid, pid, code, mods);
             }
         }
         let Some(pid) = self.model.active(sid) else { return };
@@ -1107,6 +1118,64 @@ impl Server {
         self.primary = text;
     }
 
+    /// A key in copy mode (pane `pid`'s): its cursor moves, its selection
+    /// is shown, copied, or it ends.
+    fn copy_key(&mut self, id: ClientId, sid: SessionId, pid: PaneId, code: KeyCode, mods: patter_keys::Mods) {
+        let Some(e) = self.panes.get_mut(&pid) else { return };
+        let Some(m) = e.copy.as_mut() else { return };
+        let out = {
+            let mut g = e.pane.shared.lock_main();
+            let out = m.key(&mut g.term, code, mods);
+            copy_selection(m, &mut e.gestures, &g.term, out);
+            out
+        };
+        self.copy_outcome(id, sid, pid, out);
+    }
+
+    /// Acts on what a key in copy mode asked for.
+    fn copy_outcome(&mut self, id: ClientId, sid: SessionId, pid: PaneId, out: CopyOutcome) {
+        match out {
+            CopyOutcome::Moved | CopyOutcome::Cleared => {}
+            CopyOutcome::Copy => {
+                if let Some(e) = self.panes.get(&pid) {
+                    let text = e.gestures.text(&e.pane.shared.lock_main().term, &self.cfg.word_separators);
+                    if !text.is_empty() {
+                        self.selected(id, pid);
+                        if let Some(c) = self.clients.get_mut(&id) {
+                            c.pending.extend_from_slice(&osc52_reply(ClipboardKind::Clipboard, text.as_bytes()));
+                        }
+                    }
+                }
+                self.leave_copy(pid);
+            }
+            CopyOutcome::Leave => self.leave_copy(pid),
+            CopyOutcome::Prompt { down } => {
+                if let Some(c) = self.clients.get_mut(&id) {
+                    c.find = Some(Find { pane: pid, search: Search::new(MAX_MATCHES), copy: Some(down) });
+                }
+            }
+            CopyOutcome::Message(text) => {
+                if let Some(c) = self.clients.get_mut(&id) {
+                    c.message = Some((text.to_string(), Instant::now() + MESSAGE_TIME));
+                }
+            }
+        }
+        if let Some(c) = self.clients.get_mut(&id) {
+            c.dirty = true;
+        }
+        self.mark_dirty(sid);
+    }
+
+    /// Copy mode ends in pane `pid`: no selection, the view back at the
+    /// bottom (as tmux).
+    fn leave_copy(&mut self, pid: PaneId) {
+        let Some(e) = self.panes.get_mut(&pid) else { return };
+        if e.copy.take().is_some() {
+            e.gestures.clear();
+            e.pane.shared.lock_main().term.scroll_display(ScrollDelta::Bottom);
+        }
+    }
+
     /// A key while the find prompt is open: typing searches, Enter (and Up)
     /// goes to the next older match, Shift+Enter (and Down) the next newer,
     /// Escape closes it.
@@ -1118,6 +1187,11 @@ impl Server {
                     c.find = None;
                     c.dirty = true;
                 }
+            }
+            KeyCode::Enter | KeyCode::KpEnter
+                if self.clients.get(&id).is_some_and(|c| c.find.as_ref().is_some_and(|f| f.copy.is_some())) =>
+            {
+                self.copy_search(id)
             }
             KeyCode::Enter | KeyCode::KpEnter => self.find_step(id, mods.shift),
             KeyCode::Up => self.find_step(id, false),
@@ -1132,6 +1206,24 @@ impl Server {
             }
             _ => {}
         }
+    }
+
+    /// Enter in the prompt copy mode opened: the prompt closes, and copy
+    /// mode's cursor goes to the first match from it (`n` repeats).
+    fn copy_search(&mut self, id: ClientId) {
+        let Some(c) = self.clients.get_mut(&id) else { return };
+        let Some(f) = c.find.take() else { return };
+        c.dirty = true;
+        let State::Attached(sid) = c.state else { return };
+        let Some(e) = self.panes.get_mut(&f.pane) else { return };
+        let Some(m) = e.copy.as_mut() else { return };
+        let out = {
+            let mut g = e.pane.shared.lock_main();
+            let out = m.search(&mut g.term, f.search.text(), f.copy.unwrap_or(true));
+            copy_selection(m, &mut e.gestures, &g.term, out);
+            out
+        };
+        self.copy_outcome(id, sid, f.pane, out);
     }
 
     /// The find prompt's text changed: the matches are found again and the
@@ -1391,7 +1483,13 @@ impl Server {
                 let Some(c) = to.and_then(|id| self.clients.get_mut(&id)) else {
                     return Err(String::from("no terminal to search in"));
                 };
-                c.find = Some(Find { pane, search: Search::new(MAX_MATCHES) });
+                c.find = Some(Find { pane, search: Search::new(MAX_MATCHES), copy: None });
+            }
+            Command::CopyMode => {
+                let Some(e) = self.panes.get_mut(&pane) else { return Ok(String::new()) };
+                if e.copy.is_none() {
+                    e.copy = CopyMode::new(&e.pane.shared.lock_main().term);
+                }
             }
             Command::None => {}
         }
@@ -1589,9 +1687,26 @@ impl Server {
             let selection = e.gestures.spans(&g.term, &self.cfg.word_separators);
             let search = c.find.as_mut().filter(|f| f.pane == *pid).map(|f| &mut f.search);
             overlays(&mut c.frame, &g.term, *r, links, &selection, search, &self.cfg.colors);
+            // Copy mode: its cursor, and where the view is in the history.
+            let copy_at = e.copy.as_mut().map(|m| m.in_view(&g.term));
+            if copy_at.is_some() {
+                let history = g.term.line_count() - g.term.size().rows as usize;
+                let text = format!("[{}/{history}]", g.term.display_offset());
+                let (fg, bg) = self.cfg.colors.message();
+                let w = text.len().min(r.w as usize);
+                let x = (r.x + r.w) as usize - w;
+                c.frame.put_str(x, r.y as usize, &text, &VCell::styled(' ', fg, bg, 0), w);
+            }
             let modes = g.term.modes();
             any_motion |= modes.mouse == MouseTracking::AnyMotion;
-            if *pid == active {
+            if *pid == active
+                && let Some((row, col)) = copy_at
+            {
+                let (row, col) = ((r.y as usize + row), (r.x as usize + col));
+                cursor = Some(CursorState { col, row, shape: CursorShape::Block, blinking: false });
+                active_mouse = modes.mouse;
+                active_kitty = modes.kitty_keyboard;
+            } else if *pid == active {
                 cursor = pane_cursor(&g.term, (r.x as usize, r.y as usize));
                 active_mouse = modes.mouse;
                 active_kitty = modes.kitty_keyboard;
@@ -1614,7 +1729,12 @@ impl Server {
                 (false, Some(i)) => format!("{}/{n}", i + 1),
                 (false, None) => format!("{n}"),
             };
-            let col = draw_prompt(&mut c.frame, row, "find: ", f.search.text(), &right, &self.cfg.colors);
+            let label = match f.copy {
+                Some(true) => "search down: ",
+                Some(false) => "search up: ",
+                None => "find: ",
+            };
+            let col = draw_prompt(&mut c.frame, row, label, f.search.text(), &right, &self.cfg.colors);
             cursor = Some(CursorState { col, row, shape: CursorShape::Bar, blinking: false });
             status = None;
         }
@@ -1939,4 +2059,20 @@ fn with_colors(caps: Caps, colors: TerminalColors) -> Caps {
         TerminalColors::C16 => patter_render_vt::Depth::C16,
     };
     Caps { depth, ..caps }
+}
+
+/// Copy mode's selection, shown as the pane's (a key dropped it: none).
+fn copy_selection(
+    m: &mut CopyMode,
+    gestures: &mut patter_session::gestures::Gestures,
+    term: &Terminal,
+    out: CopyOutcome,
+) {
+    match m.selection(term) {
+        Some(s) => gestures.set_selection(s),
+        None if out == CopyOutcome::Cleared => {
+            gestures.clear();
+        }
+        None => {}
+    }
 }

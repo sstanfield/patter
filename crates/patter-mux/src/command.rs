@@ -89,6 +89,9 @@ pub enum Command {
     SelectAll,
     /// Search the active pane: a prompt in the status row.
     Find,
+    /// Copy mode in the active pane: keys move a cursor over its screen and
+    /// scrollback, and select (vi's keys; D-94).
+    CopyMode,
     /// The active pane's program asked for pitter's keys (it is a pitter
     /// too): give them to it, or keep them here (D-91).
     ToggleInner,
@@ -133,6 +136,7 @@ const SIMPLE: &[(&str, Command)] = &[
     ("copy", Command::Copy),
     ("select_all", Command::SelectAll),
     ("find", Command::Find),
+    ("copy_mode", Command::CopyMode),
     ("toggle_inner", Command::ToggleInner),
     ("none", Command::None),
 ];
@@ -255,6 +259,7 @@ pub const DEFAULT_BINDINGS: &[(&str, &str)] = &[
     ("leader r", "reload_config"),
     ("leader pageup", "scroll_page_up"),
     ("leader /", "find"),
+    ("leader [", "copy_mode"),
     ("leader y", "copy"),
     ("leader i", "toggle_inner"),
     ("ctrl+shift+d", "split_right"),
