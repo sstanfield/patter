@@ -918,6 +918,13 @@ pub(crate) fn new_session() -> io::Result<()> {
     cvt(unsafe { libc::setsid() }).map(|_| ())
 }
 
+pub(crate) fn stderr_to_null() -> io::Result<()> {
+    let null = std::fs::OpenOptions::new().write(true).open("/dev/null")?;
+    // SAFETY: both descriptors are open; dup2 replaces descriptor 2 in one
+    // step (a write from another thread goes to the old or the new file).
+    cvt(unsafe { libc::dup2(null.as_raw_fd(), libc::STDERR_FILENO) }).map(|_| ())
+}
+
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) fn peer_uid(fd: RawFd) -> io::Result<u32> {
     // SAFETY: ucred is plain data.

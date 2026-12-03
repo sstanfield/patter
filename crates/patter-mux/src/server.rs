@@ -89,6 +89,11 @@ enum Event {
 /// Runs a server on `opts.socket` until its last session ends.
 pub fn run(opts: ServerOptions) -> io::Result<()> {
     let listener = bind(&opts.socket)?;
+    // Up: what would go to standard error now has nowhere to go (it was a
+    // pipe to the client that started the server, which stops reading once
+    // it answers; a print there panicked the server: test
+    // `the_server_outlives_its_standard_error`).
+    patter_pty::stderr_to_null()?;
     let (tx, rx) = mpsc::channel();
     let accept_tx = tx.clone();
     std::thread::Builder::new().name("pitter-accept".into()).spawn(move || {

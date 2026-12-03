@@ -95,6 +95,14 @@ pub fn new_session() -> io::Result<()> {
     unix::new_session()
 }
 
+/// Points standard error at `/dev/null`: for a server whose standard error
+/// was a pipe to the process that started it, closed once it is up (a
+/// write there would fail, and Rust's `eprintln!` panics when it does).
+#[cfg(unix)]
+pub fn stderr_to_null() -> io::Result<()> {
+    unix::stderr_to_null()
+}
+
 /// The user id of the process at the other end of a Unix socket.
 #[cfg(unix)]
 pub fn peer_uid(stream: &std::os::unix::net::UnixStream) -> io::Result<u32> {

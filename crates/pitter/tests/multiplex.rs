@@ -319,3 +319,63 @@ fn commands_and_configuration() {
     assert_eq!(srv.cmd(&["kill-session", "-t", "c"]), (true, String::new()));
     t.wait_for("[killed]");
 }
+
+/// Steve's report (2026-12-02): leaving pitter in one terminal also ended
+/// it in another. Every way of leaving, with a second terminal on the
+/// same session and a third on another: only the session whose program
+/// ended goes.
+#[test]
+fn leaving_one_terminal_leaves_the_others() {
+    let srv = Server::with_config("leave", SH);
+    // The first terminal starts the server (it is its parent).
+    let mut a = srv.tty(&["new", "-s", "one"], (40, 12));
+    a.wait_for("[one] 1:sh*");
+    let mut b = srv.tty(&["attach", "-t", "one"], (40, 12));
+    b.wait_for("[one] 1:sh*");
+    let mut c = srv.tty(&["new", "-s", "two"], (40, 12));
+    c.wait_for("[two] 1:sh*");
+
+    // The first terminal is closed under its client (a window closed: the
+    // client is hung up): the server it started, and the others, go on.
+    drop(a);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    b.send(b"echo still-b\r");
+    b.wait_for("still-b");
+
+    // Another attaches and detaches.
+    let mut a2 = srv.tty(&["attach", "-t", "one"], (40, 12));
+    a2.wait_for("[one] 1:sh*");
+    a2.send(DETACH);
+    a2.wait_end();
+    b.send(b"echo again-b\r");
+    b.wait_for("again-b");
+
+    // The session's program ends: both its terminals end, the other
+    // session's stays.
+    b.send(b"exit\r");
+    b.wait_for("[exited]");
+    c.send(b"echo still-c\r");
+    c.wait_for("still-c");
+    assert_eq!(srv.cmd(&["ls"]), (true, String::from("two: 1 window (40x12) (attached)\n")));
+    c.send(b"exit\r");
+    c.wait_for("[exited]");
+}
+
+/// The server keeps nothing of the terminal that started it: its standard
+/// error was a pipe to that client, closed once the server answered, and
+/// a message written there later (a configuration that is not UTF-8)
+/// panicked the server and ended every session.
+#[test]
+fn the_server_outlives_its_standard_error() {
+    let srv = Server::with_config("stderr", SH);
+    let mut t = srv.tty(&["new", "-s", "e"], (40, 12));
+    t.wait_for("[e] 1:sh*");
+    std::fs::write(&srv.config, b"shell = \"/bin/sh\"\n# \xff\n").unwrap();
+    let (ok, text) = srv.cmd(&["reload-config"]);
+    assert!(ok, "{text:?}");
+    t.send(b"echo alive\r");
+    t.wait_for("alive");
+    assert_eq!(srv.cmd(&["ls"]), (true, String::from("e: 1 window (40x12) (attached)\n")));
+    t.send(b"exit\r");
+    t.wait_for("[exited]");
+}

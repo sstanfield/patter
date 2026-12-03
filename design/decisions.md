@@ -2091,6 +2091,21 @@ ahead to P4." pitter 0.2.0. New in `patter-mux`: `layout.rs`, `model.rs`,
   reload-config`) or SIGUSR1; problems go to the status row of each
   terminal that attaches and to `reload-config`'s answer.
 
+**After P4: Steve's first report (2026-12-02).** "I exited pitter from
+the original term and it also exited from another I attached from as
+well." Every way of leaving was tried with a second terminal on the same
+session and a third on another (`leaving_one_terminal_leaves_the_others`):
+closing the first terminal (whose client started the server), detaching,
+a terminal closed under its client; only `exit` of the session's program
+ends the other terminal on that session, as in tmux, since the session is
+gone. Most likely what was seen. Found while looking: the server's
+standard error stayed a pipe to the client that started it, which stops
+reading once the server answers, so a later message there (a
+configuration reloaded that is not UTF-8; the core failing) made
+`eprintln!` panic and ended every session. The server now points it at
+`/dev/null` once it listens (`patter_pty::stderr_to_null`; test
+`the_server_outlives_its_standard_error`); pitter 0.2.1.
+
 ## Review (2026-12-01, after M8)
 
 Four independent reviewers (core resize and reflow; fonts; renderers and
