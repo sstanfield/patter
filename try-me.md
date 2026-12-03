@@ -507,6 +507,11 @@ to check here.
         `printf '\033]2;hello\007'; sleep 3` shows "hello" in the title
         bar, the task list and `xprop WM_NAME _NET_WM_NAME`; vim shows
         the file's name.
+      - The window starts without libXi and shows no miniquad logo
+        (new, D-107): where the window manager shows a window's own
+        icon there is now none, or the launcher's if
+        `patter.desktop` is installed. Say if you want patter's icon
+        there.
 
       If anything is stale, say which, and try
       the same with `PATTER_BLOCKING=0 patter` (the old loop, which

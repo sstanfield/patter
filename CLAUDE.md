@@ -35,8 +35,8 @@ see what he has not pushed yet.
   fourth review changed). His reports come back as bug fixes; record each
   in `design/decisions.md` next to the decision it touches. He uses patter
   and pitter daily on the Mac.
-- **Versions:** patter 0.4.2, pitter 0.6.1 (each has its own; see "Rules").
-- **miniquad is patter's own now** (2026-12-03, D-102 to D-104, "miniquad
+- **Versions:** patter 0.4.3, pitter 0.6.1 (each has its own; see "Rules").
+- **miniquad is patter's own now** (2026-12-03, D-102 to D-107, "miniquad
   in the tree" in `design/decisions.md`): `crates/patter-miniquad` is
   miniquad 0.4.11 cut down to X11 and Wayland (Android, iOS, wasm, Windows
   and macOS removed; the macOS fallback `PATTER_BACKEND=miniquad` is gone
@@ -46,7 +46,10 @@ see what he has not pushed yet.
   closed; Wayland has the wake but still draws every vsync by default,
   until it has been tried under a compositor). Steve has not yet used the
   waiting loop by hand on X11 (try-me section 11). The window's title
-  follows the program on X11 and Wayland (D-106, M-2 closed). Still open
+  follows the program on X11 and Wayland (D-106, M-2 closed). A second
+  trim took out what a terminal does not use (D-107: no libXi, no
+  miniquad logo as the X11 icon; patter's own icon there is offered,
+  not done). Still open
   in the copy: focus events (M-3), whether a key types (M-10), texture
   deletion (M-7); then its review (`unsafe` blocks
   without `// SAFETY:`, the lints allowed by name in its `lib.rs`,

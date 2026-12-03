@@ -2865,6 +2865,40 @@ Checked end to end under Xvfb: patter's window is called what the child's
 OSC 2 said. Wayland's side is written and not run (no compositor there
 yet). patter 0.4.2.
 
+**D-107 A second trim of the copy: what a terminal does not use.** Steve
+asked to "look for any other areas to trim". Gone, 2,700 lines of 13,400:
+
+- **Leftovers of the removed platforms:** `WebGLVersion` and the Android
+  settings in `conf.rs`, `window::show_keyboard`, `KeyCode::Back`,
+  `Backend::Metal`, `ShaderSource::Msl`, the WebGL 1 test in the GL layer,
+  three EGL bindings only Android called, and two source files no `mod`
+  named (`linux_x11/x.rs`, 995 lines, and `rand.rs`: never compiled).
+- **Features of a game library:** `fs` (asset loading), `log` and its
+  `log-impl` feature, `date`, `ElapsedQuery` (GPU timing) with its GL
+  bindings, and cursor grab with raw mouse motion.
+- **libXi is no longer loaded.** Raw motion was its only use, and
+  upstream's X11 backend failed to start without the library. Wayland no
+  longer binds pointer constraints or relative pointers.
+- **No window icon on X11 for now.** `Conf::icon` defaulted to miniquad's
+  logo (900 lines of pixels), which patter's window showed. The default
+  is `None`, which sets no icon; `Icon` stays, so patter can pass its own
+  (the macOS one is drawn by `packaging/macos/make-icon.py`): offered,
+  not done.
+- **Kept though unused:** drag and drop, touch, fullscreen, the window's
+  position, the IME calls, EGL on X11, libdecor and the fallback
+  decorations, every texture format and render pass.
+
+Three lints left the list of debts in `lib.rs` (`not_unsafe_ptr_arg_deref`,
+`mut_from_ref`, `collapsible_match`); six remain. Test: `tests/title.rs`
+also reads `/proc/self/maps` while the window is open and finds no libXi
+(it fails on the tree before). Checked on the X11 machine: every test,
+the OpenGL check against the software renderer, a screenshot of a window
+under Xvfb. What the trim's reader noticed and did not touch is for the
+copy's review: a dropped file is read whole into memory on the event
+thread whether or not the application wants it; `Module::try_load`
+panics on a missing symbol where the fallbacks expect an error; an empty
+shader log panics; `eglChooseConfig` on zero configs panics. patter 0.4.3.
+
 ## Review (2026-12-01, after M8)
 
 Four independent reviewers (core resize and reflow; fonts; renderers and

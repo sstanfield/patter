@@ -515,7 +515,7 @@ the licences (MIT OR Apache-2.0) are beside it. The only dependency is
 | `event.rs` | `EventHandler` (what the window calls), `KeyCode`, `KeyMods`, `MouseButton` |
 | `graphics.rs`, `graphics/gl.rs` | The OpenGL layer: `RenderingBackend` and `GlContext` (textures, buffers, shaders, pipelines, passes), with the binding cache in `graphics/gl/cache.rs` |
 | `native.rs` | What the two window backends share: `NativeDisplayData`, the request channel, the `Clipboard` trait |
-| `native/linux_x11.rs`, `native/linux_x11/` | The X11 backend: the loop, libX11 and GLX bindings, key codes, XInput, the clipboard, drag and drop |
+| `native/linux_x11.rs`, `native/linux_x11/` | The X11 backend: the loop, libX11 and GLX bindings, key codes, the clipboard, drag and drop (no libXi: D-107) |
 | `native/linux_wayland.rs`, `native/linux_wayland/` | The Wayland backend: libwayland and xkbcommon bindings, xdg-shell, decorations, the clipboard |
 | `native/wake.rs` | Waking the loop from any thread (patter's, not upstream's, D-105): a pipe the loops wait on next to the window system's connection, and the flag `schedule_update` sets |
 | `native/egl.rs` | EGL (Wayland, and X11 when asked) |
