@@ -25,8 +25,9 @@ test, are in `design/escape-sequences.md`.
 
 ## Where things stand (picking up after a break)
 
-Last updated 2026-12-03 (miniquad taken into the tree; before that the
-fourth review: all of patter and pitter, security, CI, every document). Steve pushes; commit locally, never push
+Last updated 2026-12-03 (the review of the copy of miniquad, **stopped
+half way: Wayland's fixes are not in**; before that miniquad taken into
+the tree, and the fourth review). Steve pushes; commit locally, never push
 (give him the command if asked). Run `git log --oneline origin/main..` to
 see what he has not pushed yet.
 
@@ -35,7 +36,35 @@ see what he has not pushed yet.
   fourth review changed). His reports come back as bug fixes; record each
   in `design/decisions.md` next to the decision it touches. He uses patter
   and pitter daily on the Mac.
-- **Versions:** patter 0.4.6, pitter 0.6.2 (each has its own; see "Rules").
+- **Versions:** patter 0.4.12, pitter 0.6.2 (each has its own; see "Rules").
+- **Unfinished, pick up here: the review of the copy** ("Review
+  (2026-12-03, the copy of miniquad)" in `design/decisions.md`, D-111 to
+  D-117). Done and committed: the OpenGL layer, X11 (the clipboard
+  rewritten, key codes, errors, no drops), what the two backends share
+  (which one started, `try_start`, the clipboard's lock), start-up
+  errors with the EGL fallback run for the first time, safety comments
+  outside Wayland. **Not done**, in this order:
+  1. Wayland: nineteen findings with failing tests, listed in that
+     section's "Wayland: found, not yet fixed". The tests and whatever
+     fixes were written are on the branch
+     `worktree-agent-a0e794b28ea1a53a3` (worktree
+     `.claude/worktrees/agent-a0e794b28ea1a53a3`, Linux copy
+     `~/claude-patter/review-wayland`), unreviewed: read its log and its
+     diff against main before taking anything. Do not remove that
+     worktree or branch until it is merged.
+  2. Compose and dead keys, one module for X11 and Wayland
+     (`native/compose.rs` on xkbcommon); X11's failing test is
+     `crates/patter-miniquad/tests/compose.rs` on the branch
+     `worktree-agent-a36c0ede92d7cf356` (keep that branch until then; the
+     GL reviewer's, `worktree-agent-aa72e71ba81e02ab7`, can go).
+  3. Drag and drop out of the Wayland backend, then `files_dropped_event`
+     and `window::dropped_file_*` out of the copy (D-116).
+  4. `// SAFETY:` on the Wayland blocks, then
+     `#![deny(clippy::undocumented_unsafe_blocks)]` and the last allowed
+     lint in the copy's `lib.rs`; edition 2018 to 2024; M-4.
+  5. Record what was done in that Review section, `try-me.md` section 11,
+     the manual (dead keys), and remove the worktrees, their branches and
+     `~/claude-patter/review-*`.
 - **miniquad is patter's own now** (2026-12-03, D-102 to D-110, "miniquad
   in the tree" in `design/decisions.md`): `crates/patter-miniquad` is
   miniquad 0.4.11 cut down to X11 and Wayland (Android, iOS, wasm, Windows
@@ -55,12 +84,13 @@ see what he has not pushed yet.
   protocol, and with Num Lock off the keypad is Home and the arrows
   (D-109, M-10 closed). A deleted texture leaves the binding cache, so
   the OpenGL renderer frees what it no longer uses (D-110, M-7 closed).
-  Still open in the copy: the scale event (M-4, blocks nothing); then its review (`unsafe` blocks
-  without `// SAFETY:`, the lints allowed by name in its `lib.rs`,
-  edition 2018).
-  Wayland can be tested on the Linux machine once Steve installs a
-  compositor there (asked: `sway weston wtype grim wl-clipboard xdotool
-  xorg-xprop`).
+  Still open in the copy: the scale event (M-4, blocks nothing), and the
+  rest of its review (the bullet above).
+  Wayland can be tested under a real compositor once Steve installs one
+  on the Linux machine (asked: `sudo pacman -S sway weston wtype grim
+  wl-clipboard xdotool`; on 2026-12-03 that had not gone through, check
+  `command -v sway weston` first). Until then its tests are the
+  reviewer's: a compositor played over a socket pair.
 - **The fourth review** (2026-12-02, "Review (2026-12-02, fourth: ...)" in
   `design/decisions.md`): five reviewers over the whole workspace, pitter
   for the first time. Some sixty fixes, each with its test: two ways a
@@ -197,7 +227,9 @@ FUZZ_SECS=120 cargo test --profile fuzz -p patter-vt --test fuzz_more -- --ignor
 REP_CASES=30000 cargo test --release -p patter-vt --test csi rep_equals   # REP against literal printing
 cargo check --target x86_64-unknown-linux-gnu --workspace --all-targets   # from macOS: the Linux code at least type-checks
 cargo check -p patter-unicode -p patter-vt -p patter-pty -p patter-font -p patter-render --target x86_64-pc-windows-gnu   # CI's Windows check
-xvfb-run -a cargo test -p patter-platform primary -- --nocapture   # Linux: the PRIMARY selection between two clients (skips without a display)
+xvfb-run -a cargo test -p patter-platform -- --nocapture   # Linux: PRIMARY and CLIPBOARD between two clients (skip without a display)
+xvfb-run -a -s "-screen 0 1600x1200x24" cargo test -p patter-miniquad -p patter-render-miniquad --no-fail-fast   # Linux: every window and OpenGL test of the copy and the renderer (some forty: the clipboard, keys, focus, GL state; one window per test file)
+xvfb-run -a -s "-screen 0 1600x1200x24 -extension GLX" cargo run -p patter-render-miniquad --example check   # Linux: the same check with the window on EGL (an X server without GLX)
 xvfb-run -a cargo test -p patter-miniquad --test wake         # Linux: a waiting event loop woken from another thread, idle in between (opens a window: skips without a display)
 xvfb-run -a cargo test -p patter-miniquad --test title        # Linux: the title changed while the window is open (needs xwininfo)
 xvfb-run -a cargo test -p patter-miniquad --test input        # Linux: focus and the keypad, driven over a second X connection (needs xwininfo)
@@ -330,6 +362,12 @@ tests that name them), `KEY_GAP_MS` (pitter's `measure`).
    (`GlCache::forget_texture`), or the next object with the name is never
    bound and its pixels go elsewhere (upstream's `delete_texture` did not:
    D-110; the renderer kept every texture for good until then).
+    A selection on X11 is a conversation with another program that may
+   be stopped, gone or hostile (D-114): a read waits a bounded time, takes
+   a bounded amount, and takes only its own events from the queue
+   (`XCheckTypedWindowEvent`), never `XNextEvent` in a loop of its own.
+   X errors are ignored for the whole process (D-115): check what a
+   request returned, not that the process is still there.
 13. **Turbo Ferret's `Ui` is single-threaded and not re-entrant from its
    own handlers.** Listeners only queue `UiEvent`s; the app acts after the
    UI call returned (`app/ui.rs` `handle_ui_events`). A popup's key answer

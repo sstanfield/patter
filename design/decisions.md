@@ -2986,6 +2986,286 @@ bitmap and every offscreen target stayed until the program ended.
   shrinks, a few words per texture ever made. For the copy's review.
   patter 0.4.6.
 
+## Review (2026-12-03, the copy of miniquad)
+
+Steve: "vendor miniquad and then we can fix the issues, review it for
+other issues and generally make it our own". With the copy in the tree
+and cut down (D-102 to D-110), three reviewers, each in its own worktree,
+wrote failing tests and fixed nothing: the OpenGL layer with patter's
+renderer on it, the X11 backend with patter's side of it (`mq.rs`,
+`x11_primary.rs`), and the Wayland backend. The first two ran their tests
+on the Linux machine under Xvfb. No compositor was installed there, so
+the Wayland reviewer wrote one: a socket pair whose far end speaks the
+wire format by hand, with the backend's real listeners, libwayland,
+xkbcommon, libdecor and Mesa's EGL on the near end.
+Upstream's default on Linux is X11, and little of what follows for Wayland
+can have been met there often; the X11 findings are mostly in the
+clipboard, which a game uses rarely and a terminal all day. Every fix has
+a test that failed without it unless it says "by reading". patter 0.4.7
+to 0.4.12; pitter is untouched. **Not finished: Wayland's fixes are not in
+the tree** (see "Wayland: found, not yet fixed" below), and with them the
+last steps of making the copy patter's own.
+
+### Decisions
+
+**D-111 What a context can do is read from its version and its
+extensions, and the renderer refuses a context it cannot draw on.**
+Upstream took everything whose version string did not begin with "2" for
+modern: OpenGL 3.0 to 3.2 was told to have instanced arrays (core in 3.3)
+and drew garbage, and nothing said whether the swizzle that alpha
+textures are read through exists. `features_of` (pure, unit-tested on the
+version strings drivers give) reads the numbers and asks for
+`GL_ARB_instanced_arrays` and the swizzle extensions below 3.3;
+`Features::alpha_swizzle` is new; `MiniquadRenderer::new` panics with the
+context's version when either is missing (`old_context` test: refused or
+drawn right). Two things every window got without asking for them are
+gone: a debug context on GLX (the context's flags were given the value of
+the core-profile bit, which among the flags is the debug bit) and a 4x
+multisampled framebuffer on EGL, so on all of Wayland (`EGL_SAMPLES` is
+"at least", and the default count of 1 is not 0).
+
+**D-112 The OpenGL layer's safe functions check what they hand to
+OpenGL.** They are safe Rust functions that pass a slice's pointer to a
+call which reads or writes a size computed elsewhere:
+`texture_read_pixels` (no length check, and rows padded to four bytes, so
+a 3-pixel-wide alpha texture read back wrong and past the slice),
+`texture_resize`, `apply_uniforms` (a bound that compared floats with
+bytes and left out arrays), RGBA16F uploads (declared as 32-bit floats,
+sized as 16-bit ones). Each now refuses a slice of the wrong size. None
+was reached by patter's renderer, whose sizes are right; the functions
+are public and the renderer will grow. Not done: a draw call's counts
+against the index and vertex buffers (Later).
+
+**D-113 The backend that opened the window says which it is, and a
+window that cannot be opened is an error with its reasons.** patter
+guessed X11 or Wayland from the environment, and the order of key and
+text events, the wheel's unit, PRIMARY and whether the loop waits all
+followed the guess: wrong whenever a display was named and not there.
+And the fallback it guessed about did not exist: with no X server
+`XOpenDisplay` failing was a panic, so a Wayland session without Xwayland
+never got its window.
+
+- `window::window_system()` is set by the backend once it has reached
+  its display; `mq.rs` asks it when the window is open.
+  `conf.platform.wayland_blocking_event_loop` lets the caller say whether
+  the loop waits on each (D-105's defaults, now without a guess).
+- `try_start` returns `NoWindow` with what each attempt lacked ("X11: no
+  X server to connect to; Wayland: no compositor or library to use");
+  `start` prints it. patter prints it and exits 1.
+- Within X11: where GLX cannot make a window (the extension, a
+  configuration, a visual, `ARB_create_context`) it is an error and EGL
+  is tried, and the other way round; EGL makes its context before its
+  window. These were panics, and the EGL loop had never been run: an X
+  server without GLX (`Xvfb -extension GLX`) shows it works, the
+  renderer matches the software renderer there (GLES 3.2), and CI runs
+  that. Test `no_glx` starts such a server itself.
+- A backend that stored its display data and then gave up no longer
+  makes the next one panic. A library without one of its symbols is an
+  error like a missing library.
+
+**D-114 A selection is a conversation with another program, and the
+window does not trust the other side of it.** (X11 here; Wayland's
+clipboard has the same faults and is not fixed yet.) The owner of the clipboard may be slow, stopped, gone or
+hostile, and the read ran on the event thread:
+
+- Each step of a read waits one second at most (`READ_WAIT`) and a read
+  takes 64 MiB at most (`READ_MAX`). It waited for ever: copy in a
+  program, stop it, paste in patter, and the window was dead.
+- The read takes only its own events from the queue
+  (`XCheckTypedWindowEvent`). It used `XNextEvent` in a loop and threw
+  away what else it met: keys typed behind the paste key, a resize, the
+  close button. The loop then waited in `XNextEvent` for events that
+  were gone, where no wake reaches it; it now asks before each event
+  whether one is there.
+- A clipboard sent in pieces (INCR) is read by its own property only. Any
+  property change of the window ended it (a window manager makes them at
+  any time): part of a command line reached the shell. Every piece
+  leaked.
+- Text is format 8. A format 16 property was read at four bytes an item,
+  twice Xlib's buffer; the format is the owner's choice.
+- As owner: `TARGETS` is answered (ICCCM 2.6.2; programs that ask it
+  first saw an empty clipboard after a copy in patter), with
+  `UTF8_STRING`, `text/plain;charset=utf-8`, `TEXT` and `STRING`. A
+  text too big for one request is refused; it was "given" in a property
+  that was not there. patter's own clipboard is read without the server.
+- The clipboard has its own lock (it shared the display's, which every
+  `window::*` call takes), and is dropped before the connection closes.
+- In patter: when the clipboard gives no text, a paste gives nothing. Its
+  own remembered copy was the fallback, which is by then older than what
+  the clipboard holds: copy a command line, copy a picture elsewhere,
+  paste, and the command line came back (PRIMARY had this fixed in the
+  third review).
+- Not done: sending a clipboard in pieces (16 MiB is the limit of one
+  request on X.Org; a copy that big is refused), `TIMESTAMP` and
+  `MULTIPLE`.
+
+**D-115 X errors do not end the process.** Xlib's own handler prints the
+error and calls `exit`. The window sends requests that name other
+programs' windows (the answer to a request for the clipboard), and a
+paste tool that exits before its answer made that a `BadWindow`: the
+terminal and its shells were gone, unless PRIMARY's connection had
+happened to install its handler. The copy installs an ignoring handler
+when it opens the display and keeps it.
+
+**D-116 The window takes no drops.** Upstream's window said it speaks
+XDND, accepted whatever was dragged onto it, read every dropped file
+whole into memory on the event thread, and never told the source it was
+done; patter did nothing with a drop, so the user saw "accepted" and
+then nothing. Any client could start one with three messages. The X11
+backend no longer speaks XDND. Still to do: the same for Wayland's drag
+and drop, and then `files_dropped_event` and `window::dropped_file_*`
+go from the copy's interface. Dropping a
+file to paste its path is a feature to build when it is wanted, on all
+three systems.
+
+**D-117 Keys on X11.** A key's name comes from Xlib's own copy of the
+keyboard map (`XkbKeycodeToKeysym`), which it keeps current: upstream
+asked the server at every key event, two round trips a key stroke, and
+asserted that an answer came, so a key event with a code no keyboard has
+(any client can send one) ended the process. No key is held after a
+`FocusOut`, a grab's included: a key released while the keyboard was
+elsewhere was a repeat at its next press for good (under the kitty
+protocol a repeat with no press). AltGr (`ISO_Level3_Shift`,
+`Mode_switch`) is no Alt: a click with it held was an Alt+click.
+
+### Fixed besides, by area
+
+**The OpenGL layer.** A clear obeyed the last pipeline's color and depth
+masks. A shader made between `apply_pipeline` and `draw` stayed in use,
+and a pass made while another was drawn sent the rest of it to the
+window. Only the first attachment of a multisampled pass with several was
+resolved. The depth test ran only where depth was written.
+`delete_pipeline` left the pipeline current. GLX's choice of a
+framebuffer configuration dropped the alpha and depth differences (`=`
+for `+=`). An empty shader log panicked and every log lost its last
+character; shader and program objects leaked on failure; the source was
+passed as a `[CString]` cast to C pointers. A texture array's last mipmap
+level was the number of faces. The table of textures only grew (D-110's
+"not done"): a deleted texture's place is used again.
+
+**X11.** A quit asked for from another thread is acted on without an
+event. A turn of the loop has an end under a flood of events.
+`set_fullscreen(false)` asked the window manager to add a state named by
+the empty atom, after hiding and showing the window; it asks to remove
+the fullscreen state (test `fullscreen`, which is the window manager).
+`XCreateFontCursor`'s argument is an unsigned int (a short on the stack
+of an aarch64 call).
+
+**The copy as patter's own code.** Five of the six lints it allowed by
+name are gone with the code they hid (the sixth is a macro of the
+Wayland extension tables). Every `unsafe` block outside the Wayland
+backend has its `// SAFETY:` comment, sixty-five of them; writing them
+found that
+`Module::get_symbol` copied a pointer's bytes into any type it was asked
+for, and that `gl_info` read the version string without looking whether
+there was one.
+
+### Checked and found sound
+
+- The renderer against the software renderer: OpenGL 4.6 on GLX, GLES
+  3.2 on EGL, in a window, and over a sequence of frames that makes and
+  deletes textures (D-110's guard).
+- Every Xlib struct the code reads or writes against the C headers on the
+  Linux machine (sizes and the offsets of the fields used, 69 values,
+  compared with a compiled C program), and the function signatures (one
+  wrong: `XCreateFontCursor`).
+- The wake (`wake.rs`): no lost wake between taking the request and the
+  wait; `turn` waits only after a count of 0. Keyboard map changes are
+  followed. Focus and its filter (D-108), the title (D-106), a garbage
+  `Xft.dpi` (scale 0, which patter guards).
+- `x11_primary.rs` (layouts, the thread and its shutdown, bounds) and
+  `mq.rs` (key and text order, wheel units, quit).
+- Wayland, by its reviewer: every core listener against wayland.xml for
+  the versions bound, the opcode constants and the argument lists of
+  every request, the extension tables, the keyboard (key before text,
+  the keypad, focus), the balance of `prepare_read` and `cancel_read`,
+  the wake.
+
+### Later (seen, not done)
+
+- OpenGL: a draw call's counts are not checked against the buffers;
+  `delete_shader` leaves pipelines that panic when used;
+  `TextureSource::Array` sizes are unchecked and `TextureFormat::size`
+  can overflow a `u32`; framebuffer completeness is not looked at; the
+  renderer panics on a popup bitmap update of the wrong length (its own
+  caller's sizes are right).
+- X11: no compose, no dead keys and no input method
+  (the reviewer's test is kept outside the tree until compose exists:
+  see Wayland F9, one module for both);
+  sending a big clipboard in pieces; a PRIMARY sent by INCR is refused
+  after its owner was told to start (the owner waits for its timeout);
+  `create_window`'s check cannot fire; a GLX context that cannot be
+  made after the window exists is still a panic; `--version` and About
+  name the window system from the environment, before a window says.
+- The copy as patter's own, after Wayland: `// SAFETY:` comments on the
+  Wayland backend's blocks (56, 46 of them one macro in
+  `extensions.rs`), then `#![deny(clippy::undocumented_unsafe_blocks)]`
+  and the last allowed lint; edition 2018 to 2024 (every `unsafe fn`
+  body then needs its own blocks: the two backends are mostly `unsafe
+  fn`); the scale event (M-4).
+
+### Wayland: found, not yet fixed
+
+Nineteen findings, each with a failing test, in a test module appended to
+`linux_wayland.rs` on the branch `worktree-agent-a0e794b28ea1a53a3`
+(commit `cface6d`; worktree `.claude/worktrees/agent-a0e794b28ea1a53a3`;
+22 tests, 19 failing, about 10 s, no display needed:
+`cargo test -p patter-miniquad --lib -- linux_wayland` on Linux). The
+reviewer was then asked to fix them on that branch, with main merged in,
+and was stopped when the session ended: whatever it committed after
+`cface6d` is unreviewed work in progress. To continue: read that
+branch's log and diff against main, run its tests on the Linux machine,
+take what is right. Three of its findings are already fixed in main,
+without their tests: F2 (the clipboard's own lock, D-114), F15 (no
+multisampling by default, D-111) and F19 (`window_system`, D-113).
+
+By the reviewer's numbers, most severe first:
+
+- F1 **hang**: the key-repeat timer is a blocking descriptor read after
+  the events that may have disarmed it; a key released as it repeats
+  stops the loop for good.
+- F3 **hang**: pasting patter's own selection back, above 64 KiB (it
+  writes the whole text into a pipe it reads only afterwards). F4
+  **hang**: a paste waits without limit, on the event thread, for the
+  owner to close its end.
+- F5 **crash at start** when a global or capability is missing or late
+  (no seat, no data device manager, no pointer with cursor shapes):
+  start-up is two dispatches, not round trips. F6 **crash**: a keymap
+  that does not compile, or the `no_keymap` format.
+- F7: the clipboard is offered and asked for as `UTF8_STRING` only
+  (X11's name): nothing to paste in Qt programs, and nothing from
+  programs that offer `text/plain;charset=utf-8`.
+- F8: `wl_seat.capabilities` sent again makes a second keyboard: every
+  key twice after a mouse is plugged in.
+- F9: no compose, no dead keys (as X11). One module for both was asked
+  for (`native/compose.rs`, on xkbcommon's compose table); X11's failing
+  test waits in the reviewer's branch `worktree-agent-a36c0ede92d7cf356`
+  (`crates/patter-miniquad/tests/compose.rs`).
+- F10: the last output announced sets the scale, whichever the window is
+  on, with no resize event and no buffer scale.
+- F11: the waiting loop waits without flushing what the listeners it
+  just ran wanted to send (a pong, an ack): `PATTER_BLOCKING=1` only.
+- F12 **hang while hidden** (by reading; needs a compositor): with swap
+  interval 1 Mesa waits in `eglSwapBuffers` for a frame callback a
+  compositor does not send to a window it does not show.
+- F13: a click right after the pointer enters is at (0, 0).
+- F14 (by reading): a paste from a handler dispatches events into the
+  list the loop is draining.
+- F16: libdecor without a loadable plugin panics instead of giving a
+  bare window. F17: libdecor's callback structs are 3 and 1 pointers
+  long where libdecor's are 14 and 11.
+- F18: the repeat timer runs on after the keyboard leaves.
+- F20, smaller: data offers are never destroyed; a copy before any key
+  does nothing; `SetWindowSize` is ignored; no listener on the toplevel
+  decoration; repeat delay 0; drops are asked for as `UTF8_STRING` and
+  read as paths; the compositor going away is a panic; AltGr is Alt
+  (fixed on X11, D-117); the wheel's unit differs by compositor.
+
+Until this is done, patter on Wayland is as upstream left it, less the
+three fixes above. Steve's Linux machine has no compositor yet (the
+packages asked for were not installed: `sway weston wtype grim
+wl-clipboard xdotool`), so none of it has been seen on a real one.
+
 ## Review (2026-12-01, after M8)
 
 Four independent reviewers (core resize and reflow; fonts; renderers and

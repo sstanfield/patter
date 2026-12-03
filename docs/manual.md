@@ -379,6 +379,11 @@ middle-click in a browser, and the other way round. On macOS and Wayland
 it's patter's own. `copy_on_select = true` also puts every selection on the
 clipboard.
 
+On X11 a paste waits at most a second for the program that owns the
+clipboard; if that program gives no text (it holds a picture, or does not
+answer), nothing is pasted. patter does not take files or text dropped
+onto its window.
+
 **Pasting.** Paste (Cmd+V, Ctrl+Shift+V, Shift+Insert, or the middle click
 for the primary selection) sends the text to the program:
 

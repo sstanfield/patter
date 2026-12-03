@@ -578,6 +578,29 @@ to check here.
 - [ ] Throughput against alacritty: `time cat bigfile` in each (the plan
       wants patter within 1.5×).
 
+After the review of the copy (2026-12-03, D-111 to D-117), on X11:
+
+- [ ] Copy in patter, paste in a Qt or KDE program, in a GTK program and
+      in xterm: the text arrives in each (they ask `TARGETS` first).
+- [ ] Copy in another program, stop it (`kill -STOP`), paste in patter:
+      the window is back within about a second and nothing is pasted;
+      `kill -CONT` and paste again: the text.
+- [ ] Type fast across a paste (Ctrl+Shift+V, then keys at once): no key
+      is lost, and output keeps coming afterwards without moving the
+      pointer.
+- [ ] Copy a picture in another program after copying text in patter,
+      paste in patter: nothing (not the older text).
+- [ ] Paste something large from a browser (a long page, selected
+      whole): all of it arrives.
+- [ ] Hold a key, Alt+Tab away and back, press it again: under
+      `kitty +kitten show-key -m kitty` it is a press, not a repeat.
+- [ ] A click with AltGr held is a plain click.
+- [ ] Drag a file from a file manager onto patter: the file manager
+      shows it is not accepted (patter takes no drops).
+- [ ] `DISPLAY=:99 patter` (no such server) from a console or ssh: one
+      line saying no window could be opened, exit status 1, no panic.
+- [ ] Dead keys and Compose do not work yet (known; with Wayland's fixes).
+
 ## 12. pitter, the multiplexer (P3 to P7, new)
 
 Build it: `cargo build --release -p pitter`. It runs anywhere; try it in

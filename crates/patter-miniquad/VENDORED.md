@@ -60,3 +60,12 @@ Kept short; the commits and `design/decisions.md` have the detail.
   with Num Lock off (D-109).
 - `delete_texture` takes the texture's name out of the binding cache
   (D-110).
+- The review of the copy (D-111 to D-117, "Review (2026-12-03, the copy
+  of miniquad)"): a context's features from its version and extensions;
+  no debug context, no multisampling unless asked; the GL layer's safe
+  functions check sizes; `window::window_system`, `try_start` and errors
+  where upstream panicked at start, with the GLX and EGL fallbacks both
+  ways; the X11 clipboard rewritten (bounded waits, its own events only,
+  INCR, `TARGETS`); X errors ignored; no XDND; key codes from Xlib's own
+  map; safety comments outside the Wayland backend. Wayland's part of
+  that review is not in yet.
