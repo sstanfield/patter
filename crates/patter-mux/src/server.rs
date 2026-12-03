@@ -60,6 +60,11 @@ pub struct ServerOptions {
 /// After the last frame, the next is drawn at once; under a flood of
 /// output, at most one per this interval.
 const FRAME_INTERVAL: Duration = Duration::from_millis(16);
+/// Frames drawn at once, whatever the interval, after a client's input:
+/// the echo of a key shows without waiting (keys come faster than the
+/// interval when held down). Two: the key itself may draw a frame before
+/// its echo comes (P7 measurements).
+const PROMPT_FRAMES: u8 = 2;
 /// A lone ESC from the outer terminal is the Escape key after this long
 /// (it may be the start of a sequence split across reads).
 const ESC_WAIT: Duration = Duration::from_millis(20);
@@ -235,6 +240,8 @@ struct Client {
     esc_at: Option<Instant>,
     dirty: bool,
     last_frame: Option<Instant>,
+    /// Frames left to draw at once ([`PROMPT_FRAMES`]).
+    prompt: u8,
     outer: Outer,
     /// Bytes to send before the next frame (setup, bell, OSC 52).
     pending: Vec<u8>,
@@ -251,6 +258,17 @@ struct Client {
     /// A drag selecting beyond a pane's edge: the pane, where the pointer
     /// is, when the view scrolls next.
     autoscroll: Option<(PaneId, Pointer, Instant)>,
+}
+
+impl Client {
+    /// When its next frame may be drawn: at once (`now`) after a quiet
+    /// spell or input, else an interval after the last.
+    fn frame_due(&self, now: Instant) -> Instant {
+        match self.last_frame {
+            Some(l) if self.prompt == 0 => l + FRAME_INTERVAL,
+            _ => now,
+        }
+    }
 }
 
 /// A search a client is making in a pane (the find prompt).
@@ -349,7 +367,7 @@ impl Server {
     fn run(&mut self, rx: &mpsc::Receiver<Event>) {
         loop {
             let now = Instant::now();
-            let next = self.next_deadline();
+            let next = self.next_deadline(now);
             let ev = match next {
                 Some(t) if t <= now => None,
                 Some(t) => match rx.recv_timeout(t - now) {
@@ -389,7 +407,8 @@ impl Server {
         }
     }
 
-    fn next_deadline(&self) -> Option<Instant> {
+    /// The earliest deadline, `now` if something is due at once.
+    fn next_deadline(&self, now: Instant) -> Option<Instant> {
         let mut next: Option<Instant> = None;
         let mut at = |t: Instant| next = Some(next.map_or(t, |n| n.min(t)));
         for c in self.clients.values() {
@@ -403,7 +422,7 @@ impl Server {
                 at(*t);
             }
             if c.dirty && !c.out.waiting.load(Ordering::Acquire) {
-                at(c.last_frame.map_or_else(Instant::now, |l| l + FRAME_INTERVAL));
+                at(c.frame_due(now));
             }
         }
         if !self.had_session && self.model.sessions.is_empty() {
@@ -436,7 +455,7 @@ impl Server {
                 }
             }
             let Some(c) = self.clients.get(&id) else { continue };
-            if c.dirty && c.last_frame.is_none_or(|l| now >= l + FRAME_INTERVAL) {
+            if c.dirty && now >= c.frame_due(now) {
                 self.render(id);
             }
         }
@@ -490,6 +509,7 @@ impl Server {
             esc_at: None,
             dirty: false,
             last_frame: None,
+            prompt: 0,
             outer: Outer::default(),
             pending: Vec::new(),
             drag: None,
@@ -746,6 +766,7 @@ impl Server {
 
     fn input(&mut self, id: ClientId, bytes: &[u8]) {
         let Some(c) = self.clients.get_mut(&id) else { return };
+        c.prompt = PROMPT_FRAMES;
         let mut evs = Vec::new();
         c.decoder.feed(bytes, &mut evs);
         c.esc_at = c.decoder.pending().then(|| Instant::now() + ESC_WAIT);
@@ -1605,6 +1626,7 @@ impl Server {
         }
         c.renderer.render(&c.frame, cursor, &mut out);
         c.dirty = false;
+        c.prompt = c.prompt.saturating_sub(1);
         c.last_frame = Some(Instant::now());
         if !out.is_empty() {
             c.out.send(&Msg::Output(out));

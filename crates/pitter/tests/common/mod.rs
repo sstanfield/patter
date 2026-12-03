@@ -48,6 +48,8 @@ pub struct Tty {
     pub host: Rec,
     /// While set, the terminal's output is not read (a slow terminal).
     pub paused: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Bytes the program wrote to the terminal, so far (measurements).
+    pub received: usize,
 }
 
 impl Tty {
@@ -76,7 +78,7 @@ impl Tty {
         });
         let writer = pty.writer().unwrap();
         let term = Terminal::new(GridSize::new(size.0, size.1), TermOptions::default());
-        Tty { term, pty, writer, rx, eof: false, host: Rec::default(), paused }
+        Tty { term, pty, writer, rx, eof: false, host: Rec::default(), paused, received: 0 }
     }
 
     /// Processes output for up to `d`.
@@ -85,6 +87,7 @@ impl Tty {
         while !self.eof {
             match self.rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
                 Ok(chunk) => {
+                    self.received += chunk.len();
                     self.term.advance(&chunk, &mut self.host);
                     let r = std::mem::take(&mut self.host.replies);
                     let _ = self.writer.write_all(&r);
@@ -101,6 +104,11 @@ impl Tty {
         // Keys typed by a person come apart: an ESC is not glued to what
         // follows it into Alt+key.
         self.pump(Duration::from_millis(60));
+    }
+
+    /// Writes to the program without waiting (timings).
+    pub fn write(&mut self, b: &[u8]) {
+        self.writer.write_all(b).unwrap();
     }
 
     pub fn text(&self) -> String {
@@ -121,6 +129,7 @@ impl Tty {
         while !self.eof && Instant::now() < until {
             match self.rx.recv_timeout(gap) {
                 Ok(chunk) => {
+                    self.received += chunk.len();
                     self.term.advance(&chunk, &mut self.host);
                     let r = std::mem::take(&mut self.host.replies);
                     let _ = self.writer.write_all(&r);

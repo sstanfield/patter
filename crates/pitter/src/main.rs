@@ -38,6 +38,7 @@ options:
   -L name                  the socket called name in pitter's directory
   -f file                  the configuration file (when the server starts)
   --print-default-config   pitter.conf with every default
+  --commands               the commands bindings and the command line take
   --install-terminfo       install the patter terminfo entry (TERM in panes)
   --version                pitter's version
   --help                   this

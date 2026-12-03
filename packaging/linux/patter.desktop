@@ -11,8 +11,12 @@ Categories=System;TerminalEmulator;
 Keywords=terminal;shell;prompt;command;commandline;
 StartupNotify=true
 StartupWMClass=patter
-Actions=NewWindow;
+Actions=NewWindow;Pitter;
 
 [Desktop Action NewWindow]
 Name=New Window
 Exec=patter
+
+[Desktop Action Pitter]
+Name=New pitter Session
+Exec=patter -e pitter

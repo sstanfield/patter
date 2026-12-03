@@ -8,7 +8,8 @@ interfaces. Add to it when a change touches these seams.*
 `input::decode`, `patter-render-vt`, `patter-mux`, `pitter`; P4's
 layout, model, commands and status row in `patter-mux`, D-89; P5's
 gestures, kept search and row text, D-90: seams 6, 7 and 22 done; P6's
-key pass-through, D-91: seam 21 done).*
+key pass-through, D-91: seam 21 done; P7 measured, D-92: seam 9's poll
+loop not needed).*
 
 *2026-12-02: the plan now exists, `design/multiplexer-plan.md`. Steve chose
 its shape the same day (D-84, D-85): pitter is a generic server that draws
@@ -100,6 +101,8 @@ builds on and which are only patter's own, should it ever want panes.*
    several windows or panes in one process need a list. Reload decisions
    (fonts changed, size, terminal options) could be one pure function in
    `config.rs` that both use.
+   *Measured with P7 (D-92): four threads a pane (205 with 50 panes), no
+   CPU while idle, about 0.4 MB a pane; the poll loop is not needed.*
 10. **Replies through one gate.** Every reply to the program goes to
     `Host::write_to_pty`; building them through one function that refuses
     control bytes from the program's own input would make echo bugs like

@@ -1,0 +1,220 @@
+.Dd December 2, 2026
+.Dt PITTER 1
+.Os
+.Sh NAME
+.Nm pitter
+.Nd a terminal multiplexer built on patter
+.Sh SYNOPSIS
+.Nm
+.Op Fl S Ar socket | Fl L Ar name
+.Op Fl f Ar file
+.Op Ar command Op Ar args ...
+.Nm
+.Fl -print-default-config | Fl -commands | Fl -install-terminfo | Fl -version | Fl -help
+.Sh DESCRIPTION
+.Nm
+keeps programs running in sessions while no terminal shows them, and draws
+them into any terminal that attaches, as
+.Xr tmux 1
+does: windows of split panes, a status row, the mouse, and the interface of
+.Xr patter 1
+in each pane (selecting, copying through OSC 52, searching, links).
+Its terminal core is patter's.
+.Pp
+A server holds the sessions; it starts with the first session and ends
+with the last.
+Each terminal that attaches is a client.
+In
+.Xr patter 1 ,
+patter's own keys act on the active pane, and in a pitter running inside a
+pane (over
+.Xr ssh 1 ,
+say) on that one's.
+.Pp
+The user manual,
+.Pa docs/manual.md
+in the source, describes everything in detail (section 11).
+.Sh OPTIONS
+.Bl -tag -width Ds
+.It Fl S Ar socket
+The server's socket.
+.It Fl L Ar name
+The socket called
+.Ar name
+in pitter's directory (see
+.Sx FILES ) ;
+the default name is
+.Cm default .
+.It Fl f Ar file
+The configuration file, read when the server starts, instead of the
+default places.
+.It Fl -print-default-config
+Print a commented
+.Pa pitter.conf
+with every setting and exit.
+.It Fl -commands
+List the commands bindings and the command line take, and exit.
+.It Fl -install-terminfo
+Install the
+.Cm patter
+terminfo entry, which the programs in panes are given as
+.Ev TERM ,
+and exit.
+.It Fl V , Fl -version
+Print the version and exit.
+.It Fl h , Fl -help
+Print a summary and exit.
+.El
+.Sh COMMANDS
+Without a command,
+.Nm
+starts a session and attaches to it.
+.Bl -tag -width Ds
+.It Cm new Oo Fl s Ar name Oc Oo Fl d Oc Op Fl - Ar program Op Ar args ...
+Start a session (named
+.Cm 0 , 1 ...
+without
+.Fl s )
+running
+.Ar program
+or the shell, and attach to it;
+.Fl d
+starts it without attaching.
+.It Cm attach Op Fl t Ar name
+Attach to a session, by default the one used last.
+.It Cm ls
+List the sessions.
+.It Cm list-windows Op Fl t Ar target
+List a session's windows.
+.It Cm list-panes Op Fl t Ar target
+List a window's panes.
+.It Cm kill Op Fl t Ar name
+End a session (its programs are hung up).
+.It Cm kill-server
+End every session and the server.
+.It Cm reload-config
+Read
+.Pa pitter.conf
+again.
+.It Ar command Oo Fl t Ar target Oc Op Ar argument
+Any command a binding runs:
+.Cm split-right ,
+.Cm select-window Ar 2 ,
+.Cm rename-window Ar logs ...
+.Pq Fl -commands .
+.El
+.Pp
+A
+.Ar target
+is a session name,
+.Ar name : Ns Ar window ,
+or
+.Cm % Ns Ar pane .
+Run inside a pane, commands act on that pane's session and never move
+the focus.
+.Sh KEYS AND MOUSE
+Most keys are the leader,
+.Cm ctrl+a ,
+then another key:
+.Cm d
+detaches,
+.Cm %
+and
+.Cm \(dq
+split right and down,
+.Cm x
+closes a pane, the arrows and
+.Cm h j k l
+move between panes,
+.Cm z
+zooms,
+.Cm c
+makes a window,
+.Cm 1
+to
+.Cm 9
+choose one,
+.Cm /
+finds,
+.Cm y
+copies,
+.Cm r
+reads the configuration again; the leader twice sends it to the program.
+.Pp
+In terminals that report them (patter, kitty, ghostty, foot, WezTerm)
+there are direct chords:
+.Cm ctrl+shift+d
+and
+.Cm ctrl+shift+e
+split,
+.Cm ctrl+shift+w
+closes,
+.Cm ctrl+shift+t
+makes a window,
+.Cm ctrl+shift+]
+and
+.Cm ctrl+shift+[
+move between panes, and patter's own keys for copy, select all, find,
+scrolling and the prompts.
+In patter, which passes Cmd to pitter (mode 7288), Cmd+D, Cmd+T,
+Cmd+1 to 9, Cmd+F, Cmd+C and the others act on pitter's panes.
+.Cm ctrl+shift+o
+(leader
+.Cm i )
+gives the chords to a pitter running in the active pane, or keeps them
+here.
+.Pp
+A click focuses a pane, a drag on a divider moves it, the wheel scrolls a
+pane's history; dragging selects in a pane as in patter, and the
+selection goes to the terminal's primary selection.
+A program that asks for the mouse gets it; Shift takes it back.
+.Sh ENVIRONMENT
+.Bl -tag -width Ds
+.It Ev XDG_RUNTIME_DIR
+Where the sockets are.
+.It Ev XDG_CONFIG_HOME , Ev HOME
+Where the configuration file is looked for.
+.It Ev SHELL
+The program new panes run when
+.Ic shell
+is not set.
+.It Ev TERM , Ev COLORTERM
+What the attaching terminal can do (colours, links).
+.El
+.Pp
+Programs in panes get
+.Ev TERM Ns = Ns Cm patter
+when that terminfo entry is installed (else
+.Cm xterm-256color ) ,
+.Ev TERM_PROGRAM Ns = Ns Cm pitter ,
+and
+.Ev PITTER
+(the socket, the server's process, the session and the pane), by which
+commands run in a pane find their session.
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa $XDG_RUNTIME_DIR/pitter/ Ns Ar name
+The sockets (else
+.Pa /tmp/pitter- Ns Ar uid Ns Pa / Ns Ar name ) ;
+the directory must be the user's alone (mode 0700).
+.It Pa $XDG_CONFIG_HOME/pitter/pitter.conf
+The configuration (default
+.Pa ~/.config/pitter/pitter.conf ;
+on macOS also
+.Pa ~/Library/Application Support/pitter/pitter.conf ) ,
+in patter's format.
+.El
+.Sh SIGNALS
+.Bl -tag -width Ds
+.It Dv SIGUSR1
+Sent to the server: read the configuration file again.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh SEE ALSO
+.Xr patter 1 ,
+.Xr ssh 1 ,
+.Xr tmux 1
+.Sh AUTHORS
+.An Steve Stanfield
+and contributors.

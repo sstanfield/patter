@@ -17,7 +17,7 @@ rest is [PLAN.md](../PLAN.md).
 8. [Platforms and environment variables](#8-platforms-and-environment-variables)
 9. [Not yet](#9-not-yet)
 10. [Troubleshooting](#10-troubleshooting)
-11. [pitter, the multiplexer (early)](#11-pitter-the-multiplexer-early)
+11. [pitter, the multiplexer](#11-pitter-the-multiplexer)
 
 ## 1. Building and installing
 
@@ -32,17 +32,25 @@ cargo build --release -p patter
 Copy `target/release/patter` anywhere on your `PATH`.
 
 **macOS app.** `packaging/macos/make-app.sh` builds
-`target/release/Patter.app` (the binary, its icon and Info.plist, signed
-for this machine); copy it to `/Applications` and start it from the Dock,
+`target/release/Patter.app` (patter and pitter, the man pages, the icon
+and Info.plist, signed for this machine); copy it to `/Applications` and start it from the Dock,
 Spotlight or the Finder. Started that way, the shell starts in your home
 directory.
 
 **Linux desktop entry.** Copy `packaging/linux/patter.desktop` to
 `~/.local/share/applications/` (with `patter` on your `PATH`) to start
-patter from the desktop's launcher.
+patter from the desktop's launcher. Its menu also has **New pitter
+Session** (`patter -e pitter`; pitter must be on your `PATH`).
 
-**Man page.** `docs/patter.1`: `man ./docs/patter.1`, or copy it to a
-`man1` directory (`/usr/local/share/man/man1`).
+**pitter**, the multiplexer (section 11): `cargo build --release -p
+pitter`, then copy `target/release/pitter` onto your `PATH`. `Patter.app`
+carries it.
+
+**Man pages.** `docs/patter.1` and `docs/pitter.1`: `man
+./docs/pitter.1`, or copy them to a `man1` directory
+(`/usr/local/share/man/man1`). `Patter.app` has them in
+`Contents/Resources/man`: `man -M
+/Applications/Patter.app/Contents/Resources/man pitter`.
 
 Linux needs the X11 (or Wayland) and OpenGL libraries every desktop has.
 patter loads them at run time, so the binary itself has no link-time
@@ -651,18 +659,26 @@ Not there yet (see PLAN.md section 15, "Later"):
   `PATTER_SCREENSHOT=/tmp/s.ppm patter -e your-command` writes the final
   screen.
 
-## 11. pitter, the multiplexer (early)
+## 11. pitter, the multiplexer
 
 `pitter` is a separate program built from the same workspace
 (`cargo build --release -p pitter`; `target/release/pitter`). It keeps
 programs running in sessions while no terminal shows them, and draws
 them into any terminal that attaches, as tmux does: patter, xterm, a
-terminal over ssh. Its terminal core is patter's. The plan is
-[design/multiplexer-plan.md](../design/multiplexer-plan.md); this is its
-sixth step (P6): sessions of windows of split panes, a status row, the
-mouse, commands, `pitter.conf`, patter's interface in each pane
-(selecting, copying, searching, links), and patter's own keys acting on
-the pane, also in a pitter inside a pitter (11.8).
+terminal over ssh. Its terminal core is patter's: programs in a pane see
+the same terminal as in patter's window. It has sessions of windows of
+split panes, a status row, the mouse, commands, `pitter.conf`, patter's
+interface in each pane (selecting, copying, searching, links), and in
+patter, patter's own keys act on the pane, also in a pitter inside a
+pitter (11.8). Its man page is `docs/pitter.1`; how it was planned,
+[design/multiplexer-plan.md](../design/multiplexer-plan.md).
+
+**Installing.** `Patter.app` (section 1) carries pitter next to patter,
+and patter's shells find it there (the app's directory is at the end of
+their `PATH`); for other terminals, link it onto your `PATH`:
+`ln -s /Applications/Patter.app/Contents/MacOS/pitter /usr/local/bin/`.
+Elsewhere copy `target/release/pitter` onto your `PATH`, on every machine
+you use it on (over ssh too).
 
 ### 11.1 Commands
 
@@ -864,6 +880,11 @@ With `mouse = true`, pitter asks your terminal for presses and drags:
   `/tmp/pitter-<uid>/<name>`. The directory must be yours alone (mode
   0700); pitter refuses one that is not. A socket's path must be shorter
   than about 100 bytes.
+- **Speed**: pitter reads a program's output as fast as patter does and
+  sends your terminal only what changed on screen, at most 60 frames a
+  second, so `cat` of a big file is as quick as without it (a slow
+  terminal or ssh link skips frames; it never slows the program). A
+  typed key shows at once, about 1 ms later than without pitter.
 
 ### 11.8 patter's keys, and a pitter in a pitter
 

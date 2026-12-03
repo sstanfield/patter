@@ -75,6 +75,11 @@ fn main() {
     };
     let term_name = cfg.term.clone().unwrap_or_else(|| terminfo::detect().to_string());
     pc.env.extend(terminal_env(&term_name));
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(path) = bundle_path(&exe, std::env::var("PATH").ok(), |p| p.is_file())
+    {
+        pc.env.push((String::from("PATH"), path));
+    }
     let installed = |name: &str| std::path::Path::new("/usr/share/locale").join(name).is_dir();
     if let Some(lang) = child_locale(|k| std::env::var(k).ok(), patter_platform::system_locale(), installed) {
         pc.env.push((String::from("LANG"), lang));
@@ -140,6 +145,30 @@ fn terminal_env(term: &str) -> Vec<(String, String)> {
     vec![(String::from("TERM"), term.to_string()), (String::from("TERM_PROGRAM_VERSION"), String::from(about::VERSION))]
 }
 
+/// `PATH` for the child when patter runs from `Patter.app` and pitter is
+/// next to it there (D-92): the bundle's `Contents/MacOS` added at the end,
+/// so `pitter` works in patter's shells and one installed elsewhere wins.
+/// `None`: nothing to change (not in a bundle, no pitter, already there).
+fn bundle_path(
+    exe: &std::path::Path,
+    path: Option<String>,
+    exists: impl Fn(&std::path::Path) -> bool,
+) -> Option<String> {
+    let dir = exe.parent()?;
+    if !dir.ends_with("Contents/MacOS") || !dir.parent()?.parent()?.extension().is_some_and(|e| e == "app") {
+        return None;
+    }
+    if !exists(&dir.join("pitter")) {
+        return None;
+    }
+    let dir = dir.to_str()?;
+    let path = path.unwrap_or_default();
+    if path.split(':').any(|p| p == dir) {
+        return None;
+    }
+    Some(if path.is_empty() { dir.to_string() } else { format!("{path}:{dir}") })
+}
+
 /// Where the shell starts: `-d`, else the current directory, except `/`
 /// (what an app started from the Finder, the Dock or a desktop launcher
 /// gets), where the home directory is meant.
@@ -178,6 +207,23 @@ fn child_locale(
 
 #[cfg(test)]
 mod tests {
+    /// From `Patter.app` with pitter next to patter, its directory ends
+    /// `PATH`; not twice, not outside a bundle, not without pitter (D-92).
+    #[test]
+    fn the_bundle_puts_pitter_on_the_path() {
+        use std::path::Path;
+        let exe = Path::new("/Applications/Patter.app/Contents/MacOS/patter");
+        let dir = "/Applications/Patter.app/Contents/MacOS";
+        let yes = |_: &Path| true;
+        let path = Some(String::from("/usr/bin:/bin"));
+        assert_eq!(super::bundle_path(exe, path.clone(), yes), Some(format!("/usr/bin:/bin:{dir}")));
+        assert_eq!(super::bundle_path(exe, None, yes).as_deref(), Some(dir));
+        assert_eq!(super::bundle_path(exe, Some(format!("/bin:{dir}")), yes), None, "already there");
+        assert_eq!(super::bundle_path(exe, path.clone(), |_| false), None, "no pitter in it");
+        assert_eq!(super::bundle_path(Path::new("/usr/local/bin/patter"), path.clone(), yes), None);
+        assert_eq!(super::bundle_path(Path::new("/tmp/Contents/MacOS/patter"), path, yes), None, "not an .app");
+    }
+
     use std::path::PathBuf;
 
     #[test]

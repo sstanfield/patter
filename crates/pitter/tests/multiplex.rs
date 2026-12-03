@@ -7,6 +7,7 @@
 mod common;
 
 use common::*;
+use std::time::{Duration, Instant};
 
 /// Every pane runs `/bin/sh` (not the user's shell), whatever the server.
 const SH: &str = "shell = \"/bin/sh\"\n";
@@ -378,4 +379,34 @@ fn the_server_outlives_its_standard_error() {
     assert_eq!(srv.cmd(&["ls"]), (true, String::from("e: 1 window (40x12) (attached)\n")));
     t.send(b"exit\r");
     t.wait_for("[exited]");
+}
+
+/// Keys typed faster than the frame interval (16 ms; a key held down)
+/// still show at once: input lets the next frames be drawn without
+/// waiting (P7 measurements: each echo had waited out the interval, 11 ms
+/// a key).
+#[test]
+fn fast_keys_echo_at_once() {
+    let srv = Server::with_config("fastkeys", SH);
+    let mut t = srv.tty(&["new", "-s", "k"], (40, 6));
+    t.wait_for("[k] 1:sh*");
+    t.send(b"stty -icanon -echo; cat\r");
+    t.settle(Duration::from_millis(300));
+    let mut times = Vec::new();
+    for i in 0..30 {
+        let c = (b'a' + i as u8 % 26) as char;
+        let before = t.text().matches(c).count();
+        let start = Instant::now();
+        t.write(c.to_string().as_bytes());
+        while t.text().matches(c).count() == before {
+            assert!(start.elapsed() < TIMEOUT, "{}", t.text());
+            t.pump(Duration::from_micros(200));
+        }
+        times.push(start.elapsed());
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    times.sort();
+    // Without the fix the median is the interval less the 2 ms gap, at
+    // least 13 ms; a debug build under load stays well under 8.
+    assert!(times[times.len() / 2] < Duration::from_millis(8), "{times:?}");
 }

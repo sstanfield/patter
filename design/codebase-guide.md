@@ -613,7 +613,10 @@ pitter. No pixels, fonts or window system.
 
 - `main.rs`: command line, configuration, fonts, the terminal and the child
   are all set up before the window opens (the child starts early); then
-  `patter_platform::run` with an `app::Term`.
+  `patter_platform::run` with an `app::Term`. The child's environment:
+  `terminal_env`, `LANG` when none was inherited (`child_locale`), the app
+  bundle's directory at the end of `PATH` when pitter is in it
+  (`bundle_path`, D-92).
 - `build.rs` and `about.rs` (D-82): the build script stamps the commit
   (`+` if the sources differ from it), the profile, target, time and
   compiler, and the Turbo Ferret and miniquad versions into the program
@@ -830,8 +833,10 @@ panes; P5: patter's selection, copy, find and links in a pane). `#![forbid(unsaf
     has the mouse (or the active pane asked), the title = the active
     pane's. `SETUP` sets 7288 (key pass-through) once; the client's
     `TEARDOWN` clears it and XTSHIFTESCAPE.
-  - Pacing: a frame at once after a quiet spell, then at most one per 16
-    ms; none while more than 1 MiB waits for a client (skipping is safe:
+  - Pacing: a frame at once after a quiet spell or a client's input (the
+    next `PROMPT_FRAMES`, so a key's echo never waits), then at most one
+    per 16 ms (`Client::frame_due`, given the loop's `now`: a second
+    `Instant::now()` makes a deadline the loop never reaches); none while more than 1 MiB waits for a client (skipping is safe:
     the renderer diffs against what it sent), `Drained` resumes.
   - Sizes: a session takes the size of its active client (the last to
     attach or type: S-4); when it leaves, another client of the session
@@ -872,7 +877,9 @@ a `patter-vt` terminal; a private socket directory and an empty
 `interface.rs` P5's (mouse reports sent as the outer terminal's bytes;
 clipboard stores, reverse video, colours and links read from its cells);
 `nesting.rs` P6's (keys as patter sends them under 7288; a program in a
-pane shows what it got through `od -c`; a real pitter inside a pitter).
+pane shows what it got through `od -c`; a real pitter inside a pitter);
+`measure.rs`, ignored, P7's measurements (throughput, key delay, cost per
+pane, against tmux and no multiplexer; run in release).
 
 The harness keeps a private socket directory per test in `$TMPDIR` if it is
 short, else `/tmp` (a socket path must be under about 100 bytes; macOS's

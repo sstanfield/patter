@@ -1869,7 +1869,7 @@ is resized under it; the popups still do not follow a configuration reload
 (the "Later" list above), so a reloaded key binding shows in the menu and
 in Help (both are built when opened) but new colors do not.
 
-## The multiplexer, pitter (2026-12-02; P0 to P6 done)
+## The multiplexer, pitter (2026-12-02; P0 to P7 done)
 
 The plan is `design/multiplexer-plan.md`; these are the decisions Steve
 has made on it, then the ones made while building it.
@@ -2217,6 +2217,91 @@ pitter 0.4.0.
   Cmd chords there.
 - **Not done**: the hand-back of a chord the inner pitter cannot use
   (later, as the plan says).
+
+**D-92 P7 as built: packaging, the man page, the measurements; and what
+they asked for.** Steve: "Great, start on P7." pitter 0.4.1, patter
+0.3.1.
+
+- **`Patter.app` carries pitter** (`make-app.sh`: built, stripped and
+  signed next to patter, before the bundle) and both man pages
+  (`Contents/Resources/man/man1`). **patter puts the bundle's
+  `Contents/MacOS` at the end of its shells' `PATH`** when it runs from an
+  `.app` with pitter beside it (`main::bundle_path`), as kitty does for its
+  `kitten`: `pitter` works in patter at once, a pitter installed
+  elsewhere still wins, and a login shell's `path_helper` keeps it (it
+  appends what it does not know). A `.zshrc` that sets `PATH` from
+  scratch loses it; the manual gives the link to make. **The desktop
+  entry** gains the action "New pitter Session" (`patter -e pitter`).
+- **`docs/pitter.1`** in mdoc, clean under `mandoc -T lint -W warning`;
+  `patter.1` points to it. `pitter --help` lists `--commands`. The manual's
+  chapter (11) loses "(early)" and gains installing and speed; the
+  escape-sequence table had the mode and XTSHIFTESCAPE from P6. The
+  README said M0 to M7 and listed reflow as missing: now M0 to M9 and
+  pitter.
+- **Measurements**: `crates/pitter/tests/measure.rs`, ignored tests run in
+  release; each set-up is a shell on a pty read by a `patter-vt` terminal
+  (the harness), 120x40, `TERM=xterm-256color`: no multiplexer, pitter,
+  tmux (3.5a on the Mac, 3.4 on Linux) with an empty configuration. See
+  "P7 measurements" below.
+- **They asked for one fix: keys typed faster than the frame interval
+  waited for it.** A frame was drawn at once only after 16 ms without
+  one, so with keys 5 ms apart (a key held down, a burst) every echo
+  waited out the interval: 11.4 ms a key against tmux's 0.4. Input from
+  a client now lets its next two frames (`PROMPT_FRAMES`: the key may
+  draw one before its echo comes) go at once; floods stay paced.
+  `fast_keys_echo_at_once` (`multiplex.rs`) fails without it (median 15
+  ms). On the way: a deadline computed with a second `Instant::now()`
+  was never reached by the loop's own `now` and spun; `next_deadline`
+  and `frame_due` now take the loop's.
+- **Seam 9's poll loop is not needed.** pitter has four threads per pane
+  (reader, parser, writer, the watch on the child's exit): 205 with 50 panes, no CPU
+  while idle on either system, about 0.4 MB per pane before scrollback.
+  Nothing in the numbers is spent on threads; tmux's single thread buys
+  0.7 to 1 ms of key delay, which nobody feels next to a frame.
+- **Left as found**: a pane's full scrollback (10,000 lines at 120
+  columns) takes about 21 MB, as in patter's own window (its cells, the
+  review's "memory bounds" in "Later"); tmux keeps 2,000 lines by
+  default, compactly. The 17 to 26 bytes pitter sends per typed key are
+  mostly the synchronized-output brackets, which replace hiding the
+  cursor (12 bytes) and keep the update whole.
+
+### P7 measurements
+
+`cargo test --release -p pitter --test measure -- --ignored --nocapture
+--test-threads 1` (2026-12-02; Mac: M-series, macOS 15; Linux: the X11
+machine, 16 threads). Throughput is the best of three `cat`s of a file,
+until the end marker shows; "got" is what the outer terminal received.
+
+| | Mac ASCII | Mac SGR | Linux ASCII | Linux SGR |
+|---|---|---|---|---|
+| no multiplexer | 146 MB/s | 126 MB/s | 162 MB/s | 176 MB/s |
+| pitter | 136 MB/s (got 0.01 MB) | 120 MB/s (0.02 MB) | 161 MB/s (0.01 MB) | 151 MB/s (0.02 MB) |
+| tmux | 24 MB/s (got 0.76 MB) | 17 MB/s (0.68 MB) | 57 MB/s (22.95 MB) | 29 MB/s (16.05 MB) |
+
+(The files: 30.0 MB of numbered ASCII lines, 20.9 MB of lines with a
+colour change every few words. Without a multiplexer the harness's own
+reading and parsing is the limit, so pitter is level with it.)
+
+Key to screen (`cat` with `-icanon`; 200 keys; after the fix):
+
+| | Mac, 5 ms apart | Mac, 40 ms | Linux, 5 ms | Linux, 40 ms |
+|---|---|---|---|---|
+| no multiplexer | 0.44 ms (p90 0.55) | 0.46 | 0.30 (0.54) | 0.30 |
+| pitter | 1.14 ms (p90 1.61) | 1.53 | 1.36 (1.60) | 1.60 |
+| tmux | 0.41 ms (p90 0.80) | 0.82 | 0.55 (0.81) | 0.54 |
+
+Before the fix pitter was 11.4 ms (p90 12.8) on the Mac with keys 5 ms
+apart, 1.5 ms 40 ms apart.
+
+The server (resident memory, threads; idle CPU over 10 s was 0.00 % for
+pitter everywhere, at most 0.10 % for tmux):
+
+| | 1 pane | 10 panes | 50 panes | 50, one with 20,000 lines |
+|---|---|---|---|---|
+| pitter, Mac | 4.0 MB, 9 | 8.4 MB, 45 | 22.2 MB, 205 | 43.5 MB |
+| pitter, Linux | 4.2 MB, 9 | 7.1 MB, 45 | 16.4 MB, 205 | 36.4 MB |
+| tmux, Mac | 4.5 MB, 1 | 5.6 MB, 1 | 7.1 MB, 1 | 6.0 MB |
+| tmux, Linux | 6.9 MB, 1 | 7.1 MB, 1 | 7.4 MB, 1 | 7.7 MB |
 
 ## Review (2026-12-01, after M8)
 

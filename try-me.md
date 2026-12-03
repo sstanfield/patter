@@ -515,7 +515,7 @@ Each should look and behave as it does in iTerm2:
 - [ ] Throughput against alacritty: `time cat bigfile` in each (the plan
       wants patter within 1.5×).
 
-## 12. pitter, the multiplexer (P3 to P6, new)
+## 12. pitter, the multiplexer (P3 to P7, new)
 
 Build it: `cargo build --release -p pitter`. It runs anywhere; try it in
 patter first, then in another terminal (Terminal.app or xterm), and over
@@ -643,6 +643,22 @@ P6 (patter's keys in pitter, and a pitter inside a pitter; D-91). patter
       leaves the inner one.
 - [ ] Over ssh: does the inner pitter on Linux take `cmd+d` from patter on
       the Mac (it binds Cmd chords on Linux too)?
+
+P7 (packaging, man page; D-92). patter 0.3.1 or later, pitter 0.4.1 or
+later:
+
+- [ ] `packaging/macos/make-app.sh`, then install the new `Patter.app`.
+      In its shell, `command -v pitter` shows the app's own pitter and
+      `pitter` starts (unless you have one on your `PATH` already: that
+      one wins). `man -M /Applications/Patter.app/Contents/Resources/man
+      pitter` shows the man page.
+- [ ] Holding a key down in a pane (`x` repeating in the shell, or `j` in
+      vim): it moves as smoothly as without pitter (keys faster than a
+      frame used to wait 11 ms each).
+- [ ] Linux: copy `packaging/linux/patter.desktop` to
+      `~/.local/share/applications/`; the launcher's right-click menu on
+      patter has "New pitter Session", which opens patter running pitter.
+- [ ] `man ./docs/pitter.1` reads well.
 
 ## What to send back
 

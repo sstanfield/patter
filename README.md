@@ -3,10 +3,14 @@
 A small, fast GPU terminal emulator for Unix-like systems (X11, macOS, Wayland
 best effort), in Rust. Work in progress: the plan is [PLAN.md](PLAN.md).
 
-What exists today (milestones M0 to M7): a working terminal window on macOS
+What exists today (milestones M0 to M9): a working terminal window on macOS
 and X11 with selection, copy and paste, mouse support, popups (context
-menu, scrollback search, confirmations), and color emoji with flags, skin
-tones and ZWJ sequences (`cargo run --release -p patter`). **How to use it, every option and
+menu, scrollback search, confirmations), color emoji with flags, skin
+tones and ZWJ sequences, reflow on resize, the kitty keyboard protocol,
+prompt marks and links (`cargo run --release -p patter`); and **pitter**,
+a terminal multiplexer built on the same core, which works in any
+terminal and in patter seamlessly (`cargo run --release -p pitter`;
+manual section 11). **How to use it, every option and
 setting: [docs/manual.md](docs/manual.md).** It is built from:
 
 - **`patter-vt`**, the terminal emulation core: a `no_std` library with no
@@ -31,12 +35,15 @@ setting: [docs/manual.md](docs/manual.md).** It is built from:
   `patter`**: the window (native AppKit on macOS, miniquad on X11 and
   Wayland), the GPU renderers (Metal on macOS, OpenGL elsewhere; both checked
   pixel for pixel against the software renderer), and the application.
+- **`patter-keys`, `patter-session`, `patter-render-vt`, `patter-mux`,
+  `pitter`**: what a terminal session needs besides a window (keys, the
+  mouse as cells, the I/O threads, the configuration format), shared by
+  patter and pitter; pitter's renderer (a frame of cells drawn into
+  another terminal as escape sequences), its server and its program.
 - **`tools/vtreplay`**: replays recorded terminal output into the core, prints
   the final screen or measures throughput.
 
-M4 to M7 (the window, selection and mouse, popups drawn with Turbo
-Ferret, Unicode and emoji) are awaiting a day of use. Not yet: reflow on
-resize (M8); the extras of M9. On X11 and Wayland the event loop does not yet
+M4 to M9 and pitter are awaiting a day of use (`try-me.md`). On X11 and Wayland the event loop does not yet
 sleep when idle (it needs a small miniquad change, see
 [tf-updates.md](tf-updates.md)). For contributors and coding agents: start
 with [CLAUDE.md](CLAUDE.md).
