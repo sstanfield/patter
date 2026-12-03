@@ -704,10 +704,7 @@ Not there yet (see PLAN.md section 15, "Later"):
 - Images in the terminal (sixel, the kitty graphics protocol).
 - Ligatures, and shaping for scripts that need it (Devanagari and others).
 - Windows.
-- Wayland has had less use than X11. A floating window may open at
-  another number of rows and columns than asked for (the compositor's
-  size is kept), and the wheel may scroll a little faster or slower than
-  on X11, depending on the compositor.
+- Wayland has had less use than X11.
 
 ## 10. Troubleshooting
 

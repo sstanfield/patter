@@ -3245,6 +3245,59 @@ crates. The Wayland protocol tables, which upstream made `static mut`
 only because they hold raw pointers, are plain statics: nothing ever
 wrote to them.
 
+**D-123 A safe call of the copy's OpenGL layer is checked, not trusted**
+(2026-12-03, the review's Later list). The review made the GL layer's
+safe functions check sizes (D-111); what was left is now checked too. A
+draw's counts are checked against the buffers bound: the indices read
+must have been written (an index buffer keeps a copy of what it holds),
+and the vertices they name and the instances drawn must end inside every
+enabled attribute's buffer, divisors followed. A draw that does not fit,
+or has no index buffer bound, does nothing (a line on stderr in debug
+builds), where OpenGL would read past the buffer or upstream panicked.
+A pipeline whose shader was deleted stays, and does nothing when applied
+or drawn with. Texture sizes are checked arithmetic
+(`TextureFormat::size` is an `Option<usize>`), and an `Array` source is
+checked face by face and level by level; upstream uploaded every mipmap
+level at level 0's size, and each has its own now. A render pass checks
+its framebuffer's completeness: `try_new_render_pass` and
+`try_new_render_pass_mrt` return a `RenderPassError` (no attachments,
+resolves that do not match the colors, an incomplete framebuffer), and
+`new_render_pass` keeps its signature and panics with the error, as
+before for its other failures. patter's OpenGL renderer treats a popup
+bitmap of the wrong length as the software renderer does (too few bytes
+ignored, the first of too many used), and an offscreen target that
+OpenGL cannot draw into is reported and the frame goes to the window.
+Tests: `tests/draw_counts.rs`, `deleted_shader.rs`,
+`texture_array_len.rs`, `pass_incomplete.rs` in the copy;
+`patter-render-miniquad`'s `tests/refused.rs`.
+
+**D-124 Wayland: a size asked for is taken where the size is the
+window's** (2026-12-03). `window::set_window_size` was ignored on
+Wayland. patter calls it once, to bring a window that opened before its
+scale was known to the grid asked for. A floating window now resizes as
+a configure does (the buffer, `wl_egl_window_resize`, the resize event;
+libdecor is told too). The size is in the application's pixels, as on
+X11 and as patter passes it, rounded up to whole compositor units.
+While the last configure said maximized, fullscreen, resizing or tiled,
+the request is ignored: there the size is the compositor's. The states
+come from `xdg_toplevel.configure` (`xdg_wm_base` is bound at up to 2,
+which has the tiled states) or from libdecor's
+`libdecor_configuration_get_window_state`.
+
+**D-125 The wheel in notches on both backends** (2026-12-03). Wayland's
+wheel was the axis value, taken as 10 a notch, where compositors send 10
+or 15. The seat is now bound at up to version 8; from version 5 the
+axes are summed to the pointer's frame and told in notches, from
+`axis_value120` (120 a notch), else `axis_discrete`, else the value at
+10 a notch (a touchpad, which has no notches, scrolls smoothly as
+before). The copy tells notches on X11 and Wayland alike, so `mq.rs`
+no longer divides. Touch, on the way: a touch down took the pointer's
+focused surface, so a touch on a decoration made the window ignore the
+pointer, and a touch's end was lost while the pointer was over a
+border. A touch now belongs to the window it went down on, by its id.
+Touch is tested against the played compositor only: headless sway has
+no touch device.
+
 ### Fixed besides, by area
 
 **The OpenGL layer.** A clear obeyed the last pipeline's color and depth
@@ -3317,26 +3370,22 @@ there was one.
 
 ### Later (seen, not done)
 
-- OpenGL: a draw call's counts are not checked against the buffers;
-  `delete_shader` leaves pipelines that panic when used;
-  `TextureSource::Array` sizes are unchecked and `TextureFormat::size`
-  can overflow a `u32`; framebuffer completeness is not looked at; the
-  renderer panics on a popup bitmap update of the wrong length (its own
-  caller's sizes are right).
+- OpenGL (the first list's items done, D-123): an atlas update whose
+  data is not its width by its height still panics (the software
+  renderer panics too; patter's own sizes are right); applying or
+  deleting a deleted pipeline, and deleting a shader twice, panic.
 - X11: no input method (XIM; compose and dead keys work, D-121);
   sending a big clipboard in pieces; a PRIMARY sent by INCR is refused
   after its owner was told to start (the owner waits for its timeout);
   `create_window`'s check cannot fire; a GLX context that cannot be
   made after the window exists is still a panic; `--version` and About
   name the window system from the environment, before a window says.
-- Wayland: `window::set_window_size` is ignored. patter asks it once, to
-  bring a window that opened before its scale was known to the grid
-  asked for; a floating window on a desktop compositor may keep another.
-  It needs the toplevel's states, and libdecor's path, which GNOME uses.
-  The wheel's unit is assumed (10 a notch; compositors send 10 or 15):
-  the seat is bound at version 4, before `axis_discrete` and
-  `axis_value120`. No input method (text-input). Touch has not met a
-  real compositor.
+- Wayland (the size asked for and the wheel done, D-124, D-125): no
+  input method (text-input v3). Touch has not met a real compositor
+  (headless sway has no touch device), and the wheel has not met one
+  either (no tool scrolls on it): both rest on the played compositor.
+  The wheel over a decoration still goes to the application. The seat
+  is not bound at 9 (`axis_relative_direction`).
 - X11 follows no change of `Xft.dpi` while the window is open (one scale
   for its life).
 - The copy: upstream's own five allowed lints remain, chiefly
@@ -3401,8 +3450,9 @@ frame-pacing and AltGr ones).
 - F20, smaller: offers are destroyed and a copy before any key works
   (D-118); a listener on the toplevel decoration; a repeat delay of 0;
   drops are refused (D-116); the compositor going away ends the loop
-  with a message instead of a panic; AltGr is no Alt (D-117). Not done:
-  `SetWindowSize`, and the wheel's unit (Later).
+  with a message instead of a panic; AltGr is no Alt (D-117).
+  `SetWindowSize` and the wheel's unit followed from the Later list
+  (D-124, D-125).
 
 ## Review (2026-12-01, after M8)
 

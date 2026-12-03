@@ -574,7 +574,11 @@ to check here.
       workspace and back, the window shows what happened meanwhile; its
       close button works while it is on another workspace; paste from
       and copy to other programs; dead keys and Compose (é, ©); a monitor
-      with another scale (text sharp, the grid recomputed).
+      with another scale (text sharp, the grid recomputed). Not run
+      under sway (new, D-124, D-125): a floating window opens at the
+      rows and columns asked for (`patter -g 100x30`); one wheel notch
+      scrolls three lines, as on X11, and a touchpad scrolls smoothly; a
+      touch screen, if there is one, selects as the mouse does.
 - [ ] Throughput against alacritty: `time cat bigfile` in each (the plan
       wants patter within 1.5×).
 
