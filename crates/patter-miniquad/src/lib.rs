@@ -22,33 +22,24 @@
 // itself (above). Each line here is a debt: the review of this crate
 // (D-102) removes them one by one, with the code they hide.
 #![allow(
-    clippy::not_unsafe_ptr_arg_deref,
     clippy::unnecessary_map_or,
     clippy::needless_range_loop,
-    clippy::mut_from_ref,
     clippy::result_large_err,
     clippy::missing_transmute_annotations,
     clippy::macro_metavars_in_unsafe,
-    clippy::collapsible_match,
     clippy::unnecessary_unwrap
 )]
 
 pub mod conf;
 mod event;
-pub mod fs;
 pub mod graphics;
 pub mod native;
 use std::collections::HashMap;
 use std::ops::{Index, IndexMut};
 
-#[cfg(feature = "log-impl")]
-pub mod log;
-
 pub use event::*;
 
 pub use graphics::*;
-
-mod default_icon;
 
 pub use native::gl;
 
@@ -87,15 +78,6 @@ impl<T> Index<usize> for ResourceManager<T> {
 impl<T> IndexMut<usize> for ResourceManager<T> {
     fn index_mut(&mut self, index: usize) -> &mut Self::Output {
         self.resources.get_mut(&index).unwrap()
-    }
-}
-
-pub mod date {
-    pub fn now() -> f64 {
-        use std::time::SystemTime;
-
-        let time = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_else(|e| panic!("{}", e));
-        time.as_secs_f64()
     }
 }
 
@@ -190,14 +172,6 @@ pub mod window {
         let mut d = native_display().lock().unwrap();
         d.quit_requested = false;
     }
-    /// Capture mouse cursor to the current window
-    /// On desktop this will bound cursor to windows border
-    /// NOTICE: on desktop cursor will not be automatically released after window lost focus
-    ///         so set_cursor_grab(false) on window's focus lost is recommended.
-    /// TODO: implement window focus events
-    pub fn set_cursor_grab(grab: bool) {
-        request(native::Request::SetCursorGrab(grab));
-    }
 
     /// With `conf.platform.blocking_event_loop`, `schedule_update` called from an
     /// event handler makes draw()/update() functions to be called without waiting
@@ -280,12 +254,6 @@ pub mod window {
     pub fn dropped_file_path(index: usize) -> Option<std::path::PathBuf> {
         let d = native_display().lock().unwrap();
         d.dropped_files.paths.get(index).cloned()
-    }
-
-    /// Show/hide onscreen keyboard.
-    /// Only works on Android right now.
-    pub fn show_keyboard(show: bool) {
-        request(native::Request::ShowKeyboard(show));
     }
 
     /// Set the position of the IME candidate window.

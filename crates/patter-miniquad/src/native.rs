@@ -46,14 +46,12 @@ impl NativeDisplayData {
 
 #[derive(Debug)]
 pub(crate) enum Request {
-    SetCursorGrab(bool),
     ShowMouse(bool),
     SetMouseCursor(crate::CursorIcon),
     SetWindowSize { new_width: u32, new_height: u32 },
     SetWindowPosition { new_x: u32, new_y: u32 },
     SetFullscreen(bool),
     SetWindowTitle(String),
-    ShowKeyboard(bool),
     SetImePosition { x: i32, y: i32 },
     SetImeEnabled(bool),
 }
@@ -74,5 +72,3 @@ pub mod egl;
 pub(crate) mod wake;
 
 pub mod gl;
-
-pub mod query_stab;

@@ -5,6 +5,10 @@
 //! an X server and the `xwininfo` program to look for the window by its
 //! name, and skips without either; CI runs it under Xvfb
 //! (`xvfb-run -a cargo test -p patter-miniquad --test title`).
+//!
+//! While the window is open it also checks what the X11 backend loaded:
+//! not libXi. Upstream needed it to open a window at all, for raw mouse
+//! motion, which this copy does not have (D-107).
 #![cfg(target_os = "linux")]
 
 use std::process::Command;
@@ -22,6 +26,7 @@ const SECOND: &str = "patter-miniquad title test, second";
 static FOUND_FIRST: AtomicBool = AtomicBool::new(false);
 static FOUND_SECOND: AtomicBool = AtomicBool::new(false);
 static FIRST_GONE: AtomicBool = AtomicBool::new(false);
+static XI_LOADED: AtomicBool = AtomicBool::new(true);
 
 struct Nothing;
 
@@ -59,6 +64,9 @@ fn the_title_changes_while_the_window_is_open() {
     }
     let controller = std::thread::spawn(|| {
         FOUND_FIRST.store(wait_named(FIRST, true), Ordering::SeqCst);
+        // The window is up, so every library the backend loads is mapped.
+        let maps = std::fs::read_to_string("/proc/self/maps").unwrap_or_default();
+        XI_LOADED.store(maps.is_empty() || maps.contains("libXi.so"), Ordering::SeqCst);
         // From another thread, with the loop waiting: the request wakes it.
         window::set_window_title(SENT);
         FOUND_SECOND.store(wait_named(SECOND, true), Ordering::SeqCst);
@@ -77,4 +85,5 @@ fn the_title_changes_while_the_window_is_open() {
     assert!(FOUND_FIRST.load(Ordering::SeqCst), "the window opens with the configured title");
     assert!(FOUND_SECOND.load(Ordering::SeqCst), "the new title is the window's, cleaned of controls");
     assert!(FIRST_GONE.load(Ordering::SeqCst), "no window has the old title");
+    assert!(!XI_LOADED.load(Ordering::SeqCst), "the X11 backend loads no libXi");
 }

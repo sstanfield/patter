@@ -93,7 +93,7 @@ impl From<TextureFormat> for (GLenum, GLenum, GLenum) {
             TextureFormat::RGBA16F => (GL_RGBA16F, GL_RGBA, GL_FLOAT),
             TextureFormat::Depth => (GL_DEPTH_COMPONENT, GL_DEPTH_COMPONENT, GL_UNSIGNED_SHORT),
             TextureFormat::Depth32 => (GL_DEPTH_COMPONENT, GL_DEPTH_COMPONENT, GL_FLOAT),
-            TextureFormat::Alpha => (GL_R8, GL_RED, GL_UNSIGNED_BYTE), // texture updates will swizzle Red -> Alpha to match WASM
+            TextureFormat::Alpha => (GL_R8, GL_RED, GL_UNSIGNED_BYTE), // texture updates will swizzle Red -> Alpha
         }
     }
 }
@@ -201,7 +201,7 @@ impl Texture {
             glPixelStorei(GL_UNPACK_ALIGNMENT, 1); // miniquad always uses row alignment of 1
 
             if params.format == TextureFormat::Alpha {
-                // if alpha miniquad texture, the value on non-WASM is stored in red channel
+                // if alpha miniquad texture, the value is stored in red channel
                 // swizzle red -> alpha
                 glTexParameteri(params.kind.into(), GL_TEXTURE_SWIZZLE_A, GL_RED as _);
             } else {
@@ -347,7 +347,7 @@ impl Texture {
             glPixelStorei(GL_UNPACK_ALIGNMENT, 1); // miniquad always uses row alignment of 1
 
             if self.params.format == TextureFormat::Alpha {
-                // if alpha miniquad texture, the value on non-WASM is stored in red channel
+                // if alpha miniquad texture, the value is stored in red channel
                 // swizzle red -> alpha
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_A, GL_RED as _);
             } else {
@@ -721,9 +721,8 @@ fn gl_info() -> ContextInfo {
     let gl2 = gl_version_string.is_empty()
         || gl_version_string.starts_with("2")
         || gl_version_string.starts_with("OpenGL ES 2");
-    let webgl1 = gl_version_string == "WebGL 1.0";
 
-    let features = Features { instancing: !gl2, resolve_attachments: !webgl1 && !gl2 };
+    let features = Features { instancing: !gl2, resolve_attachments: !gl2 };
 
     let mut glsl_support = GlslSupport::default();
 
@@ -740,7 +739,7 @@ fn gl_info() -> ContextInfo {
 
     // there is no gl3.4, so 4+ and 3.3 covers all modern OpenGL
     if gl_version_string.starts_with("3.2") {
-        glsl_support.v150 = true; // MacOS is defaulting to 3.2 and GLSL 150
+        glsl_support.v150 = true;
     } else if gl_version_string.starts_with("4") || gl_version_string.starts_with("3.3") {
         glsl_support.v330 = true;
     // gl 3.0, 3.1, 3.2 maps to 1.30, 1.40, 1.50 glsl versions
@@ -757,10 +756,7 @@ impl RenderingBackend for GlContext {
     }
 
     fn new_shader(&mut self, shader: ShaderSource, meta: ShaderMeta) -> Result<ShaderId, ShaderError> {
-        let (fragment, vertex) = match shader {
-            ShaderSource::Glsl { fragment, vertex } => (fragment, vertex),
-            _ => panic!("Metal source on OpenGl context"),
-        };
+        let ShaderSource::Glsl { fragment, vertex } = shader;
         let shader = load_shader_internal(vertex, fragment, meta)?;
         Ok(ShaderId(self.shaders.add(shader)))
     }

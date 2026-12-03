@@ -45,3 +45,11 @@ Kept short; the commits and `design/decisions.md` have the detail.
   draws after events (`src/native/wake.rs`, D-105).
 - `window::set_window_title`, with the title cleaned of control characters
   and cut to 1024 characters (D-106).
+- A second trim, of what a terminal does not use: the leftovers of the
+  removed platforms (`WebGLVersion`, the Android settings, `show_keyboard`,
+  `KeyCode::Back`, `Backend::Metal`, `ShaderSource::Msl`), `fs`, `log` and
+  its `log-impl` feature, `date`, `ElapsedQuery`, cursor grab and raw mouse
+  motion (X11 no longer loads libXi; Wayland binds neither pointer
+  constraints nor relative pointers).
+- miniquad's logo is gone: `Conf::icon` defaults to `None`, which sets no
+  icon (`Icon` stays, for a window that passes its own).

@@ -7,7 +7,6 @@ mod keycodes;
 pub mod libx11;
 mod libx11_ex;
 mod x_cursor;
-mod xi_input;
 
 use crate::{
     event::EventHandler,
@@ -42,7 +41,6 @@ impl std::error::Error for X11Error {}
 pub struct X11Display {
     libx11: LibX11,
     libxkbcommon: LibXkbCommon,
-    libxi: xi_input::LibXi,
     display: *mut Display,
     root: Window,
     window: Window,
@@ -215,13 +213,6 @@ impl X11Display {
             29 => {}
             17 => {}
 
-            // GenericEvent
-            35 if Some(event.xcookie.extension) == self.libxi.xi_extension_opcode => {
-                if event.xcookie.evtype == xi_input::XI_RawMotion {
-                    let (dx, dy) = self.libxi.read_cookie(&mut event.xcookie, self.display);
-                    event_handler.raw_mouse_motion(dx as f32, dy as f32);
-                }
-            }
             _ => {}
         };
 
@@ -314,37 +305,6 @@ impl X11Display {
         (self.libx11.XMoveWindow)(self.display, window, new_x, new_y);
     }
 
-    pub unsafe fn set_cursor_grab(&mut self, window: Window, grab: bool) {
-        (self.libx11.XUngrabPointer)(self.display, 0);
-
-        if grab {
-            (self.libx11.XGrabPointer)(
-                self.display,
-                window,
-                true as _,
-                (ButtonPressMask
-                    | ButtonReleaseMask
-                    | EnterWindowMask
-                    | LeaveWindowMask
-                    | PointerMotionMask
-                    | PointerMotionHintMask
-                    | Button1MotionMask
-                    | Button2MotionMask
-                    | Button3MotionMask
-                    | Button4MotionMask
-                    | Button5MotionMask
-                    | ButtonMotionMask
-                    | KeymapStateMask) as libc::c_uint,
-                GrabModeAsync,
-                GrabModeAsync,
-                window,
-                0,
-                0, // CurrentTime
-            );
-        }
-
-        (self.libx11.XFlush)(self.display);
-    }
     pub unsafe fn set_cursor(&mut self, window: Window, cursor: Option<CursorIcon>) {
         let libx11 = &mut self.libx11;
         let display = self.display;
@@ -408,7 +368,6 @@ impl X11Display {
         use Request::*;
         unsafe {
             match request {
-                SetCursorGrab(grab) => self.set_cursor_grab(self.window, grab),
                 ShowMouse(show) => {
                     self.cursor_visible = show;
                     self.set_cursor(self.window, self.cursor_visible.then_some(self.cursor_icon));
@@ -423,9 +382,6 @@ impl X11Display {
                 SetWindowPosition { new_x, new_y } => self.set_window_position(self.window, new_x as _, new_y as _),
                 SetFullscreen(fullscreen) => self.set_fullscreen(self.window, fullscreen),
                 SetWindowTitle(title) => self.libx11.update_window_title(self.display, self.window, &title),
-                ShowKeyboard(..) => {
-                    eprintln!("Not implemented for X11")
-                }
                 SetImePosition { .. } => {
                     // IME position control not implemented for X11 yet
                 }
@@ -594,7 +550,6 @@ where
     unsafe {
         let mut libx11 = LibX11::try_load()?;
         let libxkbcommon = LibXkbCommon::try_load()?;
-        let libxi = xi_input::LibXi::try_load()?;
 
         (libx11.XInitThreads)();
         (libx11.XrmInitialize)();
@@ -619,14 +574,13 @@ where
         (libx11.XkbSetDetectableAutoRepeat)(x11_display, true as _, std::ptr::null_mut());
 
         libx11.load_extensions(x11_display);
-        let mut display = X11Display {
+        let display = X11Display {
             empty_cursor: x_cursor::create_empty_cursor(x11_display, x11_root, &mut libx11),
             display: x11_display,
             root: x11_root,
             window: 0,
             libx11,
             libxkbcommon,
-            libxi,
             repeated_keycodes: [false; 256],
             cursor_cache: HashMap::new(),
             update_requested: true,
@@ -634,8 +588,6 @@ where
             cursor_icon: CursorIcon::Default,
             cursor_visible: true,
         };
-
-        display.libxi.query_xi_extension(&mut display.libx11, display.display);
 
         match conf.platform.linux_x11_gl {
             crate::conf::LinuxX11Gl::GLXOnly => {

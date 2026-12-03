@@ -10,7 +10,6 @@ pub type GLint = ::core::ffi::c_int;
 pub type GLubyte = ::core::ffi::c_uchar;
 pub type GLushort = ::core::ffi::c_ushort;
 pub type GLuint = ::core::ffi::c_uint;
-pub type GLuint64 = ::core::ffi::c_ulonglong;
 pub type GLsizei = ::core::ffi::c_int;
 pub type GLchar = ::core::ffi::c_char;
 
@@ -243,9 +242,6 @@ pub const GL_TEXTURE_SWIZZLE_B: u32 = 36420;
 pub const GL_TEXTURE_SWIZZLE_A: u32 = 36421;
 pub const GL_TEXTURE_SWIZZLE_RGBA: u32 = 36422;
 pub const GL_DRAW_FRAMEBUFFER_BINDING: u32 = 36006;
-pub const GL_TIME_ELAPSED: u32 = 35007;
-pub const GL_QUERY_RESULT: u32 = 34918;
-pub const GL_QUERY_RESULT_AVAILABLE: u32 = 34919;
 pub const GL_VENDOR: u32 = 0x1F00;
 pub const GL_VERSION: u32 = 0x1F02;
 pub const GL_SHADING_LANGUAGE_VERSION: GLenum = 0x8B8C;
@@ -592,12 +588,6 @@ gl_loader!(
         type_: GLenum,
         pixels: *mut GLvoid
     ) -> (),
-    fn glBeginQuery(target: GLenum, id: GLuint) -> (),
-    fn glDeleteQueries(n: GLsizei, ids: *const GLuint) -> (),
-    fn glEndQuery(target: GLenum) -> (),
-    fn glGenQueries(n: GLsizei, ids: *mut GLuint) -> (),
-    fn glGetQueryObjectiv(id: GLuint, pname: GLenum, params: *mut GLint) -> (),
-    fn glGetQueryObjectui64v(id: GLuint, pname: GLenum, params: *mut GLuint64) -> (),
     fn glFlush() -> (),
     fn glFinish() -> (),
     fn glPolygonMode(face: GLenum, mode: GLenum) -> ()

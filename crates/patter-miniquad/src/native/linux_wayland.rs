@@ -292,10 +292,6 @@ struct PointerContext {
     queued_cursor_icon: Option<Option<crate::CursorIcon>>,
     cursor_shape_manager: *mut extensions::cursor::wp_cursor_shape_manager_v1,
     cursor_shape_device: *mut extensions::cursor::wp_cursor_shape_device_v1,
-    pointer_constraints: *mut extensions::cursor::zwp_pointer_constraints_v1,
-    locked_pointer: *mut extensions::cursor::zwp_locked_pointer_v1,
-    relative_pointer_manager: *mut extensions::cursor::zwp_relative_pointer_manager_v1,
-    relative_pointer: *mut extensions::cursor::zwp_relative_pointer_v1,
 }
 impl PointerContext {
     fn new() -> Self {
@@ -307,10 +303,6 @@ impl PointerContext {
             queued_cursor_icon: None,
             cursor_shape_manager: std::ptr::null_mut(),
             cursor_shape_device: std::ptr::null_mut(),
-            pointer_constraints: std::ptr::null_mut(),
-            locked_pointer: std::ptr::null_mut(),
-            relative_pointer_manager: std::ptr::null_mut(),
-            relative_pointer: std::ptr::null_mut(),
         }
     }
     unsafe fn set_cursor_with_serial(
@@ -353,60 +345,6 @@ impl PointerContext {
             self.queued_cursor_icon = Some(icon);
         }
     }
-    unsafe fn set_grab(&mut self, data: *mut std::ffi::c_void, grab: bool) {
-        let display: &mut WaylandPayload = &mut *(data as *mut _);
-        if grab {
-            if self.locked_pointer.is_null() {
-                if !self.pointer_constraints.is_null() {
-                    self.locked_pointer = wl_request_constructor!(
-                        display.client,
-                        self.pointer_constraints,
-                        extensions::cursor::POINTER_CONSTRAINTS_LOCK_POINTER,
-                        &extensions::cursor::zwp_locked_pointer_v1_interface,
-                        display.surface,
-                        self.pointer,
-                        std::ptr::null_mut::<wl_region>(),
-                        extensions::cursor::zwp_pointer_constraints_v1_lifetime_PERSISTENT
-                    );
-                    assert!(!self.locked_pointer.is_null());
-                } else {
-                    eprintln!("Wayland compositor does not support locked pointer");
-                }
-            }
-
-            if self.relative_pointer.is_null() {
-                if !self.relative_pointer_manager.is_null() {
-                    self.relative_pointer = wl_request_constructor!(
-                        display.client,
-                        self.relative_pointer_manager,
-                        extensions::cursor::RELATIVE_POINTER_MANAGER_GET_RELATIVE_POINTER,
-                        &extensions::cursor::zwp_relative_pointer_v1_interface,
-                        self.pointer
-                    );
-                    assert!(!self.relative_pointer.is_null());
-                    (RELATIVE_POINTER_LISTENER.relative_motion) = relative_pointer_handle_relative_motion;
-                    (display.client.wl_proxy_add_listener)(
-                        self.relative_pointer as _,
-                        &RELATIVE_POINTER_LISTENER as *const _ as _,
-                        data,
-                    );
-                } else {
-                    eprintln!("Wayland compositor does not support relative pointer");
-                }
-            }
-        } else {
-            if !self.locked_pointer.is_null() {
-                wl_request!(display.client, self.locked_pointer, 0);
-                (display.client.wl_proxy_destroy)(self.locked_pointer as _);
-                self.locked_pointer = std::ptr::null_mut();
-            }
-            if !self.relative_pointer.is_null() {
-                wl_request!(display.client, self.relative_pointer, 0);
-                (display.client.wl_proxy_destroy)(self.relative_pointer as _);
-                self.relative_pointer = std::ptr::null_mut();
-            }
-        }
-    }
 }
 
 static mut SEAT_LISTENER: wl_seat_listener = wl_seat_listener::dummy();
@@ -418,8 +356,6 @@ static mut DATA_DEVICE_LISTENER: wl_data_device_listener = wl_data_device_listen
 static mut DATA_OFFER_LISTENER: wl_data_offer_listener = wl_data_offer_listener::dummy();
 static mut XDG_WM_BASE_LISTENER: extensions::xdg_shell::xdg_wm_base_listener =
     extensions::xdg_shell::xdg_wm_base_listener::dummy();
-static mut RELATIVE_POINTER_LISTENER: extensions::cursor::zwp_relative_pointer_v1_listener =
-    extensions::cursor::zwp_relative_pointer_v1_listener::dummy();
 
 unsafe extern "C" fn seat_handle_capabilities(
     data: *mut std::ffi::c_void,
@@ -474,7 +410,6 @@ enum WaylandEvent {
     KeyUp(KeyCode, KeyMods),
     Char(char, KeyMods, bool),
     PointerMotion(f32, f32),
-    RawMotion(f32, f32),
     PointerButton(MouseButton, bool),
     PointerAxis(f32, f32),
     Touch(crate::TouchPhase, u64, f32, f32),
@@ -683,25 +618,6 @@ unsafe extern "C" fn pointer_handle_axis(
     }
 }
 
-unsafe extern "C" fn relative_pointer_handle_relative_motion(
-    data: *mut ::core::ffi::c_void,
-    _relative_pointer: *mut extensions::cursor::zwp_relative_pointer_v1,
-    _utime_hi: core::ffi::c_uint,
-    _utime_lo: core::ffi::c_uint,
-    dx: wl_fixed_t,
-    dy: wl_fixed_t,
-    _dx_unaccel: wl_fixed_t,
-    _dy_unaccel: wl_fixed_t,
-) {
-    let display: &mut WaylandPayload = &mut *(data as *mut _);
-    if display.focused_window == display.surface {
-        // From wl_fixed_to_double(), it simply divides by 256
-        let dx = wl_fixed_to_double(dx);
-        let dy = wl_fixed_to_double(dy);
-        display.events.push(WaylandEvent::RawMotion(dx, dy));
-    }
-}
-
 unsafe extern "C" fn output_handle_scale(
     _data: *mut std::ffi::c_void,
     _output: *mut wl_output,
@@ -847,22 +763,6 @@ unsafe extern "C" fn registry_add_object(
                 registry,
                 name,
                 &extensions::cursor::wp_cursor_shape_manager_v1_interface as _,
-                1,
-            ) as _;
-        }
-        "zwp_pointer_constraints_v1" => {
-            display.pointer_context.pointer_constraints = display.client.wl_registry_bind(
-                registry,
-                name,
-                &extensions::cursor::zwp_pointer_constraints_v1_interface as _,
-                1,
-            ) as _;
-        }
-        "zwp_relative_pointer_manager_v1" => {
-            display.pointer_context.relative_pointer_manager = display.client.wl_registry_bind(
-                registry,
-                name,
-                &extensions::cursor::zwp_relative_pointer_manager_v1_interface as _,
                 1,
             ) as _;
         }
@@ -1073,10 +973,6 @@ where
                         cursor_icon = icon;
                         display.pointer_context.set_cursor(&mut display.client, cursor_visible.then_some(cursor_icon));
                     }
-                    Request::SetCursorGrab(grab) => {
-                        let payload = &mut display as *mut _ as _;
-                        display.pointer_context.set_grab(payload, grab);
-                    }
                     Request::ShowMouse(show) => {
                         cursor_visible = show;
                         display.pointer_context.set_cursor(&mut display.client, cursor_visible.then_some(cursor_icon));
@@ -1106,9 +1002,6 @@ where
                     WaylandEvent::Char(chr, keymods, repeat) => event_handler.char_event(chr, keymods, repeat),
                     WaylandEvent::PointerMotion(x, y) => {
                         event_handler.mouse_motion_event(x, y);
-                    }
-                    WaylandEvent::RawMotion(dx, dy) => {
-                        event_handler.raw_mouse_motion(dx, dy);
                     }
                     WaylandEvent::PointerButton(button, state) => {
                         let (x, y) = display.pointer_context.position;

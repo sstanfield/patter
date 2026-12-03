@@ -216,8 +216,7 @@ pub struct VertexAttribute {
     pub buffer_index: usize,
     /// This flag affects integer VertexFormats, Byte*, Short*, Int*
     /// Taking Byte4 as an example:
-    /// On Metal, it might be received as either `float4` or `uint4`
-    /// On OpenGl and `gl_pass_as_float = true` shaders should receive it as `vec4`
+    /// With `gl_pass_as_float = true` shaders should receive it as `vec4`
     /// With `gl_pass_as_float = false`, as `uvec4`
     ///
     /// Note that `uvec4` requires at least `150` glsl version
@@ -288,7 +287,7 @@ impl Display for ShaderError {
 impl Error for ShaderError {}
 
 /// List of all the possible formats of input data when uploading to texture.
-/// The list is built by intersection of texture formats supported by 3.3 core profile and webgl1.
+/// The list is a subset of the texture formats supported by 3.3 core profile.
 #[repr(u8)]
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Hash)]
 pub enum TextureFormat {
@@ -364,7 +363,6 @@ pub struct TextureParams {
     pub height: u32,
     // All miniquad API could work without this flag being explicit.
     // We can decide if mipmaps are required by the data provided
-    // And reallocate non-mipmapped texture(on metal) on generateMipmaps call
     // But! Reallocating cubemaps is too much struggle, so leave it for later.
     pub allocate_mipmaps: bool,
     /// Only used for render textures. `sample_count > 1` allows anti-aliased render textures.
@@ -534,7 +532,7 @@ pub struct Features {
     pub instancing: bool,
     /// Does current rendering backend support automatic resolve of
     /// multisampled render passes on end_render_pass.
-    /// Would be false on WebGl1 and GL2.
+    /// Would be false on GL2.
     ///
     /// With resolve_attachments: false, not-none resolve_img in new_render_pass will
     /// result in a runtime panic.
@@ -664,8 +662,8 @@ pub struct PipelineParams {
     ///```
     pub color_blend: Option<BlendState>,
     /// Alpha blend function. If None - alpha will be blended with same equation than RGB colors.
-    /// One of possible separate alpha channel blend settings is to avoid blending with WebGl background.
-    /// On webgl canvas's resulting alpha channel will be used to blend the whole canvas background.
+    /// One of possible separate alpha channel blend settings is to avoid changing the framebuffer's alpha channel
+    /// (the window system may blend the window by it).
     /// To avoid modifying only alpha channel, but keep usual transparency:
     ///```
     ///# use miniquad::{PipelineParams, BlendState, BlendValue, BlendFactor, Equation};
@@ -761,164 +759,6 @@ fn gl_usage(usage: &BufferUsage) -> GLenum {
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Hash)]
 pub struct BufferId(usize);
 
-/// `ElapsedQuery` is used to measure duration of GPU operations.
-///
-/// Usual timing/profiling methods are difficult apply to GPU workloads as draw calls are submitted
-/// asynchronously effectively hiding execution time of individual operations from the user.
-/// `ElapsedQuery` allows to measure duration of individual rendering operations, as though the time
-/// was measured on GPU rather than CPU side.
-///
-/// The query is created using [`ElapsedQuery::new()`] function.
-/// ```
-/// use miniquad::graphics::ElapsedQuery;
-/// // initialization
-/// let mut query = ElapsedQuery::new();
-/// ```
-/// Measurement is performed by calling [`ElapsedQuery::begin_query()`] and
-/// [`ElapsedQuery::end_query()`]
-///
-/// ```
-/// # use miniquad::graphics::ElapsedQuery;
-/// # let mut query = ElapsedQuery::new();
-///
-/// query.begin_query();
-/// // one or multiple calls to miniquad::GraphicsContext::draw()
-/// query.end_query();
-/// ```
-///
-/// Retreival of measured duration is only possible at a later point in time. Often a frame or
-/// couple frames later. Measurement latency can especially be high on WASM/WebGL target.
-///
-/// ```
-/// // couple frames later:
-/// # use miniquad::graphics::ElapsedQuery;
-/// # let mut query = ElapsedQuery::new();
-/// # query.begin_query();
-/// # query.end_query();
-/// if query.is_available() {
-///   let duration_nanoseconds = query.get_result();
-///   // use/display duration_nanoseconds
-/// }
-/// ```
-///
-/// And during finalization:
-/// ```
-/// // clean-up
-/// # use miniquad::graphics::ElapsedQuery;
-/// # let mut query = ElapsedQuery::new();
-/// # query.begin_query();
-/// # query.end_query();
-/// # if query.is_available() {
-/// #   let duration_nanoseconds = query.get_result();
-/// #   // use/display duration_nanoseconds
-/// # }
-/// query.delete();
-/// ```
-///
-/// It is only possible to measure single query at once.
-///
-/// On OpenGL/WebGL platforms implementation relies on [`EXT_disjoint_timer_query`] extension.
-///
-/// [`EXT_disjoint_timer_query`]: https://www.khronos.org/registry/OpenGL/extensions/EXT/EXT_disjoint_timer_query.txt
-///
-#[derive(Clone, Copy)]
-pub struct ElapsedQuery {
-    gl_query: GLuint,
-}
-
-impl Default for ElapsedQuery {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl ElapsedQuery {
-    pub fn new() -> ElapsedQuery {
-        ElapsedQuery { gl_query: 0 }
-    }
-
-    /// Submit a beginning of elapsed-time query.
-    ///
-    /// Only a single query can be measured at any moment in time.
-    ///
-    /// Use [`ElapsedQuery::end_query()`] to finish the query and
-    /// [`ElapsedQuery::get_result()`] to read the result when rendering is complete.
-    ///
-    /// The query can be used again after retriving the result.
-    ///
-    /// Implemented as `glBeginQuery(GL_TIME_ELAPSED, ...)` on OpenGL/WebGL platforms.
-    ///
-    /// Use [`ElapsedQuery::is_supported()`] to check if functionality is available and the method can be called.
-    pub fn begin_query(&mut self) {
-        if self.gl_query == 0 {
-            unsafe { glGenQueries(1, &mut self.gl_query) };
-        }
-        unsafe { glBeginQuery(GL_TIME_ELAPSED, self.gl_query) };
-    }
-
-    /// Submit an end of elapsed-time query that can be read later when rendering is complete.
-    ///
-    /// This function is usd in conjunction with [`ElapsedQuery::begin_query()`] and
-    /// [`ElapsedQuery::get_result()`].
-    ///
-    /// Implemented as `glEndQuery(GL_TIME_ELAPSED)` on OpenGL/WebGL platforms.
-    pub fn end_query(&mut self) {
-        unsafe { glEndQuery(GL_TIME_ELAPSED) };
-    }
-
-    /// Retreieve measured duration in nanonseconds.
-    ///
-    /// Note that the result may be ready only couple frames later due to asynchronous nature of GPU
-    /// command submission. Use [`ElapsedQuery::is_available()`] to check if the result is
-    /// available for retrieval.
-    ///
-    /// Use [`ElapsedQuery::is_supported()`] to check if functionality is available and the method can be called.
-    pub fn get_result(&self) -> u64 {
-        // let mut time: GLuint64 = 0;
-        // assert!(self.gl_query != 0);
-        // unsafe { glGetQueryObjectui64v(self.gl_query, GL_QUERY_RESULT, &mut time) };
-        // time
-        0
-    }
-
-    /// Reports whenever elapsed timer is supported and other methods can be invoked.
-    pub fn is_supported() -> bool {
-        unimplemented!();
-        //unsafe { sapp_is_elapsed_timer_supported() }
-    }
-
-    /// Reports whenever result of submitted query is available for retrieval with
-    /// [`ElapsedQuery::get_result()`].
-    ///
-    /// Note that the result may be ready only couple frames later due to asynchrnous nature of GPU
-    /// command submission.
-    ///
-    /// Use [`ElapsedQuery::is_supported()`] to check if functionality is available and the method can be called.
-    pub fn is_available(&self) -> bool {
-        // let mut available: GLint = 0;
-
-        // // begin_query was not called yet
-        // if self.gl_query == 0 {
-        //     return false;
-        // }
-
-        //unsafe { glGetQueryObjectiv(self.gl_query, GL_QUERY_RESULT_AVAILABLE, &mut available) };
-        //available != 0
-
-        false
-    }
-
-    /// Delete query.
-    ///
-    /// Note that the query is not deleted automatically when dropped.
-    ///
-    /// Implemented as `glDeleteQueries(...)` on OpenGL/WebGL platforms.
-    pub fn delete(&mut self) {
-        unsafe { glDeleteQueries(1, &self.gl_query) }
-        self.gl_query = 0;
-    }
-}
-
 /// A vtable-erased generic argument.
 /// Basically, the same thing as `fn f<U>(a: &U)`, but
 /// trait-object friendly.
@@ -992,15 +832,12 @@ impl<'a> UniformsSource<'a> {
 #[derive(Debug)]
 pub enum ShaderSource<'a> {
     Glsl { vertex: &'a str, fragment: &'a str },
-    Msl { program: &'a str },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Hash, Eq)]
 pub enum RawId {
     OpenGl(crate::native::gl::GLuint),
 }
-unsafe impl Send for RawId {}
-unsafe impl Sync for RawId {}
 
 #[derive(Clone, Debug, Default)]
 pub struct GlslSupport {
@@ -1008,27 +845,25 @@ pub struct GlslSupport {
     pub v150: bool,
     pub v330: bool,
     pub v300es: bool,
-    pub v100_ext: bool,
     pub v100: bool,
 }
 
 #[derive(PartialEq, Clone, Copy, Debug)]
 pub enum Backend {
-    Metal,
     OpenGl,
 }
 
 #[derive(Clone, Debug)]
 pub struct ContextInfo {
     pub backend: Backend,
-    /// GL_VERSION_STRING from OpenGL. Would be empty on metal.
+    /// GL_VERSION_STRING from OpenGL.
     pub gl_version_string: String,
     /// OpenGL provides an enumeration over GL_SHADING_LANGUAGE_VERSION,
     /// allowing to see which glsl versions are actually supported.
     /// Unfortunately, it only works on GL4.3+... and even there it is not quite correct.
     ///
     /// miniquad will take a guess based on GL_VERSION_STRING, current platform and implementation
-    /// details. Would be all false on metal.
+    /// details.
     pub glsl_support: GlslSupport,
     /// List of platform-dependent features that miniquad failed to make cross-platforms
     /// and therefore they might be missing.
@@ -1038,7 +873,6 @@ pub struct ContextInfo {
 impl ContextInfo {
     pub fn has_integer_attributes(&self) -> bool {
         match self.backend {
-            Backend::Metal => true,
             Backend::OpenGl => self.glsl_support.v150 | self.glsl_support.v300es | self.glsl_support.v330,
         }
     }
@@ -1046,30 +880,16 @@ impl ContextInfo {
 
 pub trait RenderingBackend {
     fn info(&self) -> ContextInfo;
-    /// For metal context's ShaderSource should contain MSL source string, for GL - glsl.
+    /// ShaderSource should contain glsl source strings.
     ///
     /// If in doubt, _most_ OpenGL contexts support "#version 100" glsl shaders.
     /// So far miniquad never encountered where it can create a rendering context,
     /// but `version 100` shaders are not supported.
     ///
-    /// Typical `new_shader` invocation for an MSL and `glsl version 100` sources:
-    /// ```ignore
-    /// let source = match ctx.info().backend {
-    ///    Backend::OpenGl => ShaderSource::Glsl {
-    ///        vertex: display_shader::VERTEX,
-    ///        fragment: display_shader::FRAGMENT,
-    ///    },
-    ///    Backend::Metal => ShaderSource::Msl {
-    ///        program: display_shader::METAL
-    ///    },
-    /// };
-    /// let shader = ctx.new_shader(source, display_shader::meta()).unwrap();
-    /// ```
-    /// Or just
+    /// Typical `new_shader` invocation:
     /// ```ignore
     /// let shader = ctx.new_shader(ShaderSource::Glsl {...}, ...);
     /// ```
-    /// for GL-only.
     fn new_shader(&mut self, shader: ShaderSource, meta: ShaderMeta) -> Result<ShaderId, ShaderError>;
     fn new_texture(&mut self, access: TextureAccess, data: TextureSource, params: TextureParams) -> TextureId;
     fn new_render_texture(&mut self, params: TextureParams) -> TextureId {
@@ -1103,7 +923,7 @@ pub trait RenderingBackend {
         (params.width, params.height)
     }
 
-    /// Get OpenGL's GLuint texture ID or metals ObjcId
+    /// Get OpenGL's GLuint texture ID
     unsafe fn texture_raw_id(&self, texture: TextureId) -> RawId;
 
     /// Update whole texture content
@@ -1119,10 +939,7 @@ pub trait RenderingBackend {
     fn texture_set_min_filter(&mut self, texture: TextureId, filter: FilterMode, mipmap_filter: MipmapFilterMode);
     fn texture_set_mag_filter(&mut self, texture: TextureId, filter: FilterMode);
     fn texture_set_wrap(&mut self, texture: TextureId, wrap_x: TextureWrap, wrap_y: TextureWrap);
-    /// Metal-specific note: if texture was created without `params.generate_mipmaps`
-    /// `generate_mipmaps` will do nothing.
-    ///
-    /// Also note that if MipmapFilter is set to None, mipmaps will not be visible, even if
+    /// Note that if MipmapFilter is set to None, mipmaps will not be visible, even if
     /// generated.
     fn texture_generate_mipmaps(&mut self, texture: TextureId);
     fn texture_resize(&mut self, texture: TextureId, width: u32, height: u32, bytes: Option<&[u8]>);

@@ -139,8 +139,6 @@ pub enum KeyCode {
     RightAlt = 0xffea,
     RightSuper = 0xffec,
     Menu = 0xff67,
-    // Android back button
-    Back = 0xff04,
     Unknown = 0x01ff,
 }
 
@@ -197,19 +195,14 @@ pub trait EventHandler {
         }
     }
 
-    /// Represents raw hardware mouse motion event
-    /// Note that these events are delivered regardless of input focus and not in pixels, but in
-    /// hardware units instead. And those units may be different from pixels depending on the target platform
-    fn raw_mouse_motion(&mut self, _dx: f32, _dy: f32) {}
-
     /// Window has been minimized
-    /// Right now is only implemented on Android, Windows, OSX, X11 and wasm,
-    /// On X11, OSX, Windows and wasm it will be called on focus change events.
+    /// On X11 it will be called on focus change events,
+    /// on Wayland when the keyboard leaves the window.
     fn window_minimized_event(&mut self) {}
 
     /// Window has been restored
-    /// Right now is only implemented on Android, X11 and wasm,
-    /// On X11 and wasm it will be called on focus change events.
+    /// On X11 it will be called on focus change events,
+    /// on Wayland when the keyboard enters the window.
     fn window_restored_event(&mut self) {}
 
     /// This event is sent when the userclicks the window's close button
@@ -222,7 +215,7 @@ pub trait EventHandler {
     /// A file has been dropped over the application.
     /// Applications can request the number of dropped files with
     /// `ctx.dropped_file_count()`, path of an individual file with
-    /// `ctx.dropped_file_path()`, and for wasm targets the file bytes
+    /// `ctx.dropped_file_path()`, and the file bytes
     /// can be requested with `ctx.dropped_file_bytes()`.
     fn files_dropped_event(&mut self) {}
 }

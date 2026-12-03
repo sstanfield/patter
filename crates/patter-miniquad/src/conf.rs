@@ -15,7 +15,7 @@
 //! [`screen_size`] will be scaled up according to the DPI scaling ratio.
 //! You can also get a DPI scaling factor with the function [`dpi_scale`].
 //!
-//! Here's an example on a Mac with Retina display:
+//! Here's an example on a HighDPI display with a scaling ratio of 2:
 //! ```ignore
 //! Conf {
 //!   width = 640,
@@ -31,7 +31,7 @@
 //! dpi_scale   -> 2.0
 //! ```
 //!
-//! If the `high_dpi` flag is false, or you're not running on a Retina display,
+//! If the `high_dpi` flag is false, or you're not running on a HighDPI display,
 //! the values would be:
 //! ```bash
 //! screen_size -> (640, 480)
@@ -72,20 +72,6 @@ pub enum LinuxBackend {
     WaylandWithX11Fallback,
 }
 
-/// On the Web, specify which WebGL version to use.
-///
-/// While miniquad itself only uses WebGL 1 features, a WebGL 2 context allows to:
-/// - Use GLES3 shaders.
-/// - Do raw WebGL2 OpenGL calls.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum WebGLVersion {
-    /// Use WebGL 1.0. This is the default choice.
-    #[default]
-    WebGL1,
-    /// Use WebGL 2.0.
-    WebGL2,
-}
-
 /// On Wayland, specify how to draw client-side decoration (CSD) if server-side decoration (SSD) is
 /// not supported (e.g., on GNOME).
 ///
@@ -111,9 +97,6 @@ pub struct Platform {
     /// Specifies which Linux window system (X11 or Wayland) is preferred or used.
     pub linux_backend: LinuxBackend,
 
-    /// Specifies which WebGL version to use on the Web (1.0. or 2.0).
-    pub webgl_version: WebGLVersion,
-
     /// Optional swap interval (vertical sync).
     ///
     /// Note that this is highly platform- and driver-dependent.
@@ -134,14 +117,6 @@ pub struct Platform {
     /// [`schedule_update`]: super::window::schedule_update
     pub blocking_event_loop: bool,
 
-    /// When `blocking_event_loop` is enabled, we can set this value to periodically
-    /// wakeup the `update()` and `draw()` functions. This reduces CPU usage vs
-    /// continuously drawing without having to continuously schedule updates that can
-    /// choke the receiver queue.
-    ///
-    /// Currently supported only on Android.
-    pub sleep_interval_ms: Option<u32>,
-
     /// If `true`, the framebuffer includes an alpha channel.
     pub framebuffer_alpha: bool,
 
@@ -155,10 +130,6 @@ pub struct Platform {
     // for most purposes they are the same so we just use class name for simplicity
     // https://unix.stackexchange.com/questions/494169/
     pub linux_wm_class: &'static str,
-
-    /// Whether to automatically setup the panic hook for Android.
-    /// Set this to false if your app does its own panic_hook setup to avoid conflicts.
-    pub android_panic_hook: bool,
 }
 
 impl Default for Platform {
@@ -166,14 +137,11 @@ impl Default for Platform {
         Platform {
             linux_x11_gl: LinuxX11Gl::default(),
             linux_backend: LinuxBackend::default(),
-            webgl_version: WebGLVersion::default(),
             blocking_event_loop: false,
-            sleep_interval_ms: None,
             swap_interval: None,
             framebuffer_alpha: false,
             wayland_decorations: WaylandDecorations::default(),
             linux_wm_class: "miniquad-application",
-            android_panic_hook: true,
         }
     }
 }
@@ -184,11 +152,11 @@ pub struct Conf {
     /// Window title. Defaults to an empty string.
     pub window_title: String,
 
-    /// Preferred window width (ignored on WASM/Android).
+    /// Preferred window width.
     /// Defaults to `800`.
     pub window_width: i32,
 
-    /// Preferred window height (ignored on WASM/Android).
+    /// Preferred window height.
     /// Defaults to `600`.
     pub window_height: i32,
 
@@ -196,7 +164,7 @@ pub struct Conf {
     /// Defaults to `false`.
     pub high_dpi: bool,
 
-    /// If `true`, create the window in fullscreen mode (ignored on WASM/Android).
+    /// If `true`, create the window in fullscreen mode.
     /// Defaults to `false`.
     pub fullscreen: bool,
 
@@ -208,10 +176,12 @@ pub struct Conf {
     pub window_resizable: bool,
 
     /// Optional icon data used by the OS where applicable:
-    /// - On macOS, Dock/title bar icon
-    /// - TODO: Taskbar/title bar icon on Linux (depends on WM)
+    /// - On X11, the window's `_NET_WM_ICON` (what shows it depends on the WM)
+    /// - On Wayland it is not used
     /// - Note: on gnome, icon is determined using `WM_CLASS` (can be set under [`Platform`]) and
     ///   an external `.desktop` file
+    ///
+    /// Defaults to `None`: no icon is set (patter's copy; upstream's default was its own logo).
     pub icon: Option<Icon>,
 
     /// Platform-specific hints (e.g., context creation, driver settings).
@@ -229,11 +199,6 @@ pub struct Icon {
     pub big: [u8; 64 * 64 * 4],
 }
 
-impl Icon {
-    pub fn miniquad_logo() -> Icon {
-        Icon { small: crate::default_icon::SMALL, medium: crate::default_icon::MEDIUM, big: crate::default_icon::BIG }
-    }
-}
 // Printing 64x64 array with a default formatter is not meaningfull,
 // so debug will skip the data fields of an Icon
 impl std::fmt::Debug for Icon {
@@ -252,7 +217,7 @@ impl Default for Conf {
             fullscreen: false,
             sample_count: 1,
             window_resizable: true,
-            icon: Some(Icon::miniquad_logo()),
+            icon: None,
             platform: Default::default(),
         }
     }

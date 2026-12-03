@@ -77,8 +77,6 @@ crate::declare_module! {
         EGLNativeWindowType,
         *const EGLint,
     ) -> EGLSurface,
-    pub fn eglDestroyContext(EGLDisplay, EGLContext) -> EGLBoolean,
-    pub fn eglDestroySurface(EGLDisplay, EGLSurface) -> EGLBoolean,
     pub fn eglGetConfigAttrib(
         EGLDisplay,
         EGLConfig,
@@ -120,7 +118,6 @@ crate::declare_module! {
         *mut EGLint,
     ) -> EGLBoolean,
     pub fn eglSwapBuffers(EGLDisplay, EGLSurface) -> EGLBoolean,
-    pub fn eglTerminate(EGLDisplay) -> EGLBoolean,
     pub fn eglWaitGL() -> EGLBoolean,
     pub fn eglWaitNative(EGLint) -> EGLBoolean,
     pub fn eglBindTexImage(EGLDisplay, EGLSurface, EGLint) -> EGLBoolean,
