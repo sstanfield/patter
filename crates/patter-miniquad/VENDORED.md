@@ -53,3 +53,8 @@ Kept short; the commits and `design/decisions.md` have the detail.
   constraints nor relative pointers).
 - miniquad's logo is gone: `Conf::icon` defaults to `None`, which sets no
   icon (`Icon` stays, for a window that passes its own).
+- `EventHandler::window_focus_event` in place of the "minimized" and
+  "restored" events, which were focus; a keyboard grab is no change of
+  focus (D-108).
+- A keypad key is named by what it does now: `Kp7` while it types, `Home`
+  with Num Lock off (D-109).

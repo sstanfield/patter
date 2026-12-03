@@ -71,11 +71,20 @@ fn x11_focus(event_type: libc::c_int, mode: libc::c_int) -> Option<bool> {
 }
 
 impl X11Display {
+    /// What a key event's key gives with the modifiers and locks the event
+    /// carries (Num Lock among them): its keysym, 0 if it has none.
+    unsafe fn keysym_now(&mut self, event: &mut XKeyEvent) -> u32 {
+        let mut keysym: KeySym = 0;
+        (self.libx11.XLookupString)(event, std::ptr::null_mut(), 0 as libc::c_int, &mut keysym, std::ptr::null_mut());
+        keysym as u32
+    }
+
     unsafe fn process_event(&mut self, event: &mut XEvent, event_handler: &mut dyn EventHandler) {
         match event.type_0 {
             2 => {
                 let keycode = event.xkey.keycode as libc::c_int;
                 let key = keycodes::translate_key(&mut self.libx11, self.display, keycode);
+                let key = super::keypad_now(key, self.keysym_now(&mut event.xkey));
                 let repeat = self.repeated_keycodes[(keycode & 0xff) as usize];
                 self.repeated_keycodes[(keycode & 0xff) as usize] = true;
                 let mods = keycodes::translate_mod(event.xkey.state as libc::c_int);
@@ -98,6 +107,7 @@ impl X11Display {
             3 => {
                 let keycode = event.xkey.keycode;
                 let key = keycodes::translate_key(&mut self.libx11, self.display, keycode as _);
+                let key = super::keypad_now(key, self.keysym_now(&mut event.xkey));
                 self.repeated_keycodes[(keycode & 0xff) as usize] = false;
                 let mods = keycodes::translate_mod(event.xkey.state as libc::c_int);
                 event_handler.key_up_event(key, mods);

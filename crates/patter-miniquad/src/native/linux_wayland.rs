@@ -267,10 +267,12 @@ impl KeyboardContext {
         // The keycodes in Miniquad are obtained without modifiers
         let keysym = libxkb.keymap_key_get_sym_without_mod(keymap.xkb_keymap, key + 8);
         let keycode = keycodes::translate_keysym(keysym);
-        events.push(WaylandEvent::KeyDown(keycode, keymods, repeat));
 
         // To obtain the underlying character, we do need to provide the modifiers
         let keysym = (libxkb.xkb_state_key_get_one_sym)(xkb_state, key + 8);
+        // (and to say what a keypad key does now: Num Lock)
+        let keycode = super::keypad_now(keycode, keysym);
+        events.push(WaylandEvent::KeyDown(keycode, keymods, repeat));
         let chr = (libxkb.xkb_keysym_to_utf32)(keysym);
         if chr > 0 {
             if let Some(chr) = char::from_u32(chr) {
@@ -480,6 +482,7 @@ unsafe extern "C" fn keyboard_handle_key(
     // To translate this to an XKB scancode, you must add 8 to the evdev scancode.
     let keysym = libxkb.keymap_key_get_sym_without_mod(xkb_keymap, key + 8);
     let keycode = keycodes::translate_keysym(keysym);
+    let keycode = super::keypad_now(keycode, (libxkb.xkb_state_key_get_one_sym)(xkb_state, key + 8));
     let keymods = display.keymap.get_keymods(libxkb, xkb_state);
     match state {
         0 => {

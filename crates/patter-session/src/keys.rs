@@ -138,7 +138,7 @@ impl Keyboard {
     }
 
     /// A key with the kitty keyboard protocol on (D-71). Text keys alone or
-    /// with Shift (on macOS the keypad's too) type through their text
+    /// with Shift (the keypad's too) type through their text
     /// event (so input methods keep working), unless all keys are to be
     /// escape codes (flag 8); anything else is encoded here.
     fn kitty(&mut self, key: KeyCode, mods: Mods, action: KeyAction, modes: &Modes) -> Option<Vec<u8>> {
@@ -162,24 +162,23 @@ impl Keyboard {
             // it, whatever the flags; the key itself is never reported.
             return None;
         }
-        // macOS has no Num Lock: the keypad always types, so there its keys
-        // are text keys too (kitty sends a key's text unless flag 8 asks
-        // for every key as an escape code; keypad 5 was `CSI 57404 u` to a
-        // shell that pushed flag 1). Elsewhere the key event cannot tell
-        // whether text follows (Num Lock off: none does), and the key stays
-        // an escape code.
-        let keypad_types = self.option_as_alt.is_some()
-            && matches!(
-                key,
-                KeyCode::KpDigit(_)
-                    | KeyCode::KpDecimal
-                    | KeyCode::KpDivide
-                    | KeyCode::KpMultiply
-                    | KeyCode::KpSubtract
-                    | KeyCode::KpAdd
-                    | KeyCode::KpEqual
-            )
-            && !effective.ctrl
+        // A keypad key that is a digit or a sign types, so it is a text key
+        // too (kitty sends a key's text unless flag 8 asks for every key
+        // as an escape code; keypad 5 was `CSI 57404 u` to a shell that
+        // pushed flag 1). macOS has no Num Lock: its keypad always types.
+        // On X11 and Wayland the platform names the key by what it does
+        // now (D-109): with Num Lock off it is Home or an arrow and never
+        // comes here as a keypad digit.
+        let keypad_types = matches!(
+            key,
+            KeyCode::KpDigit(_)
+                | KeyCode::KpDecimal
+                | KeyCode::KpDivide
+                | KeyCode::KpMultiply
+                | KeyCode::KpSubtract
+                | KeyCode::KpAdd
+                | KeyCode::KpEqual
+        ) && !effective.ctrl
             && !effective.alt
             && !effective.logo;
         if (text_key || keypad_types) && flags & 8 == 0 && action != KeyAction::Release {
@@ -461,13 +460,14 @@ mod tests {
 
     /// Kitty protocol without flag 8: a key that types sends what it types
     /// (kitty: text goes as it is unless every key is to be an escape
-    /// code). On macOS the keypad always types (no Num Lock): its keys are
-    /// left to their text events, as letters are (the layout decides what
-    /// the decimal key is), and only their release, a chord, or flag 8
-    /// makes an escape code. On Linux the key event cannot tell whether
-    /// text follows (Num Lock off: none), so the escape code stays.
+    /// code). A keypad digit or sign types: it is left to its text event,
+    /// as letters are (the layout decides what the decimal key is), and
+    /// only its release, a chord, or flag 8 makes an escape code. That is
+    /// so on macOS (no Num Lock) and on Linux, where the key arrives as a
+    /// keypad digit only while it types (D-109; it once could not be told
+    /// from Home, and the escape code was sent, Num Lock on or off).
     #[test]
-    fn kitty_keypad_types_on_macos() {
+    fn kitty_keypad_types() {
         let one = Modes { kitty_keyboard: 1, ..Modes::default() };
         let mut mac = kb(MAC);
         let out = mac.key(KeyCode::KpDigit(5), m(""), false, NO, &one);
@@ -489,11 +489,16 @@ mod tests {
         // Every key as an escape code (flag 8): the keypad's own number.
         let eight = Modes { kitty_keyboard: 8, ..Modes::default() };
         assert_eq!(mac.key(KeyCode::KpDigit(5), m(""), false, NO, &eight), send(b"\x1b[57404u"));
-        // Linux, Num Lock on or off: the key, used (its text is dropped).
+        // Linux the same: the digit is typed by its text, once.
         let mut linux = kb(LINUX);
         let out = linux.key(KeyCode::KpDigit(5), m(""), false, NO, &one);
-        assert_eq!(out, send(b"\x1b[57404u"));
-        assert!(out.used());
+        assert_eq!(out, Outcome::Nothing);
+        assert!(!out.used(), "the platform must not drop its text");
+        assert_eq!(linux.text('5', m(""), &one), b"5");
+        assert_eq!(linux.key(KeyCode::KpDigit(5), m("c"), false, NO, &one), send(b"\x1b[57404;5u"));
+        assert_eq!(linux.key(KeyCode::KpDigit(5), m(""), false, NO, &eight), send(b"\x1b[57404u"));
+        // Num Lock off, the key is Home there: its own code, as Home's.
+        assert_eq!(linux.key(KeyCode::Home, m(""), false, NO, &one), send(b"\x1b[H"));
     }
 
     /// macOS: Option on keys that type no character stays Alt with the

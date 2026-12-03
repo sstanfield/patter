@@ -2,6 +2,8 @@
 
 use std::sync::mpsc;
 
+use crate::event::KeyCode;
+
 #[derive(Default)]
 pub(crate) struct DroppedFiles {
     pub paths: Vec<std::path::PathBuf>,
@@ -85,6 +87,87 @@ impl Focus {
         }
         self.0 = Some(focused);
         Some(focused)
+    }
+}
+
+/// A keypad key named by what it does at this moment (patter's:
+/// tf-updates.md M-10). `key` is the key by its place (the backends look
+/// that up without modifiers, so the digit keys are `Kp0` to `Kp9` and
+/// `KpDecimal` always); `keysym` is what the key gives with the modifiers
+/// and locks as they are (what Shift does to the keypad is the keyboard
+/// map's choice). With Num Lock off that is `KP_Home`, `KP_Up` and the
+/// rest, the key types nothing, and it is the navigation key: other programs' terminals send Home and the arrows
+/// for it, and upstream said `Kp7` either way, so an application could not
+/// tell a 7 from Home. The middle key (`KP_Begin`) has no `KeyCode`.
+pub(crate) fn keypad_now(key: KeyCode, keysym: u32) -> KeyCode {
+    let digit_key = matches!(
+        key,
+        KeyCode::Kp0
+            | KeyCode::Kp1
+            | KeyCode::Kp2
+            | KeyCode::Kp3
+            | KeyCode::Kp4
+            | KeyCode::Kp5
+            | KeyCode::Kp6
+            | KeyCode::Kp7
+            | KeyCode::Kp8
+            | KeyCode::Kp9
+            | KeyCode::KpDecimal
+    );
+    if !digit_key {
+        return key;
+    }
+    // X11's keysymdef.h and xkbcommon-keysyms.h: XK_KP_Home to XK_KP_Delete.
+    match keysym {
+        0xff95 => KeyCode::Home,
+        0xff96 => KeyCode::Left,
+        0xff97 => KeyCode::Up,
+        0xff98 => KeyCode::Right,
+        0xff99 => KeyCode::Down,
+        0xff9a => KeyCode::PageUp,
+        0xff9b => KeyCode::PageDown,
+        0xff9c => KeyCode::End,
+        0xff9d => KeyCode::Unknown,
+        0xff9e => KeyCode::Insert,
+        0xff9f => KeyCode::Delete,
+        _ => key,
+    }
+}
+
+#[cfg(test)]
+mod keypad_tests {
+    use super::keypad_now;
+    use crate::event::KeyCode;
+
+    #[test]
+    fn a_keypad_key_is_what_it_does_now() {
+        // Num Lock on: the keysym is the digit's (XK_KP_7 is 0xffb7,
+        // XK_KP_Decimal 0xffae), and the key is the keypad's.
+        assert_eq!(keypad_now(KeyCode::Kp7, 0xffb7), KeyCode::Kp7);
+        assert_eq!(keypad_now(KeyCode::KpDecimal, 0xffae), KeyCode::KpDecimal);
+        // Num Lock off: the navigation keys, as printed on the keypad.
+        let off = [
+            (KeyCode::Kp7, 0xff95, KeyCode::Home),
+            (KeyCode::Kp4, 0xff96, KeyCode::Left),
+            (KeyCode::Kp8, 0xff97, KeyCode::Up),
+            (KeyCode::Kp6, 0xff98, KeyCode::Right),
+            (KeyCode::Kp2, 0xff99, KeyCode::Down),
+            (KeyCode::Kp9, 0xff9a, KeyCode::PageUp),
+            (KeyCode::Kp3, 0xff9b, KeyCode::PageDown),
+            (KeyCode::Kp1, 0xff9c, KeyCode::End),
+            (KeyCode::Kp5, 0xff9d, KeyCode::Unknown),
+            (KeyCode::Kp0, 0xff9e, KeyCode::Insert),
+            (KeyCode::KpDecimal, 0xff9f, KeyCode::Delete),
+        ];
+        for (key, keysym, now) in off {
+            assert_eq!(keypad_now(key, keysym), now, "{key:?} with keysym {keysym:#x}");
+        }
+        // The other keypad keys do the same either way, and a key that is
+        // not the keypad's is never renamed.
+        assert_eq!(keypad_now(KeyCode::KpEnter, 0xff8d), KeyCode::KpEnter);
+        assert_eq!(keypad_now(KeyCode::KpAdd, 0xffab), KeyCode::KpAdd);
+        assert_eq!(keypad_now(KeyCode::A, 0xff95), KeyCode::A);
+        assert_eq!(keypad_now(KeyCode::Home, 0xff50), KeyCode::Home);
     }
 }
 

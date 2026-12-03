@@ -1,9 +1,9 @@
 //! A second connection to the X server, for tests that do to a window
 //! what a window manager or a person does (give it the focus, grab the
-//! keyboard). libX11 is loaded by name, as the crate itself loads it:
+//! keyboard, press a key). libX11 is loaded by name, as the crate itself loads it:
 //! nothing links to it.
 
-use std::ffi::{c_char, c_int, c_ulong, c_void, CString};
+use std::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void, CString};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -16,6 +16,39 @@ type SetInputFocus = unsafe extern "C" fn(*mut c_void, Window, c_int, c_ulong) -
 type GrabKeyboard = unsafe extern "C" fn(*mut c_void, Window, c_int, c_int, c_int, c_ulong) -> c_int;
 type UngrabKeyboard = unsafe extern "C" fn(*mut c_void, c_ulong) -> c_int;
 type Sync = unsafe extern "C" fn(*mut c_void, c_int) -> c_int;
+type KeysymToKeycode = unsafe extern "C" fn(*mut c_void, c_ulong) -> u8;
+type SendEvent = unsafe extern "C" fn(*mut c_void, Window, c_int, c_long, *mut Event) -> c_int;
+
+/// Xlib's `XKeyEvent`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct KeyEvent {
+    kind: c_int,
+    serial: c_ulong,
+    send_event: c_int,
+    display: *mut c_void,
+    window: Window,
+    root: Window,
+    subwindow: Window,
+    time: c_ulong,
+    x: c_int,
+    y: c_int,
+    x_root: c_int,
+    y_root: c_int,
+    state: c_uint,
+    keycode: c_uint,
+    same_screen: c_int,
+}
+
+/// Xlib's `XEvent`: every event's structure, and the size Xlib reads.
+#[repr(C)]
+union Event {
+    key: KeyEvent,
+    pad: [c_long; 24],
+}
+
+/// Mod2, which is Num Lock in the keyboard maps X servers start with.
+pub const NUM_LOCK: c_uint = 1 << 4;
 
 /// The connection and the calls the tests make on it. Used by the thread
 /// that opened it only.
@@ -26,6 +59,8 @@ pub struct X {
     grab_keyboard: GrabKeyboard,
     ungrab_keyboard: UngrabKeyboard,
     sync: Sync,
+    keysym_to_keycode: KeysymToKeycode,
+    send_event: SendEvent,
 }
 
 /// The address of `name` in the library `lib`, or `None`.
@@ -47,7 +82,7 @@ impl X {
         }
         // SAFETY: each address is that of the Xlib function of that name,
         // whose C signature is the type it is given here.
-        let (open, root, set_input_focus, grab_keyboard, ungrab_keyboard, sync) = unsafe {
+        let (open, root, set_input_focus, grab_keyboard, ungrab_keyboard, sync, keysym_to_keycode, send_event) = unsafe {
             (
                 std::mem::transmute::<*mut c_void, OpenDisplay>(symbol(lib, "XOpenDisplay")?),
                 std::mem::transmute::<*mut c_void, RootWindow>(symbol(lib, "XDefaultRootWindow")?),
@@ -55,6 +90,8 @@ impl X {
                 std::mem::transmute::<*mut c_void, GrabKeyboard>(symbol(lib, "XGrabKeyboard")?),
                 std::mem::transmute::<*mut c_void, UngrabKeyboard>(symbol(lib, "XUngrabKeyboard")?),
                 std::mem::transmute::<*mut c_void, Sync>(symbol(lib, "XSync")?),
+                std::mem::transmute::<*mut c_void, KeysymToKeycode>(symbol(lib, "XKeysymToKeycode")?),
+                std::mem::transmute::<*mut c_void, SendEvent>(symbol(lib, "XSendEvent")?),
             )
         };
         // SAFETY: a null name means the display of `DISPLAY`.
@@ -64,7 +101,7 @@ impl X {
         }
         // SAFETY: `display` is the open connection.
         let root = unsafe { root(display) };
-        Some(X { display, root, set_input_focus, grab_keyboard, ungrab_keyboard, sync })
+        Some(X { display, root, set_input_focus, grab_keyboard, ungrab_keyboard, sync, keysym_to_keycode, send_event })
     }
 
     /// Gives `window` the keyboard focus; 0 (`None`) takes it from every
@@ -88,6 +125,50 @@ impl X {
             (self.ungrab_keyboard)(self.display, 0);
             (self.sync)(self.display, 0);
             got
+        }
+    }
+}
+
+impl X {
+    /// The key (its code on this server's keyboard) that gives `keysym` at
+    /// some level; `None` if the keyboard has no such key.
+    pub fn key_for(&self, keysym: c_ulong) -> Option<c_uint> {
+        // SAFETY: the open connection.
+        let code = unsafe { (self.keysym_to_keycode)(self.display, keysym) };
+        (code != 0).then_some(c_uint::from(code))
+    }
+
+    /// Sends `window` a press and a release of the key `keycode` with the
+    /// modifiers and locks of `state`, as if typed (the events are marked
+    /// as sent by a client; the window's own lookup of what the key gives
+    /// is the same).
+    pub fn type_key(&self, window: Window, keycode: c_uint, state: c_uint) {
+        // KeyPress is 2 with KeyPressMask 1; KeyRelease 3 with mask 2.
+        for (kind, mask) in [(2, 1), (3, 2)] {
+            let mut event = Event { pad: [0; 24] };
+            event.key = KeyEvent {
+                kind,
+                serial: 0,
+                send_event: 1,
+                display: self.display,
+                window,
+                root: self.root,
+                subwindow: 0,
+                time: 0,
+                x: 1,
+                y: 1,
+                x_root: 1,
+                y_root: 1,
+                state,
+                keycode,
+                same_screen: 1,
+            };
+            // SAFETY: the open connection, and an event of the size and
+            // layout Xlib reads, alive for the call.
+            unsafe {
+                (self.send_event)(self.display, window, 0, mask, &mut event);
+                (self.sync)(self.display, 0);
+            }
         }
     }
 }
