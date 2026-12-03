@@ -10,10 +10,11 @@ line under "At a glance"; their write-ups are removed.*
 OpenGL (`VENDORED.md` there says where it came from). patter no longer
 depends on the crate from crates.io, so the miniquad items below (M-n) are
 patter's own to fix, in its tree. They stay listed here until they are
-fixed. Fixed in the copy so far: M-1 and M-9 (the event loop waits and any
-thread can wake it, D-105; see "Done" below). The other change made to the
-copy is that the X11 clipboard's text, a `static mut` upstream, is behind a
-lock.
+fixed. Fixed in the copy so far (see "Done" below): M-1 and M-9 (the event
+loop waits and any thread can wake it, D-105), M-2 (the title, D-106), M-3
+(focus, D-108), M-10 (the keypad, D-109) and M-7 (texture deletion,
+D-110). Open: M-4, which blocks nothing. The copy's other changes are in
+its `VENDORED.md`.
 
 The items also still describe upstream miniquad 0.4.11, which Turbo
 Ferret's demo backend (`turbo-ferret-miniquad`) uses and stays on, should
@@ -34,7 +35,6 @@ Open, most important first:
 |---|---|---|
 | T-7 | Fonts over shared or mapped bytes | memory: 295 MB resident once an Apple emoji is shown (85 MB without); index scans peak at 440 MB |
 | M-8 | macOS activation and the "minimized" events | not patter's any more: the macOS fallback is gone (D-104). Upstream only |
-| M-7 | `delete_texture` leaves a stale binding | nothing (patter never deletes textures) |
 | M-4 | Scale-factor change event | nothing (patter checks on resize) |
 | M-5, M-6 | PRIMARY / clipboard, IME preedit | nothing in patter now; Turbo Ferret's own use |
 | T-6 | Small font items (UI face in a `.ttc`, name language, copies) | nothing |
@@ -42,7 +42,7 @@ Open, most important first:
 | U-1 to U-5, U-8, U-9 | Turbo Ferret UI papercuts (U-1 now also: shortcuts in menu items; U-8: a message window to read; U-9: a menu opened low loses its top) | nothing (workarounds in `popups.rs`) |
 
 Done (kept here as one line each; the details are in Turbo Ferret's
-`design/decisions-and-status.md` and patter's D-65 and D-105 to D-109):
+`design/decisions-and-status.md` and patter's D-65 and D-105 to D-110):
 
 - **T-2** OS/2, post and name tables, **T-3** faces of a `.ttc`, **T-4** CFF
   outlines, **T-5** color glyphs (sbix, CBDT, COLR v0), **U-7** UI fallback
@@ -72,6 +72,12 @@ Done (kept here as one line each; the details are in Turbo Ferret's
   by what it does now (D-109, 2026-12-03; `keypad_now` in `native.rs`):
   `Kp7` while it types a 7, `Home` with Num Lock off, on X11 and Wayland.
   Upstream says `Kp7` either way.
+- **M-7** `delete_texture` left the texture's name in the binding cache:
+  in patter's copy, `GlCache::forget_texture` (D-110, 2026-12-03); the
+  OpenGL renderer deletes what it no longer uses. Upstream still has it
+  (the `clear_texture_bindings` call in `delete_texture` is commented
+  out); Turbo Ferret's own renderer works around it since `7c44927` by
+  leaving its white texture bound after each submission.
 
 ## Show stoppers
 
@@ -93,24 +99,6 @@ the font size (`PLAN.md` 8.2). **Now.** patter checks `dpi_scale()` on every
 resize event (X11 has a single scale; on macOS, where miniquad sends one
 when the backing scale changes, patter no longer uses it). **Change.** A
 `scale_changed_event(scale)` would make this explicit.
-
-### M-7 `delete_texture` leaves a stale binding cache entry (miniquad GL backend)
-
-**Bug.** `GlContext::delete_texture` deletes the GL texture but leaves its
-name in the texture binding cache (`cache.clear_texture_bindings()` is
-commented out there). GL reuses freed names, so the next texture created can
-get the same name; the cache then believes it is bound, skips
-`glBindTexture`, and the new texture's storage and uploads go to whatever is
-really bound. Symptoms: "texture unloadable" from macOS's GL, glyphs
-missing or wrong after a font change. Found by patter's GPU check (which
-recreates textures for every scene). **Now.** patter never deletes a
-texture: atlas pages and offscreen targets are reused when their size
-matches, other textures are kept unused (`MiniquadRenderer::retired`).
-**Change.** In `delete_texture`, reset every cache slot holding that name
-(or call `clear_texture_bindings`); the same check is worth doing for
-buffers and render passes. Turbo Ferret's own renderer works around it
-since `7c44927` (it leaves its white texture bound after each submission);
-the miniquad bug itself is still there.
 
 ### M-8 macOS activation and the "minimized" events (miniquad)
 

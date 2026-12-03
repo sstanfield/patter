@@ -564,8 +564,10 @@ without modifiers for its place and with them for its keysym).
 `tests/input.rs` checks both on X11 over a second connection to the
 server (`tests/x11/mod.rs` loads libX11 by name: it gives and takes the
 focus, grabs the keyboard, sends key events with and without Num Lock).
-The open items (`delete_texture`, the scale event: tf-updates.md M-7,
-M-4) are to be fixed here, each with its test. From macOS the crate is type-checked and linted with
+`delete_texture` takes the texture out of the binding cache (D-110;
+`tests/texture.rs` draws with one texture, deletes it, makes another and
+reads it back). Open: the scale event (tf-updates.md M-4, which blocks
+nothing). From macOS the crate is type-checked and linted with
 
 ```sh
 cargo clippy --target x86_64-unknown-linux-gnu -p patter-miniquad -p patter-platform -p patter-render-miniquad -p patter --all-targets -- -D warnings
@@ -1172,9 +1174,11 @@ macOS).
   Whether a key's text is typed is the platform's decision, from what
   `App::event` returned for the key (D-53): never drop text in the app,
   since text can arrive with no key (input methods).
-- **Never `delete_texture`** in the miniquad renderer: the GL backend's
-  binding cache keeps the dead name and the next texture is never bound
-  (tf-updates.md M-7). Reuse or retire textures.
+- **Deleting a GL object** in the copy's GL layer must take its name out
+  of the binding cache (`GlCache::forget_texture`, D-110): GL reuses the
+  name, and a cache that still says it is bound skips the bind for the
+  next texture. The renderer deletes atlas pages, popup bitmaps and
+  offscreen targets it no longer uses (it kept them all until D-110).
 - **Shader changes** must keep `examples/check.rs` exact; the soft renderer
   is the specification. Integer-valued float arithmetic is exact, so write
   shader formulas over whole pixels as the soft renderer does.

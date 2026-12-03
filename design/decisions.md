@@ -2961,6 +2961,31 @@ is written and not run. patter 0.4.5, pitter 0.6.2 (`patter-session` is
 in both; pitter's own keys come from the outer terminal and do not
 change).
 
+**D-110 A deleted texture leaves the binding cache, and the OpenGL
+renderer frees what it no longer uses** (closes tf-updates.md M-7).
+OpenGL gives a deleted texture's name to the next texture made. The GL
+layer's cache of bound textures kept the dead name, so `bind_texture`
+skipped the bind for the new one, and its storage and pixels went to
+whatever was really bound: glyphs missing or wrong after a font change,
+found by the GPU check at M3. patter's renderer therefore never deleted
+a texture (`retired`): every atlas page of an old size, every popup
+bitmap and every offscreen target stayed until the program ended.
+
+- `GlCache::forget_texture` takes the name out of every slot and out of
+  the stored binding; `delete_texture` calls it (upstream has
+  `clear_texture_bindings` there, commented out). Deleting the render
+  pass that is the current one clears that too.
+- The renderer deletes atlas pages, popup bitmaps and offscreen passes
+  when they are replaced; `retired` and `retired_passes` are gone.
+- Tests: `crates/patter-miniquad/tests/texture.rs` draws with one
+  texture so that it is the bound one, deletes it, makes a second and
+  reads it back (all zeros without the fix, under Xvfb); the OpenGL
+  check against the software renderer, which makes new pages and targets
+  for every scene, passes with real deletion (difference 0).
+- Not done: the texture table itself (`Textures`, a `Vec`) never
+  shrinks, a few words per texture ever made. For the copy's review.
+  patter 0.4.6.
+
 ## Review (2026-12-01, after M8)
 
 Four independent reviewers (core resize and reflow; fonts; renderers and

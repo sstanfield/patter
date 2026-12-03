@@ -35,8 +35,8 @@ see what he has not pushed yet.
   fourth review changed). His reports come back as bug fixes; record each
   in `design/decisions.md` next to the decision it touches. He uses patter
   and pitter daily on the Mac.
-- **Versions:** patter 0.4.5, pitter 0.6.2 (each has its own; see "Rules").
-- **miniquad is patter's own now** (2026-12-03, D-102 to D-109, "miniquad
+- **Versions:** patter 0.4.6, pitter 0.6.2 (each has its own; see "Rules").
+- **miniquad is patter's own now** (2026-12-03, D-102 to D-110, "miniquad
   in the tree" in `design/decisions.md`): `crates/patter-miniquad` is
   miniquad 0.4.11 cut down to X11 and Wayland (Android, iOS, wasm, Windows
   and macOS removed; the macOS fallback `PATTER_BACKEND=miniquad` is gone
@@ -53,8 +53,9 @@ see what he has not pushed yet.
   keyboard grabs of a window manager's chords (D-108, M-3 closed), and
   a keypad key is named by what it does: digits type under the kitty
   protocol, and with Num Lock off the keypad is Home and the arrows
-  (D-109, M-10 closed). Still open in the copy: texture deletion (M-7),
-  the scale event (M-4); then its review (`unsafe` blocks
+  (D-109, M-10 closed). A deleted texture leaves the binding cache, so
+  the OpenGL renderer frees what it no longer uses (D-110, M-7 closed).
+  Still open in the copy: the scale event (M-4, blocks nothing); then its review (`unsafe` blocks
   without `// SAFETY:`, the lints allowed by name in its `lib.rs`,
   edition 2018).
   Wayland can be tested on the Linux machine once Steve installs a
@@ -196,6 +197,7 @@ xvfb-run -a cargo test -p patter-platform primary -- --nocapture   # Linux: the 
 xvfb-run -a cargo test -p patter-miniquad --test wake         # Linux: a waiting event loop woken from another thread, idle in between (opens a window: skips without a display)
 xvfb-run -a cargo test -p patter-miniquad --test title        # Linux: the title changed while the window is open (needs xwininfo)
 xvfb-run -a cargo test -p patter-miniquad --test input        # Linux: focus and the keypad, driven over a second X connection (needs xwininfo)
+xvfb-run -a cargo test -p patter-miniquad --test texture      # Linux: a texture made after another was deleted holds its own pixels (a GL context under Xvfb)
 cargo +nightly fuzz run advance -- -max_len=4096             # in crates/patter-vt/fuzz; seed corpus/advance from tests/corpus
 ```
 
@@ -318,9 +320,12 @@ tests that name them), `KEY_GAP_MS` (pitter's `measure`).
    a key; the platform then drops its text (and on macOS keeps it from
    input methods). Never drop text in the app: input methods send text with
    no key (D-53).
-12. **Never delete a miniquad texture** (OpenGL renderer; `delete_texture` leaves a stale
-   binding-cache entry and the next texture with the reused GL name is never
-   bound: tf-updates.md M-7). Reuse or retire it (`MiniquadRenderer::retired`).
+12. **OpenGL gives a deleted object's name to the next one**, and the
+   copy's GL layer keeps a cache of what is bound (`graphics/gl/cache.rs`).
+   Whatever deletes a GL object must take its name out of that cache
+   (`GlCache::forget_texture`), or the next object with the name is never
+   bound and its pixels go elsewhere (upstream's `delete_texture` did not:
+   D-110; the renderer kept every texture for good until then).
 13. **Turbo Ferret's `Ui` is single-threaded and not re-entrant from its
    own handlers.** Listeners only queue `UiEvent`s; the app acts after the
    UI call returned (`app/ui.rs` `handle_ui_events`). A popup's key answer
