@@ -27,7 +27,11 @@ pub fn translate_keysym(keysym: xkb_keysym_t) -> KeyCode {
         65507 => KeyCode::LeftControl,
         65508 => KeyCode::RightControl,
         65511 | 65513 => KeyCode::LeftAlt,
-        65406 | 65027 | 65512 | 65514 => KeyCode::RightAlt,
+        // Alt_R and Meta_R. Not Mode_switch (65406) and ISO_Level3_Shift
+        // (65027), which upstream had here too: AltGr chooses a key's
+        // third symbol and is no Alt (a click with AltGr held was an
+        // Alt+click; as on X11, D-117).
+        65512 | 65514 => KeyCode::RightAlt,
         65515 => KeyCode::LeftSuper,
         65516 => KeyCode::RightSuper,
         65383 => KeyCode::Menu,
@@ -140,5 +144,20 @@ pub fn translate_keysym(keysym: xkb_keysym_t) -> KeyCode {
         47 => KeyCode::Slash,
         60 => KeyCode::World1,
         _ => KeyCode::Unknown,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// By hand from xkbcommon-keysyms.h: XK_Alt_R 0xffea, XK_Meta_R
+    /// 0xffe8, XK_ISO_Level3_Shift 0xfe03, XK_Mode_switch 0xff7e.
+    #[test]
+    fn altgr_is_no_alt() {
+        assert_eq!(translate_keysym(0xffea), KeyCode::RightAlt);
+        assert_eq!(translate_keysym(0xffe8), KeyCode::RightAlt);
+        assert_eq!(translate_keysym(0xfe03), KeyCode::Unknown);
+        assert_eq!(translate_keysym(0xff7e), KeyCode::Unknown);
     }
 }
