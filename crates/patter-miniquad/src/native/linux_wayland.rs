@@ -37,11 +37,25 @@ fn wl_fixed_to_double(f: i32) -> f32 {
 // than it has ends the connection.
 const WL_COMPOSITOR_WANTED: u32 = 3;
 const WL_OUTPUT_WANTED: u32 = 3;
-const WL_SEAT_WANTED: u32 = 4;
+// The seat at 8: from 5 the pointer's events come in frames, with the
+// wheel's notches (`axis_discrete`, which 8 replaces with
+// `axis_value120`). Its 9 adds an event the window has no use for.
+// Every event of these versions has its place in the listeners (the
+// devices' listener structs are as long as wayland.xml's interfaces).
+const WL_SEAT_WANTED: u32 = 8;
 const WL_DATA_DEVICE_MANAGER_WANTED: u32 = 3;
 // 2 for the toplevel's tiled states, which say that its size is the
 // compositor's (`set_window_size`); 1 has no word for tiled.
 const XDG_WM_BASE_WANTED: u32 = 2;
+
+/// `wl_pointer.frame` and the wheel's notches came with version 5.
+const POINTER_FRAMES_SINCE: u32 = 5;
+/// What a wheel's notch is worth in `wl_pointer.axis`, where the
+/// compositor does not count notches (a seat before version 5, and
+/// smooth scrolling, a touchpad's): most compositors send 10, some 15.
+const AXIS_PER_NOTCH: f32 = 10.0;
+/// `wl_pointer.axis_value120`: 120 a notch.
+const VALUE120_PER_NOTCH: f32 = 120.0;
 
 /// `wl_surface.set_buffer_scale` and the devices' `release` came with
 /// version 3 of their interfaces.
@@ -434,6 +448,8 @@ impl WaylandPayload {
             if !pointer.is_null() {
                 (self.client.wl_proxy_add_listener)(pointer as _, &POINTER_LISTENER as *const _ as _, data);
                 self.pointer_context.pointer = pointer;
+                self.pointer_context.frames = (self.client.wl_proxy_get_version)(pointer as _) >= POINTER_FRAMES_SINCE;
+                self.pointer_context.axes = Default::default();
                 self.init_pointer_context();
             }
         } else if !has && !self.pointer_context.pointer.is_null() {
@@ -868,7 +884,47 @@ struct PointerContext {
     queued_cursor_icon: Option<Option<crate::CursorIcon>>,
     cursor_shape_manager: *mut extensions::cursor::wp_cursor_shape_manager_v1,
     cursor_shape_device: *mut extensions::cursor::wp_cursor_shape_device_v1,
+    /// The pointer's events come in frames (version 5 on): the wheel's
+    /// motion is told at the end of each, in the notches it says.
+    frames: bool,
+    /// The wheel's motion in the frame so far: vertical, horizontal.
+    axes: [Axis; 2],
 }
+
+/// What a frame of the pointer's events says of the wheel on one axis.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+struct Axis {
+    /// `wl_pointer.axis`: in the compositor's units, about 10 or 15 a
+    /// notch, or a touchpad's smooth motion.
+    value: Option<f32>,
+    /// `wl_pointer.axis_discrete` (versions 5 to 7): notches.
+    discrete: Option<i32>,
+    /// `wl_pointer.axis_value120` (version 8 on): 120 a notch.
+    value120: Option<i32>,
+}
+
+impl Axis {
+    /// The motion in notches: as the compositor counted them where it did
+    /// (a wheel's), else the value at `AXIS_PER_NOTCH` (smooth scrolling).
+    fn notches(&self) -> Option<f32> {
+        match (self.value120, self.discrete, self.value) {
+            (Some(value120), _, _) => Some(value120 as f32 / VALUE120_PER_NOTCH),
+            (None, Some(discrete), _) => Some(discrete as f32),
+            (None, None, Some(value)) => Some(value / AXIS_PER_NOTCH),
+            (None, None, None) => None,
+        }
+    }
+}
+
+/// The wheel event for a frame's axes, (dx, dy) in notches, if the wheel
+/// moved. Wayland's vertical axis grows downwards, the application's up.
+fn wheel([vertical, horizontal]: [Axis; 2]) -> Option<(f32, f32)> {
+    match (horizontal.notches(), vertical.notches()) {
+        (None, None) => None,
+        (dx, dy) => Some((dx.unwrap_or(0.0), dy.map_or(0.0, |dy| -dy))),
+    }
+}
+
 impl PointerContext {
     fn new() -> Self {
         Self {
@@ -879,7 +935,15 @@ impl PointerContext {
             queued_cursor_icon: None,
             cursor_shape_manager: std::ptr::null_mut(),
             cursor_shape_device: std::ptr::null_mut(),
+            frames: false,
+            axes: [Axis::default(); 2],
         }
+    }
+
+    /// The axis `axis` of the frame so far (`wl_pointer.axis`'s enum),
+    /// `None` for one this window does not know.
+    fn axis(&mut self, axis: wl_pointer_axis) -> Option<&mut Axis> {
+        self.axes.get_mut(axis as usize)
     }
     unsafe fn set_cursor_with_serial(
         &mut self,
@@ -948,6 +1012,11 @@ static POINTER_LISTENER: wl_pointer_listener = wl_pointer_listener {
     motion: pointer_handle_motion,
     button: pointer_handle_button,
     axis: pointer_handle_axis,
+    frame: pointer_handle_frame,
+    axis_discrete: pointer_handle_axis_discrete,
+    axis_value120: pointer_handle_axis_value120,
+    // `axis_source`, `axis_stop`: the notches say what the window needs;
+    // `axis_relative_direction` is version 9's, not bound.
     ..wl_pointer_listener::dummy()
 };
 static TOUCH_LISTENER: wl_touch_listener = wl_touch_listener {
@@ -1181,24 +1250,60 @@ unsafe extern "C" fn pointer_handle_button(
         display.events.push(WaylandEvent::PointerButton(button, state == 1, x, y));
     }
 }
+// The wheel, in notches as X11's (one a notch; upstream told the axis
+// value, which patter took at 10 a notch, and compositors send 10 or 15).
+// From version 5 the value comes in a frame with the notches the
+// compositor counted, and the frame's end tells it; before, each value is
+// told as it comes (https://wayland-book.com/seat/pointer.html).
 unsafe extern "C" fn pointer_handle_axis(
     data: *mut ::core::ffi::c_void,
-    _wl_pointer: *mut wl_pointer,
+    wl_pointer: *mut wl_pointer,
     _time: u32,
-    axis: u32,
-    value: i32,
+    axis: wl_pointer_axis,
+    value: wl_fixed_t,
 ) {
     let display: &mut WaylandPayload = &mut *(data as *mut _);
-    let mut value = wl_fixed_to_double(value);
-    // https://wayland-book.com/seat/pointer.html
-    if axis == 0 {
-        // Vertical scroll
-        // Wayland defines the direction differently to miniquad so lets flip it
-        value = -value;
-        display.events.push(WaylandEvent::PointerAxis(0.0, value));
-    } else if axis == 1 {
-        // Horizontal scroll
-        display.events.push(WaylandEvent::PointerAxis(value, 0.0));
+    let frames = display.pointer_context.frames;
+    let Some(sum) = display.pointer_context.axis(axis) else { return };
+    *sum.value.get_or_insert(0.0) += wl_fixed_to_double(value);
+    if !frames {
+        pointer_handle_frame(data, wl_pointer);
+    }
+}
+
+unsafe extern "C" fn pointer_handle_axis_discrete(
+    data: *mut ::core::ffi::c_void,
+    _wl_pointer: *mut wl_pointer,
+    axis: wl_pointer_axis,
+    discrete: core::ffi::c_int,
+) {
+    let display: &mut WaylandPayload = &mut *(data as *mut _);
+    if let Some(sum) = display.pointer_context.axis(axis) {
+        let notches = sum.discrete.get_or_insert(0);
+        *notches = notches.saturating_add(discrete);
+    }
+}
+
+unsafe extern "C" fn pointer_handle_axis_value120(
+    data: *mut ::core::ffi::c_void,
+    _wl_pointer: *mut wl_pointer,
+    axis: wl_pointer_axis,
+    value120: core::ffi::c_int,
+) {
+    let display: &mut WaylandPayload = &mut *(data as *mut _);
+    if let Some(sum) = display.pointer_context.axis(axis) {
+        let parts = sum.value120.get_or_insert(0);
+        *parts = parts.saturating_add(value120);
+    }
+}
+
+// The end of a frame of the pointer's events: the wheel's motion in it is
+// told, if it moved (a touchpad's `axis_stop` alone moves nothing).
+unsafe extern "C" fn pointer_handle_frame(data: *mut ::core::ffi::c_void, _wl_pointer: *mut wl_pointer) {
+    let display: &mut WaylandPayload = &mut *(data as *mut _);
+    let axes = std::mem::take(&mut display.pointer_context.axes);
+    if let Some((dx, dy)) = wheel(axes) {
+        display.events.push(WaylandEvent::PointerAxis(dx, dy));
     }
 }
 
@@ -1259,8 +1364,12 @@ unsafe extern "C" fn touch_handle_down(
 ) {
     let display: &mut WaylandPayload = &mut *(data as *mut _);
     display.last_serial = Some(serial);
-    display.focused_window = surface;
-    if display.focused_window == display.surface {
+    // A touch is the window's from a down on its surface to its end; one
+    // on another (libdecor's title bar, the fallback borders) is not. The
+    // pointer's surface is the pointer's: a touch set it, and the window
+    // then heard no motion of the pointer, and no end of a touch while the
+    // pointer was elsewhere.
+    if surface == display.surface {
         let scale = display.scale as f32;
         let x = wl_fixed_to_double(x) * scale;
         let y = wl_fixed_to_double(y) * scale;
@@ -1278,11 +1387,11 @@ unsafe extern "C" fn touch_handle_motion(
     y: wl_fixed_t,
 ) {
     let display: &mut WaylandPayload = &mut *(data as *mut _);
-    if display.focused_window == display.surface {
-        let scale = display.scale as f32;
-        let x = wl_fixed_to_double(x) * scale;
-        let y = wl_fixed_to_double(y) * scale;
-        display.touch_positions.insert(id, (x, y));
+    let scale = display.scale as f32;
+    // A touch that went down on the window (`touch_handle_down`).
+    if let Some(place) = display.touch_positions.get_mut(&id) {
+        let (x, y) = (wl_fixed_to_double(x) * scale, wl_fixed_to_double(y) * scale);
+        *place = (x, y);
         display.events.push(WaylandEvent::Touch(crate::TouchPhase::Moved, id as _, x, y));
     }
 }
@@ -1295,10 +1404,8 @@ unsafe extern "C" fn touch_handle_up(
     id: core::ffi::c_int,
 ) {
     let display: &mut WaylandPayload = &mut *(data as *mut _);
-    if display.focused_window == display.surface {
-        if let Some((x, y)) = display.touch_positions.remove(&id) {
-            display.events.push(WaylandEvent::Touch(crate::TouchPhase::Ended, id as _, x, y));
-        }
+    if let Some((x, y)) = display.touch_positions.remove(&id) {
+        display.events.push(WaylandEvent::Touch(crate::TouchPhase::Ended, id as _, x, y));
     }
 }
 
@@ -3043,6 +3150,249 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         done()
+    }
+
+    // wl_pointer's events, by opcode (wayland.xml).
+    const POINTER_ENTER: u16 = 0;
+    const POINTER_LEAVE: u16 = 1;
+    const POINTER_MOTION: u16 = 2;
+    const POINTER_AXIS: u16 = 4;
+    const POINTER_FRAME: u16 = 5;
+    const POINTER_AXIS_SOURCE: u16 = 6;
+    const POINTER_AXIS_STOP: u16 = 7;
+    const POINTER_AXIS_DISCRETE: u16 = 8;
+    const POINTER_AXIS_VALUE120: u16 = 9;
+    // wl_pointer.axis and wl_pointer.axis_source.
+    const VERTICAL: u32 = 0;
+    const HORIZONTAL: u32 = 1;
+    const SOURCE_WHEEL: u32 = 0;
+    const SOURCE_FINGER: u32 = 1;
+
+    /// The seat has a pointer, and it is over the window; its id.
+    fn pointer_over_window(c: &mut Client, comp: &Compositor) -> u32 {
+        c.seat(comp, POINTER);
+        let (pointer, surface) = (c.id(c.p.pointer_context.pointer), c.id(c.p.surface));
+        comp.event(pointer, POINTER_ENTER, &[U(1), U(surface), Fixed(10.0), Fixed(10.0)]);
+        c.turn();
+        assert_eq!(c.told(), Vec::<String>::new());
+        pointer
+    }
+
+    /// The wheel is told in notches, as on X11 (one a notch). A seat
+    /// before version 5 says nothing of notches: its axis value is taken
+    /// at ten a notch, what most compositors send for one (some send 15).
+    #[test]
+    fn the_wheel_of_a_seat_before_version_5_is_ten_a_notch() {
+        alone("the_wheel_of_a_seat_before_version_5_is_ten_a_notch", || {
+            let (mut c, mut comp) = connect(&[("wl_compositor", 4), ("wl_seat", 4)]);
+            c.flush();
+            let registry = c.id(c.p.registry);
+            assert_eq!(bound_version(&comp.requests(100), registry, "wl_seat"), Some(4));
+            let pointer = pointer_over_window(&mut c, &comp);
+            comp.event(pointer, POINTER_AXIS, &[U(0), U(VERTICAL), Fixed(10.0)]);
+            c.turn();
+            assert_eq!(c.told(), ["wheel 0 -1"], "a notch down");
+            comp.event(pointer, POINTER_AXIS, &[U(0), U(HORIZONTAL), Fixed(-15.0)]);
+            c.turn();
+            assert_eq!(c.told(), ["wheel -1.5 0"], "15 to the left");
+        });
+    }
+
+    /// A seat of version 5 to 7 says how many notches the wheel turned
+    /// (`axis_discrete`), with the axis value, in a frame of events. The
+    /// notches are told, once the frame is over, whatever the value: a
+    /// compositor that sends 15 a notch scrolled a notch and a half.
+    /// (The seat was bound at version 4, which has neither.)
+    #[test]
+    fn the_wheel_counts_the_notches_of_axis_discrete() {
+        alone("the_wheel_counts_the_notches_of_axis_discrete", || {
+            let (mut c, mut comp) = connect(&[("wl_compositor", 4), ("wl_seat", 7)]);
+            c.flush();
+            let registry = c.id(c.p.registry);
+            assert_eq!(bound_version(&comp.requests(100), registry, "wl_seat"), Some(7));
+            let pointer = pointer_over_window(&mut c, &comp);
+
+            comp.event(pointer, POINTER_AXIS_SOURCE, &[U(SOURCE_WHEEL)]);
+            comp.event(pointer, POINTER_AXIS_DISCRETE, &[U(VERTICAL), I(1)]);
+            comp.event(pointer, POINTER_AXIS, &[U(0), U(VERTICAL), Fixed(15.0)]);
+            c.turn();
+            assert_eq!(c.told(), Vec::<String>::new(), "nothing before the frame ends");
+            comp.event(pointer, POINTER_FRAME, &[]);
+            c.turn();
+            assert_eq!(c.told(), ["wheel 0 -1"], "a notch down, sent as 15");
+
+            comp.event(pointer, POINTER_AXIS_SOURCE, &[U(SOURCE_WHEEL)]);
+            comp.event(pointer, POINTER_AXIS_DISCRETE, &[U(VERTICAL), I(-2)]);
+            comp.event(pointer, POINTER_AXIS, &[U(0), U(VERTICAL), Fixed(-30.0)]);
+            comp.event(pointer, POINTER_AXIS_DISCRETE, &[U(HORIZONTAL), I(1)]);
+            comp.event(pointer, POINTER_AXIS, &[U(0), U(HORIZONTAL), Fixed(15.0)]);
+            comp.event(pointer, POINTER_FRAME, &[]);
+            c.turn();
+            assert_eq!(c.told(), ["wheel 1 2"], "two notches up and one to the right, in one frame");
+        });
+    }
+
+    /// From version 8 a wheel's turn is in 120ths of a notch
+    /// (`axis_value120`; `axis_discrete` is no longer sent), so a wheel
+    /// that counts finer than notches scrolls by parts of one. The seat is
+    /// bound at 8 where the compositor has more: 9 adds an event the
+    /// window has no use for.
+    #[test]
+    fn the_wheel_counts_the_notches_of_axis_value120() {
+        alone("the_wheel_counts_the_notches_of_axis_value120", || {
+            let (mut c, mut comp) = connect(&[("wl_compositor", 4), ("wl_seat", 9)]);
+            c.flush();
+            let registry = c.id(c.p.registry);
+            assert_eq!(bound_version(&comp.requests(100), registry, "wl_seat"), Some(8));
+            let pointer = pointer_over_window(&mut c, &comp);
+
+            comp.event(pointer, POINTER_AXIS_SOURCE, &[U(SOURCE_WHEEL)]);
+            comp.event(pointer, POINTER_AXIS_VALUE120, &[U(VERTICAL), I(120)]);
+            comp.event(pointer, POINTER_AXIS, &[U(0), U(VERTICAL), Fixed(15.0)]);
+            comp.event(pointer, POINTER_FRAME, &[]);
+            c.turn();
+            assert_eq!(c.told(), ["wheel 0 -1"], "a notch down, sent as 15");
+
+            // A wheel with eight steps a notch, turned two of them.
+            comp.event(pointer, POINTER_AXIS_SOURCE, &[U(SOURCE_WHEEL)]);
+            comp.event(pointer, POINTER_AXIS_VALUE120, &[U(VERTICAL), I(-30)]);
+            comp.event(pointer, POINTER_AXIS, &[U(0), U(VERTICAL), Fixed(-3.75)]);
+            comp.event(pointer, POINTER_FRAME, &[]);
+            c.turn();
+            assert_eq!(c.told(), ["wheel 0 0.25"], "a quarter notch up");
+
+            comp.event(pointer, POINTER_AXIS_SOURCE, &[U(SOURCE_WHEEL)]);
+            comp.event(pointer, POINTER_AXIS_VALUE120, &[U(HORIZONTAL), I(-120)]);
+            comp.event(pointer, POINTER_AXIS, &[U(0), U(HORIZONTAL), Fixed(-10.0)]);
+            comp.event(pointer, POINTER_FRAME, &[]);
+            c.turn();
+            assert_eq!(c.told(), ["wheel -1 0"], "a notch to the left");
+        });
+    }
+
+    /// A touchpad scrolls smoothly: no notches, only values, ended by
+    /// `axis_stop`. It scrolls as it did before notches were counted, at
+    /// ten a notch.
+    #[test]
+    fn a_touchpad_scrolls_smoothly_without_notches() {
+        alone("a_touchpad_scrolls_smoothly_without_notches", || {
+            let (mut c, comp) = connect(&[("wl_compositor", 4), ("wl_seat", 8)]);
+            let pointer = pointer_over_window(&mut c, &comp);
+            comp.event(pointer, POINTER_AXIS_SOURCE, &[U(SOURCE_FINGER)]);
+            comp.event(pointer, POINTER_AXIS, &[U(0), U(VERTICAL), Fixed(4.0)]);
+            comp.event(pointer, POINTER_FRAME, &[]);
+            comp.event(pointer, POINTER_AXIS_SOURCE, &[U(SOURCE_FINGER)]);
+            comp.event(pointer, POINTER_AXIS, &[U(1), U(VERTICAL), Fixed(2.0)]);
+            comp.event(pointer, POINTER_AXIS, &[U(1), U(HORIZONTAL), Fixed(3.0)]);
+            comp.event(pointer, POINTER_FRAME, &[]);
+            comp.event(pointer, POINTER_AXIS_SOURCE, &[U(SOURCE_FINGER)]);
+            comp.event(pointer, POINTER_AXIS_STOP, &[U(2), U(VERTICAL)]);
+            comp.event(pointer, POINTER_FRAME, &[]);
+            c.turn();
+            assert_eq!(c.told(), ["wheel 0 -0.4", "wheel 0.3 -0.2"], "the stop scrolls nothing");
+        });
+    }
+
+    // wl_touch's events, by opcode.
+    const TOUCH_DOWN: u16 = 0;
+    const TOUCH_UP: u16 = 1;
+    const TOUCH_MOTION: u16 = 2;
+    const TOUCH_FRAME: u16 = 3;
+    const TOUCH_CANCEL: u16 = 4;
+
+    /// Sound, and pinned (touch has not met a real compositor: sway
+    /// headless has no touch device to drive). Touches are told down,
+    /// moved and up, each with its id; a cancel ends those still down,
+    /// and so does a seat that no longer has a touch device, which is
+    /// released.
+    #[test]
+    fn touches_are_told_down_moved_up_and_cancelled() {
+        alone("touches_are_told_down_moved_up_and_cancelled", || {
+            let (mut c, mut comp) = connect(&[("wl_compositor", 4), ("wl_seat", 7)]);
+            c.seat(&comp, TOUCH);
+            let (touch, surface) = (c.id(c.p.touch), c.id(c.p.surface));
+            comp.event(touch, TOUCH_DOWN, &[U(5), U(0), U(surface), I(1), Fixed(40.0), Fixed(30.0)]);
+            comp.event(touch, TOUCH_DOWN, &[U(6), U(0), U(surface), I(2), Fixed(100.0), Fixed(50.0)]);
+            comp.event(touch, TOUCH_FRAME, &[]);
+            comp.event(touch, TOUCH_MOTION, &[U(1), I(1), Fixed(42.0), Fixed(31.5)]);
+            comp.event(touch, TOUCH_FRAME, &[]);
+            comp.event(touch, TOUCH_UP, &[U(7), U(2), I(1)]);
+            comp.event(touch, TOUCH_FRAME, &[]);
+            c.turn();
+            assert_eq!(
+                c.told(),
+                ["touch Started 1 40 30", "touch Started 2 100 50", "touch Moved 1 42 31.5", "touch Ended 1 42 31.5"]
+            );
+
+            comp.event(touch, TOUCH_CANCEL, &[]);
+            c.turn();
+            assert_eq!(c.told(), ["touch Cancelled 2 100 50"]);
+            comp.event(touch, TOUCH_UP, &[U(8), U(3), I(2)]);
+            c.turn();
+            assert_eq!(c.told(), Vec::<String>::new(), "a touch cancelled has no end of its own");
+
+            comp.event(touch, TOUCH_DOWN, &[U(9), U(4), U(surface), I(3), Fixed(1.0), Fixed(2.0)]);
+            c.turn();
+            assert_eq!(c.told(), ["touch Started 3 1 2"]);
+            c.flush();
+            comp.requests(100);
+            c.seat(&comp, KEYBOARD);
+            assert_eq!(c.told(), ["touch Cancelled 3 1 2"], "the seat lost its touch screen");
+            assert!(c.p.touch.is_null());
+            c.flush();
+            let released = comp.requests(100).iter().any(|r| r.object == touch && r.opcode == 0);
+            assert!(released, "wl_touch.release");
+            assert_eq!(c.error(), 0);
+        });
+    }
+
+    /// A touch is the window's from its `down` on the window's surface to
+    /// its end, wherever the pointer is; a touch down on another surface
+    /// (libdecor's title bar, the fallback borders) is none of the
+    /// window's. The touch handlers shared the pointer's idea of the
+    /// surface it is over: a touch elsewhere made the window deaf to the
+    /// pointer's motion until it left and came back, and a touch on the
+    /// window ended unheard (and stayed down) when the pointer was over a
+    /// border meanwhile.
+    #[test]
+    fn a_touch_and_the_pointer_each_keep_their_own_surface() {
+        alone("a_touch_and_the_pointer_each_keep_their_own_surface", || {
+            let (mut c, comp) = connect(&[("wl_compositor", 4), ("wl_seat", 7)]);
+            c.seat(&comp, POINTER | TOUCH);
+            // SAFETY: as `run` makes its surface, on the live compositor.
+            let border: *mut wl_surface = unsafe {
+                wl_request_constructor!(
+                    c.p.client,
+                    c.p.compositor,
+                    WL_COMPOSITOR_CREATE_SURFACE,
+                    c.p.client.wl_surface_interface
+                )
+            };
+            let (pointer, touch) = (c.id(c.p.pointer_context.pointer), c.id(c.p.touch));
+            let (surface, border) = (c.id(c.p.surface), c.id(border));
+
+            comp.event(pointer, POINTER_ENTER, &[U(1), U(surface), Fixed(10.0), Fixed(10.0)]);
+            comp.event(touch, TOUCH_DOWN, &[U(2), U(0), U(border), I(1), Fixed(5.0), Fixed(5.0)]);
+            comp.event(touch, TOUCH_FRAME, &[]);
+            comp.event(pointer, POINTER_MOTION, &[U(1), Fixed(11.0), Fixed(10.0)]);
+            comp.event(touch, TOUCH_UP, &[U(3), U(2), I(1)]);
+            comp.event(touch, TOUCH_FRAME, &[]);
+            c.turn();
+            assert_eq!(c.told(), ["motion 11 10"], "a touch on the border, the pointer moving over the window");
+
+            comp.event(touch, TOUCH_DOWN, &[U(4), U(3), U(surface), I(2), Fixed(40.0), Fixed(30.0)]);
+            comp.event(pointer, POINTER_LEAVE, &[U(5), U(surface)]);
+            comp.event(pointer, POINTER_ENTER, &[U(6), U(border), Fixed(1.0), Fixed(1.0)]);
+            comp.event(touch, TOUCH_MOTION, &[U(4), I(2), Fixed(41.0), Fixed(30.0)]);
+            comp.event(touch, TOUCH_UP, &[U(7), U(5), I(2)]);
+            comp.event(pointer, POINTER_MOTION, &[U(6), Fixed(2.0), Fixed(1.0)]);
+            c.turn();
+            assert_eq!(
+                c.told(),
+                ["touch Started 2 40 30", "touch Moved 2 41 30", "touch Ended 2 41 30"],
+                "a touch on the window, the pointer over the border"
+            );
+        });
     }
 
     /// Sound, and pinned: the hand-written interface tables of the

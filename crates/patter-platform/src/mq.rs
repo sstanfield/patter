@@ -365,9 +365,9 @@ impl EventHandler for Stage {
     }
 
     fn mouse_wheel_event(&mut self, dx: f32, dy: f32) {
-        // In notches: X11 sends one per notch; Wayland about 10.
-        let per_notch = if self.text_first { 1.0 } else { 10.0 };
-        self.send(PlatformEvent::Wheel { dx: dx / per_notch, dy: dy / per_notch, mods: self.mods });
+        // In notches on both systems: X11 sends one a notch, and the copy's
+        // Wayland counts them (a touchpad's smooth scrolling in parts).
+        self.send(PlatformEvent::Wheel { dx, dy, mods: self.mods });
     }
 
     fn mouse_button_down_event(&mut self, b: miniquad::MouseButton, x: f32, y: f32) {
@@ -596,16 +596,21 @@ mod tests {
         assert!(matches!(l.last(), Some(PlatformEvent::MouseDown { mods, .. }) if !mods.alt), "{l:?}");
     }
 
-    /// Wheel events are in notches whatever the backend's units.
+    /// Wheel events are in notches, which the copy tells on both systems
+    /// (Wayland's counted from the compositor's notches; it told the axis
+    /// value, taken here at 10 a notch, where compositors send 10 or 15).
     #[test]
     fn wheel_is_in_notches() {
         let (mut x11, log) = stage(true);
         x11.mouse_wheel_event(0.0, 1.0);
         let (mut wl, log2) = stage(false);
-        wl.mouse_wheel_event(0.0, 10.0);
+        wl.mouse_wheel_event(0.0, 1.0);
         for l in [log, log2] {
             assert!(matches!(l.borrow()[0], PlatformEvent::Wheel { dy, .. } if dy == 1.0));
         }
+        let (mut touchpad, log) = stage(false);
+        touchpad.mouse_wheel_event(0.3, -0.25);
+        assert!(matches!(log.borrow()[0], PlatformEvent::Wheel { dx, dy, .. } if dx == 0.3 && dy == -0.25));
     }
 
     #[test]
