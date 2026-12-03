@@ -46,7 +46,6 @@ impl NativeDisplayData {
 
 #[derive(Debug)]
 pub(crate) enum Request {
-    ScheduleUpdate,
     SetCursorGrab(bool),
     ShowMouse(bool),
     SetMouseCursor(crate::CursorIcon),
@@ -70,6 +69,8 @@ pub mod linux_x11;
 pub mod linux_wayland;
 
 pub mod egl;
+
+pub(crate) mod wake;
 
 pub mod gl;
 

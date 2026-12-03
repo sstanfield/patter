@@ -159,6 +159,9 @@ pub mod window {
     pub fn order_quit() {
         let mut d = native_display().lock().unwrap();
         d.quit_ordered = true;
+        drop(d);
+        // A loop that waits must come round to see it.
+        native::wake::nudge();
     }
 
     /// Shortcut for `order_quit`. Will add a legacy attribute at some point.
@@ -174,6 +177,8 @@ pub mod window {
     pub fn request_quit() {
         let mut d = native_display().lock().unwrap();
         d.quit_requested = true;
+        drop(d);
+        native::wake::nudge();
     }
 
     /// Cancels a pending quit request, either initiated
@@ -191,8 +196,7 @@ pub mod window {
     ///         so set_cursor_grab(false) on window's focus lost is recommended.
     /// TODO: implement window focus events
     pub fn set_cursor_grab(grab: bool) {
-        let d = native_display().lock().unwrap();
-        d.native_requests.send(native::Request::SetCursorGrab(grab)).unwrap();
+        request(native::Request::SetCursorGrab(grab));
     }
 
     /// With `conf.platform.blocking_event_loop`, `schedule_update` called from an
@@ -200,32 +204,40 @@ pub mod window {
     /// for a next event.
     ///
     /// Does nothing without `conf.platform.blocking_event_loop`.
+    ///
+    /// patter's copy: it may be called from any thread, and wakes a loop
+    /// that waits (`native/wake.rs`). It takes no lock.
     pub fn schedule_update() {
+        native::wake::request_update();
+    }
+
+    /// Hands a request to the event loop, and wakes the loop if it waits:
+    /// requests are looked at once per turn.
+    fn request(request: native::Request) {
         let d = native_display().lock().unwrap();
-        d.native_requests.send(native::Request::ScheduleUpdate).unwrap();
+        // The loop is gone when its end of the channel is: nothing to ask.
+        let _ = d.native_requests.send(request);
+        drop(d);
+        native::wake::nudge();
     }
 
     /// Show or hide the mouse cursor
     pub fn show_mouse(shown: bool) {
-        let d = native_display().lock().unwrap();
-        d.native_requests.send(native::Request::ShowMouse(shown)).unwrap();
+        request(native::Request::ShowMouse(shown));
     }
 
     /// Set the mouse cursor icon.
     pub fn set_mouse_cursor(cursor_icon: CursorIcon) {
-        let d = native_display().lock().unwrap();
-        d.native_requests.send(native::Request::SetMouseCursor(cursor_icon)).unwrap();
+        request(native::Request::SetMouseCursor(cursor_icon));
     }
 
     /// Set the application's window size.
     pub fn set_window_size(new_width: u32, new_height: u32) {
-        let d = native_display().lock().unwrap();
-        d.native_requests.send(native::Request::SetWindowSize { new_width, new_height }).unwrap();
+        request(native::Request::SetWindowSize { new_width, new_height });
     }
 
     pub fn set_window_position(new_x: u32, new_y: u32) {
-        let d = native_display().lock().unwrap();
-        d.native_requests.send(native::Request::SetWindowPosition { new_x, new_y }).unwrap();
+        request(native::Request::SetWindowPosition { new_x, new_y });
     }
 
     /// Get the position of the window.
@@ -236,8 +248,7 @@ pub mod window {
     }
 
     pub fn set_fullscreen(fullscreen: bool) {
-        let d = native_display().lock().unwrap();
-        d.native_requests.send(native::Request::SetFullscreen(fullscreen)).unwrap();
+        request(native::Request::SetFullscreen(fullscreen));
     }
 
     /// Get current OS clipboard value
@@ -267,8 +278,7 @@ pub mod window {
     /// Show/hide onscreen keyboard.
     /// Only works on Android right now.
     pub fn show_keyboard(show: bool) {
-        let d = native_display().lock().unwrap();
-        d.native_requests.send(native::Request::ShowKeyboard(show)).unwrap();
+        request(native::Request::ShowKeyboard(show));
     }
 
     /// Set the position of the IME candidate window.
@@ -276,8 +286,7 @@ pub mod window {
     /// This should be called when the text cursor moves to keep the IME
     /// candidate window near the insertion point.
     pub fn set_ime_position(x: i32, y: i32) {
-        let d = native_display().lock().unwrap();
-        d.native_requests.send(native::Request::SetImePosition { x, y }).unwrap();
+        request(native::Request::SetImePosition { x, y });
     }
 
     /// Enable or disable IME (Input Method Editor) for the window.
@@ -288,8 +297,7 @@ pub mod window {
     /// # Arguments
     /// * `enabled` - `true` to enable IME (for text input), `false` to disable (for game controls)
     pub fn set_ime_enabled(enabled: bool) {
-        let d = native_display().lock().unwrap();
-        d.native_requests.send(native::Request::SetImeEnabled(enabled)).unwrap();
+        request(native::Request::SetImeEnabled(enabled));
     }
 }
 

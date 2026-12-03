@@ -72,15 +72,21 @@ impl WaylandPayload {
     // needs to combine both the Wayland events and the key repeat events
     // the implementation is translated from glfw
     unsafe fn poll_new_event(&mut self, blocking: bool) {
+        // The third descriptor is the wake pipe (`wake.rs`): a wait ends
+        // when another thread asks for an update or hands in a request.
+        let (wake, forever) = super::wake::pollfd();
         let mut fds = [
             libc::pollfd { fd: (self.client.wl_display_get_fd)(self.display), events: libc::POLLIN, revents: 0 },
             libc::pollfd { fd: self.keyboard_context.timerfd, events: libc::POLLIN, revents: 0 },
+            wake,
         ];
         (self.client.wl_display_flush)(self.display);
         while (self.client.wl_display_prepare_read)(self.display) != 0 {
             (self.client.wl_display_dispatch_pending)(self.display);
         }
-        if libc::poll(fds.as_mut_ptr(), 2, if blocking { i32::MAX } else { 0 }) > 0 {
+        // Events those dispatches queued are handled before any wait.
+        let blocking = blocking && self.events.is_empty();
+        if libc::poll(fds.as_mut_ptr(), 3, if blocking { forever } else { 0 }) > 0 {
             // if the Wayland display has events available
             if fds[0].revents & libc::POLLIN == 1 {
                 (self.client.wl_display_read_events)(self.display);
@@ -701,7 +707,7 @@ unsafe extern "C" fn output_handle_scale(
     _output: *mut wl_output,
     factor: core::ffi::c_int,
 ) {
-    let mut d = crate::native_display().try_lock().unwrap();
+    let mut d = crate::native_display().lock().unwrap();
     if d.high_dpi {
         let dpi_scale = d.dpi_scale as i32;
         d.screen_width = d.screen_width / dpi_scale * factor;
@@ -992,7 +998,7 @@ where
 
         {
             // At this point we have been told the dpi_scale
-            let d = crate::native_display().try_lock().unwrap();
+            let d = crate::native_display().lock().unwrap();
             display.egl_window =
                 (display.egl.wl_egl_window_create)(display.surface as _, d.screen_width, d.screen_height);
             wl_request!(display.client, display.surface, WL_SURFACE_SET_BUFFER_SCALE, d.dpi_scale as i32);
@@ -1047,19 +1053,19 @@ where
         (display.client.wl_display_dispatch)(display.display);
         (display.client.wl_display_dispatch)(display.display);
 
+        super::wake::init();
         let mut event_handler = (f.take().unwrap())();
 
         // track cursor visibility and icon separately, so that we can show/hide cursor without resetting icon
         let mut cursor_icon = crate::CursorIcon::Default;
         let mut cursor_visible = true;
 
-        while !crate::native_display().try_lock().unwrap().quit_ordered {
+        while !crate::native_display().lock().unwrap().quit_ordered {
             while let Ok(request) = rx.try_recv() {
                 match request {
                     Request::SetFullscreen(full) => {
                         display.set_fullscreen(full);
                     }
-                    Request::ScheduleUpdate => display.update_requested = true,
                     Request::SetMouseCursor(icon) => {
                         cursor_icon = icon;
                         display.pointer_context.set_cursor(&mut display.client, cursor_visible.then_some(cursor_icon));
@@ -1078,9 +1084,15 @@ where
             }
 
             // If `blocking_event_loop` is set but an update is requested, we should still poll the
-            // new events but continue without blocking
+            // new events but continue without blocking. An update is asked
+            // for through `wake.rs` (from any thread); taken on every turn,
+            // so the pipe never fills.
+            display.update_requested |= super::wake::take_update();
             let blocking = conf.platform.blocking_event_loop && !display.update_requested;
             display.poll_new_event(blocking);
+            // With a blocking loop a turn that handled events draws, as on
+            // X11 (upstream drew only when asked).
+            display.update_requested |= !display.events.is_empty();
 
             for event in display.events.drain(..) {
                 match event {
@@ -1109,7 +1121,7 @@ where
                     WaylandEvent::WindowMinimized => event_handler.window_minimized_event(),
                     WaylandEvent::WindowRestored => event_handler.window_restored_event(),
                     WaylandEvent::FilesDropped(filenames) => {
-                        let mut d = crate::native_display().try_lock().unwrap();
+                        let mut d = crate::native_display().lock().unwrap();
                         d.dropped_files = Default::default();
                         for filename in filenames.lines() {
                             let path = std::path::PathBuf::from(filename);
@@ -1126,11 +1138,11 @@ where
             }
 
             {
-                let d = crate::native_display().try_lock().unwrap();
+                let d = crate::native_display().lock().unwrap();
                 if d.quit_requested && !d.quit_ordered {
                     drop(d);
                     event_handler.quit_requested_event();
-                    let mut d = crate::native_display().try_lock().unwrap();
+                    let mut d = crate::native_display().lock().unwrap();
                     if d.quit_requested {
                         d.quit_ordered = true
                     }

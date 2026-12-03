@@ -9,32 +9,16 @@ use crate::{
     PlatformEvent, Waker, WindowConfig,
 };
 
-/// False once the window is closing: miniquad's request channel goes away
-/// with its loop, and `schedule_update` would then panic in the waking
-/// thread. A lock, not an atomic: checking and sending must not straddle
-/// the loop's end.
-static ALIVE: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
-
-fn set_alive(alive: bool) {
-    *ALIVE.lock().unwrap_or_else(|e| e.into_inner()) = alive;
-}
-
-/// True if the blocking event loop can be woken from other threads. It
-/// cannot yet, on X11 or on Wayland (tf-updates.md M-1): false, so the loop
-/// runs without blocking unless [`WindowConfig::blocking`] asks otherwise.
-fn wake_works() -> bool {
-    false
-}
-
-/// True if a wake from another thread calls miniquad's `schedule_update`:
-/// only when its event loop blocks. `schedule_update` takes miniquad's
-/// display lock, and miniquad's main loop reads that lock with
-/// `try_lock().unwrap()` once per iteration and per event: a wake landing
-/// in between panics the main thread (tf-updates.md M-9). Without a
-/// blocking loop the call does nothing anyway (the loop draws every
-/// iteration), so there the risk is not taken.
-fn wake_schedules_update(blocking: bool) -> bool {
-    blocking
+/// True if the event loop waits for events and wakes by default, so that
+/// an idle patter uses no CPU: on X11. patter's miniquad can be woken from
+/// other threads on X11 and on Wayland (`patter-miniquad`'s
+/// `native/wake.rs`; it could not before, tf-updates.md M-1, and the loop
+/// drew every vsync, never idle), but the waiting loop has only been run
+/// on X11 so far: Wayland keeps drawing every vsync until it has been
+/// tried under a compositor. [`WindowConfig::blocking`] overrides either
+/// (`PATTER_BLOCKING=1` or `0`).
+fn waits_by_default(x11: bool) -> bool {
+    x11
 }
 
 /// miniquad's configuration for `cfg`.
@@ -65,30 +49,26 @@ fn mq_conf(cfg: &WindowConfig, blocking: bool) -> Conf {
 /// Opens the window and runs until it closes. `make` builds the application
 /// once the window and its context exist.
 pub fn run(cfg: WindowConfig, make: impl FnOnce(&mut dyn Platform, Gpu) -> Box<dyn App> + 'static) {
-    let blocking = cfg.blocking.unwrap_or_else(wake_works);
-    let conf = mq_conf(&cfg, blocking);
     let text_first = x11_will_be_used(cfg.wayland);
+    let blocking = cfg.blocking.unwrap_or_else(|| waits_by_default(text_first));
+    let conf = mq_conf(&cfg, blocking);
     let mut make = Some(make);
-    set_alive(true);
     miniquad::start(conf, move || {
         // X11: PRIMARY through a connection of patter's own.
         let clipboard = SystemClipboard {
             primary: if text_first { crate::x11_primary::X11Primary::connect() } else { None },
             ..SystemClipboard::default()
         };
-        let mut plat = MqPlatform { clipboard, title: cfg.title, blocking };
+        let mut plat = MqPlatform { clipboard, title: cfg.title };
         let gpu = Gpu::Gl(miniquad::window::new_rendering_backend());
         let app = (make.take().unwrap())(&mut plat, gpu);
         Box::new(Stage { app, plat, text_first, pending_text: None, drop_text: false, mods: Mods::default() })
     });
-    set_alive(false);
 }
 
 struct MqPlatform {
     clipboard: SystemClipboard,
     title: String,
-    /// miniquad's event loop blocks (it must be woken to draw).
-    blocking: bool,
 }
 
 /// The system clipboard: miniquad's, on X11 and Wayland. The primary
@@ -192,21 +172,14 @@ impl Platform for MqPlatform {
     }
 
     fn quit(&mut self) {
-        set_alive(false);
         miniquad::window::order_quit();
     }
 
     fn waker(&self) -> Waker {
-        let schedule = wake_schedules_update(self.blocking);
-        Waker::new(move || {
-            let alive = ALIVE.lock().unwrap_or_else(|e| e.into_inner());
-            if !*alive {
-                return;
-            }
-            if schedule {
-                miniquad::window::schedule_update();
-            }
-        })
+        // Takes no lock and needs no window: safe from any thread, before
+        // the loop runs and after it ended (it used to send on a channel
+        // under the display's lock, which could panic either side: M-9).
+        Waker::new(miniquad::window::schedule_update)
     }
 
     fn clipboard(&mut self) -> &mut dyn Clipboard {
@@ -469,15 +442,23 @@ mod tests {
         assert_eq!(primary_text(None, true, old).as_deref(), Some("rm -rf build"), "patter's own, too big to offer");
     }
 
-    /// X11 and Wayland run miniquad's loop without blocking (it cannot be
-    /// woken, tf-updates.md M-1): wakes from the parser and timer threads
-    /// must not call `schedule_update` there (M-9: it can panic the main
-    /// thread, and does nothing in that mode).
+    /// On X11 the loop waits by default (idle is idle: M-1), and a wake
+    /// needs neither a window nor a lock: it can come from the parser and
+    /// timer threads at any time, also after the window closed. (With
+    /// upstream's `schedule_update` this panicked: no display to lock.)
     #[test]
-    fn wakes_leave_miniquads_lock_alone_unless_the_loop_blocks() {
-        assert!(!wake_schedules_update(false));
-        assert!(wake_schedules_update(true));
-        assert!(!wake_schedules_update(wake_works()), "the default on X11 and Wayland");
+    fn the_loop_waits_and_a_wake_needs_no_window() {
+        assert!(mq_conf(&WindowConfig::default(), waits_by_default(true)).platform.blocking_event_loop);
+        assert!(!waits_by_default(false), "Wayland: not until it has been tried under a compositor");
+        let plat = MqPlatform { clipboard: SystemClipboard::default(), title: String::new() };
+        let waker = plat.waker();
+        let threads: Vec<_> = (0..4)
+            .map(|_| {
+                let w = waker.clone();
+                std::thread::spawn(move || (0..1000).for_each(|_| w.wake()))
+            })
+            .collect();
+        threads.into_iter().for_each(|t| t.join().unwrap());
     }
 
     /// The window class is patter's, not miniquad's "miniquad-application":
@@ -506,7 +487,7 @@ mod tests {
 
     fn stage(text_first: bool) -> (Stage, std::rc::Rc<std::cell::RefCell<Vec<PlatformEvent>>>) {
         let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-        let plat = MqPlatform { clipboard: SystemClipboard::default(), title: String::new(), blocking: false };
+        let plat = MqPlatform { clipboard: SystemClipboard::default(), title: String::new() };
         let app = Box::new(Recorder(log.clone()));
         let stage = Stage { app, plat, text_first, pending_text: None, drop_text: false, mods: Mods::default() };
         (stage, log)

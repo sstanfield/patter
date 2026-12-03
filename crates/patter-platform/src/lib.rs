@@ -53,9 +53,10 @@ pub struct WindowConfig {
     pub height: u32,
     /// Linux: prefer Wayland (else X11, falling back to Wayland).
     pub wayland: bool,
-    /// Linux (miniquad): wait for events instead of drawing every vsync.
-    /// `None`: only if waking from another thread works, which it does
-    /// not yet (tf-updates.md M-1), so the loop draws every vsync.
+    /// Linux (miniquad): wait for events and wakes instead of drawing every
+    /// vsync. `None`: wait on X11, where an idle patter then uses no CPU;
+    /// draw every vsync on Wayland until the waiting loop has been tried
+    /// there (D-105).
     pub blocking: Option<bool>,
     /// X11: the window class (instance and class name); Wayland: the app
     /// id. Desktop entries match windows by it (`StartupWMClass`).

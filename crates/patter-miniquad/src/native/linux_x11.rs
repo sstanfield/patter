@@ -149,7 +149,7 @@ impl X11Display {
                 event_handler.window_minimized_event();
             }
             22 => {
-                let mut d = crate::native_display().try_lock().unwrap();
+                let mut d = crate::native_display().lock().unwrap();
                 let left = event.xconfigure.x;
                 let top = event.xconfigure.y;
                 d.screen_position = (left as _, top as _);
@@ -165,7 +165,7 @@ impl X11Display {
             // ClientMessage
             33 => match event.xclient.message_type {
                 t if t == self.libx11.extensions.wm_protocols => {
-                    let mut d = crate::native_display().try_lock().unwrap();
+                    let mut d = crate::native_display().lock().unwrap();
                     let protocol = event.xclient.data.l[0 as libc::c_int as usize] as Atom;
                     if protocol == self.libx11.extensions.wm_delete_window {
                         d.quit_requested = true;
@@ -188,7 +188,7 @@ impl X11Display {
                 p if p == self.libx11.extensions.xdnd_selection => {
                     let bytes = clipboard::get_property_bytes(&mut self.libx11, self.display, self.window, p);
                     if let Ok(filenames) = std::str::from_utf8(&bytes) {
-                        let mut d = crate::native_display().try_lock().unwrap();
+                        let mut d = crate::native_display().lock().unwrap();
                         d.dropped_files = Default::default();
                         for filename in filenames.lines() {
                             let path = std::path::PathBuf::from(filename);
@@ -225,11 +225,11 @@ impl X11Display {
             _ => {}
         };
 
-        let d = crate::native_display().try_lock().unwrap();
+        let d = crate::native_display().lock().unwrap();
         if d.quit_requested && !d.quit_ordered {
             drop(d);
             event_handler.quit_requested_event();
-            let mut d = crate::native_display().try_lock().unwrap();
+            let mut d = crate::native_display().lock().unwrap();
             if d.quit_requested {
                 d.quit_ordered = true
             }
@@ -374,13 +374,40 @@ impl X11Display {
         (libx11.XDefineCursor)(display, window, cursor);
     }
 
+    /// One turn of the event loop, shared by the GLX and the EGL loop:
+    /// handles the events that wait and says whether to update and draw.
+    ///
+    /// Without `blocking_event_loop` every turn draws (the swap paces the
+    /// loop). With it, a turn draws when it handled events, when an update
+    /// was asked for (`window::schedule_update`, from any thread) or for
+    /// the first frame; a turn with nothing to do waits for the server or
+    /// for a wake (`wake.rs`) and draws nothing. Upstream waited in
+    /// `XNextEvent`, where no other thread could reach it, and drew only
+    /// when asked: an event's handler had to ask for its own frame.
+    unsafe fn turn(&mut self, conf: &crate::conf::Conf, event_handler: &mut dyn EventHandler) -> bool {
+        // XPending sends what is buffered and reads what the server sent,
+        // so after a count of 0 nothing waits on either side.
+        let count = (self.libx11.XPending)(self.display);
+        for _ in 0..count {
+            let mut xevent = _XEvent { type_0: 0 };
+            (self.libx11.XNextEvent)(self.display, &mut xevent);
+            self.process_event(&mut xevent, event_handler);
+        }
+        // Taken on every turn, so the pipe never fills.
+        let asked = super::wake::take_update() | std::mem::take(&mut self.update_requested);
+        if !conf.platform.blocking_event_loop || asked || count > 0 {
+            return true;
+        }
+        // Nothing to do. The quit flags and the requests are looked at by
+        // the loop on its next turn, and whoever sets them wakes it.
+        super::wake::wait((*(self.display as _XPrivDisplay)).fd);
+        false
+    }
+
     fn process_request(&mut self, request: Request) {
         use Request::*;
         unsafe {
             match request {
-                ScheduleUpdate => {
-                    self.update_requested = true;
-                }
                 SetCursorGrab(grab) => self.set_cursor_grab(self.window, grab),
                 ShowMouse(show) => {
                     self.cursor_visible = show;
@@ -449,32 +476,16 @@ where
         display.set_fullscreen(display.window, true);
     }
 
+    super::wake::init();
     let mut event_handler = (f.take().unwrap())();
 
-    while !crate::native_display().try_lock().unwrap().quit_ordered {
+    while !crate::native_display().lock().unwrap().quit_ordered {
         while let Ok(request) = rx.try_recv() {
             display.process_request(request);
         }
         glx.make_current(display.display, glx_window, glx_context);
 
-        let mut count = (display.libx11.XPending)(display.display);
-        let block_on_wait = conf.platform.blocking_event_loop && !display.update_requested;
-        if block_on_wait {
-            // if there are multiple events pending, it is still desired to process
-            // them all in one frame.
-            // However, when there are no events in the queue, +1 hack
-            // will block main thread and release the cpu until the new event.
-            count += 1;
-        }
-
-        for _ in 0..count {
-            let mut xevent = _XEvent { type_0: 0 };
-            (display.libx11.XNextEvent)(display.display, &mut xevent);
-            display.process_event(&mut xevent, &mut *event_handler);
-        }
-
-        if !conf.platform.blocking_event_loop || display.update_requested {
-            display.update_requested = false;
+        if display.turn(conf, &mut *event_handler) {
             event_handler.update();
             event_handler.draw();
 
@@ -551,27 +562,15 @@ where
 
     (display.libx11.XFlush)(display.display);
 
+    super::wake::init();
     let mut event_handler = (f.take().unwrap())();
 
-    while !crate::native_display().try_lock().unwrap().quit_ordered {
+    while !crate::native_display().lock().unwrap().quit_ordered {
         while let Ok(request) = rx.try_recv() {
             display.process_request(request);
         }
 
-        let mut count = (display.libx11.XPending)(display.display);
-        let block_on_wait = conf.platform.blocking_event_loop && !display.update_requested;
-        if block_on_wait {
-            // same thing as in glx loop, explained there
-            count += 1;
-        }
-        for _ in 0..count {
-            let mut xevent = _XEvent { type_0: 0 };
-            (display.libx11.XNextEvent)(display.display, &mut xevent);
-            display.process_event(&mut xevent, &mut *event_handler);
-        }
-
-        if !conf.platform.blocking_event_loop || display.update_requested {
-            display.update_requested = false;
+        if display.turn(conf, &mut *event_handler) {
             event_handler.update();
             event_handler.draw();
 

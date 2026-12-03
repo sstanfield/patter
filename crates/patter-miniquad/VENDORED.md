@@ -12,14 +12,16 @@ Upstream's `README.md` is kept as `README.upstream.md` and its manifest as
 miniquad's own sources name where parts of it came from, and those notes
 stay in the files: the X11 code and the key tables follow sokol_app
 (<https://github.com/floooh/sokol>, zlib licence), and the Apple framework
-bindings follow Makepad's (<https://github.com/makepad/makepad>, MIT).
+bindings followed Makepad's (<https://github.com/makepad/makepad>, MIT;
+they left this copy with the macOS backend, D-104).
 
 ## Why a copy
 
 patter needs changes in the X11 and Wayland window code (waking the event
 loop from another thread, the window title, focus events, whether a key
-types: `tf-updates.md`, items M-1 to M-10) and wants that code reviewed and
-tested like the rest of patter. Decision D-102 in `design/decisions.md`.
+types: the M-n items of `tf-updates.md`, which says which are done) and
+wants that code reviewed and tested like the rest of patter. Decision
+D-102 in `design/decisions.md`.
 
 ## What the first commit holds
 
@@ -29,3 +31,15 @@ build for: `src/native/android*`, `src/native/ios.rs`, `src/native/wasm*`,
 `ime_output.txt`. Every later change is patter's, and git's history from
 that commit on shows it. To see what upstream has changed since, compare
 with its tag for 0.4.11.
+
+## What has changed since
+
+Kept short; the commits and `design/decisions.md` have the detail.
+
+- Android, iOS, wasm and Windows removed (D-102); macOS removed (D-104).
+  The crate is empty on every system but Linux.
+- Formatted at patter's width; the crate's description is its own.
+- The X11 clipboard's text is behind a lock (it was a `static mut`).
+- The event loops wait on the display and on a pipe, and any thread can
+  wake them; `window::schedule_update` takes no lock; a waiting loop
+  draws after events (`src/native/wake.rs`, D-105).
