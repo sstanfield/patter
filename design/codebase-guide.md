@@ -547,10 +547,13 @@ after it is gone. The loops take the display's lock with `lock()`
 loop draws when its turn handled events, when an update was asked for, and
 for the first frame (`turn` in `linux_x11.rs`; upstream drew only when
 asked); a turn with nothing to do waits and draws nothing. Requests to the
-loop (`request` in `lib.rs`) and the quit flags wake it too. The open
-items (the title, focus, whether a key types, `delete_texture`, the scale
-event: tf-updates.md M-2, M-3, M-10, M-7, M-4) are to be fixed here, each
-with its test. From macOS the crate is type-checked and linted with
+loop (`request` in `lib.rs`) and the quit flags wake it too.
+`window::set_window_title` changes the title while the window is open
+(D-106; upstream had no such call), cleaned by `title_text` (no control
+characters, 1024 characters at most); `tests/title.rs` looks for the
+window by its name with `xwininfo`. The open items (focus, whether a key
+types, `delete_texture`, the scale event: tf-updates.md M-3, M-10, M-7,
+M-4) are to be fixed here, each with its test. From macOS the crate is type-checked and linted with
 
 ```sh
 cargo clippy --target x86_64-unknown-linux-gnu -p patter-miniquad -p patter-platform -p patter-render-miniquad -p patter --all-targets -- -D warnings

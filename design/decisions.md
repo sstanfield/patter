@@ -2848,6 +2848,23 @@ X11, open since M4).
   input methods need a person (or `xdotool`, once it is installed there).
   patter 0.4.1.
 
+**D-106 The window's title follows the program on X11 and Wayland**
+(closes tf-updates.md M-2). miniquad took a title once, when the window
+was made, so OSC 0 and 2 did nothing there and the title stayed "patter".
+The copy has `window::set_window_title` now: a request to the loop, which
+sets it as the window's creation does (X11: `Xutf8SetWMProperties` and
+`_NET_WM_NAME`; Wayland: `xdg_toplevel.set_title`, or libdecor's when it
+draws the frame). A title comes from whatever program runs in the
+terminal, so the copy cleans it where it leaves (`title_text`): no control
+characters (upstream's `CString::new(title).unwrap()` panicked on a NUL;
+a title bar is one line; a task list shows what it is given) and at most
+1024 characters. Tests: `a_title_holds_no_control_and_has_an_end`;
+`tests/title.rs` changes the title from another thread while the loop
+waits and looks for the window by its new name (`xwininfo`, under Xvfb).
+Checked end to end under Xvfb: patter's window is called what the child's
+OSC 2 said. Wayland's side is written and not run (no compositor there
+yet). patter 0.4.2.
+
 ## Review (2026-12-01, after M8)
 
 Four independent reviewers (core resize and reflow; fonts; renderers and

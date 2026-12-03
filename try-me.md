@@ -502,8 +502,13 @@ to check here.
       - With an input method, if you use one: its candidates show and
         the chosen text arrives at once.
 
-      The window title still stays "patter" on X11 (tf-updates.md M-2);
-      that is not this change. If anything is stale, say which, and try
+      - The window's title follows the shell or the program (new,
+        D-106: it stayed "patter" on X11 and Wayland before):
+        `printf '\033]2;hello\007'; sleep 3` shows "hello" in the title
+        bar, the task list and `xprop WM_NAME _NET_WM_NAME`; vim shows
+        the file's name.
+
+      If anything is stale, say which, and try
       the same with `PATTER_BLOCKING=0 patter` (the old loop, which
       draws every frame): if it is right there, the new loop is at
       fault.

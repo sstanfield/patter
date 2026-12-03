@@ -35,7 +35,7 @@ see what he has not pushed yet.
   fourth review changed). His reports come back as bug fixes; record each
   in `design/decisions.md` next to the decision it touches. He uses patter
   and pitter daily on the Mac.
-- **Versions:** patter 0.4.1, pitter 0.6.1 (each has its own; see "Rules").
+- **Versions:** patter 0.4.2, pitter 0.6.1 (each has its own; see "Rules").
 - **miniquad is patter's own now** (2026-12-03, D-102 to D-104, "miniquad
   in the tree" in `design/decisions.md`): `crates/patter-miniquad` is
   miniquad 0.4.11 cut down to X11 and Wayland (Android, iOS, wasm, Windows
@@ -45,9 +45,10 @@ see what he has not pushed yet.
   waits and any thread can wake it (D-105: idle CPU is 0, M-1 and M-9
   closed; Wayland has the wake but still draws every vsync by default,
   until it has been tried under a compositor). Steve has not yet used the
-  waiting loop by hand on X11 (try-me section 11). Still open in the copy:
-  the title at runtime (M-2), focus events (M-3), whether a key types
-  (M-10), texture deletion (M-7); then its review (`unsafe` blocks
+  waiting loop by hand on X11 (try-me section 11). The window's title
+  follows the program on X11 and Wayland (D-106, M-2 closed). Still open
+  in the copy: focus events (M-3), whether a key types (M-10), texture
+  deletion (M-7); then its review (`unsafe` blocks
   without `// SAFETY:`, the lints allowed by name in its `lib.rs`,
   edition 2018).
   Wayland can be tested on the Linux machine once Steve installs a
@@ -187,6 +188,7 @@ cargo check --target x86_64-unknown-linux-gnu --workspace --all-targets   # from
 cargo check -p patter-unicode -p patter-vt -p patter-pty -p patter-font -p patter-render --target x86_64-pc-windows-gnu   # CI's Windows check
 xvfb-run -a cargo test -p patter-platform primary -- --nocapture   # Linux: the PRIMARY selection between two clients (skips without a display)
 xvfb-run -a cargo test -p patter-miniquad --test wake         # Linux: a waiting event loop woken from another thread, idle in between (opens a window: skips without a display)
+xvfb-run -a cargo test -p patter-miniquad --test title        # Linux: the title changed while the window is open (needs xwininfo)
 cargo +nightly fuzz run advance -- -max_len=4096             # in crates/patter-vt/fuzz; seed corpus/advance from tests/corpus
 ```
 

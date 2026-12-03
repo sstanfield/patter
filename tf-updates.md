@@ -23,7 +23,7 @@ patter draws Turbo Ferret's popups with its own renderers.
 **On macOS patter does not use miniquad at all.** It has had its own AppKit
 window and Metal renderer since D-52 (2026-11-30), and the miniquad
 fallback there (`PATTER_BACKEND=miniquad`) was removed on 2026-12-03
-(D-104). M-8 and the macOS halves of M-2 and M-5 no longer concern
+(D-104). M-8 and the macOS half of M-5 no longer concern
 patter; their text is kept for upstream. On X11, patter takes miniquad's
 "minimized"/"restored" events as focus out/in (D-54), which covers M-3
 there until the copy has real focus events.
@@ -36,7 +36,6 @@ Open, most important first:
 |---|---|---|
 | T-7 | Fonts over shared or mapped bytes | memory: 295 MB resident once an Apple emoji is shown (85 MB without); index scans peak at 440 MB |
 | M-3 | Focus in/out events | focus reporting, hollow cursor on X11/Wayland (D-54 approximates) |
-| M-2 | Set the window title at runtime | OSC 0/2 on X11/Wayland |
 | M-8 | macOS activation and the "minimized" events | not patter's any more: the macOS fallback is gone (D-104). Upstream only |
 | M-7 | `delete_texture` leaves a stale binding | nothing (patter never deletes textures) |
 | M-10 | Whether a key event types text (Num Lock) | keypad digits as text under the kitty keyboard protocol on X11/Wayland |
@@ -47,7 +46,7 @@ Open, most important first:
 | U-1 to U-5, U-8, U-9 | Turbo Ferret UI papercuts (U-1 now also: shortcuts in menu items; U-8: a message window to read; U-9: a menu opened low loses its top) | nothing (workarounds in `popups.rs`) |
 
 Done (kept here as one line each; the details are in Turbo Ferret's
-`design/decisions-and-status.md` and patter's D-65 and D-105):
+`design/decisions-and-status.md` and patter's D-65, D-105 and D-106):
 
 - **T-2** OS/2, post and name tables, **T-3** faces of a `.ttc`, **T-4** CFF
   outlines, **T-5** color glyphs (sbix, CBDT, COLR v0), **U-7** UI fallback
@@ -61,6 +60,12 @@ Done (kept here as one line each; the details are in Turbo Ferret's
 - **M-9** `schedule_update` from another thread could panic the main loop:
   with M-1, same file (D-105, 2026-12-03). It takes no lock now, and the
   loops take the display's with `lock()`, not `try_lock().unwrap()`.
+- **M-2** The window title at runtime: in patter's copy,
+  `window::set_window_title` (D-106, 2026-12-03; X11
+  `Xutf8SetWMProperties` and `_NET_WM_NAME`, Wayland
+  `xdg_toplevel.set_title` or libdecor's), with the title cleaned of
+  control characters and cut to 1024 characters. Upstream still takes a
+  title only from `Conf::window_title`, and panics on a NUL in it.
 
 ## Show stoppers
 
@@ -74,16 +79,6 @@ Upstream's macOS loop, which the copy does not have, needs a wake of its
 own (an application-defined `NSEvent` posted to `NSApp`).
 
 ## Needed for M4 behaviour (not blocking acceptance)
-
-### M-2 Change the window title at runtime (miniquad)
-
-**Need.** OSC 0/2 set the title (shells show the directory, vim the file).
-miniquad 0.4.11 takes the title only from `Conf::window_title`.
-**Now.** X11/Wayland: the title stays "patter". (macOS: patter's own
-window sets it; the fallback did with `[[view window] setTitle:]`.)
-**Change.** `window::set_window_title(&str)`
-(X11 `XStoreName` + `_NET_WM_NAME`, Wayland `xdg_toplevel_set_title`, macOS
-`setTitle:`).
 
 ### M-3 Focus in/out events (miniquad)
 
