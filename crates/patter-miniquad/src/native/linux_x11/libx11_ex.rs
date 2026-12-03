@@ -44,7 +44,22 @@ impl LibX11 {
 
     pub unsafe fn release_error_handler(&mut self, display: *mut Display) {
         (self.XSync)(display, false as _);
-        (self.XSetErrorHandler)(None);
+        // Back to the copy's own handler (upstream: to Xlib's, which ends
+        // the process).
+        self.ignore_errors();
+    }
+
+    /// X errors do not end the process (patter's). Xlib's own handler
+    /// prints the error and calls `exit`, and the window sends requests
+    /// that name other programs' windows (the answer to a request for the
+    /// clipboard), which may be gone by the time the server sees them: a
+    /// paste tool that exits early took the terminal and its shells with
+    /// it. The handler is the process's, for every connection.
+    pub unsafe fn ignore_errors(&mut self) {
+        unsafe extern "C" fn ignore_x_error(_display: *mut Display, _event: *mut XErrorEvent) -> libc::c_int {
+            0
+        }
+        (self.XSetErrorHandler)(Some(ignore_x_error));
     }
 
     pub unsafe fn query_window_size(&mut self, display: *mut Display, window: Window) -> (i32, i32) {

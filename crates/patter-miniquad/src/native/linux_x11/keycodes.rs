@@ -3,17 +3,29 @@
 //!
 //! All the data entries in this file came from sokol_app.h
 
+use std::convert::TryFrom;
+
 use super::{Display, LibX11};
 use crate::event::{KeyCode, KeyMods, MouseButton};
 use crate::native::linux_x11::libx11::LibXkbCommon;
 
+/// The key of a key event by its place on the keyboard: what the key code
+/// gives unshifted in the first layout.
 pub unsafe fn translate_key(libx11: &mut LibX11, display: *mut Display, scancode: i32) -> KeyCode {
-    let mut dummy: libc::c_int = 0;
-    let keysyms = (libx11.XGetKeyboardMapping)(display, scancode as _, 1 as libc::c_int, &mut dummy);
-    assert!(!keysyms.is_null());
+    // Any client can send a key event with any key code. (Upstream asked
+    // the server for the key's mapping at every event, two round trips a
+    // key stroke, and asserted that an answer came: a code no keyboard
+    // has, 0 to 7, ended the process.)
+    let Ok(code) = super::libx11::KeyCode::try_from(scancode) else {
+        return KeyCode::Unknown;
+    };
+    // From Xlib's own copy of the keyboard map, which it keeps current;
+    // NoSymbol (0) for a code without a key.
+    key_of_keysym((libx11.XkbKeycodeToKeysym)(display, code, 0, 0))
+}
 
-    let keysym = *keysyms.offset(0 as libc::c_int as isize);
-    (libx11.XFree)(keysyms as *mut libc::c_void);
+/// The key a keysym names.
+fn key_of_keysym(keysym: super::libx11::KeySym) -> KeyCode {
     match keysym {
         65307 => KeyCode::Escape,
         65289 => KeyCode::Tab,
@@ -22,7 +34,11 @@ pub unsafe fn translate_key(libx11: &mut LibX11, display: *mut Display, scancode
         65507 => KeyCode::LeftControl,
         65508 => KeyCode::RightControl,
         65511 | 65513 => KeyCode::LeftAlt,
-        65406 | 65027 | 65512 | 65514 => KeyCode::RightAlt,
+        // Alt_R and Meta_R. Not Mode_switch (65406) and ISO_Level3_Shift
+        // (65027), which upstream had here too: AltGr chooses a key's
+        // third symbol and is no Alt (a click with AltGr held was an
+        // Alt+click).
+        65512 | 65514 => KeyCode::RightAlt,
         65515 => KeyCode::LeftSuper,
         65516 => KeyCode::RightSuper,
         65383 => KeyCode::Menu,
@@ -166,4 +182,27 @@ pub unsafe fn translate_mouse_button(button: i32) -> MouseButton {
 
 pub unsafe extern "C" fn keysym_to_unicode(libxkbcommon: &mut LibXkbCommon, keysym: super::libx11::KeySym) -> i32 {
     (libxkbcommon.xkb_keysym_to_utf32)(keysym as u32) as i32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::key_of_keysym;
+    use crate::event::KeyCode;
+
+    #[test]
+    fn altgr_is_no_alt() {
+        // XK_Alt_L, XK_Alt_R, XK_Meta_L, XK_Meta_R.
+        assert_eq!(key_of_keysym(0xffe9), KeyCode::LeftAlt);
+        assert_eq!(key_of_keysym(0xffea), KeyCode::RightAlt);
+        assert_eq!(key_of_keysym(0xffe7), KeyCode::LeftAlt);
+        assert_eq!(key_of_keysym(0xffe8), KeyCode::RightAlt);
+        // XK_ISO_Level3_Shift (AltGr) and XK_Mode_switch.
+        assert_eq!(key_of_keysym(0xfe03), KeyCode::Unknown);
+        assert_eq!(key_of_keysym(0xff7e), KeyCode::Unknown);
+        // No key at all (a key code no keyboard has).
+        assert_eq!(key_of_keysym(0), KeyCode::Unknown);
+        // XK_a, XK_Escape.
+        assert_eq!(key_of_keysym(0x61), KeyCode::A);
+        assert_eq!(key_of_keysym(0xff1b), KeyCode::Escape);
+    }
 }

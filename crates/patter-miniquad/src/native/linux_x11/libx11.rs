@@ -813,18 +813,18 @@ pub struct XColor {
 }
 
 // See https://tronche.com/gui/x/xlib/appendix/b/
-pub const XC_crosshair: libc::c_ushort = 34;
-pub const XC_fleur: libc::c_ushort = 52;
-pub const XC_hand2: libc::c_ushort = 60;
-pub const XC_left_ptr: libc::c_ushort = 68;
-pub const XC_pirate: libc::c_ushort = 88;
-pub const XC_question_arrow: libc::c_ushort = 92;
-pub const XC_sb_h_double_arrow: libc::c_ushort = 108;
-pub const XC_sb_v_double_arrow: libc::c_ushort = 116;
-pub const XC_top_left_corner: libc::c_ushort = 134;
-pub const XC_top_right_corner: libc::c_ushort = 136;
-pub const XC_watch: libc::c_ushort = 150;
-pub const XC_xterm: libc::c_ushort = 152;
+pub const XC_crosshair: libc::c_uint = 34;
+pub const XC_fleur: libc::c_uint = 52;
+pub const XC_hand2: libc::c_uint = 60;
+pub const XC_left_ptr: libc::c_uint = 68;
+pub const XC_pirate: libc::c_uint = 88;
+pub const XC_question_arrow: libc::c_uint = 92;
+pub const XC_sb_h_double_arrow: libc::c_uint = 108;
+pub const XC_sb_v_double_arrow: libc::c_uint = 116;
+pub const XC_top_left_corner: libc::c_uint = 134;
+pub const XC_top_right_corner: libc::c_uint = 136;
+pub const XC_watch: libc::c_uint = 150;
+pub const XC_xterm: libc::c_uint = 152;
 
 macro_rules! declare_atoms {
     ($($name:ident: $atom:literal),*$(,)?) => {
@@ -858,19 +858,12 @@ declare_atoms!(
     clipboard: "CLIPBOARD",
     xsel_data: "XSEL_DATA",
     incr: "INCR",
-    // drag_n_drop related
-    xdnd_action_copy: "XdndActionCopy",
-    xdnd_aware: "XdndAware",
-    xdnd_drop: "XdndDrop",
-    xdnd_enter: "XdndEnter",
-    xdnd_finished: "XdndFinished",
-    xdnd_position: "XdndPosition",
-    xdnd_selection: "XdndSelection",
-    xdnd_status: "XdndStatus",
-    xdnd_type_list: "XdndTypeList",
+    targets: "TARGETS",
+    text: "TEXT",
+    text_plain_utf8: "text/plain;charset=utf-8",
 );
 
-use core::ffi::{c_char, c_int, c_long, c_uchar, c_uint, c_ulong, c_ushort, c_void};
+use core::ffi::{c_char, c_int, c_long, c_uchar, c_uint, c_ulong, c_void};
 crate::declare_module!(
     LibX11,
     "libX11.so",
@@ -903,6 +896,11 @@ crate::declare_module!(
     pub fn XMoveWindow(*mut Display, Window, c_int, c_int) -> c_int,
     pub fn XPending(*mut Display) -> c_int,
     pub fn XNextEvent(*mut Display, *mut XEvent) -> c_int,
+    pub fn XCheckTypedWindowEvent(*mut Display, Window, c_int, *mut XEvent) -> c_int,
+    pub fn XGetSelectionOwner(*mut Display, Atom) -> Window,
+    pub fn XMaxRequestSize(*mut Display) -> c_long,
+    pub fn XExtendedMaxRequestSize(*mut Display) -> c_long,
+    pub fn XkbKeycodeToKeysym(*mut Display, KeyCode, c_int, c_int) -> KeySym,
     pub fn XGetKeyboardMapping(*mut Display, KeyCode, c_int, *mut c_int) -> *mut KeySym,
     pub fn XGetWindowProperty(*mut Display, Window, Atom, c_long, c_long, c_int, Atom, *mut Atom, *mut c_int, *mut c_ulong, *mut c_ulong, *mut *mut c_uchar) -> c_int,
     pub fn XDeleteProperty(*mut Display, Window, Atom) -> c_int,
@@ -919,7 +917,7 @@ crate::declare_module!(
     pub fn XkbSetDetectableAutoRepeat(*mut Display, c_int, *mut c_int) -> c_int,
     pub fn XConvertSelection(*mut Display, Atom, Atom, Atom, Window, Time) -> c_int,
     pub fn XSetSelectionOwner(*mut Display, Atom, Window, Time) -> c_int,
-    pub fn XCreateFontCursor(*mut Display, c_ushort) -> Cursor,
+    pub fn XCreateFontCursor(*mut Display, c_uint) -> Cursor,
     pub fn XCreateBitmapFromData(*mut Display, Drawable, *const c_char, c_uint, c_uint) -> Pixmap,
     pub fn XCreatePixmapCursor(*mut Display, Pixmap, Pixmap, *mut XColor, *mut XColor, c_uint, c_uint) -> Cursor,
     pub fn XFreePixmap(*mut Display, Pixmap) -> c_int,

@@ -113,6 +113,12 @@ pub(crate) fn set_window_system(system: WindowSystem) {
     WINDOW_SYSTEM.store(n, std::sync::atomic::Ordering::Release);
 }
 
+/// Called by a backend before it closes its connection: the clipboard
+/// holds that connection.
+pub(crate) fn drop_clipboard() {
+    *CLIPBOARD.lock().unwrap() = None;
+}
+
 fn set_display(mut display: native::NativeDisplayData) {
     *CLIPBOARD.lock().unwrap() = display.clipboard.take();
     // A backend that got this far and then gave up leaves its data here;

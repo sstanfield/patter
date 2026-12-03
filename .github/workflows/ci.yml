@@ -39,9 +39,9 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       # Every test binary runs, so one push shows every failure.
       - run: cargo test --workspace --no-fail-fast
-      - name: X11 PRIMARY selection (under Xvfb)
+      - name: X11 PRIMARY and CLIPBOARD between two clients (under Xvfb)
         if: runner.os == 'Linux'
-        run: xvfb-run -a cargo test -p patter-platform primary -- --nocapture
+        run: xvfb-run -a cargo test -p patter-platform -- --nocapture
       # The copy of miniquad and the OpenGL renderer: every test that opens
       # a window or needs a GL context (they skip without a display, so the
       # workspace run above passed over them).

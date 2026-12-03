@@ -1,7 +1,6 @@
 // Spiritual successor of an X11 part of https://github.com/floooh/sokol/blob/master/sokol_app.h
 
 mod clipboard;
-mod drag_n_drop;
 mod glx;
 mod keycodes;
 pub mod libx11;
@@ -41,6 +40,9 @@ impl From<module::Error> for X11Error {
 }
 impl std::error::Error for X11Error {}
 
+/// The most events one turn of the loop handles before it draws.
+const TURN_EVENTS: usize = 4096;
+
 pub struct X11Display {
     libx11: LibX11,
     libxkbcommon: LibXkbCommon,
@@ -53,7 +55,6 @@ pub struct X11Display {
     cursor_icon: CursorIcon,
     cursor_visible: bool,
     update_requested: bool,
-    drag_n_drop: drag_n_drop::X11DnD,
     focus: super::Focus,
 }
 
@@ -87,19 +88,12 @@ impl X11Display {
             2 => {
                 let keycode = event.xkey.keycode as libc::c_int;
                 let key = keycodes::translate_key(&mut self.libx11, self.display, keycode);
-                let key = super::keypad_now(key, self.keysym_now(&mut event.xkey));
+                let keysym = self.keysym_now(&mut event.xkey);
+                let key = super::keypad_now(key, keysym);
                 let repeat = self.repeated_keycodes[(keycode & 0xff) as usize];
                 self.repeated_keycodes[(keycode & 0xff) as usize] = true;
                 let mods = keycodes::translate_mod(event.xkey.state as libc::c_int);
-                let mut keysym: KeySym = 0;
-                (self.libx11.XLookupString)(
-                    &mut event.xkey,
-                    std::ptr::null_mut(),
-                    0 as libc::c_int,
-                    &mut keysym,
-                    std::ptr::null_mut(),
-                );
-                let chr = keycodes::keysym_to_unicode(&mut self.libxkbcommon, keysym);
+                let chr = keycodes::keysym_to_unicode(&mut self.libxkbcommon, keysym as KeySym);
                 if chr > 0 {
                     if let Some(chr) = char::from_u32(chr as u32) {
                         event_handler.char_event(chr, mods, repeat);
@@ -172,6 +166,14 @@ impl X11Display {
             }
             // FocusIn, FocusOut.
             9 | 10 => {
+                // A key held when the keyboard goes elsewhere is released
+                // elsewhere: the release never comes here, and the key's
+                // next press would be told as a repeat for good. So no key
+                // is held after a FocusOut, a keyboard grab's included (the
+                // release of a window manager's chord goes to the grab).
+                if event.type_0 == 10 {
+                    self.repeated_keycodes = [false; 256];
+                }
                 if let Some(now) = x11_focus(event.type_0, event.xfocus.mode) {
                     if let Some(focused) = self.focus.set(now) {
                         event_handler.window_focus_event(focused);
@@ -201,53 +203,30 @@ impl X11Display {
                         d.quit_requested = true;
                     }
                 }
-                t if t == self.libx11.extensions.xdnd_enter => {
-                    self.drag_n_drop.on_enter(&mut self.libx11, self.display, self.window, event.xclient.data);
-                }
-                t if t == self.libx11.extensions.xdnd_position => {
-                    self.drag_n_drop.on_position(&mut self.libx11, self.display, self.window, event.xclient.data);
-                }
-                t if t == self.libx11.extensions.xdnd_drop => {
-                    self.drag_n_drop.on_drop(&mut self.libx11, self.display, self.window, event.xclient.data);
-                }
-
+                // (The window takes no drops: upstream answered XDND, read
+                // every dropped file whole and never finished the drop,
+                // and patter does nothing with one.)
                 _ => (),
             },
-            // SelectionNotify
-            31 => match event.xselection.property {
-                p if p == self.libx11.extensions.xdnd_selection => {
-                    let bytes = clipboard::get_property_bytes(&mut self.libx11, self.display, self.window, p);
-                    if let Ok(filenames) = std::str::from_utf8(&bytes) {
-                        let mut d = crate::native_display().lock().unwrap();
-                        d.dropped_files = Default::default();
-                        for filename in filenames.lines() {
-                            let path = std::path::PathBuf::from(filename);
-                            if let Ok(bytes) = std::fs::read(&path) {
-                                d.dropped_files.paths.push(path);
-                                d.dropped_files.bytes.push(bytes);
-                            }
-                        }
-                        // drop d since files_dropped_event is likely to need access to it
-                        drop(d);
-                        event_handler.files_dropped_event();
-                    }
-                }
-                _ => (),
-            },
-            // SelectionRequest
+            // SelectionRequest: another program asks for the clipboard.
             30 => {
-                // // some other app is waiting for clibpoard content
-                // // need to make appropriate XSelectionEvent - response for this request
-                // // only UTF8_STRING request is actually supported
                 clipboard::respond_to_clipboard_request(&mut self.libx11, self.display, event);
             }
-            // SelectionClear
-            29 => {}
-            17 => {}
-
+            // SelectionClear: another program has taken it.
+            29 if event.xselectionclear.selection == self.libx11.extensions.clipboard => {
+                clipboard::forget_owned();
+            }
+            // (SelectionNotify, 31, is taken by the clipboard's read while
+            // it waits; one that comes later is too late.)
             _ => {}
         };
 
+        self.tell_of_quit(event_handler);
+    }
+
+    /// Tells the application of a request to quit (the window's close
+    /// button, `window::request_quit`), which it may cancel.
+    fn tell_of_quit(&mut self, event_handler: &mut dyn EventHandler) {
         let d = crate::native_display().lock().unwrap();
         if d.quit_requested && !d.quit_ordered {
             drop(d);
@@ -379,12 +358,20 @@ impl X11Display {
     unsafe fn turn(&mut self, conf: &crate::conf::Conf, event_handler: &mut dyn EventHandler) -> bool {
         // XPending sends what is buffered and reads what the server sent,
         // so after a count of 0 nothing waits on either side.
-        let count = (self.libx11.XPending)(self.display);
-        for _ in 0..count {
+        // Asked before each event, not counted once: a handler may take
+        // events itself (a read of the clipboard takes its answer), and
+        // XNextEvent for an event that is no longer there waits where no
+        // wake reaches it. A turn has an end even under a flood of events.
+        let mut count = 0;
+        while count < TURN_EVENTS && (self.libx11.XPending)(self.display) > 0 {
             let mut xevent = _XEvent { type_0: 0 };
             (self.libx11.XNextEvent)(self.display, &mut xevent);
             self.process_event(&mut xevent, event_handler);
+            count += 1;
         }
+        // A quit asked for from another thread comes with a wake and no
+        // event (upstream looked only after an event).
+        self.tell_of_quit(event_handler);
         // Taken on every turn, so the pipe never fills.
         let asked = super::wake::take_update() | std::mem::take(&mut self.update_requested);
         if !conf.platform.blocking_event_loop || asked || count > 0 {
@@ -446,7 +433,6 @@ where
     glx.swap_interval(display.display, glx_window, glx_context, conf.platform.swap_interval.unwrap_or(1));
     gl::load_gl_funcs(|proc| glx.libgl.get_procaddr(proc));
 
-    display.init_drag_n_drop();
     display.libx11.show_window(display.display, display.window);
 
     (display.libx11.XFlush)(display.display);
@@ -484,6 +470,9 @@ where
     }
 
     glx.destroy_context(display.display, glx_window, glx_context);
+    // The clipboard holds the connection about to be closed: nothing
+    // may reach it afterwards (`window::clipboard_*` then do nothing).
+    crate::drop_clipboard();
     (display.libx11.XUnmapWindow)(display.display, display.window);
     (display.libx11.XDestroyWindow)(display.display, display.window);
     (display.libx11.XCloseDisplay)(display.display);
@@ -533,7 +522,6 @@ where
         (egl_lib.eglGetProcAddress)(name.as_ptr() as _)
     });
 
-    display.init_drag_n_drop();
     display.libx11.show_window(display.display, display.window);
     let (w, h) = display.libx11.query_window_size(display.display, display.window);
 
@@ -568,6 +556,9 @@ where
         }
     }
 
+    // The clipboard holds the connection about to be closed: nothing
+    // may reach it afterwards (`window::clipboard_*` then do nothing).
+    crate::drop_clipboard();
     (display.libx11.XUnmapWindow)(display.display, display.window);
     (display.libx11.XDestroyWindow)(display.display, display.window);
     (display.libx11.XCloseDisplay)(display.display);
@@ -593,6 +584,7 @@ where
             return Err(X11Error::NoDisplay);
         }
         crate::set_window_system(crate::WindowSystem::X11);
+        libx11.ignore_errors();
 
         // screen selection process. The place to do something about
         // proper multi-monitor support
@@ -619,7 +611,6 @@ where
             repeated_keycodes: [false; 256],
             cursor_cache: HashMap::new(),
             update_requested: true,
-            drag_n_drop: Default::default(),
             focus: Default::default(),
             cursor_icon: CursorIcon::Default,
             cursor_visible: true,
