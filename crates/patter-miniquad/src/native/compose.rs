@@ -1,5 +1,6 @@
-//! Compose sequences and dead keys (patter's: upstream had none on Wayland,
-//! where a dead key typed nothing and the letter after it came out bare).
+//! Compose sequences and dead keys (patter's: upstream had none, on X11 or
+//! Wayland, and a dead key typed nothing and the letter after it came out
+//! bare).
 //!
 //! The sequences are xkbcommon's (`xkb_compose`), read from the Compose
 //! file of the locale as Xlib reads it. A backend feeds every key press's

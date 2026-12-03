@@ -55,6 +55,11 @@ pub struct X11Display {
     root: Window,
     window: Window,
     repeated_keycodes: [bool; 256],
+    /// Compose sequences and dead keys (`compose.rs`, shared with
+    /// Wayland); `None` where xkbcommon has none. Upstream turned each
+    /// key into its character alone: a dead key typed nothing and the
+    /// letter after it came out bare, and the Compose key did nothing.
+    compose: Option<super::compose::Compose>,
     empty_cursor: libx11::Cursor,
     cursor_cache: HashMap<CursorIcon, libx11::Cursor>,
     cursor_icon: CursorIcon,
@@ -98,11 +103,28 @@ impl X11Display {
                 let repeat = self.repeated_keycodes[(keycode & 0xff) as usize];
                 self.repeated_keycodes[(keycode & 0xff) as usize] = true;
                 let mods = keycodes::translate_mod(event.xkey.state as libc::c_int);
-                let chr = keycodes::keysym_to_unicode(&mut self.libxkbcommon, keysym as KeySym);
-                if chr > 0 {
-                    if let Some(chr) = char::from_u32(chr as u32) {
-                        event_handler.char_event(chr, mods, repeat);
+                // What the key types: with a dead key or the Compose key
+                // before it, nothing yet, or the composed text in its place.
+                use super::compose::Composed;
+                let composed = match self.compose.as_mut() {
+                    Some(compose) if keysym != 0 => compose.feed(keysym),
+                    _ => Composed::NotComposing,
+                };
+                match composed {
+                    Composed::NotComposing => {
+                        let chr = keycodes::keysym_to_unicode(&mut self.libxkbcommon, keysym as KeySym);
+                        if chr > 0 {
+                            if let Some(chr) = char::from_u32(chr as u32) {
+                                event_handler.char_event(chr, mods, repeat);
+                            }
+                        }
                     }
+                    Composed::Text(text) => {
+                        for chr in text.chars() {
+                            event_handler.char_event(chr, mods, repeat);
+                        }
+                    }
+                    Composed::Composing | Composed::Cancelled => {}
                 }
                 event_handler.key_down_event(key, mods, repeat);
             }
@@ -176,8 +198,13 @@ impl X11Display {
                 // next press would be told as a repeat for good. So no key
                 // is held after a FocusOut, a keyboard grab's included (the
                 // release of a window manager's chord goes to the grab).
+                // A sequence begun is forgotten too: its next key would
+                // come from elsewhere.
                 if event.type_0 == 10 {
                     self.repeated_keycodes = [false; 256];
+                    if let Some(compose) = self.compose.as_mut() {
+                        compose.reset();
+                    }
                 }
                 if let Some(now) = x11_focus(event.type_0, event.xfocus.mode) {
                     if let Some(focused) = self.focus.set(now) {
@@ -603,6 +630,7 @@ where
             libx11,
             libxkbcommon,
             repeated_keycodes: [false; 256],
+            compose: super::compose::Compose::new(),
             cursor_cache: HashMap::new(),
             update_requested: true,
             focus: Default::default(),
