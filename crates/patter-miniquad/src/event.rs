@@ -164,11 +164,6 @@ pub enum TouchPhase {
 pub trait EventHandler {
     /// On most platforms update() and draw() are called each frame, sequentially,
     /// draw right after update.
-    /// But on Android (and maybe some other platforms in the future) update might
-    /// be called without draw.
-    /// When the app is in background, Android destroys the rendering surface,
-    /// while app is still alive and can do some usefull calculations.
-    /// Note that in this case drawing from update may lead to crashes.
     fn update(&mut self);
     fn draw(&mut self);
     fn resize_event(&mut self, _width: f32, _height: f32) {}
@@ -209,13 +204,11 @@ pub trait EventHandler {
 
     /// Window has been minimized
     /// Right now is only implemented on Android, Windows, OSX, X11 and wasm,
-    /// On Andoid window_minimized_event is called on a Pause ndk callback
     /// On X11, OSX, Windows and wasm it will be called on focus change events.
     fn window_minimized_event(&mut self) {}
 
     /// Window has been restored
     /// Right now is only implemented on Android, X11 and wasm,
-    /// On Andoid window_restored_event is called on a Resume ndk callback
     /// On X11 and wasm it will be called on focus change events.
     fn window_restored_event(&mut self) {}
 
@@ -224,7 +217,6 @@ pub trait EventHandler {
     /// handler callback code can handle this event by calling
     /// ctx.cancel_quit() to cancel the quit.
     /// If the event is ignored, the application will quit as usual.
-    /// On Andoid quit_requested_event is called on a Destroy ndk callback
     fn quit_requested_event(&mut self) {}
 
     /// A file has been dropped over the application.

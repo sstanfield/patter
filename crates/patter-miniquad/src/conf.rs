@@ -161,10 +161,6 @@ pub struct Platform {
     pub sleep_interval_ms: Option<u32>,
 
     /// If `true`, the framebuffer includes an alpha channel.
-    /// Currently supported only on Android.
-    ///
-    /// - TODO: Make it works on web, on web it should make a transparent HTML5 canvas
-    /// - TODO: Document(and check) what does it actually mean on android. Transparent window?
     pub framebuffer_alpha: bool,
 
     /// On Wayland, specifies how to draw client-side decoration (CSD) if server-side decoration (SSD) is
@@ -231,9 +227,7 @@ pub struct Conf {
     pub window_resizable: bool,
 
     /// Optional icon data used by the OS where applicable:
-    /// - On Windows, taskbar/title bar icon
     /// - On macOS, Dock/title bar icon
-    /// - TODO: Favicon on HTML5
     /// - TODO: Taskbar/title bar icon on Linux (depends on WM)
     /// - Note: on gnome, icon is determined using `WM_CLASS` (can be set under [`Platform`]) and
     ///   an external `.desktop` file
@@ -271,8 +265,6 @@ impl std::fmt::Debug for Icon {
     }
 }
 
-// reasonable defaults for PC and mobiles are slightly different
-#[cfg(not(target_os = "android"))]
 impl Default for Conf {
     fn default() -> Conf {
         Conf {
@@ -283,23 +275,6 @@ impl Default for Conf {
             fullscreen: false,
             sample_count: 1,
             window_resizable: true,
-            icon: Some(Icon::miniquad_logo()),
-            platform: Default::default(),
-        }
-    }
-}
-
-#[cfg(target_os = "android")]
-impl Default for Conf {
-    fn default() -> Conf {
-        Conf {
-            window_title: "".to_owned(),
-            window_width: 800,
-            window_height: 600,
-            high_dpi: true,
-            fullscreen: true, //
-            sample_count: 1,
-            window_resizable: false, //
             icon: Some(Icon::miniquad_logo()),
             platform: Default::default(),
         }

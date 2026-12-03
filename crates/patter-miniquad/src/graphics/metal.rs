@@ -10,10 +10,8 @@ use super::*;
 // https://developer.apple.com/metal/Metal-Feature-Set-Tables.pdf
 const MAX_UNIFORM_BUFFER_SIZE: u64 = 4 * 1024 * 1024;
 const NUM_INFLIGHT_FRAMES: usize = 3;
-#[cfg(any(target_os = "macos", all(target_os = "ios", target_arch = "x86_64")))]
+#[cfg(target_os = "macos")]
 const UNIFORM_BUFFER_ALIGN: u64 = 256;
-#[cfg(all(target_os = "ios", not(target_arch = "x86_64")))]
-const UNIFORM_BUFFER_ALIGN: u64 = 16;
 
 impl From<VertexFormat> for MTLVertexFormat {
     fn from(vf: VertexFormat) -> Self {
@@ -345,8 +343,6 @@ impl MetalContext {
                 MTLResourceOptions::CPUCacheModeWriteCombined
                     | MTLResourceOptions::StorageModeManaged
             };
-            #[cfg(target_os = "ios")]
-            let options = { MTLResourceOptions::CPUCacheModeWriteCombined };
 
             let uniform_buffers = [
                 msg_send![device, newBufferWithLength:MAX_UNIFORM_BUFFER_SIZE
@@ -610,8 +606,6 @@ impl RenderingBackend for MetalContext {
                 #[cfg(target_os = "macos")]
                 let options = MTLResourceOptions::CPUCacheModeWriteCombined
                     | MTLResourceOptions::StorageModeManaged;
-                #[cfg(target_os = "ios")]
-                let options = MTLResourceOptions::CPUCacheModeWriteCombined;
                 unsafe {
                     msg_send![self.device,
                               newBufferWithLength:size
@@ -729,14 +723,6 @@ impl RenderingBackend for MetalContext {
                     msg_send_![
                         descriptor,
                         setResourceOptions: MTLResourceOptions::StorageModeManaged
-                    ];
-                }
-                #[cfg(target_os = "ios")]
-                {
-                    msg_send_![descriptor, setStorageMode: MTLStorageMode::Shared];
-                    msg_send_![
-                        descriptor,
-                        setResourceOptions: MTLResourceOptions::StorageModeShared
                     ];
                 }
             }

@@ -68,7 +68,6 @@ impl<T> IndexMut<usize> for ResourceManager<T> {
 }
 
 pub mod date {
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn now() -> f64 {
         use std::time::SystemTime;
 
@@ -76,13 +75,6 @@ pub mod date {
             .duration_since(SystemTime::UNIX_EPOCH)
             .unwrap_or_else(|e| panic!("{}", e));
         time.as_secs_f64()
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    pub fn now() -> f64 {
-        use crate::native;
-
-        unsafe { native::wasm::now() }
     }
 }
 
@@ -96,17 +88,6 @@ fn set_display(display: native::NativeDisplayData) {
     NATIVE_DISPLAY
         .set(Mutex::new(display))
         .unwrap_or_else(|_| panic!("NATIVE_DISPLAY already set"));
-}
-/// This for now is Android specific since the process can continue running but the display
-/// is restarted. We support reinitializing the display.
-fn set_or_replace_display(display: native::NativeDisplayData) {
-    if let Some(m) = NATIVE_DISPLAY.get() {
-        // Replace existing display
-        *m.lock().unwrap() = display;
-    } else {
-        // First time initialization
-        set_display(display);
-    }
 }
 fn native_display() -> &'static Mutex<native::NativeDisplayData> {
     NATIVE_DISPLAY
@@ -204,24 +185,15 @@ pub mod window {
         d.quit_requested = false;
     }
     /// Capture mouse cursor to the current window
-    /// On WASM this will automatically hide cursor
     /// On desktop this will bound cursor to windows border
     /// NOTICE: on desktop cursor will not be automatically released after window lost focus
     ///         so set_cursor_grab(false) on window's focus lost is recommended.
     /// TODO: implement window focus events
     pub fn set_cursor_grab(grab: bool) {
         let d = native_display().lock().unwrap();
-        #[cfg(target_os = "android")]
-        {
-            (d.native_requests)(native::Request::SetCursorGrab(grab));
-        }
-
-        #[cfg(not(target_os = "android"))]
-        {
-            d.native_requests
-                .send(native::Request::SetCursorGrab(grab))
-                .unwrap();
-        }
+        d.native_requests
+            .send(native::Request::SetCursorGrab(grab))
+            .unwrap();
     }
 
     /// With `conf.platform.blocking_event_loop`, `schedule_update` called from an
@@ -230,98 +202,49 @@ pub mod window {
     ///
     /// Does nothing without `conf.platform.blocking_event_loop`.
     pub fn schedule_update() {
-        #[cfg(all(target_os = "android", not(target_arch = "wasm32")))]
-        {
-            let d = native_display().lock().unwrap();
-            (d.native_requests)(native::Request::ScheduleUpdate);
-        }
-
-        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-        {
-            let d = native_display().lock().unwrap();
-            d.native_requests
-                .send(native::Request::ScheduleUpdate)
-                .unwrap();
-        }
-
-        #[cfg(target_arch = "wasm32")]
-        unsafe {
-            native::wasm::sapp_schedule_update();
-        }
+        let d = native_display().lock().unwrap();
+        d.native_requests
+            .send(native::Request::ScheduleUpdate)
+            .unwrap();
     }
 
     /// Show or hide the mouse cursor
     pub fn show_mouse(shown: bool) {
         let d = native_display().lock().unwrap();
-        #[cfg(target_os = "android")]
-        {
-            (d.native_requests)(native::Request::ShowMouse(shown));
-        }
-
-        #[cfg(not(target_os = "android"))]
-        {
-            d.native_requests
-                .send(native::Request::ShowMouse(shown))
-                .unwrap();
-        }
+        d.native_requests
+            .send(native::Request::ShowMouse(shown))
+            .unwrap();
     }
 
     /// Set the mouse cursor icon.
     pub fn set_mouse_cursor(cursor_icon: CursorIcon) {
         let d = native_display().lock().unwrap();
-        #[cfg(target_os = "android")]
-        {
-            (d.native_requests)(native::Request::SetMouseCursor(cursor_icon));
-        }
-
-        #[cfg(not(target_os = "android"))]
-        {
-            d.native_requests
-                .send(native::Request::SetMouseCursor(cursor_icon))
-                .unwrap();
-        }
+        d.native_requests
+            .send(native::Request::SetMouseCursor(cursor_icon))
+            .unwrap();
     }
 
     /// Set the application's window size.
     pub fn set_window_size(new_width: u32, new_height: u32) {
         let d = native_display().lock().unwrap();
-        #[cfg(target_os = "android")]
-        {
-            (d.native_requests)(native::Request::SetWindowSize {
+        d.native_requests
+            .send(native::Request::SetWindowSize {
                 new_width,
                 new_height,
-            });
-        }
-
-        #[cfg(not(target_os = "android"))]
-        {
-            d.native_requests
-                .send(native::Request::SetWindowSize {
-                    new_width,
-                    new_height,
-                })
-                .unwrap();
-        }
+            })
+            .unwrap();
     }
 
     pub fn set_window_position(new_x: u32, new_y: u32) {
         let d = native_display().lock().unwrap();
-        #[cfg(target_os = "android")]
-        {
-            (d.native_requests)(native::Request::SetWindowPosition { new_x, new_y });
-        }
-
-        #[cfg(not(target_os = "android"))]
-        {
-            d.native_requests
-                .send(native::Request::SetWindowPosition { new_x, new_y })
-                .unwrap();
-        }
+        d.native_requests
+            .send(native::Request::SetWindowPosition { new_x, new_y })
+            .unwrap();
     }
 
     /// Get the position of the window.
     /// TODO: implement for other platforms
-    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    #[cfg(target_os = "linux")]
     pub fn get_window_position() -> (u32, u32) {
         let d = native_display().lock().unwrap();
         d.screen_position
@@ -329,17 +252,9 @@ pub mod window {
 
     pub fn set_fullscreen(fullscreen: bool) {
         let d = native_display().lock().unwrap();
-        #[cfg(target_os = "android")]
-        {
-            (d.native_requests)(native::Request::SetFullscreen(fullscreen));
-        }
-
-        #[cfg(not(target_os = "android"))]
-        {
-            d.native_requests
-                .send(native::Request::SetFullscreen(fullscreen))
-                .unwrap();
-        }
+        d.native_requests
+            .send(native::Request::SetFullscreen(fullscreen))
+            .unwrap();
     }
 
     /// Get current OS clipboard value
@@ -370,17 +285,9 @@ pub mod window {
     /// Only works on Android right now.
     pub fn show_keyboard(show: bool) {
         let d = native_display().lock().unwrap();
-        #[cfg(target_os = "android")]
-        {
-            (d.native_requests)(native::Request::ShowKeyboard(show));
-        }
-
-        #[cfg(not(target_os = "android"))]
-        {
-            d.native_requests
-                .send(native::Request::ShowKeyboard(show))
-                .unwrap();
-        }
+        d.native_requests
+            .send(native::Request::ShowKeyboard(show))
+            .unwrap();
     }
 
     /// Set the position of the IME candidate window.
@@ -389,17 +296,9 @@ pub mod window {
     /// candidate window near the insertion point.
     pub fn set_ime_position(x: i32, y: i32) {
         let d = native_display().lock().unwrap();
-        #[cfg(target_os = "android")]
-        {
-            let _ = (x, y); // IME position not applicable on Android
-        }
-
-        #[cfg(not(target_os = "android"))]
-        {
-            d.native_requests
-                .send(native::Request::SetImePosition { x, y })
-                .unwrap();
-        }
+        d.native_requests
+            .send(native::Request::SetImePosition { x, y })
+            .unwrap();
     }
 
     /// Enable or disable IME (Input Method Editor) for the window.
@@ -411,17 +310,9 @@ pub mod window {
     /// * `enabled` - `true` to enable IME (for text input), `false` to disable (for game controls)
     pub fn set_ime_enabled(enabled: bool) {
         let d = native_display().lock().unwrap();
-        #[cfg(target_os = "android")]
-        {
-            let _ = enabled; // IME control not applicable on Android
-        }
-
-        #[cfg(not(target_os = "android"))]
-        {
-            d.native_requests
-                .send(native::Request::SetImeEnabled(enabled))
-                .unwrap();
-        }
+        d.native_requests
+            .send(native::Request::SetImeEnabled(enabled))
+            .unwrap();
     }
 
     #[cfg(target_vendor = "apple")]
@@ -433,11 +324,6 @@ pub mod window {
     pub fn apple_view() -> crate::native::apple::frameworks::ObjcId {
         let d = native_display().lock().unwrap();
         d.view
-    }
-    #[cfg(target_os = "ios")]
-    pub fn apple_view_ctrl() -> crate::native::apple::frameworks::ObjcId {
-        let d = native_display().lock().unwrap();
-        d.view_ctrl
     }
 }
 
@@ -489,28 +375,8 @@ where
         }
     }
 
-    #[cfg(target_os = "android")]
-    unsafe {
-        native::android::run(conf, f);
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    {
-        native::wasm::run(&conf, f);
-    }
-
-    #[cfg(target_os = "windows")]
-    {
-        native::windows::run(&conf, f);
-    }
-
     #[cfg(target_os = "macos")]
     unsafe {
         native::macos::run(conf, f);
-    }
-
-    #[cfg(target_os = "ios")]
-    unsafe {
-        native::ios::run(conf, f);
     }
 }

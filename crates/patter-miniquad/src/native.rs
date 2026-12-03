@@ -1,6 +1,5 @@
 #![allow(dead_code)]
 
-#[cfg(not(target_os = "android"))]
 use std::sync::mpsc;
 
 #[derive(Default)]
@@ -16,9 +15,6 @@ pub(crate) struct NativeDisplayData {
     pub high_dpi: bool,
     pub quit_requested: bool,
     pub quit_ordered: bool,
-    #[cfg(target_os = "android")]
-    pub native_requests: Box<dyn Fn(Request) + Send>,
-    #[cfg(not(target_os = "android"))]
     pub native_requests: mpsc::Sender<Request>,
     pub clipboard: Box<dyn Clipboard>,
     pub dropped_files: DroppedFiles,
@@ -26,8 +22,6 @@ pub(crate) struct NativeDisplayData {
 
     #[cfg(target_vendor = "apple")]
     pub view: crate::native::apple::frameworks::ObjcId,
-    #[cfg(target_os = "ios")]
-    pub view_ctrl: crate::native::apple::frameworks::ObjcId,
     #[cfg(target_vendor = "apple")]
     pub gfx_api: crate::conf::AppleGfxApi,
 }
@@ -40,8 +34,7 @@ impl NativeDisplayData {
     pub fn new(
         screen_width: i32,
         screen_height: i32,
-        #[cfg(target_os = "android")] native_requests: Box<dyn Fn(Request) + Send>,
-        #[cfg(not(target_os = "android"))] native_requests: mpsc::Sender<Request>,
+        native_requests: mpsc::Sender<Request>,
         clipboard: Box<dyn Clipboard>,
     ) -> NativeDisplayData {
         NativeDisplayData {
@@ -60,8 +53,6 @@ impl NativeDisplayData {
             gfx_api: crate::conf::AppleGfxApi::OpenGl,
             #[cfg(target_vendor = "apple")]
             view: std::ptr::null_mut(),
-            #[cfg(target_os = "ios")]
-            view_ctrl: std::ptr::null_mut(),
         }
     }
 }
@@ -93,36 +84,17 @@ pub mod linux_x11;
 #[cfg(target_os = "linux")]
 pub mod linux_wayland;
 
-#[cfg(target_os = "android")]
-pub mod android;
-
-#[cfg(target_os = "windows")]
-pub mod windows;
-
-#[cfg(target_os = "android")]
-pub use android::*;
-
-#[cfg(target_arch = "wasm32")]
-pub mod wasm;
-
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(target_os = "macos")]
 pub mod apple;
 
 #[cfg(target_os = "macos")]
 pub mod macos;
 
-#[cfg(target_os = "ios")]
-pub mod ios;
-
-#[cfg(any(target_os = "android", target_os = "linux"))]
+#[cfg(target_os = "linux")]
 pub mod egl;
 
 // there is no glGetProcAddr on webgl, so its impossible to make "gl" module work
 // on macos.. well, there is, but way easier to just statically link to gl
-#[cfg(not(target_arch = "wasm32"))]
 pub mod gl;
-
-#[cfg(target_arch = "wasm32")]
-pub use wasm::webgl as gl;
 
 pub mod query_stab;

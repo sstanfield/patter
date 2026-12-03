@@ -117,37 +117,6 @@ extern "C" {
     pub static NSPasteboardTypeFileURL: ObjcId;
 }
 
-#[cfg(target_os = "ios")]
-#[link(name = "GLKit", kind = "framework")]
-extern "C" {}
-
-pub const GLKViewDrawableColorFormatRGBA8888: i32 = 0;
-
-#[repr(i32)]
-pub enum GLKViewDrawableDepthFormat {
-    FormatNone = 0,
-    Format16,
-    Format24,
-}
-#[repr(i32)]
-pub enum GLKViewDrawableStencilFormat {
-    FormatNone = 0,
-    Format8,
-}
-#[cfg(target_os = "ios")]
-#[link(name = "UIKit", kind = "framework")]
-extern "C" {
-    pub static UIKeyboardDidShowNotification: ObjcId;
-    pub static UIKeyboardWillHideNotification: ObjcId;
-    pub static UIKeyboardDidChangeFrameNotification: ObjcId;
-    pub fn UIApplicationMain(
-        argc: i32,
-        argv: *mut *mut i8,
-        principal_class_name: ObjcId,
-        delegate_class_name: ObjcId,
-    );
-}
-
 #[link(name = "Vision", kind = "framework")]
 extern "C" {
     pub static VNImageRequestHandler: ObjcId;
@@ -234,7 +203,6 @@ pub const kCGRenderingIntentDefault: u32 = 0;
 #[link(name = "Metal", kind = "framework")]
 extern "C" {
     pub fn MTLCreateSystemDefaultDevice() -> ObjcId;
-    #[cfg(not(target_os = "ios"))]
     pub fn MTLCopyAllDevices() -> ObjcId; //TODO: Array
 }
 

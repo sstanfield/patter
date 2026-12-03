@@ -79,9 +79,6 @@ impl TextureFormat {
             TextureFormat::RGBA16F => GL_RGBA16F,
             TextureFormat::Depth => GL_DEPTH_COMPONENT16,
             TextureFormat::Depth32 => GL_DEPTH_COMPONENT32,
-            #[cfg(target_arch = "wasm32")]
-            TextureFormat::Alpha => GL_ALPHA,
-            #[cfg(not(target_arch = "wasm32"))]
             TextureFormat::Alpha => GL_R8,
         }
     }
@@ -96,9 +93,6 @@ impl From<TextureFormat> for (GLenum, GLenum, GLenum) {
             TextureFormat::RGBA16F => (GL_RGBA16F, GL_RGBA, GL_FLOAT),
             TextureFormat::Depth => (GL_DEPTH_COMPONENT, GL_DEPTH_COMPONENT, GL_UNSIGNED_SHORT),
             TextureFormat::Depth32 => (GL_DEPTH_COMPONENT, GL_DEPTH_COMPONENT, GL_FLOAT),
-            #[cfg(target_arch = "wasm32")]
-            TextureFormat::Alpha => (GL_ALPHA, GL_ALPHA, GL_UNSIGNED_BYTE),
-            #[cfg(not(target_arch = "wasm32"))]
             TextureFormat::Alpha => (GL_R8, GL_RED, GL_UNSIGNED_BYTE), // texture updates will swizzle Red -> Alpha to match WASM
         }
     }
@@ -220,16 +214,13 @@ impl Texture {
             ctx.cache.bind_texture(0, params.kind.into(), texture);
             glPixelStorei(GL_UNPACK_ALIGNMENT, 1); // miniquad always uses row alignment of 1
 
-            if cfg!(not(target_arch = "wasm32")) {
-                // if not WASM
-                if params.format == TextureFormat::Alpha {
-                    // if alpha miniquad texture, the value on non-WASM is stored in red channel
-                    // swizzle red -> alpha
-                    glTexParameteri(params.kind.into(), GL_TEXTURE_SWIZZLE_A, GL_RED as _);
-                } else {
-                    // keep alpha -> alpha
-                    glTexParameteri(params.kind.into(), GL_TEXTURE_SWIZZLE_A, GL_ALPHA as _);
-                }
+            if params.format == TextureFormat::Alpha {
+                // if alpha miniquad texture, the value on non-WASM is stored in red channel
+                // swizzle red -> alpha
+                glTexParameteri(params.kind.into(), GL_TEXTURE_SWIZZLE_A, GL_RED as _);
+            } else {
+                // keep alpha -> alpha
+                glTexParameteri(params.kind.into(), GL_TEXTURE_SWIZZLE_A, GL_ALPHA as _);
             }
 
             match source {
@@ -379,16 +370,13 @@ impl Texture {
         unsafe {
             glPixelStorei(GL_UNPACK_ALIGNMENT, 1); // miniquad always uses row alignment of 1
 
-            if cfg!(not(target_arch = "wasm32")) {
-                // if not WASM
-                if self.params.format == TextureFormat::Alpha {
-                    // if alpha miniquad texture, the value on non-WASM is stored in red channel
-                    // swizzle red -> alpha
-                    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_A, GL_RED as _);
-                } else {
-                    // keep alpha -> alpha
-                    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_A, GL_ALPHA as _);
-                }
+            if self.params.format == TextureFormat::Alpha {
+                // if alpha miniquad texture, the value on non-WASM is stored in red channel
+                // swizzle red -> alpha
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_A, GL_RED as _);
+            } else {
+                // keep alpha -> alpha
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_A, GL_ALPHA as _);
             }
 
             glTexSubImage2D(
@@ -842,25 +830,10 @@ fn gl_info() -> ContextInfo {
     // It was tested on really old windows machines, virtual machines etc. glsl100 always works!
     glsl_support.v100 = true;
 
-    // on wasm miniquad always creates webgl1 context, with the only glsl available being version 100
-    #[cfg(target_arch = "wasm32")]
-    {
-        // on web, miniquad always loads EXT_shader_texture_lod and OES_standard_derivatives
-        glsl_support.v100_ext = true;
+    let gles3 = gl_version_string.contains("OpenGL ES 3");
 
-        let webgl2 = gl_version_string.contains("WebGL 2.0");
-        if webgl2 {
-            glsl_support.v300es = true;
-        }
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let gles3 = gl_version_string.contains("OpenGL ES 3");
-
-        if gles3 {
-            glsl_support.v300es = true;
-        }
+    if gles3 {
+        glsl_support.v300es = true;
     }
 
     // there is no gl3.4, so 4+ and 3.3 covers all modern OpenGL

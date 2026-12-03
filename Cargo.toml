@@ -19,7 +19,7 @@ members = [
     "tools/ucdgen",
     "tools/vtreplay",
 ]
-exclude = ["crates/patter-vt/fuzz", "crates/patter-font/fuzz"]
+exclude = ["crates/patter-vt/fuzz", "crates/patter-font/fuzz", "crates/patter-miniquad"]
 
 [workspace.package]
 version = "0.1.0"

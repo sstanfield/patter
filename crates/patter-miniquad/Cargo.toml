@@ -1,0 +1,26 @@
+[package]
+name = "patter-miniquad"
+description = "patter's window and OpenGL layer for X11 and Wayland: a trimmed copy of miniquad 0.4.11 (see VENDORED.md)."
+version = "0.4.11"
+authors = ["not-fl3 <not.fl3@gmail.com>", "patter's authors"]
+# Upstream's edition; the code is not yet moved to the workspace's.
+edition = "2018"
+rust-version.workspace = true
+license = "MIT OR Apache-2.0"
+publish = false
+
+# The library keeps upstream's name, so `miniquad::` in patter's code and
+# in anything written against miniquad's documentation still reads true.
+[lib]
+name = "miniquad"
+path = "src/lib.rs"
+
+[features]
+# Optional log-rs like macros implementation, off by default.
+log-impl = []
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc = { package = "objc-rs", version = "0.2" }

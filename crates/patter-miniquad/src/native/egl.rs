@@ -7,13 +7,6 @@ pub type EGLNativePixmapType = crate::native::linux_x11::libx11::Pixmap;
 #[cfg(target_os = "linux")]
 pub type EGLNativeWindowType = crate::native::linux_x11::libx11::Window;
 
-#[cfg(target_os = "android")]
-pub type EGLNativeDisplayType = *mut ();
-#[cfg(target_os = "android")]
-pub type EGLNativePixmapType = ::core::ffi::c_ulong;
-#[cfg(target_os = "android")]
-pub type EGLNativeWindowType = ::core::ffi::c_ulong;
-
 pub use core::ptr::null_mut;
 use std::fmt::Display;
 
