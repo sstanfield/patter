@@ -1,4 +1,18 @@
-#![allow(unused_variables, dead_code, non_upper_case_globals, static_mut_refs)]
+#![allow(unused_variables, dead_code, non_upper_case_globals)]
+
+use super::wl_interface;
+
+/// The interfaces of a request's arguments, as libwayland reads them
+/// (`wl_message.types`).
+#[repr(transparent)]
+pub struct ArgumentTypes<const N: usize>(pub [*const wl_interface; N]);
+
+// SAFETY: the pointers are to the interfaces `wayland_interface!` makes,
+// statics that nothing writes (libwayland reads them): as shareable
+// between threads as the statics themselves. Upstream made every table a
+// `static mut` and took their addresses in `unsafe` blocks, for the same
+// reason, and nothing wrote to them either.
+unsafe impl<const N: usize> Sync for ArgumentTypes<N> {}
 
 pub mod cursor;
 pub mod libdecor;
@@ -40,34 +54,39 @@ macro_rules! wayland_interface {
 
             $(
                 mod $method_name {
+                    // The arguments' interfaces, where it has any.
+                    #[allow(unused_imports)]
                     use super::*;
 
-                    pub static mut METHOD_ARGUMENTS_TYPES:
-                        [*const wl_interface; $crate::count!($($method_argument_name)*)] =
-                        [$(unsafe { &$method_argument_name as *const _},)*];
+                    pub static METHOD_ARGUMENTS_TYPES:
+                        $crate::native::linux_wayland::extensions::ArgumentTypes<
+                            { $crate::count!($($method_argument_name)*) }
+                        > = $crate::native::linux_wayland::extensions::ArgumentTypes(
+                            [$(&$method_argument_name as *const _,)*]
+                        );
 
                 }
             )*
 
-            static mut requests: [wl_message; $crate::count!($($method_name)*)] = [$(wl_message {
+            static requests: [wl_message; $crate::count!($($method_name)*)] = [$(wl_message {
                 name: concat!(stringify!($method_name), '\0').as_ptr() as _,
                 signature: concat!($method_sign, '\0').as_ptr() as _,
-                types: unsafe { $method_name::METHOD_ARGUMENTS_TYPES.as_ptr() as _ }
+                types: $method_name::METHOD_ARGUMENTS_TYPES.0.as_ptr() as _
             }), *];
 
-            static mut events: [wl_message; $crate::count!($($event_name)*)] = [$(wl_message {
+            static events: [wl_message; $crate::count!($($event_name)*)] = [$(wl_message {
                 name: concat!($event_name, '\0').as_ptr() as _,
                 signature: concat!($event_sign, '\0').as_ptr() as _,
                 types: std::ptr::null_mut()
             }),*];
 
-            pub static mut $name: wl_interface = wl_interface {
+            pub static $name: wl_interface = wl_interface {
                 name: concat!(stringify!($struct_name), '\0').as_ptr() as *const _,
                 version: $version,
                 method_count: $crate::count!($($method_name)*) as i32,
-                methods: unsafe { requests.as_ptr() },
+                methods: requests.as_ptr(),
                 event_count: $crate::count!($($event_name)*) as i32,
-                events: unsafe { events.as_ptr() },
+                events: events.as_ptr(),
             };
         }
 

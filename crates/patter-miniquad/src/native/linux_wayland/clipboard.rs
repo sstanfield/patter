@@ -481,9 +481,12 @@ impl Drop for Detach {
 }
 
 pub struct WaylandClipboard {}
-// The proxies behind it belong to the event thread, and so do the calls:
-// an application reads and writes the clipboard from its event handlers.
+// SAFETY: it holds nothing; the window it reaches through `WINDOW` and
+// that window's proxies belong to the event thread, and so do the calls:
+// an application reads and writes the clipboard from its event handlers
+// (as on X11).
 unsafe impl Send for WaylandClipboard {}
+// SAFETY: as for `Send`.
 unsafe impl Sync for WaylandClipboard {}
 
 impl WaylandClipboard {

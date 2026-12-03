@@ -1,4 +1,4 @@
-#![allow(dead_code, static_mut_refs)]
+#![allow(dead_code)]
 
 mod libwayland_client;
 mod libwayland_egl;

@@ -347,6 +347,15 @@ pub struct wl_message {
     pub types: *mut *const wl_interface,
 }
 
+// SAFETY: the window's messages and interfaces are statics
+// (`wayland_interface!`) whose pointers are to string literals and to
+// other such statics; nothing writes to any of them, libwayland included,
+// which reads them as `const`. libwayland's own interfaces are reached
+// through pointers, not these types' statics.
+unsafe impl Sync for wl_message {}
+// SAFETY: as for `wl_message`.
+unsafe impl Sync for wl_interface {}
+
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct wl_interface {

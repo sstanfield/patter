@@ -6,8 +6,6 @@
 //! decorations as the X11 backend. If it's not available then no decorations
 //! will be drawn at all.
 
-#![allow(static_mut_refs)]
-
 use super::*;
 use crate::{wl_request, wl_request_constructor};
 use core::ffi::{c_char, c_int, c_void};
@@ -160,14 +158,14 @@ impl Decorations {
             Ok(libdecor) => libdecor,
             Err(_) => return Decorations::none(display),
         };
-        let context = (libdecor.libdecor_new)(display.display, &mut LIBDECOR_INTERFACE as _);
+        let context = (libdecor.libdecor_new)(display.display, &LIBDECOR_INTERFACE as *const _ as *mut _);
         if context.is_null() {
             return Decorations::none(display);
         }
         let frame = (libdecor.libdecor_decorate)(
             context,
             display.surface,
-            &mut LIBDECOR_FRAME_INTERFACE as _,
+            &LIBDECOR_FRAME_INTERFACE as *const _ as *mut _,
             display as *mut _ as _,
         );
         if frame.is_null() {
@@ -338,9 +336,11 @@ unsafe extern "C" fn libdecor_handle_error(
         eprintln!("{}", core::ffi::CStr::from_ptr(message).to_string_lossy());
     }
 }
-static mut LIBDECOR_INTERFACE: libdecor_interface =
+// libdecor takes them as `*mut` and only reads them (it keeps the
+// pointers and calls through them): statics, not `static mut`.
+static LIBDECOR_INTERFACE: libdecor_interface =
     libdecor_interface { error: libdecor_handle_error, reserved: [None; 10] };
-static mut LIBDECOR_FRAME_INTERFACE: libdecor_frame_interface = libdecor_frame_interface {
+static LIBDECOR_FRAME_INTERFACE: libdecor_frame_interface = libdecor_frame_interface {
     configure: libdecor_frame_handle_configure,
     close: libdecor_frame_handle_close,
     commit: libdecor_frame_handle_commit,

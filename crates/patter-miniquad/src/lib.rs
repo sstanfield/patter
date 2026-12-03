@@ -18,10 +18,9 @@
     clippy::identity_op,
     clippy::missing_safety_doc
 )]
-// What clippy says of upstream's code beyond the lints upstream allowed
-// itself (above). Each line here is a debt: the review of this crate
-// (D-102) removes them one by one, with the code they hide.
-#![allow(clippy::macro_metavars_in_unsafe)]
+// As in patter's other crates that may use `unsafe`: every block says why
+// it is sound (the review of the copy wrote what upstream had not).
+#![deny(clippy::undocumented_unsafe_blocks)]
 
 pub mod conf;
 mod event;
