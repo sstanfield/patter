@@ -25,7 +25,9 @@ test, are in `design/escape-sequences.md`.
 
 ## Where things stand (picking up after a break)
 
-Last updated 2026-12-04 (ligatures for code, off unless set, and fonts
+Last updated 2026-12-04 (the last of the lists, D-151 to D-154: the
+copy's GL misuse does nothing, links open only listed types, Wayland's
+wheel and input methods; before that ligatures for code, off unless set, and fonts
 to try in `fonts/`, D-149 and D-150; before that the leftovers, D-141 to D-148: output's memory
 bounded, PRIMARY's late answers and big selections, REP, OSC 52, the
 keypad's 5, `wheel_lines`, a bar cursor that stands out, images not
@@ -48,10 +50,20 @@ what he has not pushed yet.
   changed; section 12 is pitter, section 13 is what the fourth review
   changed, section 14 the rows in chunks, section 15 one thread a
   pane, section 16 pitter's menu, section 17 the Later lists cleared, section 18
-Turbo Ferret's fixes and the mapped fonts, section 19 the leftovers and nvim's cursor, section 20 ligatures). His reports come back as bug fixes; record each in
+Turbo Ferret's fixes and the mapped fonts, section 19 the leftovers and nvim's cursor, section 20 ligatures, section 21 the last of the lists). His reports come back as bug fixes; record each in
   `design/decisions.md` next to the decision it touches. He uses patter
   and pitter daily on the Mac.
-- **Versions:** patter 0.7.3, pitter 0.8.0 (each has its own; see "Rules").
+- **Versions:** patter 0.8.0, pitter 0.8.0 (each has its own; see "Rules").
+- **The last of the lists** (2026-12-04, D-151 to D-154, "The last of
+  the lists" in `design/decisions.md`): Steve's word on what was left.
+  The copy's OpenGL layer does nothing on misuse (D-151); a link opens
+  only folders and listed document types, an allow-list (D-152);
+  Wayland's wheel is not the window's over a decoration, and is tested
+  on sway through a virtual pointer (D-153); input methods on Wayland,
+  text-input v3, with no dependency (D-154; X11's XIM not done, Steve
+  does not need it). Left and written down: atlas pages drawn apart, a
+  packed form for old rows. sway's test speaks Wayland's wire itself
+  where no tool does (`patter-miniquad/tests/wire/mod.rs`).
 - **Ligatures, and fonts to try** (2026-12-04, D-149 and D-150,
   "Ligatures, and fonts to try" in `design/decisions.md`): Steve wanted
   them supported but off (he won't use them). `font_ligatures = true`
@@ -73,8 +85,7 @@ Turbo Ferret's fixes and the mapped fonts, section 19 the leftovers and nvim's c
   Closed and documented: the kitty protocol's details and where
   terminals disagree (`escape-sequences.md`), drag and drop, the −1.8%,
   key delay, impossible blocking, other Unixes. To talk over next:
-  input methods on Linux, the launcher's allow-list, atlas pages, packed old rows, a
-  thicker bar, and Turbo Ferret's N1 to N4.
+  a thicker bar. (Since done or closed: D-151 to D-154 below.)
 - **Turbo Ferret's fixes taken in, fonts mapped** (2026-12-04, D-139 and
   D-140, "Turbo Ferret's fixes taken in, fonts mapped" in
   `design/decisions.md`): Turbo Ferret took patter's U-1 to U-5, U-8,
@@ -156,9 +167,9 @@ Turbo Ferret's fixes and the mapped fonts, section 19 the leftovers and nvim's c
   trusted with, Wayland takes a size asked for and counts wheel notches,
   X11 sends and reads big selections in pieces, follows `Xft.dpi`, and
   makes refused windows and contexts errors; no lint is allowed in the
-  copy but `unsafe_op_in_unsafe_fn`. Left on it: input methods (XIM,
-  text-input v3; Steve was told what each takes, not asked for yet),
-  and small items. Steve has not used X11's changes by hand yet
+  copy but `unsafe_op_in_unsafe_fn`. Left on it: XIM on X11 (D-154:
+  Wayland's input methods are done; Steve does not need X11's), and
+  small items. Steve has not used X11's changes by hand yet
   (try-me section 11).
 - **Wayland is tested under a real compositor** now (sway and weston are on
   the Linux machine): `tests/wayland.rs` starts a headless sway itself and
@@ -216,7 +227,8 @@ Turbo Ferret's fixes and the mapped fonts, section 19 the leftovers and nvim's c
 - **Known gaps (by design for now):** each milestone's "Not done" lists in
   `design/decisions.md` (M6: no match count in the search bar; the context
   menu leaves out Open Link when there is none). No input method on
-  Linux (compose and dead keys work). Helix is untested (not installed).
+  X11 (XIM; compose and dead keys work; Wayland's input methods work,
+  D-154). Helix is untested (not installed).
 
 ## Layout
 
@@ -238,7 +250,7 @@ Turbo Ferret's fixes and the mapped fonts, section 19 the leftovers and nvim's c
 | `crates/pitter` | The multiplexer's binary (its own version): command line, the client (`client.rs`), the hidden `__server`. End-to-end tests: `tests/session.rs` (P3), `tests/multiplex.rs` (P4), `tests/interface.rs` (P5), `tests/nesting.rs` (P6), `tests/settings.rs` (D-93), `tests/copy_mode.rs` (D-94), `tests/menu.rs` (D-129: the menu, Help, About), and from the fourth review `tests/boundaries.rs` (socket, descriptors, signals, stalled clients), `tests/protocol.rs` (a peer that speaks the protocol itself), `tests/outer.rs` (what reaches the outer terminal), `tests/routing.rs` (mouse, focus, bindings, sizes); `tests/measure.rs` (P7, ignored: measurements), harness in `tests/common/` |
 | `crates/patter-platform` | Window, events, clipboard, wakeups (`Platform`/`App` traits): native AppKit on macOS (`macos.rs`, objc2), patter's miniquad on X11/Wayland (`mq.rs`, Linux only), X11 PRIMARY (`x11_primary.rs`), opening and revealing files, whether a file is a Finder alias (`resolves_elsewhere`). `unsafe` allowed (Objective-C, Xlib) |
 | `crates/patter-render-metal` | GPU `Renderer` on Metal (macOS; empty elsewhere). `unsafe` allowed (Metal calls). Test `check`: Metal vs soft renderer on the golden scenes, no window needed |
-| `crates/patter-miniquad` | patter's copy of miniquad 0.4.11 (D-102), cut down to X11 and Wayland with OpenGL; the library is still called `miniquad`; empty off Linux. `VENDORED.md` says where it came from; its licences and attributions stay. `unsafe` allowed (Xlib, Wayland, GL), each block with its `// SAFETY:` comment; an `unsafe fn`'s body works under the function's contract (D-122). `native/compose.rs`: dead keys and Compose for both backends. Wayland's unit tests are a compositor over a socket pair (`--lib -- linux_wayland`); `tests/wayland.rs` a real headless sway |
+| `crates/patter-miniquad` | patter's copy of miniquad 0.4.11 (D-102), cut down to X11 and Wayland with OpenGL; the library is still called `miniquad`; empty off Linux. `VENDORED.md` says where it came from; its licences and attributions stay. `unsafe` allowed (Xlib, Wayland, GL), each block with its `// SAFETY:` comment; an `unsafe fn`'s body works under the function's contract (D-122). `native/compose.rs`: dead keys and Compose for both backends. Wayland's unit tests are a compositor over a socket pair (`--lib -- linux_wayland`); `tests/wayland.rs` a real headless sway, with a client of its own over the wire for what no tool does (`tests/wire/mod.rs`: the wheel, an input method). Protocol extensions in `native/linux_wayland/extensions/` (text-input v3 for input methods, D-154) |
 | `crates/patter-render-miniquad` | GPU `Renderer` on OpenGL (instanced, GLSL 100), for X11/Wayland (Linux only; empty elsewhere). Example `check`: GL vs soft renderer on the golden scenes, on Linux under Xvfb |
 | `crates/patter` | The application: command line (`cli.rs`), configuration and its reload (`config.rs`), font choice (`fonts.rs`), frame pacing, keys, the window's side of the mouse, what a link opens (`links.rs`), popups (`popups.rs` owns Turbo Ferret's `Ui`; `app/ui.rs` the terminal's side), the version stamp (`build.rs`) and the About and Help texts (`about.rs`). Tests of the bundle's files and the stamp: `tests/packaging_and_stamp.rs` |
 | `terminfo/patter.terminfo` | The terminfo entry (`patter --install-terminfo`) |

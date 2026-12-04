@@ -571,8 +571,11 @@ miniquad fallback there was removed, D-104):
   copy's focus event is passed on, on X11 and Wayland (D-108; it resets
   the tracked modifiers); a keypad key arrives named by what it does now
   (`KpDigit` while it types, Home and the arrows with Num Lock off,
-  D-109); quit requests are
-  cancelled and passed to the app. Mouse events get the
+  D-109); an input method's composition and text (Wayland's
+  text-input v3, D-154: `ime_preedit_event`, `ime_commit_event`) become
+  `Preedit` and `Text`, the text sent whatever the key before it did (it
+  comes with no key); `set_ime_area` is the copy's, a rectangle; quit
+  requests are cancelled and passed to the app. Mouse events get the
   modifiers tracked from key events (`held`). The loop waits for events
   and wakes on X11 and on Wayland (`WAITS_BY_DEFAULT`, D-105 and D-120;
   `WindowConfig::blocking`, from `PATTER_BLOCKING`, overrides it), and
@@ -624,7 +627,18 @@ What differs from the rest of the workspace:
   `clippy::undocumented_unsafe_blocks` is denied, as in the other crates
   with `unsafe`. Unlike them, `unsafe_op_in_unsafe_fn` is allowed: an
   `unsafe fn`'s body works under the function's contract (D-122). The
-  Wayland protocol tables are plain statics; keep them so.
+  Wayland protocol tables are plain statics; keep them so. A new
+  protocol's tables go in `native/linux_wayland/extensions/` through
+  `wayland_interface!`, written from its XML and added to the test that
+  pins them (`the_extension_tables_say_what_the_protocols_say`). Every
+  event points at `NO_TYPES` (its arguments' interfaces, none named):
+  libwayland reads that table for an event's object argument, and a null
+  one crashed on text-input's `enter` (D-154). An event that makes an
+  object (`n`) would need its interface named there instead.
+- **Tests on a real compositor** (`tests/wayland.rs`, sway): what no
+  installed tool does, the test does over the wire itself
+  (`tests/wire/mod.rs`, no libwayland): a virtual pointer's wheel, an
+  input method. Its first new id is 2, ids go up by one.
 - **Doctests are off** (`doctest = false` in `Cargo.toml`): upstream's
   examples in doc comments open a window.
 

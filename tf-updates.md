@@ -158,6 +158,7 @@ All done (see "At a glance"); one settled:
   native backend uses `NSPasteboard`). X11: no PRIMARY selection in
   miniquad; patter now keeps its own X connection for it (D-59), so a
   miniquad patch would only matter to Turbo Ferret.
-- **M-6 IME preedit.** No preedit (composition) events in miniquad; committed
-  text works. patter's native macOS backend has full input methods (D-53);
-  this matters for X11/Wayland and Turbo Ferret.
+- **M-6 IME preedit.** Done on Wayland in patter's copy (D-154):
+  `EventHandler::ime_preedit_event` and `ime_commit_event`, and
+  `window::set_ime_area`, through text-input v3. X11 has none (no XIM).
+  patter's native macOS backend has full input methods (D-53).

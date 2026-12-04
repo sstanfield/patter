@@ -14,8 +14,18 @@ pub struct ArgumentTypes<const N: usize>(pub [*const wl_interface; N]);
 // reason, and nothing wrote to them either.
 unsafe impl<const N: usize> Sync for ArgumentTypes<N> {}
 
+/// The interfaces of an event's arguments: none named, which libwayland
+/// takes as "any object" for an object argument. It reads the entry of
+/// each object argument (`wl_closure_lookup_objects`), so the table must be
+/// there: a null table, as upstream gave every event, crashed on the first
+/// event with an object (text-input's `enter`). As long as the longest
+/// event (`wl_output.geometry`). An event that makes an object (`n`) would
+/// need its interface named: no event here makes one.
+pub static NO_TYPES: ArgumentTypes<8> = ArgumentTypes([std::ptr::null(); 8]);
+
 pub mod cursor;
 pub mod libdecor;
+pub mod text_input;
 pub mod viewporter;
 pub mod xdg_decoration;
 pub mod xdg_shell;
@@ -77,7 +87,7 @@ macro_rules! wayland_interface {
             static events: [wl_message; $crate::count!($($event_name)*)] = [$(wl_message {
                 name: concat!($event_name, '\0').as_ptr() as _,
                 signature: concat!($event_sign, '\0').as_ptr() as _,
-                types: std::ptr::null_mut()
+                types: $crate::native::linux_wayland::extensions::NO_TYPES.0.as_ptr() as _
             }),*];
 
             pub static $name: wl_interface = wl_interface {

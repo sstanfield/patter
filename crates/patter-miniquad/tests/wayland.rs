@@ -10,7 +10,9 @@
 //! a copy another program reads (F3, F4, F7); a scale changed under the
 //! window and an odd size at scale 2 (F10: a protocol error that ended the
 //! connection); the wheel, turned on a virtual pointer over the window
-//! (`wire`: no tool scrolls on sway); a size asked for
+//! (`wire`: no tool scrolls on sway); an input method's composition and
+//! text (text-input v3, with an input method spoken over `wire`: none is
+//! installed); a size asked for
 //! (`window::set_window_size`), not taken
 //! while the window is tiled and taken once it floats; and, last, the
 //! window hidden on another workspace, asked
@@ -54,6 +56,9 @@ static DRAWS: AtomicUsize = AtomicUsize::new(0);
 /// The wheel's motion told so far.
 static WHEEL: Mutex<(f32, f32)> = Mutex::new((0.0, 0.0));
 static PROBLEM: Mutex<Option<String>> = Mutex::new(None);
+/// The compositions an input method showed, in order, and the text it typed.
+static PREEDITS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static COMMITTED: Mutex<String> = Mutex::new(String::new());
 
 /// Counts its frames, keeps what is typed; `[` pastes, `]` copies.
 struct Window;
@@ -66,6 +71,12 @@ impl EventHandler for Window {
     fn mouse_wheel_event(&mut self, x: f32, y: f32) {
         let mut w = WHEEL.lock().unwrap();
         *w = (w.0 + x, w.1 + y);
+    }
+    fn ime_preedit_event(&mut self, text: &str) {
+        PREEDITS.lock().unwrap().push(text.to_string());
+    }
+    fn ime_commit_event(&mut self, text: &str) {
+        COMMITTED.lock().unwrap().push_str(text);
     }
     fn char_event(&mut self, character: char, _: KeyMods, _: bool) {
         match character {
@@ -169,6 +180,7 @@ fn control() -> Result<(), String> {
     }
 
     wheel()?;
+    input_method()?;
 
     // wl-copy stays to serve its text, until the window's copy replaces it.
     run("wl-copy", &["from wl-copy"])?;
@@ -271,6 +283,66 @@ fn wheel() -> Result<(), String> {
         return Err(format!("then two to the right, the window was told {:?}", *WHEEL.lock().unwrap()));
     }
     // Out of the way: the pointer goes with the connection.
+    Ok(())
+}
+
+/// An input method (`zwp_input_method_v2`, as fcitx5 or IBus would be)
+/// on the window's seat: sway hands it the window's text input, which the
+/// window turns on as a terminal's. The method shows a composition, then
+/// types the text chosen; the window is told each. When the method goes
+/// (its connection with it), the composition the window shows ends.
+fn input_method() -> Result<(), String> {
+    let (activate, content_type, done) = (0, 4, 5);
+    let (commit_string, set_preedit_string, commit) = (0, 1, 3);
+    let mut w = Wire::connect()?;
+    let seat = w.bind("wl_seat", 1)?;
+    let manager = w.bind("zwp_input_method_manager_v2", 1)?;
+    let method = w.new_id();
+    w.request(manager, 0, &[Arg::Object(seat), Arg::Object(method)])?; // get_input_method
+    // The method's events until it is turned on (`activate`, then `done`).
+    let mut events = Vec::new();
+    let start = Instant::now();
+    while !events.iter().any(|(op, _)| *op == done) || !events.iter().any(|(op, _)| *op == activate) {
+        if start.elapsed() > Duration::from_secs(3) {
+            return Err(format!("the input method was not turned on: it heard {:?}", events));
+        }
+        w.roundtrip()?;
+        events.extend(w.events_for(method).into_iter().map(|e| (e.opcode, e.body)));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let word = |b: &[u8], n: usize| u32::from_ne_bytes(b[4 * n..4 * n + 4].try_into().unwrap());
+    let purpose = events.iter().rev().find(|(op, _)| *op == content_type).map(|(_, b)| word(b, 1));
+    if purpose != Some(13) {
+        return Err(format!("the window's text input did not say it is a terminal: purpose {:?}", purpose));
+    }
+    let serial = events.iter().filter(|(op, _)| *op == done).count() as u32;
+
+    w.request(method, set_preedit_string, &[Arg::Str("ka"), Arg::Int(2), Arg::Int(2)])?;
+    w.request(method, commit, &[Arg::Uint(serial)])?;
+    w.roundtrip()?;
+    let second = Duration::from_secs(1);
+    if !until(2 * second, || PREEDITS.lock().unwrap().last().map(String::as_str) == Some("ka")) {
+        return Err(format!("composing ka, the window was told {:?}", PREEDITS.lock().unwrap()));
+    }
+    w.request(method, commit_string, &[Arg::Str("か")])?;
+    w.request(method, commit, &[Arg::Uint(serial)])?;
+    w.roundtrip()?;
+    if !until(2 * second, || *COMMITTED.lock().unwrap() == "か") {
+        return Err(format!("typing か, the window was told {:?}", COMMITTED.lock().unwrap()));
+    }
+    if PREEDITS.lock().unwrap().last().map(String::as_str) != Some("") {
+        return Err(format!("typed, and the window was told {:?}", PREEDITS.lock().unwrap()));
+    }
+    w.request(method, set_preedit_string, &[Arg::Str("n"), Arg::Int(1), Arg::Int(1)])?;
+    w.request(method, commit, &[Arg::Uint(serial)])?;
+    w.roundtrip()?;
+    if !until(2 * second, || PREEDITS.lock().unwrap().last().map(String::as_str) == Some("n")) {
+        return Err(format!("composing n, the window was told {:?}", PREEDITS.lock().unwrap()));
+    }
+    drop(w);
+    if !until(2 * second, || PREEDITS.lock().unwrap().last().map(String::as_str) == Some("")) {
+        return Err(format!("the method gone, the window was told {:?}", PREEDITS.lock().unwrap()));
+    }
     Ok(())
 }
 

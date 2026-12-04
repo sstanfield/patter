@@ -201,6 +201,45 @@ struct WaylandPayload {
     last_serial: Option<core::ffi::c_uint>,
     selection: clipboard::Selection,
     update_requested: bool,
+    /// An input method's text, where the compositor has text-input v3.
+    text_input: TextInput,
+}
+
+/// The window's end of text-input v3: an input method (one the compositor
+/// runs, for Chinese or Japanese, say) composes text and gives it to the
+/// window with the keyboard. The window turns it on while it has the
+/// keyboard, says it is a terminal, and says where the cursor is, for the
+/// method's window of candidates.
+struct TextInput {
+    manager: *mut extensions::text_input::zwp_text_input_manager_v3,
+    proxy: *mut extensions::text_input::zwp_text_input_v3,
+    /// Turned on (`enable`): between the compositor's `enter` and `leave`.
+    enabled: bool,
+    /// The `commit` requests made: what a `done` names when it answers
+    /// the last of them.
+    commits: u32,
+    /// Where the cursor is, in the window's pixels (`set_ime_area`).
+    area: Option<(i32, i32, i32, i32)>,
+    /// What the method sent before its `done`: applied together then.
+    preedit: Option<String>,
+    commit: Option<String>,
+    /// The composition the application was last told of.
+    shown: String,
+}
+
+impl TextInput {
+    fn new() -> TextInput {
+        TextInput {
+            manager: std::ptr::null_mut(),
+            proxy: std::ptr::null_mut(),
+            enabled: false,
+            commits: 0,
+            area: None,
+            preedit: None,
+            commit: None,
+            shown: String::new(),
+        }
+    }
 }
 
 impl WaylandPayload {
@@ -270,6 +309,7 @@ impl WaylandPayload {
             last_serial: None,
             selection: clipboard::Selection::new(),
             update_requested: true,
+            text_input: TextInput::new(),
         })
     }
 
@@ -408,6 +448,68 @@ impl WaylandPayload {
             &extensions::cursor::wp_cursor_shape_device_v1_interface,
             p.pointer
         );
+    }
+
+    /// The text input of the window's seat, once both the seat and the
+    /// compositor's text-input manager are there.
+    unsafe fn init_text_input(&mut self) {
+        let t = &mut self.text_input;
+        if t.manager.is_null() || self.seat.is_null() || !t.proxy.is_null() {
+            return;
+        }
+        t.proxy = wl_request_constructor!(
+            self.client,
+            t.manager,
+            extensions::text_input::zwp_text_input_manager_v3::get_text_input,
+            &extensions::text_input::zwp_text_input_v3_interface,
+            self.seat
+        );
+        if !t.proxy.is_null() {
+            (self.client.wl_proxy_add_listener)(
+                t.proxy as _,
+                &TEXT_INPUT_LISTENER as *const _ as _,
+                self as *mut WaylandPayload as _,
+            );
+        }
+    }
+
+    /// Sends the text input's state (what `commit` makes current): on,
+    /// with where the cursor is, or off.
+    unsafe fn commit_text_input(&mut self) {
+        use extensions::text_input::*;
+        let t = &mut self.text_input;
+        if t.proxy.is_null() {
+            return;
+        }
+        if t.enabled
+            && let Some((x, y, w, h)) = t.area
+        {
+            // The window's pixels, in the surface's units.
+            let s = self.scale.max(1);
+            wl_request!(self.client, t.proxy, zwp_text_input_v3::set_cursor_rectangle, x / s, y / s, w / s, h / s);
+        }
+        wl_request!(self.client, t.proxy, zwp_text_input_v3::commit);
+        t.commits = t.commits.wrapping_add(1);
+    }
+
+    /// Where the cursor is, in the window's pixels; the input method is
+    /// told at once while the window has it.
+    unsafe fn set_ime_area(&mut self, area: (i32, i32, i32, i32)) {
+        if self.text_input.area != Some(area) {
+            self.text_input.area = Some(area);
+            if self.text_input.enabled {
+                self.commit_text_input();
+            }
+        }
+    }
+
+    /// The composition is now `preedit`: the application is told if it
+    /// changed.
+    fn show_preedit(&mut self, preedit: String) {
+        if preedit != self.text_input.shown {
+            self.text_input.shown = preedit.clone();
+            self.events.push(WaylandEvent::Preedit(preedit));
+        }
     }
 
     unsafe fn set_fullscreen(&mut self, full: bool) {
@@ -788,6 +890,8 @@ impl WaylandPayload {
                 WaylandEvent::Close => {
                     crate::native_display().lock().unwrap().quit_requested = true;
                 }
+                WaylandEvent::Preedit(text) => event_handler.ime_preedit_event(&text),
+                WaylandEvent::Commit(text) => event_handler.ime_commit_event(&text),
             }
         }
         self.delivering = events;
@@ -1033,6 +1137,116 @@ static SURFACE_LISTENER: wl_surface_listener =
 static XDG_WM_BASE_LISTENER: extensions::xdg_shell::xdg_wm_base_listener =
     extensions::xdg_shell::xdg_wm_base_listener { ping: xdg_wm_base_handle_ping };
 static FRAME_LISTENER: wl_callback_listener = wl_callback_listener { done: frame_handle_done };
+static TEXT_INPUT_LISTENER: extensions::text_input::zwp_text_input_v3_listener =
+    extensions::text_input::zwp_text_input_v3_listener {
+        enter: text_input_handle_enter,
+        leave: text_input_handle_leave,
+        preedit_string: text_input_handle_preedit_string,
+        commit_string: text_input_handle_commit_string,
+        delete_surrounding_text: text_input_handle_delete_surrounding_text,
+        done: text_input_handle_done,
+    };
+
+// text-input v3. The compositor gives the window the input method with
+// the keyboard (`enter`) and takes it away (`leave`); the method's text
+// comes in groups, each applied whole at its `done`.
+use extensions::text_input::zwp_text_input_v3;
+
+unsafe extern "C" fn text_input_handle_enter(
+    data: *mut std::ffi::c_void,
+    _: *mut zwp_text_input_v3,
+    surface: *mut wl_surface,
+) {
+    let display: &mut WaylandPayload = &mut *(data as *mut _);
+    if surface != display.surface || display.text_input.proxy.is_null() {
+        return;
+    }
+    use extensions::text_input::*;
+    let proxy = display.text_input.proxy;
+    wl_request!(display.client, proxy, zwp_text_input_v3::enable);
+    wl_request!(
+        display.client,
+        proxy,
+        zwp_text_input_v3::set_content_type,
+        CONTENT_HINT_NONE,
+        CONTENT_PURPOSE_TERMINAL
+    );
+    display.text_input.enabled = true;
+    display.commit_text_input();
+}
+
+unsafe extern "C" fn text_input_handle_leave(
+    data: *mut std::ffi::c_void,
+    _: *mut zwp_text_input_v3,
+    _: *mut wl_surface,
+) {
+    let display: &mut WaylandPayload = &mut *(data as *mut _);
+    if !display.text_input.enabled {
+        return;
+    }
+    display.text_input.enabled = false;
+    wl_request!(display.client, display.text_input.proxy, zwp_text_input_v3::disable);
+    display.commit_text_input();
+    // What was being composed is gone with the method.
+    display.text_input.preedit = None;
+    display.text_input.commit = None;
+    display.show_preedit(String::new());
+}
+
+/// A string of an event: `None` for a null one.
+unsafe fn event_text(text: *const core::ffi::c_char) -> Option<String> {
+    (!text.is_null()).then(|| std::ffi::CStr::from_ptr(text).to_string_lossy().into_owned())
+}
+
+unsafe extern "C" fn text_input_handle_preedit_string(
+    data: *mut std::ffi::c_void,
+    _: *mut zwp_text_input_v3,
+    text: *const core::ffi::c_char,
+    _cursor_begin: i32,
+    _cursor_end: i32,
+) {
+    let display: &mut WaylandPayload = &mut *(data as *mut _);
+    // The cursor within the composition is not drawn: patter draws the
+    // composition at the terminal's cursor, as on macOS.
+    display.text_input.preedit = event_text(text);
+}
+
+unsafe extern "C" fn text_input_handle_commit_string(
+    data: *mut std::ffi::c_void,
+    _: *mut zwp_text_input_v3,
+    text: *const core::ffi::c_char,
+) {
+    let display: &mut WaylandPayload = &mut *(data as *mut _);
+    display.text_input.commit = event_text(text);
+}
+
+// The window never says what text surrounds the cursor (a terminal's line
+// is the program's, not the window's), so a method has none to delete:
+// a request to delete is dropped.
+unsafe extern "C" fn text_input_handle_delete_surrounding_text(
+    _: *mut std::ffi::c_void,
+    _: *mut zwp_text_input_v3,
+    _: u32,
+    _: u32,
+) {
+}
+
+/// The group is whole: the composition is taken away, the text typed,
+/// and the new composition shown, in the protocol's order. What the group
+/// did not name is empty (the protocol's state is new with each `done`).
+unsafe extern "C" fn text_input_handle_done(data: *mut std::ffi::c_void, _: *mut zwp_text_input_v3, _serial: u32) {
+    let display: &mut WaylandPayload = &mut *(data as *mut _);
+    let preedit = display.text_input.preedit.take().unwrap_or_default();
+    let commit = display.text_input.commit.take().unwrap_or_default();
+    if !display.text_input.enabled {
+        return;
+    }
+    if !commit.is_empty() {
+        display.show_preedit(String::new());
+        display.events.push(WaylandEvent::Commit(commit));
+    }
+    display.show_preedit(preedit);
+}
 
 // The compositor wants the next frame: one may be shown now.
 unsafe extern "C" fn frame_handle_done(data: *mut std::ffi::c_void, callback: *mut wl_callback, _time: u32) {
@@ -1068,6 +1282,10 @@ enum WaylandEvent {
     Resize(f32, f32),
     /// The keyboard entered (`true`) or left the window.
     Focus(bool),
+    /// The text an input method is composing; empty when it ends.
+    Preedit(String),
+    /// Text an input method typed.
+    Commit(String),
     /// The window was asked to close.
     Close,
 }
@@ -1510,6 +1728,15 @@ unsafe extern "C" fn registry_add_object(
             ) as _;
             display.init_pointer_context();
         }
+        b"zwp_text_input_manager_v3" if display.text_input.manager.is_null() => {
+            display.text_input.manager = display.client.wl_registry_bind(
+                registry,
+                name,
+                &extensions::text_input::zwp_text_input_manager_v3_interface as _,
+                1,
+            ) as _;
+            display.init_text_input();
+        }
         b"wl_shm" if display.shm.is_null() => {
             display.shm = display.client.wl_registry_bind(registry, name, display.client.wl_shm_interface, 1) as _;
         }
@@ -1524,6 +1751,7 @@ unsafe extern "C" fn registry_add_object(
             if !display.seat.is_null() {
                 (display.client.wl_proxy_add_listener)(display.seat as _, &SEAT_LISTENER as *const _ as _, data);
                 display.init_data_device();
+                display.init_text_input();
             }
         }
         b"wl_data_device_manager" if display.data_device_manager.is_null() => {
@@ -1741,8 +1969,10 @@ where
                         cursor_visible = show;
                         display.pointer_context.set_cursor(&mut display.client, cursor_visible.then_some(cursor_icon));
                     }
-                    // TODO: implement the other events
-                    _ => (),
+                    Request::SetImeArea { x, y, w, h } => display.set_ime_area((x, y, w, h)),
+                    // The window always takes an input method's text: a
+                    // terminal has no keys that are not for typing.
+                    Request::SetImeEnabled(_) | Request::SetWindowPosition { .. } => (),
                 }
             }
 
@@ -2149,11 +2379,19 @@ mod tests {
                     WaylandEvent::Focus(f) => format!("focus {}", f),
                     WaylandEvent::PointerAxis(x, y) => format!("wheel {} {}", x, y),
                     WaylandEvent::Touch(phase, id, x, y) => format!("touch {:?} {} {} {}", phase, id, x, y),
+                    WaylandEvent::Preedit(text) => format!("preedit {}", text),
+                    WaylandEvent::Commit(text) => format!("commit {}", text),
                     _ => "other".to_string(),
                 })
                 .collect();
             self.p.events.clear();
             told
+        }
+
+        /// The application says where the cursor is (`set_ime_area`).
+        fn ime_area(&mut self, area: (i32, i32, i32, i32)) {
+            // SAFETY: the payload is set up as `run` sets it up.
+            unsafe { self.p.set_ime_area(area) }
         }
 
         /// The seat says what it has: the handler makes the devices.
@@ -3335,6 +3573,113 @@ mod tests {
         });
     }
 
+    // zwp_text_input_v3's events and requests, by opcode.
+    const TEXT_ENTER: u16 = 0;
+    const TEXT_LEAVE: u16 = 1;
+    const TEXT_PREEDIT: u16 = 2;
+    const TEXT_COMMIT_STRING: u16 = 3;
+    const TEXT_DELETE_SURROUNDING: u16 = 4;
+    const TEXT_DONE: u16 = 5;
+    const TEXT_ENABLE: u16 = 1;
+    const TEXT_DISABLE: u16 = 2;
+    const TEXT_SET_CONTENT_TYPE: u16 = 5;
+    const TEXT_SET_CURSOR_RECTANGLE: u16 = 6;
+    const TEXT_COMMIT: u16 = 7;
+
+    /// The requests the client sent to `object`: each opcode with its
+    /// arguments' words.
+    fn sent_to(comp: &mut Compositor, object: u32) -> Vec<(u16, Vec<u32>)> {
+        comp.requests(100)
+            .iter()
+            .filter(|r| r.object == object)
+            .map(|r| (r.opcode, (0..r.body.len() / 4).map(|i| r.word(i)).collect()))
+            .collect()
+    }
+
+    /// Sound, and pinned (text-input v3, its first use): the window asks
+    /// for its seat's text input, turns it on when the compositor gives it
+    /// the input method (a terminal, the cursor's cell in the surface's
+    /// units), and tells the application of a group of the method's text
+    /// at its `done` and not before: the composition taken away, then the
+    /// text typed, then the new composition. A null string is none, and a
+    /// group that names no composition ends it. The cursor's moves are
+    /// told while the method is there and only then; when it goes the
+    /// input is turned off and the composition ends. Nothing it sends
+    /// after that is told.
+    #[test]
+    fn an_input_methods_text_is_told_whole_at_its_done() {
+        alone("an_input_methods_text_is_told_whole_at_its_done", || {
+            let globals = [("wl_compositor", 4), ("wl_seat", 7), ("zwp_text_input_manager_v3", 1)];
+            let (mut c, mut comp) = connect(&globals);
+            c.flush();
+            let requests = comp.requests(100);
+            let (manager, text) = (c.id(c.p.text_input.manager), c.id(c.p.text_input.proxy));
+            let asked = requests.iter().any(|r| r.object == manager && r.opcode == 1 && r.word(0) == text);
+            assert!(asked, "the seat's text input was not asked for");
+            let surface = c.id(c.p.surface);
+            c.ime_area((20, 40, 10, 20));
+            c.flush();
+            assert_eq!(sent_to(&mut comp, text), [], "told the cursor before the method came");
+
+            comp.event(text, TEXT_ENTER, &[U(surface)]);
+            c.turn();
+            c.flush();
+            let on = [
+                (TEXT_ENABLE, vec![]),
+                (TEXT_SET_CONTENT_TYPE, vec![0, 13]),
+                (TEXT_SET_CURSOR_RECTANGLE, vec![20, 40, 10, 20]),
+                (TEXT_COMMIT, vec![]),
+            ];
+            assert_eq!(sent_to(&mut comp, text), on);
+
+            let done = |comp: &Compositor| comp.event(text, TEXT_DONE, &[U(1)]);
+            comp.event(text, TEXT_PREEDIT, &[Str("ka"), I(2), I(2)]);
+            c.turn();
+            assert_eq!(c.told(), Vec::<String>::new(), "told before the group's done");
+            done(&comp);
+            c.turn();
+            assert_eq!(c.told(), ["preedit ka"]);
+            comp.event(text, TEXT_COMMIT_STRING, &[Str("か")]);
+            comp.event(text, TEXT_DELETE_SURROUNDING, &[U(1), U(0)]);
+            done(&comp);
+            c.turn();
+            assert_eq!(c.told(), ["preedit ", "commit か"]);
+
+            comp.event(text, TEXT_PREEDIT, &[Str("k"), I(1), I(1)]);
+            done(&comp);
+            comp.event(text, TEXT_PREEDIT, &[U(0), I(0), I(0)]); // null
+            comp.event(text, TEXT_COMMIT_STRING, &[U(0)]);
+            done(&comp);
+            comp.event(text, TEXT_PREEDIT, &[Str("n"), I(1), I(1)]);
+            done(&comp);
+            done(&comp); // no composition named: it ends
+            c.turn();
+            assert_eq!(c.told(), ["preedit k", "preedit ", "preedit n", "preedit "]);
+
+            c.p.scale = 2;
+            c.ime_area((40, 80, 20, 40));
+            c.ime_area((40, 80, 20, 40));
+            c.flush();
+            let moved = [(TEXT_SET_CURSOR_RECTANGLE, vec![20, 40, 10, 20]), (TEXT_COMMIT, vec![])];
+            assert_eq!(sent_to(&mut comp, text), moved, "the cursor moved, once");
+
+            comp.event(text, TEXT_PREEDIT, &[Str("n"), I(1), I(1)]);
+            done(&comp);
+            comp.event(text, TEXT_LEAVE, &[U(surface)]);
+            c.turn();
+            c.flush();
+            assert_eq!(c.told(), ["preedit n", "preedit "]);
+            assert_eq!(sent_to(&mut comp, text), [(TEXT_DISABLE, vec![]), (TEXT_COMMIT, vec![])]);
+            comp.event(text, TEXT_COMMIT_STRING, &[Str("x")]);
+            done(&comp);
+            c.turn();
+            c.ime_area((0, 0, 20, 40));
+            c.flush();
+            assert_eq!(c.told(), Vec::<String>::new(), "told after the method left");
+            assert_eq!(sent_to(&mut comp, text), [], "the cursor told after the method left");
+        });
+    }
+
     // wl_touch's events, by opcode.
     const TOUCH_DOWN: u16 = 0;
     const TOUCH_UP: u16 = 1;
@@ -3442,10 +3787,12 @@ mod tests {
     /// events the versions bound here can carry (1, and `xdg_wm_base` at
     /// 2, whose interfaces have the same messages at 2). Written by hand
     /// from xdg-shell.xml, xdg-decoration-unstable-v1.xml, viewporter.xml
-    /// and cursor-shape-v1.xml (wayland-protocols).
+    /// cursor-shape-v1.xml and text-input-unstable-v3.xml
+    /// (wayland-protocols). And every event has a table of its arguments'
+    /// interfaces, which libwayland reads for an object argument.
     #[test]
     fn the_extension_tables_say_what_the_protocols_say() {
-        use extensions::{cursor::*, viewporter::*, xdg_decoration::*, xdg_shell::*};
+        use extensions::{cursor::*, text_input::*, viewporter::*, xdg_decoration::*, xdg_shell::*};
         use std::ptr::addr_of;
         type Messages = &'static [(&'static str, &'static str)];
         // SAFETY: the tables are statics nobody writes; their names and
@@ -3460,7 +3807,7 @@ mod tests {
                     })
                     .collect()
             };
-            let tables: [(*const wl_interface, &str, Messages, Messages); 9] = [
+            let tables: [(*const wl_interface, &str, Messages, Messages); 11] = [
                 (
                     addr_of!(xdg_wm_base_interface),
                     "xdg_wm_base",
@@ -3533,6 +3880,34 @@ mod tests {
                     &[("destroy", ""), ("set_shape", "uu")],
                     &[],
                 ),
+                (
+                    addr_of!(zwp_text_input_manager_v3_interface),
+                    "zwp_text_input_manager_v3",
+                    &[("destroy", ""), ("get_text_input", "no")],
+                    &[],
+                ),
+                (
+                    addr_of!(zwp_text_input_v3_interface),
+                    "zwp_text_input_v3",
+                    &[
+                        ("destroy", ""),
+                        ("enable", ""),
+                        ("disable", ""),
+                        ("set_surrounding_text", "sii"),
+                        ("set_text_change_cause", "u"),
+                        ("set_content_type", "uu"),
+                        ("set_cursor_rectangle", "iiii"),
+                        ("commit", ""),
+                    ],
+                    &[
+                        ("enter", "o"),
+                        ("leave", "o"),
+                        ("preedit_string", "?sii"),
+                        ("commit_string", "?s"),
+                        ("delete_surrounding_text", "uu"),
+                        ("done", "u"),
+                    ],
+                ),
             ];
             for (table, name, requests, events) in tables {
                 let t = &*table;
@@ -3542,6 +3917,9 @@ mod tests {
                 };
                 assert_eq!(read(t.methods, t.method_count), own(requests), "{}'s requests", name);
                 assert_eq!(read(t.events, t.event_count), own(events), "{}'s events", name);
+                for i in 0..t.event_count as usize {
+                    assert!(!(*t.events.add(i)).types.is_null(), "{}'s event {} has no table of interfaces", name, i);
+                }
             }
             // The opcodes the backend sends by name.
             assert_eq!((xdg_wm_base::get_xdg_surface, xdg_wm_base::pong), (2, 3));
@@ -3553,6 +3931,14 @@ mod tests {
             assert_eq!(zxdg_toplevel_decoration_v1::set_mode, 1);
             assert_eq!((wp_viewporter::get_viewport, wp_viewport::set_destination), (1, 2));
             assert_eq!((CURSOR_SHAPE_MANAGER_GET_POINTER, CURSOR_SHAPE_DEVICE_SET_SHAPE), (1, 1));
+            assert_eq!(zwp_text_input_manager_v3::get_text_input, 1);
+            assert_eq!(
+                (zwp_text_input_v3::enable, zwp_text_input_v3::disable),
+                (TEXT_ENABLE.into(), TEXT_DISABLE.into())
+            );
+            assert_eq!(zwp_text_input_v3::set_content_type, TEXT_SET_CONTENT_TYPE.into());
+            assert_eq!(zwp_text_input_v3::set_cursor_rectangle, TEXT_SET_CURSOR_RECTANGLE.into());
+            assert_eq!(zwp_text_input_v3::commit, TEXT_COMMIT.into());
         }
     }
 }

@@ -314,8 +314,8 @@ does:
   programs: an accent key, then e, types é; Compose, o, c types ©. The
   sequences are your locale's (`LC_ALL`, `LC_CTYPE` or `LANG`), from the
   system's Compose files and your `~/.XCompose`. macOS has its own (Option+e,
-  then e). An input method for languages that need one is not there yet
-  on Linux (section 9).
+  then e). Input methods for languages that need one work on macOS and
+  Wayland, not on X11 (below).
 - **Cursor keys:** in application cursor mode.
 
 On Linux, Alt+key sends ESC followed by the key.
@@ -347,16 +347,19 @@ reload, Help, About, and the menu's. The mode ends with the program: in a
 window kept open with `--hold`, the keys are patter's again once the
 program has exited. `key_passthrough = false` keeps every key patter's.
 
-**Input methods (macOS).** Input sources for Japanese, Chinese, Korean and
-other languages work:
+**Input methods (macOS and Wayland).** Input sources for Japanese, Chinese,
+Korean and other languages work on macOS, and on Wayland input methods
+such as fcitx5 and IBus do, where the compositor supports text-input v3
+(sway, GNOME, KDE):
 
 - What you're composing shows at the cursor, underlined.
 - The candidate window opens next to the cursor.
 - Enter commits the composition (it doesn't also run the command), and
   Escape cancels it.
 
-Dead keys and the emoji and symbol viewer (Ctrl+Cmd+Space) work too.
-Input methods on Linux aren't supported yet.
+Dead keys and the emoji and symbol viewer (Ctrl+Cmd+Space) work too on
+macOS. On X11 there is no input method (XIM isn't supported); dead keys
+and the Compose key work there.
 
 ## 5. The mouse, selection and the clipboard
 
@@ -757,8 +760,7 @@ a new window or to the programs in the window (those see them empty).
 
 Not there yet (see PLAN.md section 15, "Later"):
 
-- Input methods on Linux (composition and candidate windows); committed
-  text works.
+- Input methods on X11 (XIM); they work on macOS and Wayland.
 - Shaping for scripts that need it (Devanagari and others).
 - Windows.
 - Wayland has had less use than X11.

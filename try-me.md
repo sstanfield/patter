@@ -1089,6 +1089,11 @@ font_ligatures = true
       `README` (no extension) or a `.sh`: the Finder shows it, and the
       status line said `(shown, not opened)` while you pointed at it.
       A folder opens in the Finder as before.
+- [ ] Optional, only if you ever run patter on Wayland with an input
+      method (fcitx5 or IBus; D-154): type `nihon` or `zhongwen`. The
+      composition shows at the cursor, the candidates beside it, and
+      the text chosen reaches the shell. (Checked on a headless sway by
+      the tests; no one has used it with a real method yet.)
 
 ## What to send back
 

@@ -46,11 +46,24 @@ impl NativeDisplayData {
 pub(crate) enum Request {
     ShowMouse(bool),
     SetMouseCursor(crate::CursorIcon),
-    SetWindowSize { new_width: u32, new_height: u32 },
-    SetWindowPosition { new_x: u32, new_y: u32 },
+    SetWindowSize {
+        new_width: u32,
+        new_height: u32,
+    },
+    SetWindowPosition {
+        new_x: u32,
+        new_y: u32,
+    },
     SetFullscreen(bool),
     SetWindowTitle(String),
-    SetImePosition { x: i32, y: i32 },
+    /// Where the text cursor is (an input method's candidates go there),
+    /// in the window's pixels.
+    SetImeArea {
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+    },
     SetImeEnabled(bool),
 }
 

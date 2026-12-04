@@ -298,7 +298,15 @@ pub mod window {
     /// This should be called when the text cursor moves to keep the IME
     /// candidate window near the insertion point.
     pub fn set_ime_position(x: i32, y: i32) {
-        request(native::Request::SetImePosition { x, y });
+        request(native::Request::SetImeArea { x, y, w: 0, h: 0 });
+    }
+
+    /// Where the text cursor is: `w` by `h` at `x`, `y`, in the window's
+    /// pixels. An input method shows its candidates beside it (patter's;
+    /// Wayland's text-input v3 takes a rectangle). Nothing on X11, which
+    /// speaks to no input method.
+    pub fn set_ime_area(x: i32, y: i32, w: i32, h: i32) {
+        request(native::Request::SetImeArea { x, y, w, h });
     }
 
     /// Enable or disable IME (Input Method Editor) for the window.

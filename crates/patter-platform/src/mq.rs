@@ -193,9 +193,9 @@ impl Platform for MqPlatform {
         });
     }
 
-    fn set_ime_area(&mut self, x: i32, y: i32, _w: u32, h: u32) {
-        // miniquad takes a point: the bottom of the cursor cell.
-        miniquad::window::set_ime_position(x, y + h as i32);
+    fn set_ime_area(&mut self, x: i32, y: i32, w: u32, h: u32) {
+        // Wayland's input method is told the cursor's cell; X11 has none.
+        miniquad::window::set_ime_area(x, y, w as i32, h as i32);
     }
 
     fn quit(&mut self) {
@@ -428,6 +428,18 @@ impl EventHandler for Stage {
         }
     }
 
+    // An input method's composition and text (Wayland's text-input v3).
+    // Its text comes with no key, so no key's verdict drops it.
+    fn ime_preedit_event(&mut self, text: &str) {
+        self.send(PlatformEvent::Preedit(text.to_string()));
+    }
+
+    fn ime_commit_event(&mut self, text: &str) {
+        for ch in text.chars().filter(|c| !crate::is_function_key_char(*c)) {
+            self.send(PlatformEvent::Text { ch, mods: Mods::default() });
+        }
+    }
+
     fn key_up_event(&mut self, k: MqKey, m: KeyMods) {
         self.mods = held(k, m, false);
         self.drop_text = false;
@@ -591,6 +603,22 @@ mod tests {
         s.key_down_event(MqKey::A, none, false);
         s.char_event('a', none, false);
         assert_eq!(names(&log.borrow()), ["key KpDigit(5)", "key Char('a')", "text a"]);
+    }
+
+    /// An input method's composition reaches the application, and so does
+    /// its text, which comes with no key: the verdict of the key before it
+    /// does not drop it (miniquad's default sends it as a key's text, and
+    /// after a key the application used the first character was lost).
+    #[test]
+    fn an_input_methods_text_is_not_a_keys() {
+        let none = KeyMods { shift: false, ctrl: false, alt: false, logo: false };
+        let (mut s, log) = stage(false);
+        s.key_down_event(MqKey::Kp5, none, false);
+        s.ime_preedit_event("ka");
+        s.ime_commit_event("かな");
+        s.ime_preedit_event("");
+        let want = ["key KpDigit(5)", "Preedit(\"ka\")", "text か", "text な", "Preedit(\"\")"];
+        assert_eq!(names(&log.borrow()), want);
     }
 
     /// Mouse events carry the modifiers held, tracked from key events (a

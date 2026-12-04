@@ -178,6 +178,20 @@ pub trait EventHandler {
 
     fn key_down_event(&mut self, _keycode: KeyCode, _keymods: KeyMods, _repeat: bool) {}
 
+    /// The text an input method is composing, to be shown at the cursor
+    /// and not yet typed; empty when composing ends (patter's). Wayland
+    /// only, where the compositor has text-input v3.
+    fn ime_preedit_event(&mut self, _text: &str) {}
+
+    /// Text an input method typed (patter's). It comes with no key: a
+    /// key's text goes to `char_event`. By default each character goes to
+    /// `char_event`, with no modifiers.
+    fn ime_commit_event(&mut self, text: &str) {
+        for c in text.chars() {
+            self.char_event(c, KeyMods::default(), false);
+        }
+    }
+
     /// Note: you are not always guaranteed to receive a key_up event. For example on
     /// Wayland when leaving the focused window, the key_up event will not be caught.
     fn key_up_event(&mut self, _keycode: KeyCode, _keymods: KeyMods) {}

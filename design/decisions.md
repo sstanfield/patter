@@ -3450,7 +3450,8 @@ there was one.
   deleting a deleted pipeline, and deleting a shader twice, panic.
   Done since: D-151.
 - X11 (the first list's items done, D-126): no input method (XIM;
-  compose and dead keys work, D-121). PRIMARY's owner side still
+  compose and dead keys work, D-121; Wayland's done since D-154, XIM
+  left: D-154). PRIMARY's owner side still
   refuses a selection over 192 KiB (patter keeps it for its own
   pastes), and a PRIMARY read given up part way leaves its owner to its
   own timeout (INCR has no way to say stop). (The 192 KiB and a late
@@ -3459,7 +3460,7 @@ there was one.
   the whole suite hung in `clipboard_silent_owner` once, beside two
   crashing tests that are fixed; it has not come back since.
 - Wayland (the size asked for and the wheel done, D-124, D-125): no
-  input method (text-input v3). Touch has not met a real compositor
+  input method (text-input v3; done since D-154). Touch has not met a real compositor
   (headless sway has no touch device), and the wheel has not met one
   either (no tool scrolls on it): both rest on the played compositor.
   The wheel over a decoration still goes to the application. The seat
@@ -4923,4 +4924,74 @@ applied it to the values, and only a control that follows the fingers,
 a slider, wants to know); touch stays checked on the played compositor
 only (sway has no virtual touch device). Tests: `linux_wayland.rs`
 `the_wheel_over_a_decoration_is_not_told`, and the sway test.
+
+**D-154 Input methods on Wayland (text-input v3); none on X11.** An input
+method (fcitx5, IBus: Japanese, Chinese, Korean) now composes and types
+into patter on Wayland, where the compositor has text-input v3 (sway,
+GNOME, KDE). The copy binds `zwp_text_input_manager_v3` and asks for its
+seat's text input; when the compositor gives the window the method
+(`enter`) it turns the input on as a terminal's (`set_content_type`,
+purpose terminal) and says where the cursor's cell is
+(`set_cursor_rectangle`, from `window::set_ime_area`, new: miniquad's
+`set_ime_position` took a point), again whenever the cursor moves while
+the method is there; on `leave` it turns it off and the composition
+ends. The method's events are applied whole at each `done`, in the
+protocol's order: the composition taken away, the text typed, the new
+composition. Two new `EventHandler` calls carry them:
+`ime_preedit_event` (to `PlatformEvent::Preedit`, which patter draws at
+the cursor as on macOS, D-53) and `ime_commit_event` (to
+`PlatformEvent::Text`, each character, sent as it is: a key's verdict
+does not drop it, since it comes with no key; miniquad's default, a
+`char_event` each, would have lost the first character after a key the
+application used). Not done, as not needed by a terminal: the cursor
+within the composition (patter draws the composition plain, as on
+macOS); the text around the cursor (a terminal's line is the program's,
+so a method's request to delete some is dropped); `set_ime_enabled`
+(nothing in patter turns input methods off). No dependency: the
+protocol's tables are written by hand as the other extensions' are
+(`extensions/text_input.rs`, pinned against the XML in the tables'
+test).
+
+Found on the way: every event table the copy writes by hand had no table
+of its arguments' interfaces (upstream gave a null one), and libwayland
+reads that table for each object argument of an event: the first such
+event, text-input's `enter`, crashed the client (SIGSEGV). Every event
+now points at a table of none (`NO_TYPES`, "any object"); the tables'
+test checks that each has one.
+
+X11's input method (XIM) is not done: it is a conversation with a
+server of its own (`XOpenIM`, `XCreateIC`, `Xutf8LookupString` in place
+of `XLookupString`, filtering every event through `XFilterEvent`, the
+preedit callbacks), a heavier piece than Wayland's, and Steve does not
+need it ("if someone needs it their agents can add it or they can open
+an issue"). Dead keys and Compose work on X11 (D-121); macOS has input
+methods in full (D-53). Tests: `linux_wayland.rs`
+`an_input_methods_text_is_told_whole_at_its_done` (the played
+compositor: enter, the content type and rectangle, groups applied at
+`done`, null strings, the cursor moved at scale 2, leave), the tables'
+test; sway's `tests/wayland.rs`, where an input method spoken over the
+wire (`tests/wire/mod.rs`; none is installed) shows a composition and
+types か into the window and leaves; `patter-platform`'s
+`an_input_methods_text_is_not_a_keys`. patter itself was run on
+headless sway with such a method (a script): its text reached the shell
+(`PATTER_SCREENSHOT`; the screenshot draws no overlays, so not the
+composition).
+
+**Atlas pages drawn apart: left** (Steve: "fine to document and leave
+for now"). Each atlas page is a draw of its own (the review's Later
+list): a screen of CJK whose glyphs fill several pages is a few draws
+more, which no measurement has shown to cost anything. Left until one
+does; `patter-render`'s `bench_frame` is where it would show.
+
+**A packed form for old rows: not done** (Steve: if it is not a huge
+lift and costs no speed). The rows' cells are read as slices
+(`Row::cells`) by the frame builder, reflow and the fuzz test's
+invariants, and as `Row::cell` everywhere else; a packed row would have
+to be unpacked into memory of its own to be read so, or every reader
+would gain a second way to read. And packing is work done to each row
+as it ages, on the path output takes: D-127's measurements were won and
+lost by 2% there. A large change likely to cost speed for memory Steve
+does not need: left. A row already holds only the cells written to it
+(D-127), which took the most of what packing would have saved
+(pitter's server after `seq 1 20000`: 18 MB to 4 MB).
 
