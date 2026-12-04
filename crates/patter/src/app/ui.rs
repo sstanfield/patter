@@ -364,7 +364,11 @@ impl Term {
 
     /// OSC 52 reads (`osc52 = "copy-paste"`): asked once per window; until
     /// answered the queries wait.
-    pub(super) fn clipboard_queries(&mut self, queries: Vec<patter_vt::ClipboardKind>, platform: &mut dyn Platform) {
+    pub(super) fn clipboard_queries(
+        &mut self,
+        queries: Vec<(patter_vt::ClipboardKind, &'static [u8])>,
+        platform: &mut dyn Platform,
+    ) {
         if queries.is_empty() {
             return;
         }
@@ -399,8 +403,13 @@ impl Term {
 
     /// Answers OSC 52 reads: the clipboard if `allowed`, else empty (so the
     /// program does not wait for ever).
-    fn answer_queries(&mut self, queries: Vec<patter_vt::ClipboardKind>, allowed: bool, platform: &mut dyn Platform) {
-        for kind in queries {
+    fn answer_queries(
+        &mut self,
+        queries: Vec<(patter_vt::ClipboardKind, &'static [u8])>,
+        allowed: bool,
+        platform: &mut dyn Platform,
+    ) {
+        for (kind, end) in queries {
             let text = if allowed {
                 platform.clipboard().get(super::clipboard_kind(kind)).unwrap_or_default()
             } else {
@@ -409,7 +418,7 @@ impl Term {
             // A reply like the others: dropped while the program does not
             // read its input (a flood of queries, each answered with the
             // whole clipboard, would fill memory).
-            self.writer.send_reply(patter_vt::osc52_reply(kind, text.as_bytes()));
+            self.writer.send_reply(patter_vt::osc52_reply(kind, text.as_bytes(), end));
         }
     }
 

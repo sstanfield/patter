@@ -2213,7 +2213,7 @@ impl Server {
             out.push(0x07);
         }
         for (kind, data) in c.clips.drain(..) {
-            out.extend_from_slice(&osc52_reply(kind, &data));
+            out.extend_from_slice(&osc52_reply(kind, &data, b"\x1b\\"));
         }
         // The outer terminal reports the mouse as pitter needs it (presses
         // and drags; all motion while a program shown wants it), or as the

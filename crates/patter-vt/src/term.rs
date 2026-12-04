@@ -117,8 +117,10 @@ pub trait Host {
     fn set_cwd(&mut self, _uri: &str) {}
     /// OSC 52 set.
     fn clipboard_store(&mut self, _kind: ClipboardKind, _data: &[u8]) {}
-    /// OSC 52 query (only called if [`Osc52::CopyPaste`]).
-    fn clipboard_load(&mut self, _kind: ClipboardKind) -> Option<Vec<u8>> {
+    /// OSC 52 query (only called if [`Osc52::CopyPaste`]). `end` is how
+    /// the query ended (BEL or ST): the reply ends the same way, as xterm's
+    /// does, also one sent later ([`osc52_reply`]).
+    fn clipboard_load(&mut self, _kind: ClipboardKind, _end: &'static [u8]) -> Option<Vec<u8>> {
         None
     }
     /// A palette entry or default color changed.
@@ -1942,7 +1944,7 @@ impl Perform for Handler<'_> {
         // Like every non-print action, whatever the terminator (ST arrives
         // as `ESC \`, which ended the cluster before; BEL did not).
         self.st.break_cluster();
-        let term: &[u8] = if bell { b"\x07" } else { b"\x1b\\" };
+        let term: &'static [u8] = if bell { b"\x07" } else { b"\x1b\\" };
         let (num, rest) = match data.iter().position(|&b| b == b';') {
             Some(i) => (&data[..i], &data[i + 1..]),
             None => (data, &[][..]),
@@ -2517,7 +2519,7 @@ impl Handler<'_> {
                 self.st.ignored(|| String::from("OSC 52 query (disabled)"));
                 return;
             }
-            if let Some(text) = self.host.clipboard_load(kind) {
+            if let Some(text) = self.host.clipboard_load(kind, term) {
                 let c = if kind == ClipboardKind::Clipboard { 'c' } else { 'p' };
                 let mut reply = Vec::from(format!("\x1b]52;{c};").as_bytes());
                 base64_encode(&text, &mut reply);
@@ -2641,13 +2643,15 @@ fn resized_col(col: usize, pending: bool, old_cols: usize, cols: usize) -> (usiz
 }
 
 /// The reply to an OSC 52 query (`OSC 52 ; c ; ? ST`): `data` base64
-/// encoded, ended with ST. For hosts that answer later, outside
-/// [`Host::clipboard_load`] (the clipboard lives on another thread).
-pub fn osc52_reply(kind: ClipboardKind, data: &[u8]) -> Vec<u8> {
+/// encoded, ended with `end` (as the query was: [`Host::clipboard_load`]
+/// says how). For hosts that answer later, outside `clipboard_load` (the
+/// clipboard lives on another thread); also an OSC 52 that sets another
+/// terminal's clipboard (`end` ST then).
+pub fn osc52_reply(kind: ClipboardKind, data: &[u8], end: &[u8]) -> Vec<u8> {
     let c = if kind == ClipboardKind::Clipboard { 'c' } else { 'p' };
     let mut out = Vec::from(format!("\x1b]52;{c};").as_bytes());
     base64_encode(data, &mut out);
-    out.extend_from_slice(b"\x1b\\");
+    out.extend_from_slice(end);
     out
 }
 

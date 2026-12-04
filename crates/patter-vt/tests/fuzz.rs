@@ -165,7 +165,7 @@ const PIECES: &[&[u8]] = &[
 /// A host that answers everything, so reply paths run too.
 struct Answering;
 impl Host for Answering {
-    fn clipboard_load(&mut self, _: patter_vt::ClipboardKind) -> Option<Vec<u8>> {
+    fn clipboard_load(&mut self, _: patter_vt::ClipboardKind, _: &'static [u8]) -> Option<Vec<u8>> {
         Some(b"clip".to_vec())
     }
     fn report_window_size_px(&mut self) -> Option<(u32, u32)> {

@@ -184,7 +184,7 @@ pub struct Term {
     /// OSC 52 reads allowed for this window (asked once).
     osc52_allowed: Option<bool>,
     /// OSC 52 reads waiting for that answer.
-    pending_queries: Vec<patter_vt::ClipboardKind>,
+    pending_queries: Vec<(patter_vt::ClipboardKind, &'static [u8])>,
     /// A paste waiting for confirmation.
     pending_paste: Option<String>,
     /// The hyperlink the context menu was opened on.

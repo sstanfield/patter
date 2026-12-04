@@ -39,7 +39,7 @@ impl Host for Rec {
     fn clipboard_store(&mut self, kind: ClipboardKind, data: &[u8]) {
         self.clipboard.push((kind, data.to_vec()));
     }
-    fn clipboard_load(&mut self, _kind: ClipboardKind) -> Option<Vec<u8>> {
+    fn clipboard_load(&mut self, _kind: ClipboardKind, _end: &'static [u8]) -> Option<Vec<u8>> {
         self.clipboard_content.clone()
     }
     fn palette_changed(&mut self) {

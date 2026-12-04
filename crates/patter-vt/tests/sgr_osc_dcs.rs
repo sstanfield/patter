@@ -312,12 +312,28 @@ fn other_dcs_is_consumed() {
     check(snap(b"\x1bPq#0;2;0;0;0#0~~@@vv\x1b\\x", 3, 1), "|x··|\ncursor 1,0 visible block");
 }
 
-/// The reply a host sends later for an OSC 52 query: base64, ended by ST.
+/// The reply a host sends later for an OSC 52 query: base64, ended as the
+/// query was. The host is told how (it was always ST, after a query ended
+/// with BEL too; xterm ends it as the query did).
 #[test]
 fn osc52_reply_format() {
-    use patter_vt::{ClipboardKind, osc52_reply};
-    assert_eq!(osc52_reply(ClipboardKind::Clipboard, b"hi!"), b"\x1b]52;c;aGkh\x1b\\");
-    assert_eq!(osc52_reply(ClipboardKind::Primary, b""), b"\x1b]52;p;\x1b\\");
+    use patter_vt::{ClipboardKind, Host, osc52_reply};
+    assert_eq!(osc52_reply(ClipboardKind::Clipboard, b"hi!", b"\x1b\\"), b"\x1b]52;c;aGkh\x1b\\");
+    assert_eq!(osc52_reply(ClipboardKind::Primary, b"", b"\x07"), b"\x1b]52;p;\x07");
+    // A host that answers later, as patter's does: told how each ended.
+    #[derive(Default)]
+    struct Later(Vec<(ClipboardKind, &'static [u8])>);
+    impl Host for Later {
+        fn clipboard_load(&mut self, kind: ClipboardKind, end: &'static [u8]) -> Option<Vec<u8>> {
+            self.0.push((kind, end));
+            None
+        }
+    }
+    let opts = TermOptions { osc52: Osc52::CopyPaste, ..Default::default() };
+    let mut t = term_with(4, 1, opts);
+    let mut h = Later::default();
+    t.advance(b"\x1b]52;c;?\x07\x1b]52;p;?\x1b\\", &mut h);
+    assert_eq!(h.0, [(ClipboardKind::Clipboard, &b"\x07"[..]), (ClipboardKind::Primary, &b"\x1b\\"[..])]);
 }
 
 /// DEL inside a DCS payload is dropped whether the payload arrives in one

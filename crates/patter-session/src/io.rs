@@ -49,8 +49,9 @@ pub struct HostState {
     /// OSC 52 stores.
     pub clipboard: Vec<(ClipboardKind, Vec<u8>)>,
     /// OSC 52 queries (only with `osc52 = "copy-paste"`), answered by the
-    /// main thread, which has the clipboard.
-    pub clipboard_queries: Vec<ClipboardKind>,
+    /// main thread, which has the clipboard; each with how it ended (BEL
+    /// or ST), as its reply must.
+    pub clipboard_queries: Vec<(ClipboardKind, &'static [u8])>,
     /// OSC 7.
     pub cwd: Option<String>,
     /// The text area in pixels (for `CSI 14 t`), set by the main thread.
@@ -82,10 +83,10 @@ impl Host for HostState {
         self.clipboard.push((kind, data.to_vec()));
     }
 
-    fn clipboard_load(&mut self, kind: ClipboardKind) -> Option<Vec<u8>> {
+    fn clipboard_load(&mut self, kind: ClipboardKind, end: &'static [u8]) -> Option<Vec<u8>> {
         // Answered later from the main thread (`patter_vt::osc52_reply`).
         if self.clipboard_queries.len() < 4 {
-            self.clipboard_queries.push(kind);
+            self.clipboard_queries.push((kind, end));
         }
         None
     }
