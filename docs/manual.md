@@ -657,8 +657,12 @@ on. The complete list, each sequence with its test, is
 
 ## 8. Platforms and environment variables
 
-- **macOS** (tested on macOS 15, Apple silicon): a native window drawn
-  with Metal.
+- **macOS 11 or later** (tested on macOS 15, Apple silicon): a native
+  window drawn with Metal. `Patter.app` will not open on anything older,
+  and patter and pitter are not meant for it either: they wait on their
+  terminals with `kqueue`, which very old releases of macOS did not
+  support for terminals (it does from 10.7 on, by reports; patter does
+  not try anything older than 11).
   - Frames are paced to the display (macOS 14 or later), and the window
     sleeps when idle (0% CPU).
   - The window stops drawing while hidden or minimized, but keeps up with

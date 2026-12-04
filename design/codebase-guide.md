@@ -263,7 +263,13 @@ writing under a token, waited on together, level-triggered; kqueue on
 macOS and the BSDs (`EV_RECEIPT` to see each change's error), epoll on
 Linux, `poll` over what is registered elsewhere. A hang-up is readable
 and may be writable. Forget a descriptor before closing it, and one that
-stays readable for good (a pipe whose writer closed) once seen.
+stays readable for good (a pipe whose writer closed) once seen. Never
+give it `/dev/tty` on macOS: kqueue (and `poll`) do not report that alias
+device there (asciinema and others hit it); PTY masters and pipes, which
+is all patter gives it, work. macOS 11 is the floor (`Info.plist`,
+manual section 8). The BSDs have kqueue too (FreeBSD's, which macOS
+took); illumos and Solaris have neither it nor epoll and get `poll` over
+what is registered (event ports would be their equal).
 
 Readers and writers are `try_clone`s of the master (`File`s). A reader waits
 with `poll` on the master and on two pipes. The wake pipe's write end the
