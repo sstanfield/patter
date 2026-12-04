@@ -802,7 +802,7 @@ fn style_of(cell: &Cell) -> Style {
     Style::from_flags(cell.attrs.has(Attrs::BOLD), cell.attrs.has(Attrs::ITALIC))
 }
 
-fn glyph(fonts: &mut Fonts, row: &Row, cell: &Cell, span: u8) -> Option<patter_font::GlyphSlot> {
+fn glyph(fonts: &mut Fonts, row: Row<'_>, cell: &Cell, span: u8) -> Option<patter_font::GlyphSlot> {
     match row.text_of(cell.ch) {
         CellText::Empty => None,
         CellText::Char(c) => fonts.glyph_char(c, style_of(cell), span),
@@ -814,7 +814,7 @@ fn glyph(fonts: &mut Fonts, row: &Row, cell: &Cell, span: u8) -> Option<patter_f
 #[allow(clippy::too_many_arguments)]
 fn build_row(
     cache: &mut RowCache,
-    row: &Row,
+    row: Row<'_>,
     cols: usize,
     vis_cols: usize,
     ctx: &Ctx<'_>,

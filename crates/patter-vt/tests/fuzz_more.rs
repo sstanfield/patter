@@ -207,7 +207,7 @@ fn random_bytes(rng: &mut Rng, buf: &mut Vec<u8>, n: u64) {
     }
 }
 
-fn check_row(row: &patter_vt::Row, step: &str, r: usize) {
+fn check_row(row: patter_vt::Row<'_>, step: &str, r: usize) {
     use patter_vt::CellText;
     let cells = row.cells();
     for (i, cell) in cells.iter().enumerate() {
@@ -242,15 +242,18 @@ fn check_all(t: &Terminal, step: &str) {
     let (top, bottom) = t.scroll_region();
     assert!(top < bottom || lines == 1, "{step}: region {top}..{bottom}");
     assert!(bottom < lines, "{step}: region bottom {bottom} >= {lines}");
+    if let Err(e) = t.check_rows() {
+        panic!("{step}: {e}");
+    }
     for screen in [t.screen(), t.primary_screen()] {
         assert_eq!(screen.lines(), lines, "{step}: lines");
         assert!(screen.scrollback().len() <= screen.scrollback().limit(), "{step}: scrollback over its limit");
         for (r, row) in screen.rows().enumerate() {
-            assert_eq!(row.len(), cols, "{step}: row {r} has {} cells, want {cols}", row.len());
+            assert!(row.len() <= cols, "{step}: row {r} stores {} cells, wider than {cols}", row.len());
             check_row(row, step, r);
         }
         for (r, row) in screen.scrollback().iter().enumerate() {
-            assert_eq!(row.len(), cols, "{step}: scrollback row {r} has {} cells, want {cols}", row.len());
+            assert!(row.len() <= cols, "{step}: scrollback row {r} stores {} cells, wider than {cols}", row.len());
             check_row(row, step, 10_000 + r);
         }
     }
@@ -349,11 +352,12 @@ fn run_ext(seed: u64, steps: usize) {
 fn logical_text(t: &Terminal) -> Vec<String> {
     use patter_vt::CellText;
     let s = t.primary_screen();
+    // A row is as wide as the screen, whatever it stores.
+    let n = s.cols();
     let mut lines = vec![String::new()];
     for row in s.scrollback().iter().chain(s.rows()) {
-        let n = row.len();
         let line = lines.last_mut().unwrap();
-        for (i, cell) in row.cells().iter().enumerate() {
+        for (i, cell) in (0..n).map(|i| (i, row.cell(i))) {
             let pad = row.wrapped() && i + 1 == n && cell.attrs.has(patter_vt::Attrs::WRAP_PAD);
             if cell.is_spacer() || pad {
                 continue;
@@ -403,10 +407,11 @@ fn cursor_context(t: &Terminal) -> Option<(String, String)> {
     let mut before = String::new();
     for l in first..=abs {
         let row = t.line(l)?;
-        let end = if l == abs { c.col } else { row.len() };
+        let cols = t.size().cols as usize;
+        let end = if l == abs { c.col } else { cols };
         for i in 0..end {
             let cell = row.cell(i);
-            let pad = row.wrapped() && i + 1 == row.len() && cell.attrs.has(patter_vt::Attrs::WRAP_PAD);
+            let pad = row.wrapped() && i + 1 == cols && cell.attrs.has(patter_vt::Attrs::WRAP_PAD);
             if cell.is_spacer() || pad {
                 continue;
             }

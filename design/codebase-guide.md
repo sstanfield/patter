@@ -56,8 +56,9 @@ regenerate, and list any new difference from `unicode-width` in
 |---|---|
 | `parser.rs` | The DEC state machine (`Parser`, `Params`, `Perform`, `Limits`). Public: usable without the terminal |
 | `cell.rs` | `Cell` (16 bytes, 16-aligned), `Color`, `Attrs`, `CellChar`, `UnderlineStyle` |
-| `row.rs` | `Row`: cells, `wrapped`, `seq`, `RowId`, `used`, the side table (clusters, `CellExtra`) |
-| `screen.rs` | `Grid` (ring of rows), `Scrollback` (`VecDeque` of rows), `Screen` (both) |
+| `row.rs` | `Line` (a row's place in the store, `wrapped`, `seq`, `RowId`, marks, the side table: clusters, `CellExtra`); `Row` (a view to read: the cells and the line); `RowMut` (a view to change: every change of cells goes through it) |
+| `store.rs` | `Cells` (D-127): a screen's cells in chunks, each row holding what was written to it; growth in place at the head, moves, freeing |
+| `screen.rs` | `Screen`: scrollback and visible rows in one `VecDeque<Line>`, with the screen's `Cells`; `Scrollback` (a view) |
 | `reflow.rs` | Reflow on resize (D-69): logical lines re-wrapped at a new width, positions carried along (`Point`) |
 | `term.rs` | `Terminal` (public API), `State` (all emulation state and operations), `Handler` (the `Perform` impl: dispatch of every sequence), `Host`, `TermOptions` |
 | `modes.rs` | `Modes`, `CursorView`, `Damage`, `BitSet` |
@@ -86,16 +87,33 @@ and `csi_dispatch` / `esc_dispatch` / `osc_dispatch` / `dcs_dispatch` /
   scroll region, tab stops, modes and palette are terminal-wide (xterm); each
   screen has its own saved cursor (`saved_primary`, `saved_alt`). The alternate
   screen's scrollback has limit 0.
-- **The grid is a ring** (`Grid::top`): scrolling the whole screen up is
-  `rotate_up` (the old top row goes to scrollback and the recycled row becomes
-  the bottom). A partial scroll region swaps rows inside the region. Rows keep
-  their `RowId` when they move; new or cleared-for-reuse rows get a new one.
-- **Recycling:** when scrollback is full, the evicted oldest row is reset and
-  reused as the new bottom row, so steady-state output allocates nothing
-  (`tools/vtreplay/tests/no_alloc.rs`).
-- **`Row::used`:** cells from `used` on are `Cell::DEFAULT`, so `Row::reset`
-  clears only `[..used]`. Maintained by `cells_mut()` (sets `used = len`) and
-  `cells_mut_to(end)` (raises it to `end`).
+- **Rows are lines in one deque** (`Screen::lines`: scrollback, then the
+  visible rows). Scrolling the whole screen up pushes a new line at the
+  back: the top row becomes scrollback where it is, nothing is copied. A
+  partial scroll region swaps lines inside the region. Rows keep their
+  `RowId` when they move; new or cleared-for-reuse rows get a new one.
+- **Cells live in the screen's store** (`store.rs`, D-127), not in the
+  rows: a `Line` names where its cells are (chunk, start, length,
+  capacity). A row holds the cells written to it, no more; past its length
+  every cell is `Cell::DEFAULT`. Output streams into the row at the head of
+  the newest chunk, which grows in place (`Cells::grow_in_place`, inlined
+  into `RowMut::cells_mut_to`); a row written away from the head moves
+  there once, with room for the full width. A chunk (16 Ki cells, two
+  screenfuls at least) is given back when no row holds cells in it;
+  visible rows left in old chunks are moved on when a chunk starts
+  (`Screen::unpin`), so a status line does not keep the scrollback's
+  oldest chunk. Cells past where a chunk is written are made empty about
+  a row ahead of the writing (`AHEAD`: a bigger block at a time stalled
+  the processor on stores to memory not in its caches).
+- **Recycling:** when scrollback is full, the evicted oldest line gives its
+  cells back and is reused as the new bottom row (its side table kept), and
+  a free chunk's buffer is kept for the next, so steady-state output
+  allocates nothing (`tools/vtreplay/tests/no_alloc.rs`).
+- **Erasing to the end of a row shortens it** (`RowMut::truncate`); an
+  emptied row keeps its room (giving it back made `less` move rows on
+  every redraw). `Terminal::check_rows` checks the store's bookkeeping
+  (the fuzz tests call it after every step); `Terminal::stored_cells`
+  tells what it holds.
 - **The pen** (`Cursor::pen`): fg, bg, SGR attributes and a `CellExtra`
   (underline color, hyperlink). Writing a cell with a non-empty extra interns
   it in the row (`Row::intern_extra`).
@@ -116,8 +134,8 @@ and `csi_dispatch` / `esc_dispatch` / `osc_dispatch` / `dcs_dispatch` /
   to are dropped.
 - `State::print_ascii(bytes)`: the fast path. Per row segment: one pen
   extra lookup, one wide-pair check at the edges, a tight loop writing cells,
-  one cursor update. With a default pen, cells at or after the row's `used`
-  get only their character stored (they are already `Cell::DEFAULT`), which is
+  one cursor update. With a default pen, cells past the row's length get
+  only their character stored (they come in as `Cell::DEFAULT`), which is
   most of `cat`. Falls back to `print` for charsets, insert mode, or a
   pending Prepend code point.
 - `last` is the cell of the current cluster; `break_cluster()` (any action but
@@ -132,7 +150,10 @@ rows (scrollback then grid, cut after the last text or cursor) and the
 positions to carry (`Point`: the cursor if the primary screen is active, its
 saved cursor), joins soft wraps into logical lines, drops `WRAP_PAD` cells,
 trims trailing blanks into a fill color, and wraps again; a one-row line
-that fits is resized in place (keeps its `RowId`). Placement
+that fits is resized in place (keeps its `RowId`). A wrapped row is read up
+to the old width, its last row up to its last cell that is not blank, and
+the new rows are built in the same store (D-127); the old rows' cells are
+given back after. Placement
 (`reflow_primary`, D-101): the grid starts at the row it started at (carried
 through the reflow as a `Point`), so a cleared screen stays cleared; a
 cursor on the bottom row stays there (rows come back when lines above it
@@ -167,7 +188,8 @@ by hand from the spec), add a row to `design/escape-sequences.md`.
 
 **Anything touching cells.** Call `State::split_wide_around(row, a, b)` before
 overwriting `[a, b)` (or splitting at `a == b`), then mutate through
-`cells_mut_to(b)` (or `cells_mut()`). Add a case to
+`cells_mut_to(b)` (or `cells_mut()`); erasing to the end of what the row
+holds is `truncate(a)` (the row gets shorter). Add a case to
 `tests/wide_and_graphemes.rs` for each half of a wide character.
 
 ### Tests
@@ -1155,9 +1177,10 @@ macOS).
   32 (`Params::truncated()` tells).
 - **OSC strings** are collected even when they will be ignored; the 4 KiB limit
   applies unless the string starts with `52;`.
-- **Scrollback rows are as wide as the screen** since reflow (D-69), but
-  use `Row::cell(col)` anyway (it returns a default cell beyond the end), not
-  indexing: a row is only resized when the screen is.
+- **A row holds what was written to it** (D-127), from none to the width
+  of the screen: read with `Row::cell(col)` (a default cell beyond what is
+  stored), never by indexing `Row::cells()` up to the width. A row of a
+  wider screen keeps its length until reflow rebuilds it.
 - **`Attrs::WRAP_PAD`** marks the empty last cell a wide character left when
   it wrapped early. It is layout, not text: reflow drops it, copy skips it,
   and SGR comparisons ignore it (`SGR_MASK`).

@@ -15,7 +15,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::row::{CellText, Row, RowId};
+use crate::row::{CellText, RowId};
 use crate::term::Terminal;
 
 /// How a selection grows.
@@ -145,11 +145,11 @@ impl Selection {
             }
             SelectionKind::Lines => {
                 let mut first = lo.0;
-                while first > 0 && term.line(first - 1).is_some_and(Row::wrapped) {
+                while first > 0 && term.line(first - 1).is_some_and(|r| r.wrapped()) {
                     first -= 1;
                 }
                 let mut last = hi.0;
-                while term.line(last).is_some_and(Row::wrapped) && last + 1 < term.line_count() {
+                while term.line(last).is_some_and(|r| r.wrapped()) && last + 1 < term.line_count() {
                     last += 1;
                 }
                 Resolved { start: (first, 0), end: (last, cols), block: false }
@@ -278,7 +278,7 @@ fn word_start(term: &Terminal, line: usize, col: usize, separators: &str) -> (us
                 break;
             }
             c -= 1;
-        } else if l > 0 && term.line(l - 1).is_some_and(Row::wrapped) && {
+        } else if l > 0 && term.line(l - 1).is_some_and(|r| r.wrapped()) && {
             let last = cols - 1 - skipped_last_cell(term, l - 1) as usize;
             class(term, l - 1, last, separators) == want
         } {
@@ -303,7 +303,7 @@ fn word_end(term: &Terminal, line: usize, col: usize, separators: &str) -> (usiz
                 break;
             }
             c += 1;
-        } else if term.line(l).is_some_and(Row::wrapped)
+        } else if term.line(l).is_some_and(|r| r.wrapped())
             && l + 1 < term.line_count()
             && class(term, l + 1, 0, separators) == want
         {

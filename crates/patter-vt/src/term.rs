@@ -13,7 +13,7 @@ use crate::modes::{BitSet, CursorShape, CursorView, Damage, Modes, MouseEncoding
 use crate::palette::{Palette, Rgb, parse_color_spec};
 use crate::parser::{Limits, Params, Parser, Perform};
 use crate::reflow::{self, Point};
-use crate::row::{CellExtra, CellText, Hyperlink, Row, RowId, RowMarks};
+use crate::row::{CellExtra, CellText, Hyperlink, Line, Row, RowId, RowMarks, RowMut};
 use crate::screen::{Screen, next_id};
 
 /// The crate version: what XTVERSION and DA2 report unless the embedding
@@ -325,9 +325,24 @@ impl Terminal {
     /// be in the middle of a sequence or a character, which bytes fed in
     /// between would cut in two.
     pub fn clear_scrollback(&mut self) {
-        self.st.primary.scrollback.clear();
+        self.st.primary.clear_scrollback();
         self.st.display_offset = 0;
         self.st.damage_all = true;
+    }
+
+    /// Checks where the rows keep their cells (D-127): each chunk counts
+    /// the rows in it, no two rows share a cell. For tests.
+    #[doc(hidden)]
+    pub fn check_rows(&self) -> Result<(), String> {
+        self.st.primary.check()?;
+        self.st.alt.check()
+    }
+
+    /// What both screens' rows hold (D-127). For tests and measurements.
+    #[doc(hidden)]
+    pub fn stored_cells(&self) -> StoredCells {
+        let (a, b) = (self.st.primary.cells.usage(), self.st.alt.cells.usage());
+        StoredCells { chunks: a.0 + b.0, cells: a.1 + b.1, rows: a.2 + b.2 }
     }
 
     /// Resets the terminal as RIS (`ESC c`) does, for the user (the menu's
@@ -401,7 +416,7 @@ impl Terminal {
 
     /// Visible row `i` taking the scrollback view into account: with a
     /// display offset of `n`, the top `n` rows come from scrollback.
-    pub fn display_row(&self, i: usize) -> &Row {
+    pub fn display_row(&self, i: usize) -> Row<'_> {
         self.st.display_row(i)
     }
 
@@ -448,7 +463,7 @@ impl Terminal {
     /// Moves the scrollback view (does not change the emulated state).
     pub fn scroll_display(&mut self, delta: ScrollDelta) {
         let st = &mut self.st;
-        let max = st.screen().scrollback.len();
+        let max = st.screen().sb_len();
         let page = st.lines as isize;
         let cur = st.display_offset as isize;
         let new = match delta {
@@ -475,10 +490,8 @@ impl Terminal {
     }
 
     /// Row `abs` in the numbering of [`line_count`](Self::line_count).
-    pub fn line(&self, abs: usize) -> Option<&Row> {
-        let s = self.screen();
-        let n = s.scrollback().len();
-        if abs < n { s.scrollback().row(abs) } else { (abs - n < s.lines()).then(|| s.row(abs - n)) }
+    pub fn line(&self, abs: usize) -> Option<Row<'_>> {
+        (abs < self.line_count()).then(|| self.screen().line(abs))
     }
 
     /// The nearest line above `from` (or below it, if `!up`) where a prompt
@@ -536,6 +549,18 @@ impl Terminal {
     }
 }
 
+/// What the screens' rows hold ([`Terminal::stored_cells`]).
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StoredCells {
+    /// Chunks in use.
+    pub chunks: usize,
+    /// Cells the chunks have room for (free ones' included).
+    pub cells: usize,
+    /// Rows holding cells.
+    pub rows: usize,
+}
+
 fn default_tabs(cols: usize) -> Vec<bool> {
     (0..cols).map(|c| c.is_multiple_of(8) && c != 0).collect()
 }
@@ -556,14 +581,14 @@ impl State {
     }
 
     #[inline]
-    fn row_mut(&mut self, r: usize) -> &mut Row {
-        self.screen_mut().grid.row_mut(r)
+    fn row_mut(&mut self, r: usize) -> RowMut<'_> {
+        self.screen_mut().row_mut(r)
     }
 
-    fn display_row(&self, i: usize) -> &Row {
+    fn display_row(&self, i: usize) -> Row<'_> {
         let s = self.screen();
-        let off = self.display_offset.min(s.scrollback.len());
-        if i < off { s.scrollback.row(s.scrollback.len() - off + i).unwrap() } else { s.grid.row(i - off) }
+        let n = s.sb_len();
+        s.line(n - self.display_offset.min(n) + i)
     }
 
     fn cursor_view(&self) -> CursorView {
@@ -726,10 +751,10 @@ impl State {
                 let pushed = self.screen_mut().scroll_up_full(blank, &mut ids);
                 self.ids = ids;
                 if pushed && !alt && self.display_offset > 0 {
-                    self.display_offset = (self.display_offset + 1).min(self.primary.scrollback.len());
+                    self.display_offset = (self.display_offset + 1).min(self.primary.sb_len());
                 }
             }
-        } else if top == 0 && !self.modes.alt_screen && self.primary.scrollback.limit() > 0 {
+        } else if top == 0 && !self.modes.alt_screen && self.primary.limit() > 0 {
             // A region from the top row with lines kept below (a status
             // line, apt's progress bar): what scrolls off the top is
             // history too, as in xterm, VTE and Alacritty.
@@ -738,18 +763,17 @@ impl State {
                 self.primary.scroll_up_from_top(bottom, blank, &mut ids);
                 self.ids = ids;
                 if self.display_offset > 0 {
-                    self.display_offset = (self.display_offset + 1).min(self.primary.scrollback.len());
+                    self.display_offset = (self.display_offset + 1).min(self.primary.sb_len());
                 }
             }
         } else {
-            let grid = &mut self.screen_mut().grid;
+            let screen = self.screen_mut();
             for i in top..bottom + 1 - n {
-                grid.swap(i, i + n);
+                screen.swap(i, i + n);
             }
             for i in bottom + 1 - n..=bottom {
                 let id = next_id(&mut self.ids);
-                let cols = self.cols;
-                self.row_mut(i).reset(cols, blank, id);
+                self.row_mut(i).reset(blank, id);
             }
         }
     }
@@ -760,23 +784,29 @@ impl State {
             return;
         }
         let blank = self.pen_blank();
-        let grid = &mut self.screen_mut().grid;
+        let screen = self.screen_mut();
         for i in (top + n..=bottom).rev() {
-            grid.swap(i, i - n);
+            screen.swap(i, i - n);
         }
         for i in top..top + n {
             let id = next_id(&mut self.ids);
-            let cols = self.cols;
-            self.row_mut(i).reset(cols, blank, id);
+            self.row_mut(i).reset(blank, id);
         }
     }
 
     // ----- erasing and editing within a row -----
 
     /// Before `[a, b)` is overwritten (or split at `a == b`): a wide
-    /// character with only one half inside loses both halves.
-    fn split_wide_around(row: &mut Row, a: usize, b: usize) {
-        let cells = row.cells_mut_to(b + 1);
+    /// character with only one half inside loses both halves. Only stored
+    /// cells can be wide (and a pair is stored whole).
+    fn split_wide_around(row: &mut RowMut<'_>, a: usize, b: usize) {
+        Self::split_wide(row.cells_mut_to(0), a, b);
+    }
+
+    /// [`split_wide_around`](Self::split_wide_around) on a row's stored
+    /// cells.
+    #[inline]
+    fn split_wide(cells: &mut [Cell], a: usize, b: usize) {
         let len = cells.len();
         if a > 0 && a < len && cells[a].is_spacer() {
             cells[a - 1] = Cell::blank(cells[a - 1].bg);
@@ -795,13 +825,15 @@ impl State {
             return;
         }
         let blank = self.pen_blank();
-        let row = self.row_mut(r);
-        Self::split_wide_around(row, a, b);
-        if blank == Cell::DEFAULT {
-            // Default cells beyond `used` stay as they are.
-            row.cells_mut_to(0)[a..b].fill(blank);
-        } else {
+        let mut row = self.row_mut(r);
+        Self::split_wide_around(&mut row, a, b);
+        if blank != Cell::DEFAULT {
             row.cells_mut_to(b)[a..b].fill(blank);
+        } else if b >= row.len() {
+            // Empty to the end: no longer stored.
+            row.truncate(a);
+        } else {
+            row.cells_mut_to(0)[a..b].fill(blank);
         }
     }
 
@@ -818,13 +850,20 @@ impl State {
         let cols = self.cols;
         let n = n.min(cols - c);
         let blank = self.pen_blank();
-        let row = self.row_mut(r);
-        Self::split_wide_around(row, c, c);
-        let cells = row.cells_mut();
-        cells.copy_within(c..cols - n, c + n);
+        let mut row = self.row_mut(r);
+        Self::split_wide_around(&mut row, c, c);
+        let len = row.len();
+        if blank == Cell::DEFAULT && c >= len {
+            return; // empty from the cursor on, and stays so
+        }
+        // What moves is stored cells (and the blanks before them): the row
+        // grows by `n`, up to the edge.
+        let end = if blank == Cell::DEFAULT { (len + n).min(cols) } else { cols };
+        let cells = &mut row.cells_mut_to(end)[..end];
+        cells.copy_within(c..end - n, c + n);
         cells[c..c + n].fill(blank);
         // A wide character pushed half off the edge goes.
-        if cells[cols - 1].is_wide() {
+        if end == cols && cells[cols - 1].is_wide() {
             cells[cols - 1] = Cell::blank(cells[cols - 1].bg);
         }
     }
@@ -834,11 +873,23 @@ impl State {
         let cols = self.cols;
         let n = n.min(cols - c);
         let blank = self.pen_blank();
-        let row = self.row_mut(r);
-        Self::split_wide_around(row, c, c + n);
-        let cells = row.cells_mut();
-        cells.copy_within(c + n..cols, c);
-        cells[cols - n..].fill(blank);
+        let mut row = self.row_mut(r);
+        Self::split_wide_around(&mut row, c, c + n);
+        if blank != Cell::DEFAULT {
+            let cells = row.cells_mut();
+            cells.copy_within(c + n..cols, c);
+            cells[cols - n..].fill(blank);
+            return;
+        }
+        // Empty cells come in at the edge: the stored ones move left and
+        // the row is `n` shorter.
+        let len = row.len();
+        if c + n < len {
+            row.cells_mut_to(0).copy_within(c + n..len, c);
+            row.truncate(len - n);
+        } else {
+            row.truncate(c);
+        }
     }
 
     fn insert_lines(&mut self, n: usize) {
@@ -915,7 +966,7 @@ impl State {
             // a row that stayed unwrapped).
             let (r, last) = (self.cur.row, cols - 1);
             let onward = self.wraps_onward(r);
-            let row = self.row_mut(r);
+            let mut row = self.row_mut(r);
             // (Not a wide character's spacer: that is its second half.)
             if onward && row.cell(last).ch.is_empty() && !row.cell(last).is_spacer() {
                 row.cells_mut_to(last + 1)[last].attrs.set(Attrs::WRAP_PAD, true);
@@ -933,9 +984,10 @@ impl State {
             attrs.set(Attrs::WIDE, true);
         }
         let cell = Cell { ch, fg: pen.fg, bg: pen.bg, attrs, extra };
-        let row = self.row_mut(r);
-        Self::split_wide_around(row, c, c + w);
+        let mut row = self.row_mut(r);
+        // Cells that come in are empty: splitting after is the same.
         let cells = row.cells_mut_to(c + w);
+        Self::split_wide(cells, c, c + w);
         cells[c] = cell;
         if w == 2 {
             let mut spacer = cell;
@@ -1072,7 +1124,7 @@ impl State {
     /// rules allow it. Returns false if `c` must start a new cell instead.
     fn attach(&mut self, c: char, p: Props) -> bool {
         let Some((r, col)) = self.last else { return false };
-        let row = self.screen().grid.row(r);
+        let row = self.screen().row(r);
         let base_char = match row.text(col) {
             CellText::Char(b) => b,
             CellText::Cluster(s) => s.chars().next().unwrap_or(' '),
@@ -1136,9 +1188,9 @@ impl State {
             if self.modes.insert {
                 self.insert_blanks(r, col + 1, 1);
             }
-            let row = self.row_mut(r);
-            Self::split_wide_around(row, col + 1, col + 2);
-            let cells = row.cells_mut();
+            let mut row = self.row_mut(r);
+            Self::split_wide_around(&mut row, col + 1, col + 2);
+            let cells = row.cells_mut_to(col + 2);
             let mut spacer = cells[col];
             cells[col].attrs.set(Attrs::WIDE, true);
             spacer.ch = CellChar::EMPTY;
@@ -1184,15 +1236,16 @@ impl State {
             let pen = &self.cur.pen;
             let mut cell = Cell { ch: CellChar::EMPTY, fg: pen.fg, bg: pen.bg, attrs: pen.attrs, extra };
             let autowrap = self.modes.autowrap;
-            let row = self.row_mut(r);
-            if row.cells()[c].is_spacer() || row.cells()[c + n - 1].is_wide() {
-                Self::split_wide_around(row, c, c + n);
-            }
-            // Cells from `used` on are known to be `Cell::DEFAULT`: with a
+            let mut row = self.row_mut(r);
+            // Cells past those stored come in as `Cell::DEFAULT`: with a
             // default pen only their character needs storing (one store per
             // cell instead of four; this is most of `cat`).
-            let fresh = if cell == Cell::DEFAULT { row.used().clamp(c, c + n) } else { c + n };
+            let fresh = if cell == Cell::DEFAULT { row.len().clamp(c, c + n) } else { c + n };
             let cells = row.cells_mut_to(c + n);
+            // (Cells that came in are empty: splitting after is the same.)
+            if cells[c].is_spacer() || cells[c + n - 1].is_wide() {
+                Self::split_wide(cells, c, c + n);
+            }
             for (dst, &b) in cells[c..fresh].iter_mut().zip(&bytes[..fresh - c]) {
                 cell.ch = CellChar::from_char(b as char);
                 *dst = cell;
@@ -1369,10 +1422,9 @@ impl State {
         let blank = Cell::DEFAULT;
         for r in 0..self.lines {
             let id = next_id(&mut self.ids);
-            let cols = self.cols;
-            self.primary.grid.row_mut(r).reset(cols, blank, id);
+            self.primary.row_mut(r).reset(blank, id);
             let id = next_id(&mut self.ids);
-            self.alt.grid.row_mut(r).reset(cols, blank, id);
+            self.alt.row_mut(r).reset(blank, id);
         }
         self.tabs = default_tabs(self.cols);
         self.palette = self.opts.palette.clone();
@@ -1409,12 +1461,11 @@ impl State {
             let shift = if lines < old_lines { cursor_row.saturating_sub(lines - 1) } else { 0 };
             let screen = if alt { &mut self.alt } else { &mut self.primary };
             for _ in 0..shift {
-                let row = screen.grid.remove_top();
                 // Without scrollback (or when full) the row is dropped.
-                drop(screen.scrollback.push(row));
+                screen.remove_top();
             }
             // Removes rows from the bottom or adds blank ones.
-            screen.grid.resize(cols, lines, &mut self.ids);
+            screen.resize_plain(cols, lines, &mut self.ids);
             if active {
                 self.cur.row -= shift;
             }
@@ -1447,7 +1498,7 @@ impl State {
         }
         self.top = 0;
         self.bottom = lines - 1;
-        self.display_offset = self.display_offset.min(self.screen().scrollback.len());
+        self.display_offset = self.display_offset.min(self.screen().sb_len());
         self.damage_all = true;
     }
 }
@@ -1475,10 +1526,9 @@ impl State {
     fn reflow_primary(&mut self, cols: usize, lines: usize) {
         let active = !self.modes.alt_screen;
         let old_lines = self.lines;
+        let old_cols = self.cols;
         let screen = &mut self.primary;
-        let mut rows = screen.scrollback.take_rows();
-        let above = rows.len();
-        rows.extend(screen.grid.take_rows());
+        let (mut rows, above) = screen.take_lines();
         let mut points = Vec::new();
         if active {
             points.push(Point { row: above + self.cur.row, col: self.cur.col, pending: self.cur.wrap_pending });
@@ -1487,9 +1537,11 @@ impl State {
             points.push(Point { row: above + s.row, col: s.col, pending: s.wrap_pending });
         }
         // Blank rows below the content (and any cursor) are not text.
-        let content = rows.iter().rposition(|r| r.wrapped() || r.cells().iter().any(|c| *c != Cell::DEFAULT));
+        let content = rows.iter().rposition(|r| r.wrapped() || screen.cells.get(r).iter().any(|c| *c != Cell::DEFAULT));
         let keep = points.iter().map(|p| p.row + 1).chain(content.map(|i| i + 1)).max().unwrap_or(0);
-        rows.truncate(keep);
+        for mut l in rows.drain(keep.min(rows.len())..) {
+            screen.cells.release(&mut l);
+        }
         // The grid's first row, to find again (when anything of the grid
         // is left), and the grid row of what is held on it: the cursor, or
         // the end of the text behind the alternate screen.
@@ -1498,7 +1550,7 @@ impl State {
         if on_screen {
             points.push(Point { row: above, col: 0, pending: false });
         }
-        let mut new = reflow::reflow(rows, cols, &mut points, &mut self.ids);
+        let mut new = reflow::reflow(rows, &mut screen.cells, old_cols, cols, &mut points, &mut self.ids);
         let anchor = if on_screen { points.pop().map_or(new.len(), |p| p.row) } else { new.len() };
         let held =
             held.map(|was| (if active { points[0].row } else { new.len().saturating_sub(1) }, was.min(old_lines - 1)));
@@ -1519,12 +1571,15 @@ impl State {
         if let Some((now, _)) = held {
             top = top.max((now + 1).saturating_sub(lines)).min(now);
         }
-        let mut grid: Vec<Row> = new.drain(top..).take(lines).collect();
-        while grid.len() < lines {
-            grid.push(Row::new(cols, Cell::DEFAULT, next_id(&mut self.ids)));
+        // Rows below the grid are dropped.
+        for mut l in new.drain((top + lines).min(new.len())..) {
+            screen.cells.release(&mut l);
         }
-        screen.grid.set_rows(grid, cols);
-        screen.scrollback.set_rows(new);
+        let mut grid: Vec<Line> = new.drain(top.min(new.len())..).collect();
+        while grid.len() < lines {
+            grid.push(Line::new(next_id(&mut self.ids)));
+        }
+        screen.set_lines(new, grid, cols);
         let on_grid = |p: &Point| (p.row.saturating_sub(top).min(lines - 1), p.col.min(cols - 1), p.pending);
         let mut it = points.iter();
         if active && let Some(p) = it.next() {
@@ -1606,7 +1661,7 @@ impl Perform for Handler<'_> {
             ([b'#'], b'8') => {
                 // DECALN: fill with 'E', reset margins, home.
                 for r in 0..st.lines {
-                    let row = st.row_mut(r);
+                    let mut row = st.row_mut(r);
                     row.cells_mut().fill(Cell { ch: CellChar::from_char('E'), ..Cell::DEFAULT });
                     row.set_wrapped(false);
                 }
@@ -1934,7 +1989,7 @@ impl Handler<'_> {
             }
             2 => st.erase_rows(0, lines),
             3 => {
-                st.screen_mut().scrollback.clear();
+                st.screen_mut().clear_scrollback();
                 st.display_offset = 0;
                 st.damage_all = true;
             }

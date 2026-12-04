@@ -25,19 +25,25 @@ test, are in `design/escape-sequences.md`.
 
 ## Where things stand (picking up after a break)
 
-Last updated 2026-12-03 (the review of the copy of miniquad, finished:
-Wayland on a real compositor, then its Later list; before that miniquad
-taken into the tree, and the fourth review). Steve pushes; commit locally, never push (give
+Last updated 2026-12-04 (rows in chunks, D-127: pitter's memory a quarter
+to a half after output, the core as fast or faster; before that the review
+of the copy of miniquad, and the fourth review). Steve pushes; commit locally, never push (give
 him the command if asked). Run `git log --oneline origin/main..` to see
 what he has not pushed yet.
 
 - **Waiting on Steve:** working through `try-me.md` (M4 to M9 by hand,
   macOS first, then X11; section 11 is Linux, with what the copy's review
   changed; section 12 is pitter, section 13 is what the fourth review
-  changed). His reports come back as bug fixes; record each in
+  changed, section 14 the rows in chunks). His reports come back as bug fixes; record each in
   `design/decisions.md` next to the decision it touches. He uses patter
   and pitter daily on the Mac.
-- **Versions:** patter 0.5.11, pitter 0.6.2 (each has its own; see "Rules").
+- **Versions:** patter 0.5.12, pitter 0.6.3 (each has its own; see "Rules").
+- **Rows in chunks** (2026-12-04, D-127, "Rows in chunks" in
+  `design/decisions.md`): a screen's cells live in shared chunks
+  (`patter-vt/src/store.rs`), each row holding what was written to it.
+  pitter's server after `seq 1 20000` went from 18 MB to 4 MB; every
+  recording parses as fast or faster but Linux `git log` (−2%, Steve
+  took it). Its Later list: that, and a packed form for old rows.
 - **miniquad is patter's own now, and reviewed** (2026-12-03). Taken into
   the tree as `crates/patter-miniquad` (D-102 to D-110, "miniquad in the
   tree" in `design/decisions.md`): miniquad 0.4.11 cut down to X11 and
@@ -123,7 +129,7 @@ what he has not pushed yet.
 | Path | What |
 |---|---|
 | `crates/patter-unicode` | Width and grapheme-cluster tables (generated) and the UAX #29 segmenter. `no_std`, no dependencies |
-| `crates/patter-vt` | The terminal core: parser, grid, scrollback, modes, damage, reflow (`reflow.rs`), selection, search (`search.rs`), plain-text links (`links.rs`), input encoding and its inverse for a program that is itself a terminal (`input/decode.rs`). `no_std` + `alloc`, depends only on `patter-unicode` |
+| `crates/patter-vt` | The terminal core: parser, grid, scrollback, the rows' cells in chunks (`store.rs`, D-127), modes, damage, reflow (`reflow.rs`), selection, search (`search.rs`), plain-text links (`links.rs`), input encoding and its inverse for a program that is itself a terminal (`input/decode.rs`). `no_std` + `alloc`, depends only on `patter-unicode` |
 | `crates/patter-vt/fuzz` | cargo-fuzz target (not a workspace member) |
 | `crates/patter-vt/examples/shim` | `shim`: runs a program headless and prints the screen (runner in `run.rs`, shared with `tests/shim.rs`) |
 | `crates/patter-pty` | Pseudo-terminal and child process (Unix; other targets return `Unsupported`), and the other system calls its users need: raw mode and the size of standard input, signals as callbacks (`on_sigwinch`, `on_sigusr1`, `on_end`), a new session, the peer of a socket, the descriptor limit, closing inherited descriptors (pitter's client and server). `unsafe` allowed (syscalls). Example `cat-pty` |
@@ -290,13 +296,15 @@ tests that name them), `KEY_GAP_MS` (pitter's `measure`).
    overwrites, erases, inserts or deletes part of a pair must clear both halves:
    call `State::split_wide_around(row, a, b)` before touching `[a, b)`. The fuzz
    test checks the pairing invariant after every step.
-2. **Every row mutation goes through `Row::cells_mut()` or
-   `Row::cells_mut_to(end)`.** They bump the row's `seq` (damage and renderer
-   caches depend on it) and maintain `used` (cells from `used` on are
-   `Cell::DEFAULT`, so clearing a recycled row is cheap, and the ASCII fast
-   path writes only the character there). `cells_mut_to(end)` promises that
-   nothing at or after `end` becomes non-default: break that and stale colors
-   show up in printed text.
+2. **Every row mutation goes through `RowMut::cells_mut()` or
+   `RowMut::cells_mut_to(end)`** (or `truncate`). They bump the row's `seq`
+   (damage and renderer caches depend on it) and grow the row in its
+   screen's store (D-127): a row holds only the cells written to it, and
+   past its length every cell is `Cell::DEFAULT`, so the ASCII fast path
+   writes only the character there. `cells_mut_to(end)` promises that
+   nothing at or after `end` becomes non-default: break that and stale
+   colors show up in printed text. Read cells with `Row::cell(col)`, not by
+   indexing `Row::cells()` up to the width: a row may be shorter.
 3. **Clusters and extras live in the row**, not globally: a cell's cluster
    handle or `extra` index only means something in its own row. Never copy a
    cell between rows without re-interning: `Row::put_from(col, src, cell)`

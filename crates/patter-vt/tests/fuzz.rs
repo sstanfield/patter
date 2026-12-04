@@ -183,10 +183,13 @@ fn check_invariants(t: &Terminal, step: &str) {
     assert!(bottom < lines, "{step}: region bottom {bottom} >= {lines}");
     assert_eq!(t.tab_stops().len(), cols, "{step}: tab stops");
     assert!(t.display_offset() <= t.screen().scrollback().len(), "{step}: display offset");
+    if let Err(e) = t.check_rows() {
+        panic!("{step}: {e}");
+    }
     for screen in [t.screen(), t.primary_screen()] {
         assert_eq!(screen.lines(), lines, "{step}: lines");
         for (r, row) in screen.rows().enumerate() {
-            assert_eq!(row.len(), cols, "{step}: row {r} has {} cells, want {cols}", row.len());
+            assert!(row.len() <= cols, "{step}: row {r} stores {} cells, wider than {cols}", row.len());
             check_row(row, step, r);
         }
         for (r, row) in screen.scrollback().iter().enumerate() {
@@ -198,7 +201,7 @@ fn check_invariants(t: &Terminal, step: &str) {
     }
 }
 
-fn check_row(row: &patter_vt::Row, step: &str, r: usize) {
+fn check_row(row: patter_vt::Row<'_>, step: &str, r: usize) {
     let cells = row.cells();
     for (i, cell) in cells.iter().enumerate() {
         if cell.is_wide() {

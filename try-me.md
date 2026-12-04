@@ -886,6 +886,25 @@ pitter:
       the keypad in fish with Num Lock on types digits (fixed since,
       D-109: section 11).
 
+## 14. Rows in chunks (2026-12-04, new)
+
+The rows' cells moved into shared chunks (D-127): nothing should look
+different, only use less memory. Tests and fuzzing cover the core; by hand,
+in patter and in a pitter pane:
+
+- [ ] `seq 1 100000`, then scroll back to the top and down again: every
+      number there, in order, colours of a colourful `ls` or `git log`
+      intact further back.
+- [ ] Resize the window narrower and wider several times after that, and
+      after a long `git log`: wrapped lines rewrap, nothing from one row
+      appears in another, the prompt stays where it should.
+- [ ] vim, less, htop: scroll, redraw, quit; the shell's screen comes back
+      as it was.
+- [ ] A selection and a search (Cmd-F) far back in the scrollback, after
+      more output has pushed it further.
+- [ ] pitter's server's memory in Activity Monitor (`pitter __server`)
+      after a big `cat`: a few MB, not tens.
+
 ## What to send back
 
 For each problem: the item, what happened, and the output of

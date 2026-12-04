@@ -36,6 +36,7 @@ mod row;
 mod screen;
 pub mod search;
 mod selection;
+mod store;
 mod term;
 
 pub use cell::{Attrs, Cell, CellChar, Color, ColorKind, UnderlineStyle};
@@ -44,8 +45,9 @@ pub use palette::{Palette, Rgb, parse_color_spec};
 /// The Unicode version of the width and segmentation tables.
 pub use patter_unicode::UNICODE_VERSION;
 pub use row::{CellExtra, CellText, Hyperlink, Row, RowId, RowMarks};
-pub use screen::{Grid, Screen, Scrollback};
+pub use screen::{Screen, Scrollback};
 pub use selection::{Anchor, DEFAULT_WORD_SEPARATORS, Resolved, Selection, SelectionKind};
 pub use term::{
-    ClipboardKind, GridSize, Host, NoHost, Osc52, ScrollDelta, Stats, TermOptions, Terminal, VERSION, osc52_reply,
+    ClipboardKind, GridSize, Host, NoHost, Osc52, ScrollDelta, Stats, StoredCells, TermOptions, Terminal, VERSION,
+    osc52_reply,
 };

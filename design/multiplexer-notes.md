@@ -109,7 +109,9 @@ builds on and which are only patter's own, should it ever want panes.*
    (fonts changed, size, terminal options) could be one pure function in
    `config.rs` that both use.
    *Measured with P7 (D-92): four threads a pane (205 with 50 panes), no
-   CPU while idle, about 0.4 MB a pane; the poll loop is not needed.*
+   CPU while idle, about 0.4 MB a pane; the poll loop is not needed.
+   Since D-127 a pane's rows hold only what was written: a pane after
+   20,000 lines of output takes 4 MB instead of 18.*
 10. **Replies through one gate.** Every reply to the program goes to
     `Host::write_to_pty`; building them through one function that refuses
     control bytes from the program's own input would make echo bugs like

@@ -19,8 +19,8 @@ use crate::term::Terminal;
 /// The active screen as text, with the cursor and an attribute map.
 pub fn snapshot(term: &Terminal) -> String {
     let mut out = String::new();
-    let rows: Vec<&Row> = term.screen().rows().collect();
-    for row in &rows {
+    let rows: Vec<Row> = term.screen().rows().collect();
+    for &row in &rows {
         push_row(&mut out, row, term.size().cols as usize);
     }
     let c = term.cursor();
@@ -36,7 +36,7 @@ pub fn snapshot(term: &Terminal) -> String {
         if c.visible { "visible" } else { "hidden" },
         if c.wrap_pending { " pending" } else { "" }
     ));
-    for (r, row) in rows.iter().enumerate() {
+    for (r, &row) in rows.iter().enumerate() {
         push_attrs(&mut out, r, row);
     }
     out
@@ -92,7 +92,7 @@ fn same_style(a: &Cell, b: &Cell) -> bool {
 }
 
 /// A complete SGR sequence (starting from a reset) for a cell's style.
-fn sgr(row: &Row, cell: &Cell) -> String {
+fn sgr(row: Row<'_>, cell: &Cell) -> String {
     let mut p: Vec<String> = alloc::vec![String::from("0")];
     let a = cell.attrs;
     for (flag, code) in [
@@ -137,7 +137,7 @@ pub fn screen_text(term: &Terminal) -> String {
     out
 }
 
-fn push_row(out: &mut String, row: &Row, cols: usize) {
+fn push_row(out: &mut String, row: Row<'_>, cols: usize) {
     out.push('|');
     for col in 0..cols.max(row.len()) {
         let cell = row.cell(col);
@@ -158,7 +158,7 @@ fn push_row(out: &mut String, row: &Row, cols: usize) {
     out.push('\n');
 }
 
-fn describe(row: &Row, cell: &Cell) -> String {
+fn describe(row: Row<'_>, cell: &Cell) -> String {
     let mut parts: Vec<String> = Vec::new();
     let a = cell.attrs;
     for (flag, name) in [
@@ -197,7 +197,7 @@ fn describe(row: &Row, cell: &Cell) -> String {
     parts.join(" ")
 }
 
-fn push_attrs(out: &mut String, r: usize, row: &Row) {
+fn push_attrs(out: &mut String, r: usize, row: Row<'_>) {
     let mut run: Option<(usize, usize, String)> = None;
     let flush = |out: &mut String, run: &mut Option<(usize, usize, String)>| {
         if let Some((a, b, d)) = run.take() {

@@ -119,9 +119,145 @@ fn scrollback_keeps_soft_wraps_and_row_width() {
     let mut t = term(4, 1);
     t.advance(b"abcdef\r\ngh  \r\nx", &mut Rec::default());
     assert_eq!(scrollback_text(&t), "abcd\\\nef\ngh\n");
-    // Rows keep the width they had when they scrolled off (decision D-14).
-    let row = t.screen().scrollback().row(1).unwrap();
-    assert_eq!(row.len(), 4);
+    // Rows store the cells they were written to (D-127; D-14 kept the
+    // width): "ef" two, "gh  " four (typed spaces are characters).
+    let lens: Vec<usize> = t.screen().scrollback().iter().map(|r| r.len()).collect();
+    assert_eq!(lens, [4, 2, 4]);
+}
+
+// ----- where rows keep their cells (D-127) -----
+
+/// "hi" on a screen 120 columns wide stores 2 cells, not 120: on screen and
+/// in the scrollback, and after resizes either way.
+#[test]
+fn rows_store_only_what_was_written() {
+    let mut t = term(120, 2);
+    for _ in 0..5 {
+        t.advance(b"hi\r\n", &mut Rec::default());
+    }
+    let lens = |t: &patter_vt::Terminal| -> Vec<usize> {
+        let s = t.screen();
+        s.scrollback().iter().chain(s.rows()).map(|r| r.len()).collect()
+    };
+    assert_eq!(lens(&t), [2, 2, 2, 2, 2, 0]);
+    t.resize(GridSize::new(150, 2));
+    assert_eq!(lens(&t), [2, 2, 2, 2, 2, 0]);
+    t.resize(GridSize::new(40, 2));
+    assert_eq!(lens(&t), [2, 2, 2, 2, 2, 0]);
+}
+
+/// A soft-wrapped row is text to the edge, also where it was erased and so
+/// no longer stores cells: rejoined, the erased cells are blanks in the
+/// line ("ab··ef"), not dropped ("abef").
+#[test]
+fn a_wrapped_row_keeps_its_erased_cells_through_a_reflow() {
+    let mut t = term(4, 2);
+    t.advance(b"abcdef\x1b[1;3H\x1b[2X", &mut Rec::default());
+    check(snapshot(&t), "|ab··|\\\n|ef··|\ncursor 2,0 visible block");
+    t.resize(GridSize::new(8, 2));
+    check(snapshot(&t), "|ab··ef··|\n|········|\ncursor 2,0 visible block");
+}
+
+/// A line's fill is its last cell, at the edge: colored blanks in the
+/// middle are not (the widened row is plain after "a"); colored to the edge
+/// is (the widened row is colored to its new edge).
+#[test]
+fn a_rows_fill_is_its_cell_at_the_edge() {
+    let mut t = term(6, 2);
+    t.advance(b"a\x1b[41m\x1b[2X\x1b[m", &mut Rec::default());
+    t.resize(GridSize::new(10, 2));
+    let row = t.screen().row(0);
+    assert_eq!(row.len(), 1, "only \"a\" is stored");
+    assert_eq!(row.cell(1), patter_vt::Cell::DEFAULT);
+
+    let mut t = term(6, 2);
+    t.advance(b"a\x1b[41m\x1b[K\x1b[m", &mut Rec::default());
+    let red = t.screen().row(0).cell(5).bg;
+    assert!(!red.is_default());
+    t.resize(GridSize::new(10, 2));
+    let row = t.screen().row(0);
+    assert_eq!(row.len(), 10);
+    assert!((1..10).all(|c| row.cell(c).bg == red && row.cell(c).ch.is_empty()));
+}
+
+/// Short lines take what they hold: 20,000 lines of "short" on a screen 120
+/// wide keep 10,000 rows, of 5 cells, in chunks with room for under a
+/// tenth of the 1.2 million cells rows as wide as the screen took.
+#[test]
+fn the_cells_stored_follow_the_text_not_the_width() {
+    let mut t = term(120, 24);
+    let out = b"short\r\n".repeat(20_000);
+    t.advance(&out, &mut Rec::default());
+    assert_eq!(t.screen().scrollback().len(), 10_000);
+    let cells = t.stored_cells().cells;
+    assert!(cells < 120_000, "{cells} cells");
+    t.check_rows().unwrap();
+}
+
+/// Rows dropped from a full scrollback give their chunks back: the chunks
+/// held stay as many however long output goes on.
+#[test]
+fn chunks_are_given_back_as_the_scrollback_drops_rows() {
+    let mut t = term_with(80, 24, TermOptions { scrollback_lines: 1000, ..Default::default() });
+    let out: Vec<u8> = (0..20_000).flat_map(|i| format!("line {i} of the output\r\n").into_bytes()).collect();
+    t.advance(&out, &mut Rec::default());
+    let before = t.stored_cells();
+    for _ in 0..10 {
+        t.advance(&out, &mut Rec::default());
+    }
+    assert!(t.stored_cells().chunks <= before.chunks + 1, "{before:?} then {:?}", t.stored_cells());
+    t.check_rows().unwrap();
+}
+
+/// Rows kept on screen while output scrolls past them (a status area under
+/// a scroll region), written at different times, do not each hold the
+/// chunk they were written in: they move on as chunks start.
+#[test]
+fn rows_kept_on_screen_do_not_hold_old_chunks() {
+    let mut t = term_with(40, 24, TermOptions { scrollback_lines: 1000, ..Default::default() });
+    let out: Vec<u8> = (0..3000).flat_map(|i| format!("line {i}\r\n").into_bytes()).collect();
+    t.advance(b"\x1b[1;2r", &mut Rec::default());
+    for k in 2..24 {
+        t.advance(format!("\x1b[{};1Hstatus {k}\x1b[2;1H", k + 1).as_bytes(), &mut Rec::default());
+        t.advance(&out, &mut Rec::default());
+    }
+    // A thousand rows of some 10 cells, in chunks of 16,384: two or three.
+    let chunks = t.stored_cells().chunks;
+    assert!(chunks <= 4, "{chunks} chunks");
+    assert_eq!(t.screen().row(23).to_text(), "status 23");
+    assert_eq!(t.screen().row(2).to_text(), "status 2");
+    t.check_rows().unwrap();
+}
+
+/// The alternate screen (no scrollback) reuses its rows' cells as it
+/// scrolls: a long run of output stays in its first chunk, which has room
+/// for two screenfuls (each row moves once, to have the whole width).
+#[test]
+fn the_alternate_screen_reuses_its_rows() {
+    let mut t = term(80, 24);
+    t.advance(b"\x1b[?1049h", &mut Rec::default());
+    let out: Vec<u8> = (0..50_000).flat_map(|i| format!("line {i} of the output\r\n").into_bytes()).collect();
+    t.advance(&out, &mut Rec::default());
+    let s = t.stored_cells();
+    assert_eq!((s.chunks, s.cells), (1, 2 * 80 * 24));
+    t.check_rows().unwrap();
+}
+
+/// An erased row keeps its room for what is written next, also the one at
+/// the head of its chunk. (Giving that back made the row before it the
+/// head: erasing rows written bottom to top released every one, and the
+/// chunk, emptied, was made ready again on every redraw.)
+#[test]
+fn an_erased_screen_keeps_its_rows_room() {
+    let mut t = term(10, 4);
+    for k in (1..=4).rev() {
+        t.advance(format!("\x1b[{k};1Hrow {k}").as_bytes(), &mut Rec::default());
+    }
+    assert_eq!(t.stored_cells().rows, 4);
+    t.advance(b"\x1b[2J", &mut Rec::default());
+    assert_eq!(t.stored_cells().rows, 4);
+    assert!(t.screen().rows().all(|r| r.is_empty()));
+    t.check_rows().unwrap();
 }
 
 #[test]

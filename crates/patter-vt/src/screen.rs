@@ -1,188 +1,12 @@
-//! Screens: the visible rows in a ring buffer, plus scrollback.
+//! Screens: the visible rows after the scrollback in one deque, their cells
+//! in the screen's chunks (`store.rs`, D-127).
 
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
 use crate::cell::Cell;
-use crate::row::{Row, RowId};
-
-/// Rows that scrolled off the top of the primary screen, oldest first.
-#[derive(Clone, Debug)]
-pub struct Scrollback {
-    rows: VecDeque<Row>,
-    limit: usize,
-}
-
-impl Scrollback {
-    pub(crate) fn new(limit: usize) -> Scrollback {
-        Scrollback { rows: VecDeque::new(), limit }
-    }
-
-    /// Number of rows.
-    pub fn len(&self) -> usize {
-        self.rows.len()
-    }
-
-    /// True if there are no rows.
-    pub fn is_empty(&self) -> bool {
-        self.rows.is_empty()
-    }
-
-    /// The most rows kept.
-    pub fn limit(&self) -> usize {
-        self.limit
-    }
-
-    /// Row `i`, 0 being the oldest.
-    pub fn row(&self, i: usize) -> Option<&Row> {
-        self.rows.get(i)
-    }
-
-    /// The rows, oldest first.
-    pub fn iter(&self) -> impl DoubleEndedIterator<Item = &Row> + ExactSizeIterator {
-        self.rows.iter()
-    }
-
-    pub(crate) fn clear(&mut self) {
-        self.rows.clear();
-    }
-
-    /// Takes every row out, oldest first.
-    pub(crate) fn take_rows(&mut self) -> Vec<Row> {
-        self.rows.drain(..).collect()
-    }
-
-    /// Replaces the rows (oldest first), keeping the newest `limit`.
-    pub(crate) fn set_rows(&mut self, mut rows: Vec<Row>) {
-        let excess = rows.len().saturating_sub(self.limit);
-        rows.drain(..excess);
-        self.rows = rows.into();
-    }
-
-    /// Adds `row` at the bottom. Returns the row evicted from the top, if
-    /// the limit was reached, for reuse.
-    pub(crate) fn push(&mut self, row: Row) -> Option<Row> {
-        if self.limit == 0 {
-            return Some(row);
-        }
-        let evicted = if self.rows.len() >= self.limit { self.rows.pop_front() } else { None };
-        self.rows.push_back(row);
-        evicted
-    }
-}
-
-/// The visible rows of one screen (primary or alternate) in a ring buffer, so
-/// that scrolling the whole screen is an index rotation.
-#[derive(Clone, Debug)]
-pub struct Grid {
-    rows: Vec<Row>,
-    top: usize,
-    cols: usize,
-}
-
-impl Grid {
-    pub(crate) fn new(cols: usize, lines: usize, ids: &mut u64) -> Grid {
-        let rows = (0..lines).map(|_| Row::new(cols, Cell::DEFAULT, next_id(ids))).collect();
-        Grid { rows, top: 0, cols }
-    }
-
-    /// Number of rows.
-    #[inline]
-    pub fn lines(&self) -> usize {
-        self.rows.len()
-    }
-
-    /// Number of columns.
-    #[inline]
-    pub fn cols(&self) -> usize {
-        self.cols
-    }
-
-    #[inline]
-    fn index(&self, i: usize) -> usize {
-        let j = self.top + i;
-        if j >= self.rows.len() { j - self.rows.len() } else { j }
-    }
-
-    /// Visible row `i` (0 = top).
-    #[inline]
-    pub fn row(&self, i: usize) -> &Row {
-        &self.rows[self.index(i)]
-    }
-
-    #[inline]
-    pub(crate) fn row_mut(&mut self, i: usize) -> &mut Row {
-        let j = self.index(i);
-        &mut self.rows[j]
-    }
-
-    /// The rows top to bottom.
-    pub fn iter(&self) -> impl Iterator<Item = &Row> {
-        (0..self.rows.len()).map(move |i| self.row(i))
-    }
-
-    pub(crate) fn swap(&mut self, a: usize, b: usize) {
-        let (a, b) = (self.index(a), self.index(b));
-        self.rows.swap(a, b);
-    }
-
-    /// Replaces the top row with `new` and rotates it to the bottom; returns the old top row.
-    pub(crate) fn rotate_up(&mut self, new: Row) -> Row {
-        let j = self.top;
-        let old = core::mem::replace(&mut self.rows[j], new);
-        self.top = if self.top + 1 == self.rows.len() { 0 } else { self.top + 1 };
-        old
-    }
-
-    /// Rotates the top row to the bottom, resetting it in place.
-    pub(crate) fn rotate_up_reset(&mut self, blank: Cell, id: RowId) {
-        let j = self.top;
-        let cols = self.cols;
-        self.rows[j].reset(cols, blank, id);
-        self.top = if self.top + 1 == self.rows.len() { 0 } else { self.top + 1 };
-    }
-
-    /// Puts the rows in visible order starting at index 0.
-    fn normalize(&mut self) {
-        self.rows.rotate_left(self.top);
-        self.top = 0;
-    }
-
-    /// st-style resize: columns truncated or padded; rows removed from or
-    /// added at the bottom. The caller first moves rows off the top if the
-    /// cursor would fall off.
-    pub(crate) fn resize(&mut self, cols: usize, lines: usize, ids: &mut u64) {
-        self.normalize();
-        self.rows.truncate(lines);
-        for row in &mut self.rows {
-            row.resize(cols, Cell::DEFAULT);
-        }
-        while self.rows.len() < lines {
-            self.rows.push(Row::new(cols, Cell::DEFAULT, next_id(ids)));
-        }
-        self.cols = cols;
-    }
-
-    /// Takes every row out, top first (the grid is empty until
-    /// [`set_rows`](Self::set_rows)).
-    pub(crate) fn take_rows(&mut self) -> Vec<Row> {
-        self.normalize();
-        core::mem::take(&mut self.rows)
-    }
-
-    /// Replaces the rows (top first; each `cols` wide).
-    pub(crate) fn set_rows(&mut self, rows: Vec<Row>, cols: usize) {
-        self.rows = rows;
-        self.top = 0;
-        self.cols = cols;
-    }
-
-    /// Removes the top row (the grid has one row fewer until [`push_bottom`](Self::push_bottom)).
-    pub(crate) fn remove_top(&mut self) -> Row {
-        self.normalize();
-        self.rows.remove(0)
-    }
-}
+use crate::row::{Line, Row, RowId, RowMut};
+use crate::store::Cells;
 
 pub(crate) fn next_id(ids: &mut u64) -> RowId {
     *ids += 1;
@@ -192,66 +16,157 @@ pub(crate) fn next_id(ids: &mut u64) -> RowId {
 /// One screen: visible rows and, for the primary screen, scrollback.
 #[derive(Clone, Debug)]
 pub struct Screen {
-    pub(crate) grid: Grid,
-    pub(crate) scrollback: Scrollback,
+    /// The scrollback, oldest first, then the visible rows, top first.
+    lines: VecDeque<Line>,
+    /// Visible rows: the last `rows` of `lines`.
+    rows: usize,
+    cols: usize,
+    /// The most scrollback rows kept.
+    limit: usize,
+    pub(crate) cells: Cells,
+    /// The chunks' generation when the visible rows were last checked for
+    /// old chunks (`unpin`).
+    scanned: u32,
+}
+
+/// Rows that scrolled off the top of the primary screen, oldest first.
+#[derive(Clone, Copy, Debug)]
+pub struct Scrollback<'a> {
+    screen: &'a Screen,
+}
+
+impl<'a> Scrollback<'a> {
+    /// Number of rows.
+    pub fn len(self) -> usize {
+        self.screen.sb_len()
+    }
+
+    /// True if there are no rows.
+    pub fn is_empty(self) -> bool {
+        self.len() == 0
+    }
+
+    /// The most rows kept.
+    pub fn limit(self) -> usize {
+        self.screen.limit
+    }
+
+    /// Row `i`, 0 being the oldest.
+    pub fn row(self, i: usize) -> Option<Row<'a>> {
+        (i < self.len()).then(|| self.screen.line(i))
+    }
+
+    /// The rows, oldest first.
+    pub fn iter(self) -> impl DoubleEndedIterator<Item = Row<'a>> + ExactSizeIterator {
+        let s = self.screen;
+        s.lines.range(..s.sb_len()).map(move |l| Row::new(&s.cells, l))
+    }
 }
 
 impl Screen {
     pub(crate) fn new(cols: usize, lines: usize, scrollback: usize, ids: &mut u64) -> Screen {
-        Screen { grid: Grid::new(cols, lines, ids), scrollback: Scrollback::new(scrollback) }
+        Screen {
+            lines: (0..lines).map(|_| Line::new(next_id(ids))).collect(),
+            rows: lines,
+            cols,
+            limit: scrollback,
+            cells: Cells::new(cols * lines),
+            scanned: 0,
+        }
     }
 
     /// Number of visible rows.
     #[inline]
     pub fn lines(&self) -> usize {
-        self.grid.lines()
+        self.rows
     }
 
     /// Number of columns.
     #[inline]
     pub fn cols(&self) -> usize {
-        self.grid.cols()
+        self.cols
+    }
+
+    /// Rows in the scrollback.
+    #[inline]
+    pub(crate) fn sb_len(&self) -> usize {
+        self.lines.len() - self.rows
+    }
+
+    /// The most scrollback rows kept.
+    pub(crate) fn limit(&self) -> usize {
+        self.limit
+    }
+
+    /// Row `abs` counting the scrollback's first as 0 (it must exist).
+    #[inline]
+    pub(crate) fn line(&self, abs: usize) -> Row<'_> {
+        Row::new(&self.cells, &self.lines[abs])
     }
 
     /// Visible row `i` (0 = top).
     #[inline]
-    pub fn row(&self, i: usize) -> &Row {
-        self.grid.row(i)
+    pub fn row(&self, i: usize) -> Row<'_> {
+        self.line(self.sb_len() + i)
     }
 
     /// The visible rows, top to bottom.
-    pub fn rows(&self) -> impl Iterator<Item = &Row> {
-        self.grid.iter()
+    pub fn rows(&self) -> impl DoubleEndedIterator<Item = Row<'_>> + ExactSizeIterator {
+        self.lines.range(self.sb_len()..).map(|l| Row::new(&self.cells, l))
     }
 
     /// The scrollback (always empty on the alternate screen).
-    pub fn scrollback(&self) -> &Scrollback {
-        &self.scrollback
+    pub fn scrollback(&self) -> Scrollback<'_> {
+        Scrollback { screen: self }
+    }
+
+    /// Visible row `i`, to change.
+    #[inline]
+    pub(crate) fn row_mut(&mut self, i: usize) -> RowMut<'_> {
+        let k = self.lines.len() - self.rows + i;
+        RowMut { line: &mut self.lines[k], cells: &mut self.cells, cols: self.cols }
+    }
+
+    /// Swaps visible rows `a` and `b`.
+    #[inline]
+    pub(crate) fn swap(&mut self, a: usize, b: usize) {
+        let sb = self.sb_len();
+        self.lines.swap(sb + a, sb + b);
+    }
+
+    /// A row for the bottom: the oldest of a full scrollback, emptied (its
+    /// side table kept: no allocation in steady state), or a new one.
+    fn fresh(&mut self, id: RowId) -> Line {
+        if self.sb_len() >= self.limit
+            && let Some(mut l) = self.lines.pop_front()
+        {
+            self.cells.release(&mut l);
+            l.renew(id);
+            return l;
+        }
+        Line::new(id)
     }
 
     /// Scrolls the whole screen up by one: the top row goes to scrollback (if
     /// any), a blank row appears at the bottom. Returns true if a row entered
-    /// scrollback.
+    /// scrollback. Nothing is copied: the top row stays where it is.
     #[inline]
     pub(crate) fn scroll_up_full(&mut self, blank: Cell, ids: &mut u64) -> bool {
         let id = next_id(ids);
-        if self.scrollback.limit == 0 {
-            self.grid.rotate_up_reset(blank, id);
+        if self.limit == 0 {
+            // The top row comes round as the bottom one, its cells reused.
+            let top = self.lines.pop_front().unwrap();
+            self.lines.push_back(top);
+            self.row_mut(self.rows - 1).reset(blank, id);
+            self.check_pins();
             return false;
         }
-        let cols = self.grid.cols;
-        // Reuse the row evicted from scrollback when it is full: no allocation
-        // in steady state.
-        let fresh = match self.scrollback.rows.len() >= self.scrollback.limit {
-            true => {
-                let mut r = self.scrollback.rows.pop_front().unwrap();
-                r.reset(cols, blank, id);
-                r
-            }
-            false => Row::new(cols, blank, id),
-        };
-        let old = self.grid.rotate_up(fresh);
-        self.scrollback.rows.push_back(old);
+        let fresh = self.fresh(id);
+        self.lines.push_back(fresh);
+        if blank != Cell::DEFAULT {
+            self.row_mut(self.rows - 1).cells_mut().fill(blank);
+        }
+        self.check_pins();
         true
     }
 
@@ -260,19 +175,105 @@ impl Screen {
     /// `bottom`. Only with a scrollback (`limit > 0`).
     pub(crate) fn scroll_up_from_top(&mut self, bottom: usize, blank: Cell, ids: &mut u64) {
         let id = next_id(ids);
-        let cols = self.grid.cols;
-        let fresh = match self.scrollback.rows.len() >= self.scrollback.limit {
-            true => {
-                let mut r = self.scrollback.rows.pop_front().unwrap();
-                r.reset(cols, blank, id);
-                r
-            }
-            false => Row::new(cols, blank, id),
-        };
-        for i in 0..bottom {
-            self.grid.swap(i, i + 1);
+        let fresh = self.fresh(id);
+        // After the top row, now the scrollback's last: it is row `bottom`.
+        let at = self.sb_len() + bottom + 1;
+        self.lines.insert(at, fresh);
+        if blank != Cell::DEFAULT {
+            self.row_mut(bottom).cells_mut().fill(blank);
         }
-        let old = core::mem::replace(self.grid.row_mut(bottom), fresh);
-        self.scrollback.rows.push_back(old);
+        self.check_pins();
+    }
+
+    /// After a chunk started: visible rows whose cells are in older chunks
+    /// than the newest two move to the head (an empty one gives its cells
+    /// back), so that a row kept on screen (a status line) does not hold a
+    /// chunk the scrollback has left. A screenful fits in a chunk, so rows
+    /// output is going through are never moved.
+    #[inline]
+    fn check_pins(&mut self) {
+        if self.cells.generation() != self.scanned {
+            self.unpin();
+        }
+    }
+
+    #[cold]
+    fn unpin(&mut self) {
+        self.scanned = self.cells.generation();
+        let sb = self.sb_len();
+        for l in self.lines.range_mut(sb..) {
+            if l.cap > 0 && !self.cells.is_recent(l) {
+                self.cells.relocate(l);
+            }
+        }
+    }
+
+    /// Forgets the scrollback.
+    pub(crate) fn clear_scrollback(&mut self) {
+        let sb = self.sb_len();
+        for mut l in self.lines.drain(..sb) {
+            self.cells.release(&mut l);
+        }
+    }
+
+    /// Removes the top row (st-style resize, keeping the cursor on screen):
+    /// it goes to the scrollback, or is dropped without one. The screen has
+    /// one row fewer until [`resize_plain`](Self::resize_plain).
+    pub(crate) fn remove_top(&mut self) {
+        self.rows -= 1;
+        self.trim_scrollback();
+    }
+
+    /// Drops the oldest scrollback rows past the limit.
+    fn trim_scrollback(&mut self) {
+        while self.sb_len() > self.limit {
+            let mut l = self.lines.pop_front().unwrap();
+            self.cells.release(&mut l);
+        }
+    }
+
+    /// st-style resize: columns truncated; rows removed from or added at
+    /// the bottom. The caller first moves rows off the top if the cursor
+    /// would fall off.
+    pub(crate) fn resize_plain(&mut self, cols: usize, lines: usize, ids: &mut u64) {
+        while self.rows > lines {
+            let mut l = self.lines.pop_back().unwrap();
+            self.cells.release(&mut l);
+            self.rows -= 1;
+        }
+        let sb = self.sb_len();
+        for l in self.lines.range_mut(sb..) {
+            RowMut { line: l, cells: &mut self.cells, cols }.cut(cols);
+        }
+        while self.rows < lines {
+            self.lines.push_back(Line::new(next_id(ids)));
+            self.rows += 1;
+        }
+        self.cols = cols;
+        self.cells.set_screen(cols * lines);
+    }
+
+    /// Takes every row out (scrollback then visible rows), and how many were
+    /// scrollback: the screen has none until [`set_lines`](Self::set_lines).
+    pub(crate) fn take_lines(&mut self) -> (Vec<Line>, usize) {
+        let sb = self.sb_len();
+        self.rows = 0;
+        (self.lines.drain(..).collect(), sb)
+    }
+
+    /// Puts rows back: `scrollback` (oldest first; the newest `limit` are
+    /// kept), then the visible rows, at a new size.
+    pub(crate) fn set_lines(&mut self, scrollback: Vec<Line>, grid: Vec<Line>, cols: usize) {
+        self.rows = grid.len();
+        self.lines = scrollback.into();
+        self.lines.extend(grid);
+        self.trim_scrollback();
+        self.cols = cols;
+        self.cells.set_screen(cols * self.rows);
+    }
+
+    /// Checks the cells' bookkeeping (for tests).
+    pub(crate) fn check(&self) -> Result<(), alloc::string::String> {
+        self.cells.check(self.lines.iter())
     }
 }

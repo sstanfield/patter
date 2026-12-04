@@ -20,13 +20,18 @@
 //! - A position past the end of its line's content stays on the line's last
 //!   row, its column clamped (no rows are made of blank space); a position
 //!   just after the content keeps a pending wrap if the row is then full.
-//! - Clusters and extras are interned in the new rows (`Row::put_from`).
+//! - Clusters and extras are interned in the new rows (`RowMut::put_from`).
+//!
+//! Every row was written at the old width (the primary screen is reflowed
+//! on every change of it), whatever it stores (D-127): its cells past those
+//! stored are empty.
 
 use alloc::vec::Vec;
 
 use crate::cell::{Attrs, Cell};
-use crate::row::Row;
+use crate::row::{Line, Row, RowMut};
 use crate::screen::next_id;
+use crate::store::Cells;
 
 /// A position carried through a reflow: an absolute row of the rows given,
 /// a column, and whether a wrap is pending (the position is after the cell).
@@ -37,17 +42,25 @@ pub(crate) struct Point {
     pub pending: bool,
 }
 
-/// Wraps `rows` at `cols` columns; `points` are moved to their new rows (as
-/// indices into the returned rows) and columns.
+/// Wraps `rows`, written `old` columns wide, at `cols` columns; `points`
+/// are moved to their new rows (as indices into the returned rows) and
+/// columns. New rows' cells go in `cells`; the old ones' are given back.
 ///
 /// Most lines are one row whose text fits the new width: such a row is
 /// kept (resized in place, its `RowId` and so the renderer's cache with it)
 /// instead of rebuilt.
-pub(crate) fn reflow(rows: Vec<Row>, cols: usize, points: &mut [Point], ids: &mut u64) -> Vec<Row> {
+pub(crate) fn reflow(
+    rows: Vec<Line>,
+    cells: &mut Cells,
+    old: usize,
+    cols: usize,
+    points: &mut [Point],
+    ids: &mut u64,
+) -> Vec<Line> {
     let cols = cols.max(1);
     let mut out = Vec::with_capacity(rows.len());
     let mut moved = points.to_vec();
-    let mut line: Vec<Row> = Vec::new();
+    let mut line: Vec<Line> = Vec::new();
     let mut first = 0;
     for (i, row) in rows.into_iter().enumerate() {
         let wrapped = row.wrapped();
@@ -62,27 +75,34 @@ pub(crate) fn reflow(rows: Vec<Row>, cols: usize, points: &mut [Point], ids: &mu
         let has_point = points.iter().any(|p| p.row >= first && p.row <= i && !at_start(p));
         if line.len() == 1
             && !has_point
-            && let Some((n, fill)) = fits(&line[0], cols)
+            && let Some((n, fill)) = fits(Row::new(cells, &line[0]), old, cols)
         {
             for (m, _) in moved.iter_mut().zip(points.iter()).filter(|(_, p)| p.row == first) {
                 *m = Point { row: out.len(), col: 0, pending: false };
             }
-            let mut row = line.pop().unwrap();
-            row.resize(cols, fill);
-            // After the text, the fill (as a rebuilt row would have it).
-            if row.cells()[n..].iter().any(|c| *c != fill) {
+            let mut l = line.pop().unwrap();
+            // After the text, the fill (as a rebuilt row would have it):
+            // an empty fill is not stored.
+            let mut row = RowMut { line: &mut l, cells, cols };
+            row.truncate(if fill == Cell::DEFAULT { n } else { cols });
+            if fill != Cell::DEFAULT {
                 row.cells_mut()[n..].fill(fill);
             }
-            out.push(row);
+            out.push(l);
         } else {
-            wrap_line(&line, first, cols, points, &mut moved, &mut out, ids);
-            line.clear();
+            wrap_line(&line, cells, old, first, cols, points, &mut moved, &mut out, ids);
+            for mut l in line.drain(..) {
+                cells.release(&mut l);
+            }
         }
         first = i + 1;
     }
     if !line.is_empty() {
         // The last row was wrapped (nothing after it): a line all the same.
-        wrap_line(&line, first, cols, points, &mut moved, &mut out, ids);
+        wrap_line(&line, cells, old, first, cols, points, &mut moved, &mut out, ids);
+        for mut l in line.drain(..) {
+            cells.release(&mut l);
+        }
     }
     points.copy_from_slice(&moved);
     out
@@ -95,47 +115,58 @@ fn blank(c: &Cell) -> bool {
 
 /// If the text of a one-row line fits in `cols`: where the text ends and
 /// the cell after it (its fill), for resizing the row in place.
-fn fits(row: &Row, cols: usize) -> Option<(usize, Cell)> {
-    let cells = row.cells();
-    let n = cells.iter().rposition(|c| !blank(c)).map_or(0, |i| i + 1);
+fn fits(row: Row<'_>, old: usize, cols: usize) -> Option<(usize, Cell)> {
+    let n = row.cells().iter().rposition(|c| !blank(c)).map_or(0, |i| i + 1);
     if n > cols {
         return None;
     }
-    Some((n, cells.last().filter(|c| blank(c)).map_or(Cell::DEFAULT, |c| Cell::blank(c.bg))))
+    Some((n, fill_of(row, old)))
+}
+
+/// The fill of a line ending with `row`: its last cell's background if
+/// that is blank.
+fn fill_of(row: Row<'_>, old: usize) -> Cell {
+    let last = row.cell(old.max(1) - 1);
+    if blank(&last) { Cell::blank(last.bg) } else { Cell::DEFAULT }
 }
 
 /// One logical line: `line` are its rows, the first being row `first` of
 /// the input.
+#[allow(clippy::too_many_arguments)]
 fn wrap_line(
-    line: &[Row],
+    line: &[Line],
+    store: &mut Cells,
+    old: usize,
     first: usize,
     cols: usize,
     points: &[Point],
     moved: &mut [Point],
-    out: &mut Vec<Row>,
+    out: &mut Vec<Line>,
     ids: &mut u64,
 ) {
     // The line's cells: (row in `line`, cell), and where each row starts.
     let mut cells: Vec<(usize, Cell)> = Vec::new();
     let mut starts = Vec::with_capacity(line.len());
     let mut fill = Cell::DEFAULT;
-    for (k, row) in line.iter().enumerate() {
+    for (k, l) in line.iter().enumerate() {
+        let row = Row::new(store, l);
         starts.push(cells.len());
-        let mut n = row.len();
+        // A row wrapped onward is all text, to the old width (erased cells
+        // in it are blanks, stored or not)...
+        let mut n = old;
         if k + 1 < line.len() {
             if n > 0 && row.cell(n - 1).attrs.has(Attrs::WRAP_PAD) {
                 n -= 1;
             }
         } else {
+            // ...the last to the end of its text.
             n = row.cells().iter().rposition(|c| !blank(c)).map_or(0, |i| i + 1);
-            if let Some(last) = row.cells().last().filter(|c| blank(c)) {
-                fill = Cell::blank(last.bg);
-            }
+            fill = fill_of(row, old);
         }
         // The padding mark belongs to the old layout: a marked cell moved
         // inside a row (DCH) is text now, and the new layout marks its own.
         let unmarked = |c: Cell| Cell { attrs: Attrs(c.attrs.0 & !Attrs::WRAP_PAD), ..c };
-        cells.extend(row.cells()[..n].iter().map(|&c| (k, unmarked(c))));
+        cells.extend((0..n).map(|c| (k, unmarked(row.cell(c)))));
     }
     let len = cells.len();
     // Offsets of the points on this line.
@@ -147,10 +178,14 @@ fn wrap_line(
         .collect();
 
     // Marks (OSC 133) go to the new row where their old row's text starts.
-    let marks: Vec<(usize, u8)> =
-        line.iter().enumerate().filter(|(_, r)| r.marks().0 != 0).map(|(k, r)| (starts[k], r.marks().0)).collect();
+    let marks: Vec<(usize, u8)> = line
+        .iter()
+        .enumerate()
+        .map(|(k, l)| (starts[k], Row::new(store, l).marks().0))
+        .filter(|&(_, m)| m != 0)
+        .collect();
 
-    let mut row = Row::new(cols, Cell::DEFAULT, next_id(ids));
+    let mut new = Line::new(next_id(ids));
     let mut col = 0;
     let mut i = 0;
     // The next mark to place: they are in order of `at` (a pass over all
@@ -158,6 +193,7 @@ fn wrap_line(
     // quadratic: seconds to resize).
     let mut next_mark = 0;
     while i < len {
+        let mut row = RowMut { line: &mut new, cells: store, cols };
         let (k, mut cell) = cells[i];
         let src = &line[k];
         let pair = cell.is_wide() && cells.get(i + 1).is_some_and(|(_, c)| c.is_spacer());
@@ -178,7 +214,8 @@ fn wrap_line(
                 row.put_from(cols - 1, src, pad);
             }
             row.set_wrapped(true);
-            out.push(core::mem::replace(&mut row, Row::new(cols, Cell::DEFAULT, next_id(ids))));
+            out.push(core::mem::replace(&mut new, Line::new(next_id(ids))));
+            row = RowMut { line: &mut new, cells: store, cols };
             col = 0;
         }
         let here = out.len();
@@ -208,6 +245,7 @@ fn wrap_line(
         i += if pair { 2 } else { 1 };
     }
     let here = out.len();
+    let mut row = RowMut { line: &mut new, cells: store, cols };
     for &(p, off) in &offsets {
         if off == len {
             moved[p] = if col < cols {
@@ -227,5 +265,5 @@ fn wrap_line(
             row.put_from(c, &line[line.len() - 1], fill);
         }
     }
-    out.push(row);
+    out.push(new);
 }

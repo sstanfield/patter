@@ -229,7 +229,7 @@ fn lower(c: char) -> char {
 /// the right halves of wide characters skipped, and so is the padding a wide
 /// character leaves at the end of a row that wrapped (`cols`: the grid
 /// width). Search, links and selection copy read cells through this.
-pub fn row_chars(row: &Row, cols: usize, range: Range<usize>, mut f: impl FnMut(char, usize, usize)) {
+pub fn row_chars(row: Row<'_>, cols: usize, range: Range<usize>, mut f: impl FnMut(char, usize, usize)) {
     for col in range.start..range.end.min(cols) {
         let cell = row.cell(col);
         let pad = row.wrapped() && col + 1 == cols && cell.attrs.has(crate::Attrs::WRAP_PAD);
@@ -248,7 +248,7 @@ pub fn row_chars(row: &Row, cols: usize, range: Range<usize>, mut f: impl FnMut(
 /// The row's characters with their cells (`line`, column, width), case
 /// folded if `fold`.
 pub(crate) fn push_row(
-    row: &Row,
+    row: Row<'_>,
     line: usize,
     cols: usize,
     fold: bool,

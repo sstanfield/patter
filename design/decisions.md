@@ -1,9 +1,9 @@
 # patter: decisions and status
 
 *The record of what was decided, what departs from `PLAN.md` and why, and where
-things stand. Last updated 2026-12-03 (M0 to M9 and the multiplexer built,
-four reviews done, miniquad taken into the tree and reviewed; the newest
-entries are "Review (2026-12-03, the copy of miniquad)", D-111 to D-122).*
+things stand. Last updated 2026-12-04 (M0 to M9 and the multiplexer built,
+four reviews done, miniquad taken into the tree and reviewed, rows kept in
+chunks; the newest entry is "Rows in chunks (2026-12-04)", D-127).*
 
 ## Status
 
@@ -26,6 +26,7 @@ entries are "Review (2026-12-03, the copy of miniquad)", D-111 to D-122).*
 | The multiplexer, pitter: P0 to P7 (D-84 to D-92) | Built 2026-12-02, awaiting Steve's daily use | Its section below; then his tmux settings (D-93) and copy mode with vi's keys (D-94) |
 | Fourth review: all of patter and pitter, security, CI | Done 2026-12-02 | pitter reviewed for the first time; D-95 on. Its section below, with its "Later" list |
 | miniquad taken into the tree (D-102 to D-110) and reviewed (D-111 to D-122) | Done 2026-12-03 | The OpenGL layer, X11 and Wayland, the last also on a real compositor (sway, weston); CI runs a headless sway. Steve's X11 checks by hand: `try-me.md` section 11 |
+| Rows in chunks (D-127) | Done 2026-12-04 | Rows hold what was written, in shared chunks: pitter's server a quarter to a half the memory after output, the core level or faster on every recording but one (Linux `git log`, −2%). Its section below |
 
 ### M0 acceptance
 
@@ -185,7 +186,8 @@ CJK mode also widens LineBreak=AI and some decomposable negations, and keeps
 ambiguous letters narrow; patter's `ambiguous_wide` follows xterm's
 `cjk_width`. The differing code points are listed in the test.
 
-**D-14 Scrollback rows are not trimmed** (2026-11-30). The plan trims trailing
+**D-14 Scrollback rows are not trimmed** (2026-11-30; superseded by D-127,
+whose rows hold only what was written, at no cost). The plan trims trailing
 default cells when a row enters scrollback "to save memory". Truncating the
 `Vec` saves nothing (the capacity stays, so the row can be recycled without an
 allocation), shrinking it costs an allocation per line, and the scan cost 30% of
@@ -2404,6 +2406,9 @@ pitter everywhere, at most 0.10 % for tmux):
 | tmux, Mac | 4.5 MB, 1 | 5.6 MB, 1 | 7.1 MB, 1 | 6.0 MB |
 | tmux, Linux | 6.9 MB, 1 | 7.1 MB, 1 | 7.4 MB, 1 | 7.7 MB |
 
+(Since D-127 rows hold only what was written: on the Mac 50 panes take
+17.3 MB, and 50 with one of 20,000 lines 20.0 MB.)
+
 ## Review (2026-12-02, fourth: all of patter and pitter, security, CI)
 
 Steve: "give the project a full review and bug hunt ... a full security
@@ -3490,6 +3495,96 @@ frame-pacing and AltGr ones).
   with a message instead of a panic; AltGr is no Alt (D-117).
   `SetWindowSize` and the wheel's unit followed from the Later list
   (D-124, D-125).
+
+## Rows in chunks (2026-12-04, at Steve's request)
+
+Steve asked for less memory without giving up speed, and suggested a
+chunked ring buffer (what tmux does); the bar agreed beforehand was that
+it goes in only if it matches or beats the old rows on speed. The trimming
+experiments before it (rows cut to their text when idle, or when they
+entered scrollback) cost throughput and were dropped.
+
+**D-127 A screen's cells live in chunks; a row holds what was written to
+it** (2026-12-04; supersedes D-14's full-width rows). Each screen has a
+store (`patter-vt/src/store.rs`, `Cells`): chunks of 16 Ki cells (256 KiB;
+the first is two screenfuls), in a slab, written front to back. A row
+(`Line`) names its chunk, start, length and capacity; past its length its
+cells are `Cell::DEFAULT` without being stored.
+
+- Output streams into the row at the head of the newest chunk, which
+  grows in place: a character costs a few comparisons (`grow_in_place`,
+  inlined in `RowMut::cells_mut_to`). Scrolling copies nothing: the top
+  row stays where it is, a new row holding nothing starts at the head.
+- A row written further than it holds, away from the head, moves to the
+  head once, with room for the full width; a new row moves for nothing.
+  An erased row keeps its room (giving it back made `less` move rows on
+  every redraw: −13% until then).
+- A chunk counts its rows and is free when none is left; the next chunk
+  takes it, its buffer kept (one free buffer at most; the others are
+  given back). Visible rows still in older chunks than the newest two
+  are moved on when a chunk starts (`Screen::unpin`), so a status line
+  does not keep the scrollback's oldest chunk alive.
+- Cells past where a chunk is written are made empty about a row ahead of
+  the writing (64 cells), so printing with a default pen stores only the
+  character, as before. A block of 16 KiB at a time filled the
+  processor's store buffer with stores to memory not in its caches (an old
+  chunk's): 30,000 stall cycles per pass of `ls` on Linux against 600, and
+  `ls` 6% slower. A row at a time drains while the next is parsed, as the
+  old rows' reset did.
+- Rows are views now: `Row<'a>` (cells and line, `Copy`) to read and
+  `RowMut<'a>` to change; every change of cells still goes through
+  `cells_mut_to`/`cells_mut` (they bump `seq`). Reflow reads a wrapped
+  row up to the old width (the primary screen reflows on every resize,
+  so every row of it was written at the current width) and builds rows in
+  the same store. `Terminal::check_rows` checks the bookkeeping (live
+  counts, no shared cells, empty past the written part); both fuzz tests
+  call it after every step.
+
+Measured (best of three, alternating; `vtreplay --bench`, 80×24, 10,000
+rows of scrollback; Linux pinned to one performance core of the X11
+machine, an i7-1360P):
+
+| MB/s | Mac before | Mac after | Linux before | Linux after |
+|---|---|---|---|---|
+| plain text | 602 | 727 (+21%) | 722 | 899 (+24%) |
+| SGR | 232 | 232 (0%) | 289 | 292 (+1%) |
+| Unicode | 124 | 123 (−1%, within the noise) | 143 | 147 (+2.5%) |
+| `git log --graph` | 347 | 359 (+3%) | 503 | 494 (−1.8%) |
+| `less` | 789 | 788 (0%) | 1059 | 1060 (0%) |
+| `ls --color` | 458 | 495 (+8%) | 684 | 715 (+5%) |
+| nvim | 540 | 570 (+6%) | 714 | 786 (+10%) |
+| tmux | 135 | 169 (+26%) | 162 | 231 (+43%) |
+| vim | 317 | 334 (+5%) | 457 | 492 (+8%) |
+
+pitter's server on the Mac (`vmmap` footprint, after the output, one
+pane): after `seq 1 20000` 18.0 MB before, 4.1 MB after; after `cat` of
+780 KB of source 17.9 MB, 9.4 MB; idle 2.1 MB, 1.9 MB. pitter's
+`measure` test: 50 panes, one with 20,000 lines, 43.2 MB before, 20.0 MB
+after (50 idle panes 22.1, 17.3); its throughput and key delay unchanged
+(126 MB/s ASCII, 119 SGR; key to screen 1.0 ms). Steady state still
+allocates nothing (`no_alloc`).
+
+Steve took it with the one loss (2026-12-04: "This seems like a keeper").
+
+Tests (`crates/patter-vt/tests/screen.rs`): rows store only what was
+written (also through resizes); a wrapped row keeps its erased cells
+through a reflow; a row's fill is its cell at the edge; the cells stored
+follow the text, not the width; chunks are given back as the scrollback
+drops rows; rows kept on screen do not hold old chunks; the alternate
+screen reuses its rows; an erased screen keeps its rows' room. Each
+fails with the piece it guards broken (checked by breaking it).
+
+### Later (seen, not done)
+
+- `git log --graph` on Linux, −1.8%: 60 short lines with many colour
+  changes. The store runs more instructions per line (taking the oldest
+  row out and putting it back, freeing its cells) than the old ring did;
+  turning the deque in place instead (`rotate_left`) did not help. Not
+  noticeable; worth a look only if the per-line path is touched again.
+- A pane's memory after a big `cat` is mostly cells (16 bytes each); a
+  packed form for old scrollback rows (no colours: 4 bytes a cell) would
+  roughly quarter it again, at a cost on reading them (selection, search,
+  scrolling back).
 
 ## Review (2026-12-01, after M8)
 
