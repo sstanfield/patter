@@ -174,6 +174,38 @@ fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
     Rgb::new(f(a.r, b.r), f(a.g, b.g), f(a.b, b.b))
 }
 
+/// Relative luminance, gamma taken as 2 (`no_std` has no `powf`; close
+/// enough to tell colors apart).
+fn luminance(c: Rgb) -> f32 {
+    let f = |x: u8| {
+        let v = x as f32 / 255.0;
+        v * v
+    };
+    0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b)
+}
+
+/// WCAG's contrast ratio of two colors (1 to 21).
+fn contrast(a: Rgb, b: Rgb) -> f32 {
+    let (la, lb) = (luminance(a), luminance(b));
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+/// The color of a cursor drawn beside the text (a bar, an underline, a
+/// hollow block) over a cell of background `bg`: `want` (the cell's text
+/// color) if it stands out from `bg`, else the first of `others` that
+/// does, else the one that stands out most. A bar in the color of a
+/// whitespace mark that a color scheme draws a shade from its background
+/// (solarized's `set list`) could not be seen.
+fn standing_out(want: Rgb, bg: Rgb, others: [Rgb; 4]) -> Rgb {
+    const ENOUGH: f32 = 3.0;
+    if contrast(want, bg) >= ENOUGH {
+        return want;
+    }
+    others.into_iter().find(|&c| contrast(c, bg) >= ENOUGH).unwrap_or_else(|| {
+        others.into_iter().fold(want, |best, c| if contrast(c, bg) > contrast(best, bg) { c } else { best })
+    })
+}
+
 /// Resolved colors of a cell: foreground, background (`None` = the default,
 /// not drawn), and whether the text is hidden.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -521,8 +553,20 @@ impl FrameBuilder {
         let cell = row.cell(col);
         let span = if cell.is_wide() { 2 } else { 1 };
         let colors = ctx.colors(&cell);
-        let cursor = ctx.palette.cursor.unwrap_or(colors.fg);
         let text = colors.bg.unwrap_or(ctx.default_bg);
+        let beside = !(self.opts.focused && c.shape == CursorShape::Block);
+        let cursor = match ctx.palette.cursor {
+            Some(set) => set,
+            // A block fills the cell and its character takes the cell's
+            // background: the text color always shows. Beside the text it
+            // must stand out from the background itself.
+            None if beside => standing_out(
+                colors.fg,
+                text,
+                [ctx.default_fg, ctx.default_bg, Rgb::new(255, 255, 255), Rgb::new(0, 0, 0)],
+            ),
+            None => colors.fg,
+        };
         let pad = self.opts.padding;
         let (x, y) = ((pad.left + col as u32 * m.width) as i16, (pad.top + drow as u32 * m.height) as i16);
         let w = (m.width * span).min(u16::MAX as u32) as u16;

@@ -167,6 +167,7 @@ fn cursor_shapes() {
     check("cursor_block_unfocused");
     check("cursor_underline");
     check("cursor_bar");
+    check("cursor_bar_on_dim");
     check("cursor_on_wide");
 }
 

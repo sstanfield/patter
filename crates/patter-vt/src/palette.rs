@@ -30,7 +30,9 @@ pub struct Palette {
     pub foreground: Rgb,
     /// Default background.
     pub background: Rgb,
-    /// Cursor color; `None` means the foreground of the cell under the cursor.
+    /// Cursor color; `None` means the foreground of the cell under the
+    /// cursor (a bar or an underline: unless that is too close to the
+    /// cell's background, then a default color that stands out).
     pub cursor: Option<Rgb>,
 }
 

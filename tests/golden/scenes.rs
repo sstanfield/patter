@@ -282,6 +282,13 @@ fn scenes() -> Vec<Scene> {
     v.push(Scene::cursor("cursor_block_unfocused", "prompt$ ls\x1b[1;9H", false));
     v.push(Scene::cursor("cursor_underline", "prompt$ ls\x1b[4 q\x1b[1;9H", true));
     v.push(Scene::cursor("cursor_bar", "prompt$ ls\x1b[6 q\x1b[1;9H", true));
+    // A bar on a whitespace mark a shade from its background (solarized's
+    // `set list`): drawn in the default text color, not the mark's.
+    v.push(Scene::cursor(
+        "cursor_bar_on_dim",
+        "\x1b[38;2;7;54;66;48;2;0;43;54m·¬  \x1b[38;2;131;148;150mok\x1b[6 q\x1b[1;2H",
+        true,
+    ));
     v.push(Scene::cursor("cursor_on_wide", "ab中文\x1b[1;5H", true));
     // Input method text at the cursor, underlined, in place of the cursor
     // (a dead key's accent, a CJK composition); near the right edge it

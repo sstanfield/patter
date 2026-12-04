@@ -102,6 +102,33 @@ fn hidden_text_has_no_glyphs_and_spaces_have_none() {
     assert_eq!(frame.glyphs.len(), 2);
 }
 
+/// A bar (an underline, a hollow block) is drawn in the color of the
+/// character under it only if that stands out from the cell's background.
+/// solarized with `set list` draws spaces and line ends a shade from the
+/// background: nvim's insert mode bar was in that shade there, unseen
+/// (Steve's report).
+#[test]
+fn a_cursor_beside_the_text_stands_out_from_the_background() {
+    let mut f = fonts();
+    // Text the colour of its background's neighbour, then plain text.
+    let dim = "\x1b[38;2;7;54;66;48;2;0;43;54m··¬\x1b[38;2;131;148;150mhello";
+    let mut bar_color = |input: &str, shape: &str| {
+        let t = term(12, 2, &format!("{dim}{input}{shape}"));
+        let mut b = FrameBuilder::new(FrameOptions::default());
+        let frame = b.build(&t, &mut f, VIEW, &Overlays::default());
+        frame.decorations.last().map(|d| d.color)
+    };
+    // On the dim mark: the default text color (light on this dark cell).
+    let default_fg = TermOptions::default().palette.foreground;
+    let on_dim = [default_fg.r, default_fg.g, default_fg.b, 255];
+    assert_eq!(bar_color("\x1b[1;2H", "\x1b[6 q"), Some(on_dim), "a bar on a dim mark");
+    assert_eq!(bar_color("\x1b[1;3H", "\x1b[4 q"), Some(on_dim), "an underline on a dim mark");
+    // On text that stands out: its own color, as before.
+    assert_eq!(bar_color("\x1b[1;5H", "\x1b[6 q"), Some([131, 148, 150, 255]), "a bar on text");
+    // A cursor color that was set wins, whatever it is on.
+    assert_eq!(bar_color("\x1b]12;#073642\x07\x1b[1;2H", "\x1b[6 q"), Some([7, 54, 66, 255]));
+}
+
 #[test]
 fn cursor_and_overlays() {
     let mut f = fonts();
