@@ -596,6 +596,14 @@ impl Config {
             ("keybindings", keys) => {
                 let seq = sequence(keys, &self.leader).ok_or_else(|| format!("cannot read the keys `{keys}`"))?;
                 let cmd = Command::parse(want_str(v)?)?;
+                // The leader alone, bound: a key is looked up on its own
+                // first, so every `leader ...` would be hidden, silently.
+                if seq.0.len() == 1 && sequence("leader", &self.leader).is_some_and(|l| l == seq) {
+                    return Err(format!(
+                        "`{keys}` is the leader: bound alone it would hide every `leader ...` key \
+                         (bind `leader leader`, or choose another leader)"
+                    ));
+                }
                 self.bindings.push((seq, cmd));
             }
             ("", k) => return Err(format!("unknown key `{k}`")),
@@ -977,6 +985,28 @@ mod tests {
         assert_eq!(cfg.bindings.len(), Config::default().bindings.len());
         // Every default reads (none is silently left out).
         assert_eq!(Config::default().bindings.len(), DEFAULT_BINDINGS.len() + CMD_BINDINGS.len());
+    }
+
+    /// The fourth review's Later list: the leader bound alone hid every
+    /// `leader ...` key, without a word. A problem now, and the binding is
+    /// not made.
+    #[test]
+    fn the_leader_bound_alone_is_a_problem() {
+        for text in [
+            "[keybindings]\n\"ctrl+a\" = \"new_window\"\n",
+            "[keybindings]\nleader = \"none\"\n",
+            "leader = \"ctrl+b\"\n[keybindings]\n\"ctrl+b\" = \"zoom\"\n",
+        ] {
+            let (cfg, problems) = Config::from_text(text);
+            assert_eq!(problems.len(), 1, "{text:?}: {problems:?}");
+            assert!(problems[0].msg.contains("is the leader"), "{}", problems[0].msg);
+            assert!(
+                cfg.bindings.iter().all(|(s, _)| s.0.len() > 1 || Some(s) != sequence("leader", &cfg.leader).as_ref())
+            );
+        }
+        // `leader leader` is a sequence of two: fine.
+        let (_, problems) = Config::from_text("[keybindings]\n\"leader leader\" = \"zoom\"\n");
+        assert!(problems.is_empty(), "{problems:?}");
     }
 
     /// Review R1 (crash). A leader that is, or ends in, a blank passes

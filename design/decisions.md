@@ -2703,13 +2703,14 @@ The application, packaging, CI:
   I/O reports it instead: `io::start` returns the error, and the new pane
   fails); a child that ignores
   SIGHUP is never killed harder; the find prompt stays open when its
-  pane's window stops being current; a paste and the wheel on the
-  alternate screen go to the program in copy mode; a leader equal to a
-  direct chord silently hides its sequences; `text_links` runs for every
-  pane on every frame.
+  pane's window stops being current (done since); a paste and the wheel
+  on the alternate screen go to the program in copy mode (done since,
+  D-133); a leader equal to a direct chord silently hides its sequences
+  (done since); `text_links` runs for every pane on every frame. (See
+  "The Later lists cleared (2026-12-04)".)
 - The decoder: strings (`ESC ]`, `ESC P`) end only at BEL or ST, so Alt+]
   and keys within `escape_time` wait for a pause; a paste whose end never
-  comes swallows input.
+  comes swallows input. Done since: D-132.
 - The renderer: the cursor's shape is sent again every frame without
   synchronized output, and replaces the user's own while attached.
 - Search: naive matching is quadratic for a long needle with a long common
@@ -3947,6 +3948,60 @@ library for it). Everything else as before, on macOS and Linux.
   someone runs it there and can check it.
 - illumos's event ports for `Poller` if anyone serves many panes there.
 - OpenBSD: no check; `libc` has what the code uses.
+
+## The Later lists cleared (2026-12-04, at Steve's request)
+
+Shown every "Later" and "Not done" list in one place, Steve: "Lets do
+1-19 plus any you recommend outside that window. You can push back on
+any item you feel is not worth it for some reason, some of these we are
+doing to clear a list". Each item below names the list it came from, what
+was done and its test (each fails before).
+
+**D-132 What the outer terminal leaves unfinished is given up after a
+silence, and `ESC ]` starts a string only as a reply does** (the fourth
+review's list: "strings end only at BEL or ST, so Alt+] and keys within
+`escape_time` wait for a pause; a paste whose end never comes swallows
+input"). Worse than the list said: `ESC ] a` was held until BEL, ST or a
+megabyte, so Alt+] then a key swallowed what was typed for good. Now:
+
+- `ESC ]` is a string only if a digit follows (every OSC reply starts
+  with its number), `ESC P` if a digit, `>` or `!` (`1+r`, `0$r`,
+  XTVERSION's `>|`, DECRPTUI's `!|`), `ESC _` if `G` (kitty graphics);
+  `ESC ^` and `ESC X` never (no terminal replies with PM or SOS). Else
+  Alt and the key, at once.
+- What is still held (Alt+] then a digit, a sequence or character cut by
+  a read whose rest never comes, a paste whose end never comes) is given
+  up after a silence: `Decoder::held` and `give_up`; pitter's timer is
+  `escape_time`'s, 1 s for a sequence (a reply arrives in one burst; a
+  second's gap inside one is a dead link), 5 s for a paste (what follows
+  a paste given up is typed, newlines and all, so a slow link's pause
+  must not end it). A paste given up is what came of it; a late end
+  marker is ignored (a stray one always was).
+
+Tests: `decode.rs`'s `alt_and_a_string_introducer_then_typing`,
+`held_input_is_given_up`; pitter's `routing.rs`
+`held_input_is_not_held_for_good`.
+
+**D-133 Copy mode has the pane's wheel; a paste ends copy mode** (the
+fourth review's list: "a paste and the wheel on the alternate screen go
+to the program in copy mode"). The wheel in copy mode scrolls its view
+as Ctrl+Y and Ctrl+E do; on the alternate screen there is nothing to
+scroll and nothing is sent (it was arrows, or mouse reports to a program
+with the mouse, moving the program under the copy cursor). A paste is
+for the program: it ends copy mode, the pane goes live, the paste goes
+in (keys typed in copy mode stay copy mode's; a paste is not keys).
+Test: `copy_mode.rs`'s `the_wheel_and_a_paste_in_copy_mode_on_the_alternate_screen`.
+
+**The find prompt closes when its pane is not shown** (same list): its
+window no longer current, or another pane zoomed. It stayed open,
+searching what could not be seen and taking the keys. Test: `routing.rs`'s
+`the_find_prompt_closes_with_its_window`.
+
+**The leader bound alone is a problem** (same list: "a leader equal to a
+direct chord silently hides its sequences"): a key is looked up alone
+first, so `"ctrl+a" = ...` with the leader Ctrl+A hid every `leader ...`.
+Reported with its line, and not bound. Test: `command.rs`'s
+`the_leader_bound_alone_is_a_problem`.
 
 ## Review (2026-12-01, after M8)
 

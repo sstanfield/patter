@@ -346,3 +346,45 @@ fn a_relative_configuration_file_is_the_one_named() {
     assert!(!t.text().contains("No such file"), "the file named was not read:\n{}", t.text());
     assert_eq!(screen[0], "[r] 1:sh*", "status = \"top\" of the file named:\n{}", t.text());
 }
+
+/// Alt+] then a key reaches the program at once (it was held as the start
+/// of a string until BEL or ST); a paste whose end never comes is given
+/// up after a few seconds with nothing read, and typing reaches the
+/// program again (it was swallowed for good).
+#[test]
+fn held_input_is_not_held_for_good() {
+    let srv = Server::with_config("rheld", SH);
+    let mut t = srv.tty(&["new", "-s", "s"], (60, 10));
+    t.wait_for("[s] 1:sh*");
+    t.send(b"clear; printf 'RE''ADY\\n'; stty raw -echo; head -c 6 | od -An -c; stty sane\r");
+    t.wait_for("READY");
+    t.settle(Duration::from_millis(300)); // `stty` has run
+    let squeezed = |t: &Tty| t.text().split_whitespace().collect::<String>();
+    // Alt+] and a: ESC ] a to the program, without waiting.
+    t.send(b"\x1b]a");
+    // A paste that does not end: given up after 5 s with nothing read,
+    // "hi" pasted; then z is typed.
+    t.send(b"\x1b[200~hi");
+    t.settle(Duration::from_millis(5600));
+    t.send(b"z");
+    wait_until(&mut t, "the program's six bytes", |t| squeezed(t).contains("033]ahiz"));
+}
+
+/// Fourth review's Later list: the find prompt closes when its pane is no
+/// longer shown (another window made current from outside); it stayed
+/// open, searching a pane that could not be seen, and took the keys.
+#[test]
+fn the_find_prompt_closes_with_its_window() {
+    let srv = Server::with_config("rfindwin", SH);
+    let mut t = srv.tty(&["new", "-s", "w"], (40, 8));
+    t.wait_for("[w] 1:sh*");
+    t.send(b"\x01c");
+    t.wait_for_row(7, "[w] 1:sh- 2:sh*");
+    t.send(b"\x01/");
+    t.wait_for_row(7, "find:");
+    assert!(srv.cmd(&["select-window", "-t", "w", "1"]).0);
+    t.wait_for_row(7, "[w] 1:sh* 2:sh-");
+    // Keys reach the shell again.
+    t.send(b"echo ok\r");
+    t.wait_for("ok");
+}

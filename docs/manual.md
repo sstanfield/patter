@@ -901,7 +901,10 @@ the server, at a reload either.
 for the leader key. A capital letter by itself is Shift and the letter,
 as in tmux: `"leader D"` is typed leader, Shift+D, and is not the binding
 of `"leader d"`. On macOS, Alt chords (`alt+l`) need patter's
-`macos_option_as_alt` (else Option types characters).
+`macos_option_as_alt` (else Option types characters). The leader cannot
+be bound alone (`"ctrl+a" = ...` with the leader Ctrl+A): it would hide
+every `leader ...` key, so it is reported as a problem and not bound;
+bind `"leader leader"` instead.
 
 After a reload, a new `shell`, `scrollback_lines` or `term` applies to
 panes made from then on; everything else (the keys, the colours, the
@@ -990,7 +993,8 @@ not left with a button held.
   yellow; the current one red, with its number at the right (`3/7`), and
   the pane scrolls to it. Enter or Up goes to the next older match,
   Shift+Enter or Down to the next newer; Backspace and `ctrl+u` edit; a
-  paste adds its first line; Escape closes the prompt.
+  paste adds its first line; Escape closes the prompt, and so does its
+  pane leaving the view (another window, another pane zoomed).
 - **Copy mode** (leader `[`; tmux's, with `mode-keys vi`) selects and
   copies with the keyboard. A cursor starts where the program's is, and
   moves over the screen and the history with vi's keys; the view follows
@@ -1000,7 +1004,9 @@ not left with a button held.
   stay on theirs; where there is no history to keep it in (the alternate
   screen, `scrollback_lines = 0`) the text scrolls away under the view.
   Keys go to copy mode, not to the program, until it ends; the leader's
-  keys still work, and so does the mouse.
+  keys still work, and so does the mouse. The wheel scrolls copy mode's
+  view, never the program (on the alternate screen there is nothing to
+  scroll); a paste ends copy mode and goes to the program.
 
   | Keys | What they do |
   |---|---|

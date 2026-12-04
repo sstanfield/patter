@@ -43,7 +43,7 @@ what he has not pushed yet.
   pane, section 16 pitter's menu). His reports come back as bug fixes; record each in
   `design/decisions.md` next to the decision it touches. He uses patter
   and pitter daily on the Mac.
-- **Versions:** patter 0.5.15, pitter 0.7.3 (each has its own; see "Rules").
+- **Versions:** patter 0.5.16, pitter 0.7.4 (each has its own; see "Rules").
 - **Other systems** (2026-12-04, D-131, "Other Unixes, and Windows kept
   ready" in `design/decisions.md`): pitter and its crates build on
   FreeBSD, NetBSD and illumos, patter and every crate it shares on
@@ -422,7 +422,11 @@ tests that name them), `KEY_GAP_MS` (pitter's `measure`).
 17. **A read from the outer terminal can end anywhere.** `Decoder::flush`
    decides only a lone ESC (or ESC and one character); a sequence or a
    character cut by a read waits for its end. Never drop the head of a
-   sequence: the tail is then typed into the pane's program.
+   sequence: the tail is then typed into the pane's program. Only after
+   a long silence (1 s; a paste 5 s) is the end taken as lost
+   (`Decoder::give_up`, D-132), so a lost end never swallows typing; and
+   `ESC ]`, `ESC P` start a string only as a reply does (a digit, `>`,
+   `!`), else they are Alt+] and Alt+P.
 18. **What pitter writes to the outer terminal is cleaned where it is
    written** (titles, program names, link addresses and ids: no C0 or C1
    control, by character, not by byte), and the first frame resets the

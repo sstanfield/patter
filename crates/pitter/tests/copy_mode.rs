@@ -77,3 +77,29 @@ fn the_history() {
     t.send(b"echo ok\r");
     t.wait_screen(&["29", "30", "$ echo ok", "ok", "$", "[h] 1:sh*"]);
 }
+
+/// Fourth review's Later list: in copy mode on the alternate screen the
+/// wheel went to the program as arrows (under the copy cursor) and a
+/// paste was typed into it with copy mode still on. Now the wheel is copy
+/// mode's (nothing to scroll there) and a paste ends copy mode, then
+/// reaches the program.
+#[test]
+fn the_wheel_and_a_paste_in_copy_mode_on_the_alternate_screen() {
+    let srv = Server::with_config("cwheel", "shell = \"/bin/sh\"\n");
+    let mut t = srv.tty(&["new", "-s", "c"], (40, 8));
+    t.wait_for("[c] 1:sh*");
+    t.send(b"clear; printf '\\033[?1049hRE''ADY'; stty raw -echo; x=$(head -c 2 | od -An -c); stty sane; printf '\\033[?1049l'; echo \"got$x\"\r");
+    t.wait_for("READY");
+    t.settle(Duration::from_millis(300)); // `stty` has run
+    t.send(b"\x01[");
+    t.wait_for_row(0, &format!("{:<35}[0/0]", "READY"));
+    t.send(b"\x1b[<64;5;3M\x1b[<65;5;3M");
+    t.settle(Duration::from_millis(200));
+    t.send(b"\x1b[200~xy\x1b[201~");
+    let squeezed = |t: &Tty| t.text().split_whitespace().collect::<String>();
+    let until = Instant::now() + TIMEOUT;
+    while !squeezed(&t).contains("gotxy") {
+        assert!(Instant::now() < until, "the program's two bytes:\n{}", t.text());
+        t.pump(Duration::from_millis(20));
+    }
+}

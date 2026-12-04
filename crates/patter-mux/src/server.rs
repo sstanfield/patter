@@ -109,6 +109,14 @@ fn client_size(cols: u16, rows: u16) -> (u16, u16) {
 /// terminal is ([`Caps::refine`], D-93).
 const SETUP: &[u8] = b"\x1b[22;0t\x1b[?1049h\x1b[?2004h\x1b[?1004h\x1b[>0u\x1b[?7288h\x1b[>0q";
 
+/// How long a sequence, string or character cut by a read may wait for
+/// its end with nothing more read: then its end is taken as lost and the
+/// rest is typed (`Decoder::give_up`).
+const HELD_GIVE_UP: Duration = Duration::from_secs(1);
+/// The same for a bracketed paste: longer, as what is pasted after it is
+/// typed (a slow link may pause a big paste).
+const PASTE_GIVE_UP: Duration = Duration::from_secs(5);
+
 type ClientId = u64;
 
 enum Event {
@@ -296,7 +304,8 @@ struct Client {
     frame: Frame,
     decoder: Decoder,
     matcher: SequenceMatcher,
-    /// When to decide that a lone ESC is the Escape key.
+    /// When to decide that a lone ESC is the Escape key, or to give up
+    /// waiting for the end of what the decoder holds ([`Client::decoder_due`]).
     esc_at: Option<Instant>,
     dirty: bool,
     last_frame: Option<Instant>,
@@ -335,6 +344,22 @@ struct Client {
 }
 
 impl Client {
+    /// When the decoder's held bytes are decided: a lone ESC (or ESC and
+    /// one character) after `escape_time`; a sequence, string or paste cut
+    /// short after a long while with nothing read ([`HELD_GIVE_UP`],
+    /// [`PASTE_GIVE_UP`]), so a lost end never swallows typing for good.
+    fn decoder_due(&self, now: Instant, escape_time: Duration) -> Option<Instant> {
+        if self.decoder.pending() {
+            Some(now + escape_time)
+        } else if self.decoder.in_paste() {
+            Some(now + PASTE_GIVE_UP)
+        } else if self.decoder.held() {
+            Some(now + HELD_GIVE_UP)
+        } else {
+            None
+        }
+    }
+
     /// Pitter took this key's press (see `taken`). Bounded: a terminal
     /// that reports no releases never empties it.
     fn took(&mut self, key: Key) {
@@ -557,9 +582,13 @@ impl Server {
             }
             let Some(c) = self.clients.get_mut(&id) else { continue };
             if c.esc_at.is_some_and(|t| t <= now) {
-                c.esc_at = None;
                 let mut evs = Vec::new();
-                c.decoder.flush(&mut evs);
+                if c.decoder.pending() {
+                    c.decoder.flush(&mut evs);
+                } else {
+                    c.decoder.give_up(&mut evs);
+                }
+                c.esc_at = c.decoder_due(now, self.cfg.escape_time);
                 for ev in evs {
                     self.input_event(id, ev);
                 }
@@ -913,9 +942,7 @@ impl Server {
         c.prompt = PROMPT_FRAMES;
         let mut evs = Vec::new();
         c.decoder.feed(bytes, &mut evs);
-        // A lone ESC waits `escape_time` to be the Escape key; a sequence
-        // under way waits for its end (`Decoder::pending`).
-        c.esc_at = c.decoder.pending().then(|| Instant::now() + self.cfg.escape_time);
+        c.esc_at = c.decoder_due(Instant::now(), self.cfg.escape_time);
         self.activate(id);
         for ev in evs {
             self.input_event(id, ev);
@@ -1019,8 +1046,15 @@ impl Server {
                     self.mark_dirty(sid);
                 }
             }
-            // Checked again for the pane, bracketed or not (D-79).
-            Input::Paste(b) => self.to_pane(pid, |m, out| encode_paste(&String::from_utf8_lossy(&b), m, true, out)),
+            // Checked again for the pane, bracketed or not (D-79). A paste
+            // ends copy mode: it is for the program, shown live.
+            Input::Paste(b) => {
+                if self.panes.get(&pid).is_some_and(|e| e.copy.is_some()) {
+                    self.leave_copy(pid);
+                    self.mark_dirty(sid);
+                }
+                self.to_pane(pid, |m, out| encode_paste(&String::from_utf8_lossy(&b), m, true, out))
+            }
             Input::Focus(f) => self.to_pane(pid, |m, out| encode_focus(f, m, out)),
             Input::Reply(r) => {
                 // XTVERSION's answer: what the terminal is.
@@ -1586,11 +1620,28 @@ impl Server {
         }
     }
 
-    /// The wheel over pane `p`: to its program if it asked for the mouse,
-    /// as arrows on the alternate screen, else its scrollback (patter's).
+    /// The wheel over pane `p`: in copy mode its view (as Ctrl+Y and
+    /// Ctrl+E; nothing on the alternate screen, which has no history);
+    /// else to its program if it asked for the mouse, as arrows on the
+    /// alternate screen, else its scrollback (patter's).
     fn wheel(&mut self, placed: &Placed, p: PaneId, m: MouseEvent) {
-        let Some(e) = self.panes.get(&p) else { return };
         let up = m.button == MouseButton::WheelUp;
+        if let Some(e) = self.panes.get_mut(&p)
+            && let Some(copy) = e.copy.as_mut()
+        {
+            // Copy mode has the pane: the program hears nothing (it was
+            // sent arrows or mouse reports under the copy cursor).
+            let mut g = e.pane.shared.lock_main();
+            let n = WHEEL_LINES as isize;
+            g.term.scroll_display(ScrollDelta::Lines(if up { n } else { -n }));
+            copy.in_view(&g.term);
+            drop(g);
+            if let Some((sid, _)) = self.model.find_pane(p) {
+                self.mark_dirty(sid);
+            }
+            return;
+        }
+        let Some(e) = self.panes.get(&p) else { return };
         let mut g = e.pane.shared.lock_main();
         let modes = *g.term.modes();
         if modes.mouse != MouseTracking::None {
@@ -2031,7 +2082,10 @@ impl Server {
         let mut any_motion = false;
         let (mut active_mouse, mut active_kitty) = (MouseTracking::None, 0);
         let links = c.renderer.caps().hyperlinks;
-        if c.find.as_ref().is_some_and(|f| !self.panes.contains_key(&f.pane)) {
+        // The prompt searches a pane that is shown: gone, in a window no
+        // longer current or under another pane zoomed, it closes (it stayed
+        // open, searching what could not be seen).
+        if c.find.as_ref().is_some_and(|f| !placed.panes.iter().any(|(p, _)| *p == f.pane)) {
             c.find = None;
         }
         c.frame.clear();

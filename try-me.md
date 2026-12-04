@@ -957,6 +957,21 @@ iTerm, kitty, and over ssh (D-129; manual 11.10).
 - [ ] Two terminals on one session: the menu opened in one is not drawn
       in the other.
 
+## 17. The Later lists cleared (2026-12-04, new)
+
+What the reviews left, done at Steve's request (decisions: "The Later
+lists cleared"). In pitter:
+
+- [ ] Alt+] then a letter, typed quickly in a shell (`cat -v`): both
+      arrive at once (`^[]a`); they were held until a pause or for good.
+- [ ] A find prompt open (leader `/`), then another window chosen from
+      another terminal (`pitter select-window -t s 1`): the prompt closes.
+- [ ] In `less` or vim (alternate screen), leader `[`, then the wheel:
+      nothing moves in the program; a paste then ends copy mode and is
+      typed into the program.
+- [ ] `"ctrl+a" = "zoom"` in `[keybindings]` (with the leader Ctrl+A):
+      reload says it is the leader and leader keys keep working.
+
 ## What to send back
 
 For each problem: the item, what happened, and the output of

@@ -145,6 +145,43 @@ impl Decoder {
         self.paste.is_some()
     }
 
+    /// True while bytes are held for an end that only more bytes bring: a
+    /// paste, a string (OSC, DCS, APC), a control sequence or a character
+    /// cut by a read. Not what [`Decoder::pending`] covers. If nothing comes
+    /// for a long while (a second; a paste a few), the end is lost: the
+    /// caller calls [`Decoder::give_up`] so typing is not swallowed.
+    pub fn held(&self) -> bool {
+        self.paste.is_some() || self.discarding || self.skipping || (!self.buf.is_empty() && !self.pending())
+    }
+
+    /// Gives up waiting for the end of what is [`Decoder::held`]: a paste is
+    /// what came of it (its end marker, if it comes later, is ignored); a
+    /// sequence or string is its introducer as Alt and a key, then the rest
+    /// decoded as typed (`ESC ] 1` is Alt+] then 1); an over-long sequence
+    /// or string being dropped ends; a cut character is dropped.
+    pub fn give_up(&mut self, out: &mut Vec<Input>) {
+        if let Some(p) = self.paste.take()
+            && !p.is_empty()
+        {
+            out.push(Input::Paste(p));
+        }
+        self.discarding = false;
+        self.skipping = false;
+        let held = core::mem::take(&mut self.buf);
+        match held.as_slice() {
+            [0x1b, second, rest @ ..] if second.is_ascii() => {
+                let k =
+                    control_or_char(*second).unwrap_or_else(|| KeyInput::new(Key::Char(*second as char), Mods::NONE));
+                out.push(Input::Key(alt(k)));
+                self.feed(rest, out);
+            }
+            [0x1b, ..] | [] => {}
+            // The head of a character whose tail never came.
+            [_, ..] if utf8_char(&held).is_none() => {}
+            other => self.feed(other, out),
+        }
+    }
+
     /// Decodes `bytes`, appending events to `out`.
     pub fn feed(&mut self, bytes: &[u8], out: &mut Vec<Input>) {
         self.buf.extend_from_slice(bytes);
@@ -288,6 +325,14 @@ impl Decoder {
                     }
                 },
             },
+            // A string only if it starts as the replies a terminal sends do
+            // (`OSC 11;rgb:…`, `DCS >|name`, `DCS 1+r…`, `APC G…`): else
+            // Alt and that key, at once (Alt+] then a letter was held as a
+            // string until BEL or ST, swallowing what was typed).
+            b']' | b'P' | b'_' | b'^' | b'X' if b.len() > 2 && !starts_reply(second, b[2]) => {
+                out.push(Input::Key(alt(KeyInput::new(Key::Char(second as char), Mods::NONE))));
+                Step::Used(2)
+            }
             b']' | b'P' | b'_' | b'^' | b'X' => match find_string_end(&b[2..]) {
                 Some(n) => {
                     out.push(Input::Reply(b[..2 + n].to_vec()));
@@ -665,6 +710,19 @@ fn utf8_char(b: &[u8]) -> Option<(char, usize)> {
     }
 }
 
+/// Whether a string introduced by `ESC intro` and starting with `first`
+/// can be a terminal's reply: OSC replies start with their number, DCS
+/// replies with a digit (`1+r`, `0$r`), `>` (XTVERSION) or `!` (DECRPTUI),
+/// APC replies with `G` (kitty graphics). PM and SOS are never replies.
+fn starts_reply(intro: u8, first: u8) -> bool {
+    match intro {
+        b']' => first.is_ascii_digit(),
+        b'P' => first.is_ascii_digit() || first == b'>' || first == b'!',
+        b'_' => first == b'G',
+        _ => false,
+    }
+}
+
 /// Where a string (OSC, DCS, APC, PM, SOS: after its introducer) ends:
 /// the length up to and including BEL or ST.
 fn find_string_end(b: &[u8]) -> Option<usize> {
@@ -850,5 +908,62 @@ mod tests {
             decode(b"\x1bx\x1b\x03\x1b\x1b[A"),
             [k(Key::Char('x'), Mods::ALT), k(Key::Char('c'), Mods::ALT | Mods::CTRL), k(Key::Up, Mods::ALT),]
         );
+    }
+
+    /// Alt+] (`ESC ]`), Alt+P, Alt+_ and Alt+^ followed at once by more
+    /// typing are keys: no reply starts so. (They were taken for the start
+    /// of a string and held, with what followed, until BEL or ST.)
+    #[test]
+    fn alt_and_a_string_introducer_then_typing() {
+        let a = |c| k(Key::Char(c), Mods::ALT);
+        let c = |c| k(Key::Char(c), Mods::NONE);
+        assert_eq!(decode(b"\x1b]ab"), [a(']'), c('a'), c('b')]);
+        assert_eq!(
+            decode(b"\x1bPx\x1b_y\x1b^z\x1bXw"),
+            [a('P'), c('x'), a('_'), c('y'), a('^'), c('z'), a('X'), c('w')]
+        );
+        // A reply is still a reply.
+        assert_eq!(decode(b"\x1bP1+r544e\x1b\\"), [Input::Reply(b"\x1bP1+r544e\x1b\\".to_vec())]);
+    }
+
+    /// What waits for an end that never comes is given up: the caller's
+    /// timer calls `give_up` and typing goes on.
+    #[test]
+    fn held_input_is_given_up() {
+        let a = |c| k(Key::Char(c), Mods::ALT);
+        let c = |c| k(Key::Char(c), Mods::NONE);
+        let mut d = Decoder::new();
+        let mut out = Vec::new();
+        // Alt+] then 1: could be an OSC reply.
+        d.feed(b"\x1b]1", &mut out);
+        assert!(out.is_empty() && d.held() && !d.pending());
+        d.give_up(&mut out);
+        assert_eq!(out, [a(']'), c('1')]);
+        assert!(!d.held());
+        // A paste whose end does not come: what came is the paste; a late
+        // end marker is nothing.
+        out.clear();
+        d.feed(b"\x1b[200~hello", &mut out);
+        assert!(out.is_empty() && d.held());
+        d.give_up(&mut out);
+        d.feed(b"x\x1b[201~y", &mut out);
+        assert_eq!(out, [Input::Paste(b"hello".to_vec()), c('x'), c('y')]);
+        // A control sequence cut short, and a character's head.
+        out.clear();
+        d.feed(b"\x1b[1;5", &mut out);
+        d.give_up(&mut out);
+        d.feed(&[0xc3], &mut out);
+        assert!(d.held());
+        d.give_up(&mut out);
+        d.feed(b"z", &mut out);
+        assert_eq!(out, [a('['), c('1'), c(';'), c('5'), c('z')]);
+        // A string over the limit being dropped ends too.
+        out.clear();
+        d.feed(b"\x1b]52;c;", &mut out);
+        d.feed(&alloc::vec![b'A'; STRING_LIMIT + 10], &mut out);
+        assert!(d.held());
+        d.give_up(&mut out);
+        d.feed(b"q", &mut out);
+        assert_eq!(out, [c('q')]);
     }
 }
