@@ -30,6 +30,10 @@ use std::process::ExitStatus;
 #[cfg(unix)]
 mod exits;
 #[cfg(unix)]
+mod poller;
+#[cfg(unix)]
+pub use poller::{Poller, Ready};
+#[cfg(unix)]
 mod unix;
 #[cfg(unix)]
 use unix as imp;

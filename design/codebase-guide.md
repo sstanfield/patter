@@ -258,6 +258,13 @@ compiles on other targets and fails `spawn` with `Unsupported` (ConPTY later).
 4. The parent reads the pipe: nothing means exec succeeded; four bytes are the
    errno, returned as the error (after reaping the child).
 
+`Poller` (`poller.rs`, D-130): descriptors watched for reading and
+writing under a token, waited on together, level-triggered; kqueue on
+macOS and the BSDs (`EV_RECEIPT` to see each change's error), epoll on
+Linux, `poll` over what is registered elsewhere. A hang-up is readable
+and may be writable. Forget a descriptor before closing it, and one that
+stays readable for good (a pipe whose writer closed) once seen.
+
 Readers and writers are `try_clone`s of the master (`File`s). A reader waits
 with `poll` on the master and on two pipes. The wake pipe's write end the
 `Pty` owns: dropping the `Pty` closes it and every reader returns
@@ -765,13 +772,23 @@ pitter. No pixels, fonts or window system.
 - `io.rs`: `SharedLock` (the terminal and `HostState`, which collects what
   `advance` reports: replies, title, bell, OSC 52, OSC 7); `start(&pty,
   shared, wake)` starts a terminal's I/O and returns its `Writer` (D-128).
-  One thread for the whole process (`Hub`, `patter-io`) polls every
-  terminal: it reads into each one's `ReadQueue` (at most 1 MiB; a full
-  queue is left out of the `poll` until its parser makes room, which
-  pokes), 64 KiB a turn at most, asking after each read whether more is
-  there rather than reading until it would block (a macOS PTY holds about
-  1 KiB: see D-128), and writes what the `Writer` queued, in order, as
-  the terminal takes it. A terminal ends when its `Pty` is dropped, its
+  One thread for the whole process (`Hub`, `patter-io`) waits on every
+  terminal in a `patter_pty::Poller` (kqueue, epoll: registered once, a
+  wait costs what is ready; D-130): it reads into each one's `ReadQueue`
+  (at most 1 MiB; a full queue is not watched for reading until its
+  parser makes room), 64 KiB a turn at most, asking after each read
+  whether more is there rather than reading until it would block (a macOS
+  PTY holds about 1 KiB: see D-128), and writes what the `Writer` queued,
+  in order, as the terminal takes it. Only a terminal that the wait
+  reported, that is marked (`Link::mark`: input queued, room in its
+  queue, its parser ended) or whose exit grace is due has a turn, and only
+  then is what it waits for worked out again (`Served::wait_for`): idle
+  panes cost a wake nothing. A marked terminal makes the next wait return
+  at once (a parser that ended has no descriptor to report it).
+  `Writer::send` writes at once from the caller's thread when nothing is
+  queued before it (non-blocking, under the queue's lock so order holds;
+  what the terminal does not take is queued for the hub): a key does not
+  wait for the hub (D-130). A terminal ends when its `Pty` is dropped, its
   parser stops, its output ends, or 30 ms after its child exited with
   nothing more read. Each terminal has its own parser thread (takes up to
   64 KiB, lock, parse, unlock, hand replies to the `Writer`, wake): a
@@ -780,7 +797,9 @@ pitter. No pixels, fonts or window system.
   queries, dropped while more than 1 MiB of replies waits: use it for
   anything a program can ask for in a loop. Pokes are a byte on a pipe
   while a flag is set; the I/O thread reads the pipe *then* clears the
-  flag (the other order loses a poke). `FrameWaker` (coalesces wakes and
+  flag (the other order loses a poke), and looks at the marks after that.
+  A descriptor leaves the `Poller` before it closes (`Served::forget`):
+  epoll would report its file on under the old token. `FrameWaker` (coalesces wakes and
   paces them, D-43); `Timers` (a thread that wakes the main thread at
   deadlines). `examples/flood.rs` measures the path from a PTY to a
   parsed terminal.

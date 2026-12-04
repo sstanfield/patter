@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
-use patter_pty::{PollFd, Pty, PtyPort};
+use patter_pty::{PollFd, Poller, Pty, PtyPort, PtyWriter, Ready};
 use patter_vt::{ClipboardKind, Host, Terminal};
 
 /// Wakes the thread that shows the terminal (patter's main thread, the
@@ -184,9 +184,11 @@ impl FrameWaker {
     }
 }
 
-/// Sends bytes to the child, in order: the process's I/O thread writes
+/// Sends bytes to the child, in order: written at once while nothing waits
+/// before them and the terminal takes them (a key goes straight to the
+/// child, D-130), else queued for the process's I/O thread, which writes
 /// them as the terminal takes them (so a child that stops reading never
-/// blocks the window or the server). From [`start`].
+/// blocks the window or the server). Never blocks. From [`start`].
 #[derive(Clone)]
 pub struct Writer {
     link: Arc<Link>,
@@ -225,14 +227,37 @@ impl Writer {
             if out.closed {
                 return; // the terminal is gone
             }
+            // Nothing before it: written now, from this thread, as much as
+            // the terminal takes (the master never blocks: `Pty::port`).
+            // Under the lock, so input from several threads stays in order.
+            let mut written = 0;
+            if out.chunks.is_empty()
+                && let Some(w) = out.direct.as_mut()
+            {
+                while written < data.len() {
+                    match w.write(&data[written..]) {
+                        Ok(k) => written += k,
+                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                        Err(_) => {
+                            // The child is gone; the end of output says so.
+                            out.closed = true;
+                            out.direct = None;
+                            return;
+                        }
+                    }
+                }
+                if written == data.len() {
+                    return;
+                }
+                out.at = written;
+            }
             if reply {
                 self.link.replies.fetch_add(data.len() as u64, Ordering::AcqRel);
             }
             out.chunks.push_back((data, reply));
         }
-        if let Ok(hub) = hub() {
-            hub.poke();
-        }
+        self.link.mark();
     }
 }
 
@@ -265,7 +290,12 @@ const EXIT_GRACE: Duration = Duration::from_millis(30);
 pub fn start(pty: &Pty, shared: Arc<SharedLock>, wake: impl Fn() + Send + 'static) -> std::io::Result<Writer> {
     let hub = hub()?;
     let port = pty.port()?;
+    // Another handle for writing from the senders' threads; non-blocking
+    // as the port made the terminal (said again, to be sure of it).
+    let direct = pty.writer()?;
+    direct.set_nonblocking(true)?;
     let link = Arc::new(Link::default());
+    link.out.lock().unwrap_or_else(|e| e.into_inner()).direct = Some(direct);
     let writer = Writer { link: link.clone() };
     let (l, w) = (link.clone(), writer.clone());
     std::thread::Builder::new().name("patter-parser".into()).spawn(move || parse(&l, &shared, &w, wake))?;
@@ -279,7 +309,10 @@ fn parse(link: &Link, shared: &SharedLock, writer: &Writer, wake: impl Fn()) {
     // updating: it ends the session like the end of output does.
     let run = std::panic::AssertUnwindSafe(|| {
         let mut buf = Vec::with_capacity(READ_TURN);
-        while link.queue.take(&mut buf, READ_TURN) {
+        while let Some(unstalled) = link.queue.take(&mut buf, READ_TURN) {
+            if unstalled {
+                link.mark();
+            }
             let replies = {
                 let mut g = shared.lock_parser();
                 let Shared { term, host, .. } = &mut *g;
@@ -296,9 +329,7 @@ fn parse(link: &Link, shared: &SharedLock, writer: &Writer, wake: impl Fn()) {
         eprintln!("patter: the terminal core failed; closing (please report the output above)");
     }
     link.queue.close();
-    if let Ok(hub) = hub() {
-        hub.poke(); // it stops serving the terminal
-    }
+    link.mark(); // the I/O thread stops serving the terminal
     shared.lock_parser().eof = true;
     wake();
 }
@@ -310,6 +341,11 @@ struct Link {
     out: Mutex<Out>,
     /// Bytes of replies queued and not yet written.
     replies: AtomicU64,
+    /// What the I/O thread waits for here may have changed (input queued,
+    /// room in the queue, the parser ended): it looks at this terminal
+    /// again. Only marked terminals and those `poll` reported are looked
+    /// at on a wake (an idle pane costs nothing: D-130).
+    marked: AtomicBool,
     /// The I/O thread's turns at this terminal (tests: it does not spin).
     #[cfg(test)]
     turns: AtomicU64,
@@ -317,12 +353,25 @@ struct Link {
 
 #[derive(Default)]
 struct Out {
+    /// The terminal, to write what nothing waits before (the I/O thread's
+    /// own handle reads); dropped at the end.
+    direct: Option<PtyWriter>,
     /// What to write, and whether it is a reply.
     chunks: VecDeque<(Vec<u8>, bool)>,
     /// Bytes of the first chunk already written.
     at: usize,
     /// The terminal is gone: nothing more is queued.
     closed: bool,
+}
+
+impl Link {
+    /// Has the I/O thread look at this terminal again.
+    fn mark(&self) {
+        self.marked.store(true, Ordering::Release);
+        if let Ok(hub) = hub() {
+            hub.poke();
+        }
+    }
 }
 
 /// The bytes between the I/O thread and the parser thread.
@@ -363,8 +412,10 @@ impl ReadQueue {
     }
 
     /// The parser thread: waits for bytes and moves up to `max` of them into
-    /// `out` (replacing what it held); false at the end of output.
-    fn take(&self, out: &mut Vec<u8>, max: usize) -> bool {
+    /// `out` (replacing what it held); `None` at the end of output, else
+    /// whether this made room in a queue the I/O thread stopped reading (it
+    /// is to be told).
+    fn take(&self, out: &mut Vec<u8>, max: usize) -> Option<bool> {
         out.clear();
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         while st.bytes.is_empty() && !st.done {
@@ -380,11 +431,7 @@ impl ReadQueue {
         if unstall {
             st.stalled = false;
         }
-        drop(st);
-        if unstall && let Ok(hub) = hub() {
-            hub.poke();
-        }
-        n > 0
+        (n > 0).then_some(unstall)
     }
 
     /// Either side ends.
@@ -410,8 +457,8 @@ struct Hub {
 }
 
 impl Hub {
-    /// Has the thread look at every terminal again (input queued, room in
-    /// a queue, a terminal added or ended).
+    /// Wakes the thread: it looks at the terminals marked and those added
+    /// ([`Link::mark`]).
     fn poke(&self) {
         if !self.poked.swap(true, Ordering::AcqRel) {
             let _ = (&self.poke_w).write(&[0]);
@@ -429,9 +476,11 @@ fn hub() -> std::io::Result<&'static Hub> {
     static HUB: OnceLock<Option<Hub>> = OnceLock::new();
     HUB.get_or_init(|| {
         let (poke_r, poke_w) = std::io::pipe().ok()?;
+        let mut poller = Poller::new().ok()?;
+        poller.watch(poke_r.as_raw_fd(), POKED, true, false).ok()?;
         std::thread::Builder::new()
             .name("patter-io".into())
-            .spawn(move || serve(hub().expect("set before its thread runs"), poke_r))
+            .spawn(move || serve(hub().expect("set before its thread runs"), poke_r, poller))
             .ok()?;
         Some(Hub { new: Mutex::new(Vec::new()), poke_w, poked: AtomicBool::new(false) })
     })
@@ -439,93 +488,202 @@ fn hub() -> std::io::Result<&'static Hub> {
     .ok_or_else(|| std::io::Error::other("cannot start the I/O thread"))
 }
 
+/// The token of the pipe that wakes the I/O thread; a terminal's are its
+/// slot times four, plus 0 for the terminal, 1 for the `Pty` dropped, 2
+/// for the child's exit.
+const POKED: u64 = u64::MAX;
+
 /// A terminal the I/O thread serves.
 struct Served {
     port: PtyPort,
     link: Arc<Link>,
     fds: [RawFd; 3],
-    /// It reads this turn (the queue has room).
+    /// It reads (the queue had room when last looked at).
     reading: bool,
     /// Since when no output came after the child exited.
     quiet_since: Option<Instant>,
+    /// It has a turn after the next wait even if nothing is reported (it
+    /// was marked, or is new).
+    look: bool,
+    /// What it waits for is worked out again before the next wait (it had
+    /// its turn, or is marked).
+    refresh: bool,
+    /// What the last wait reported for it.
+    seen: Seen,
 }
 
-fn serve(hub: &Hub, mut poke_r: std::io::PipeReader) {
-    let mut served: Vec<Served> = Vec::new();
-    let mut fds: Vec<PollFd> = Vec::new();
+/// What a wait reported for a terminal.
+#[derive(Clone, Copy, Default)]
+struct Seen {
+    readable: bool,
+    writable: bool,
+    /// The `Pty` was dropped.
+    dropped: bool,
+    /// The child exited.
+    exited: bool,
+}
+
+impl Seen {
+    fn any(self) -> bool {
+        self.readable || self.writable || self.dropped || self.exited
+    }
+}
+
+impl Served {
+    /// Watches what to wait for: the terminal (to read while the queue has
+    /// room, to write while input waits; neither, not at all, or a hung-up
+    /// terminal would be reported again and again while its queue is
+    /// full), the `Pty` dropped, the child's exit (until seen: then it is
+    /// readable for good).
+    fn wait_for(&mut self, poller: &mut Poller, slot: usize) -> std::io::Result<()> {
+        self.reading = self.link.queue.room();
+        let writing = !self.link.out.lock().unwrap_or_else(|e| e.into_inner()).chunks.is_empty();
+        let token = slot as u64 * 4;
+        poller.watch(self.fds[0], token, self.reading, writing)?;
+        poller.watch(self.fds[1], token + 1, true, false)?;
+        poller.watch(self.fds[2], token + 2, self.quiet_since.is_none(), false)
+    }
+
+    /// No longer watched (before its descriptors close).
+    fn forget(&self, poller: &mut Poller) {
+        for fd in self.fds {
+            poller.forget(fd);
+        }
+    }
+
+    /// The child exited, nothing came since for the grace, and it reads
+    /// (with a full queue a timeout past the grace would spin until the
+    /// parser makes room, which marks it).
+    fn grace_left(&self, now: Instant) -> Option<Duration> {
+        let q = self.quiet_since.filter(|_| self.reading)?;
+        Some((q + EXIT_GRACE).saturating_duration_since(now))
+    }
+
+    /// The end: the parser and the senders are told.
+    fn end(&self) {
+        self.link.queue.close();
+        let mut out = self.link.out.lock().unwrap_or_else(|e| e.into_inner());
+        out.closed = true;
+        out.chunks.clear();
+        out.direct = None;
+    }
+}
+
+/// The I/O thread's loop. The terminals are watched in a [`Poller`],
+/// registered once, so a wait costs what is ready rather than what is
+/// served; only a terminal that had its turn or was marked has what it
+/// waits for worked out again, and only one that was marked, reported or
+/// is due has a turn. Fifty idle panes cost a flood in another nothing
+/// (D-130: with `poll` over every terminal's three descriptors, and every
+/// terminal looked at on every wake, they cost it a third of its speed).
+fn serve(hub: &Hub, mut poke_r: std::io::PipeReader, mut poller: Poller) {
+    let mut slots: Vec<Option<Served>> = Vec::new();
+    let mut ready: Vec<Ready> = Vec::new();
     let mut buf = vec![0u8; READ_TURN];
     loop {
         for (port, link) in hub.new.lock().unwrap_or_else(|e| e.into_inner()).drain(..) {
             let fds = port.fds();
-            served.push(Served { port, link, fds, reading: false, quiet_since: None });
+            let s = Served {
+                port,
+                link,
+                fds,
+                reading: false,
+                quiet_since: None,
+                look: true,
+                refresh: true,
+                seen: Seen::default(),
+            };
+            match slots.iter().position(Option::is_none) {
+                Some(i) => slots[i] = Some(s),
+                None => slots.push(Some(s)),
+            }
         }
-        fds.clear();
-        fds.push(PollFd::new(poke_r.as_raw_fd(), true, false));
         let now = Instant::now();
         let mut timeout: Option<Duration> = None;
-        for s in &mut served {
-            s.reading = s.link.queue.room();
-            let writing = !s.link.out.lock().unwrap_or_else(|e| e.into_inner()).chunks.is_empty();
-            // Neither: left out (a hung-up terminal would report it again
-            // and again while its queue is full).
-            let tty = if s.reading || writing { s.fds[0] } else { -1 };
-            fds.push(PollFd::new(tty, s.reading, writing));
-            fds.push(PollFd::new(s.fds[1], true, false));
-            // Exited: readable for good, so no longer waited on.
-            fds.push(PollFd::new(if s.quiet_since.is_none() { s.fds[2] } else { -1 }, true, false));
-            // The grace only ends while reading (with a full queue a timeout
-            // past it would spin until the parser makes room, which pokes).
-            if let Some(q) = s.quiet_since
-                && s.reading
-            {
-                let left = (q + EXIT_GRACE).saturating_duration_since(now);
+        for (slot, entry) in slots.iter_mut().enumerate() {
+            let Some(s) = entry else { continue };
+            // Cleared after the pipe was read (in the last round), so a
+            // mark from then on is seen here or wakes the wait.
+            // Read first: a swap writes, and most are not marked.
+            if s.link.marked.load(Ordering::Acquire) && s.link.marked.swap(false, Ordering::AcqRel) {
+                s.look = true;
+                s.refresh = true;
+            }
+            if s.refresh {
+                s.refresh = false;
+                if s.wait_for(&mut poller, slot).is_err() {
+                    // Not watched: it cannot be served (the end of output
+                    // says so rather than a pane that never shows anything).
+                    s.forget(&mut poller);
+                    s.end();
+                    *entry = None;
+                    continue;
+                }
+            }
+            if s.look {
+                timeout = Some(Duration::ZERO);
+            } else if let Some(left) = s.grace_left(now) {
                 timeout = Some(timeout.map_or(left, |t| t.min(left)));
             }
         }
-        if patter_pty::poll(&mut fds, timeout).is_err() {
+        if poller.wait(&mut ready, timeout).is_err() {
             // Out of resources: try again in a moment.
             std::thread::sleep(Duration::from_millis(1));
             continue;
         }
-        if fds[0].ready() {
-            // Read, then cleared: a poke from then on writes a byte that
-            // wakes the next `poll`. (Cleared first, a byte written in
-            // between was read with the old one, and the flag stayed set
-            // with nothing in the pipe: no poke woke the thread again, and
-            // keys waited for the pane's next output.) Every terminal is
-            // looked at after this, so what a poke announced is seen.
-            let _ = poke_r.read(&mut [0u8; 64]);
-            hub.poked.store(false, Ordering::Release);
+        for r in &ready {
+            if r.token == POKED {
+                // Read, then cleared: a poke from then on writes a byte
+                // that wakes the next wait. (Cleared first, a byte written
+                // in between was read with the old one, and the flag stayed
+                // set with nothing in the pipe: no poke woke the thread
+                // again, and keys waited for the pane's next output.) The
+                // marks are looked at after this, so what a poke announced
+                // is seen.
+                let _ = poke_r.read(&mut [0u8; 64]);
+                hub.poked.store(false, Ordering::Release);
+                continue;
+            }
+            let Some(Some(s)) = slots.get_mut((r.token / 4) as usize) else { continue };
+            match r.token % 4 {
+                0 => {
+                    s.seen.readable |= r.readable;
+                    s.seen.writable |= r.writable;
+                }
+                1 => s.seen.dropped = true,
+                _ => s.seen.exited = true,
+            }
         }
         let now = Instant::now();
-        let mut k = 0;
-        served.retain_mut(|s| {
-            let f = &fds[1 + 3 * k..4 + 3 * k];
-            k += 1;
-            let ended = turn(s, f, &mut buf, now);
-            if ended {
-                s.link.queue.close();
-                let mut out = s.link.out.lock().unwrap_or_else(|e| e.into_inner());
-                out.closed = true;
-                out.chunks.clear();
+        for entry in &mut slots {
+            let Some(s) = entry else { continue };
+            let seen = std::mem::take(&mut s.seen);
+            let due = s.grace_left(now).is_some_and(|left| left.is_zero());
+            if !(std::mem::take(&mut s.look) || seen.any() || due) {
+                continue;
             }
-            !ended
-        });
+            s.refresh = true;
+            if turn(s, seen, &mut buf, now) {
+                s.forget(&mut poller);
+                s.end();
+                *entry = None;
+            }
+        }
     }
 }
 
-/// One terminal's turn after a `poll` (`f`: the terminal, the `Pty`
-/// dropped, the child exited); true if its output ended.
-fn turn(s: &mut Served, f: &[PollFd], buf: &mut [u8], now: Instant) -> bool {
+/// One terminal's turn after a wait (`seen`: what it reported); true if
+/// its output ended.
+fn turn(s: &mut Served, seen: Seen, buf: &mut [u8], now: Instant) -> bool {
     #[cfg(test)]
     s.link.turns.fetch_add(1, Ordering::Relaxed);
-    if f[1].ready() || s.link.queue.is_done() {
+    if seen.dropped || s.link.queue.is_done() {
         return true; // the Pty was dropped, or the parser stopped
     }
-    if f[2].ready() && s.quiet_since.is_none() {
+    if seen.exited && s.quiet_since.is_none() {
         s.quiet_since = Some(now);
     }
-    if s.reading && f[0].readable() {
+    if s.reading && seen.readable {
         let mut n = 0;
         let mut end = false;
         while n < buf.len() {
@@ -558,13 +716,13 @@ fn turn(s: &mut Served, f: &[PollFd], buf: &mut [u8], now: Instant) -> bool {
             return true;
         }
     }
-    if f[0].writable() {
+    if seen.writable {
         write_out(s);
     }
     // The child exited and nothing came for a moment: the end, even if
     // something it started keeps the terminal open (on Linux a background
     // job does; the window would never close).
-    s.reading && s.quiet_since.is_some_and(|q| now >= q + EXIT_GRACE)
+    s.grace_left(now).is_some_and(|left| left.is_zero())
 }
 
 /// True if the terminal has more to read now. Asked after each read
@@ -600,6 +758,7 @@ fn write_out(s: &mut Served) {
                 // The child is gone; the end of output says so.
                 out.chunks.clear();
                 out.closed = true;
+                out.direct = None;
                 break;
             }
         }
@@ -816,6 +975,38 @@ mod tests {
         let g = shared.lock_main();
         let text: Vec<String> = g.term.screen().rows().map(|r| r.to_text()).collect();
         assert!(text.iter().any(|t| t.contains("aaaaaaaaaa0123456789")), "{text:?}");
+    }
+
+    /// A key with nothing queued before it is written by the thread that
+    /// sends it, not handed to the I/O thread (D-130): nothing is left
+    /// queued, and the child gets it.
+    #[test]
+    fn a_key_is_written_at_once() {
+        let (_pty, shared, w) = run("stty raw -echo; echo ready; head -c 3 | od -An -c", 40, 5);
+        ready(&shared);
+        for key in [b"x", b"y", b"z"] {
+            w.send(key.to_vec());
+            assert!(w.link.out.lock().unwrap().chunks.is_empty(), "queued for the I/O thread");
+        }
+        until("the keys", || shared.lock_main().term.screen().rows().any(|r| r.to_text().contains("x   y   z")));
+    }
+
+    /// Terminals with nothing to do are not looked at while another floods
+    /// (D-130): each wake of the I/O thread used to look at every terminal.
+    #[test]
+    fn idle_terminals_are_left_alone() {
+        let idle: Vec<_> = (0..8).map(|_| run("echo ready; sleep 30", 20, 3)).collect();
+        for (_, shared, _) in &idle {
+            ready(shared);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        let before: Vec<u64> = idle.iter().map(|(_, _, w)| w.link.turns.load(Ordering::Relaxed)).collect();
+        let (_pty, shared, _w) = run("i=0; while [ $i -lt 2000 ]; do echo line $i; i=$((i+1)); done", 40, 5);
+        until("the end of output", || shared.lock_main().eof);
+        for (k, (_, _, w)) in idle.iter().enumerate() {
+            let turns = w.link.turns.load(Ordering::Relaxed) - before[k];
+            assert!(turns == 0, "an idle terminal had {turns} turns during the flood");
+        }
     }
 
     /// Input sent from several threads at once is all written, to a child

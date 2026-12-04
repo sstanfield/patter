@@ -113,7 +113,10 @@ builds on and which are only patter's own, should it ever want panes.*
    CPU while idle, about 0.4 MB a pane; the poll loop is not needed.
    Since D-127 a pane's rows hold only what was written: a pane after
    20,000 lines of output takes 4 MB instead of 18. Since D-128 a pane
-   costs one thread: 57 with 50 panes, and a third less memory.*
+   costs one thread: 57 with 50 panes, and a third less memory. Since
+   D-130 the I/O thread waits on a kqueue or epoll and looks only at what
+   is ready: fifty idle panes no longer slow a flood in another, and keys
+   are written by the thread that sends them.*
 10. **Replies through one gate.** Every reply to the program goes to
     `Host::write_to_pty`; building them through one function that refuses
     control bytes from the program's own input would make echo bugs like

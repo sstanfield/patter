@@ -3,8 +3,9 @@
 *The record of what was decided, what departs from `PLAN.md` and why, and where
 things stand. Last updated 2026-12-04 (M0 to M9 and the multiplexer built,
 four reviews done, miniquad taken into the tree and reviewed, rows kept in
-chunks, one thread a pane, pitter's menu; the newest entry is "pitter's
-menu, Help and About (2026-12-04)", D-129).*
+chunks, one thread a pane, pitter's menu, the I/O thread on kqueue and
+epoll; the newest entry is "Keys written at once, and a wait for what is
+ready (2026-12-04)", D-130).*
 
 ## Status
 
@@ -29,6 +30,7 @@ menu, Help and About (2026-12-04)", D-129).*
 | miniquad taken into the tree (D-102 to D-110) and reviewed (D-111 to D-122) | Done 2026-12-03 | The OpenGL layer, X11 and Wayland, the last also on a real compositor (sway, weston); CI runs a headless sway. Steve's X11 checks by hand: `try-me.md` section 11 |
 | Rows in chunks (D-127) | Done 2026-12-04 | Rows hold what was written, in shared chunks: pitter's server a quarter to a half the memory after output, the core level or faster on every recording but one (Linux `git log`, −2%). Its section below |
 | One thread a pane (D-128) | Done 2026-12-04 | Reading, writing and exit watching shared by every terminal; a pane keeps its parser thread. pitter with 50 panes: 57 threads instead of 205, a third less memory, throughput and key delay level. Its section below |
+| Keys written at once, a wait for what is ready (D-130) | Done 2026-12-04 | `Poller` (kqueue, epoll) in the I/O thread, a turn only for what is ready or marked, keys written by the sender's thread: a flood beside fifty idle panes 121 to 150 MB/s on the Mac, Linux 10% faster, pitter's key delay p90 lower. Its section below |
 | pitter's menu, Help and About (D-129) | Built 2026-12-04, awaiting Steve's use | Drawn with characters over the panes, in any terminal: a right click or leader `m`, leader `?`, About from the menu. Its section below; `try-me.md` section 16 |
 
 ### M0 acceptance
@@ -3787,6 +3789,89 @@ Shift taking it, the status row). Looked at in patter
   (`ctrl_click_opens_the_menu`). Found with it: the menu's box was only
   placed when drawn, so a press, a move and a release read at once found
   no entries; it is placed when it opens (`Menu::fit`).
+
+## Keys written at once, and a wait for what is ready (2026-12-04, at Steve's request)
+
+Steve noticed the key delay was a little longer after D-128 and asked
+why; told that the threads removed were not on a key's path (a key still
+went from the sender to the I/O thread and back from it to the parser),
+he asked for the key to be written directly, "as long as you don't think
+there are other side effects", and whether rebuilding the list of panes
+on every wake was a bottleneck.
+
+**D-130 The I/O thread waits on a kqueue (epoll on Linux) and looks only
+at what is ready; a key is written by the thread that sends it**
+(2026-12-04; D-128 had the thread `poll` every terminal and look at each
+on every wake).
+
+- **It was a bottleneck**, though not where it seemed: `flood` (30 MB
+  through `cat`) beside fifty idle terminals ran at 121 MB/s against
+  172 alone on the Mac. Looking only at marked terminals changed nothing
+  (the locks were cheap); leaving the idle terminals' descriptors out of
+  the `poll` gave the speed back. `poll` hands the kernel all 151
+  descriptors on every wake, and a Mac terminal wakes the thread every
+  kilobyte or so.
+- **`patter_pty::Poller`** (`poller.rs`): descriptors watched for
+  reading and writing under a token, registered once, waited on together:
+  kqueue on macOS and the BSDs, epoll on Linux and Android, `poll` over
+  what is registered elsewhere. kqueue reports a terminal's master
+  correctly on macOS (tried on 15 before it was used: data, room, the
+  other side closed; tmux turns kqueue off on macOS for older systems'
+  terminals). Level-triggered; a descriptor is forgotten before it
+  closes (epoll would report its file on under the old token) and once
+  it stays readable for good (the child's exit pipe).
+- **The I/O thread** keeps its terminals in slots (a token is the slot
+  times four and which descriptor), works out what a terminal waits for
+  only after its turn or a mark, and gives a turn only to a terminal the
+  wait reported, that is marked (`Link::mark`: input queued, room in its
+  queue, its parser ended), or whose exit grace is due. A marked
+  terminal makes the next wait return at once. If a terminal cannot be
+  watched its output ends (a pane that shows nothing would be worse).
+- **Keys**: `Writer::send` (and `send_reply`) write at once, from the
+  caller's thread, when nothing is queued before them; the master is
+  non-blocking (`Pty::port`), so what the terminal does not take is
+  queued for the I/O thread as before. The write is under the queue's
+  lock, so input from several threads stays in order. Side effects: the
+  sender (patter's main thread, pitter's server) makes one `write`
+  where it made a pipe `write` before (it poked the I/O thread); a paste
+  writes its first kilobytes there. Nothing waits: a child that does not
+  read gets the rest from the I/O thread.
+
+Measured, the commit before (0cdc0d7, built in a worktree) against this,
+alternately:
+
+| | Mac before | Mac after | Linux before | Linux after |
+|---|---|---|---|---|
+| `flood` alone, MB/s | 170–179 (30 MB) | 164–173 (240 MB), 169–178 (30 MB) | 174–186 | 192–202 |
+| `flood` beside 50 idle terminals | 121 (30 MB runs) | 140–160 | 171–180 | 192–212 |
+| pitter key to screen, median | 1.11–1.39 ms | 1.03–1.17 ms | 1.29–1.53 ms | 1.28–1.53 ms |
+| pitter key to screen, p90 | 1.85–3.36 ms | 1.47–2.21 ms | 1.55–1.57 ms | 1.33–1.79 ms |
+| a key without pitter, p90 | 0.31–0.71 ms | 0.33–0.39 ms | 0.53 ms | 0.27–0.53 ms |
+| pitter ASCII, SGR (MB/s) | 124–137, 109–110 | 128–129, 111–118 | | |
+
+(Linux's `flood` ran the 240 MB file, base64 in lines; Linux's key delays come in steps of about 0.26 ms, so a smaller change
+does not show there. The worst key of 200 is level: 4 to 8 ms on the
+Mac both before and after, one run after had a 26 ms key and the next
+four did not.) Beside fifty idle terminals the Mac is still 12% slower
+than alone; fifty idle terminals the I/O thread never serves cost the
+same (150 against 147 MB/s), so that is macOS's, not pitter's.
+
+Tests: `patter-pty`'s `poller` (reading, writing, tokens, a change of
+interest, forgetting, a hang-up seen until forgotten, a timeout under a
+millisecond waited for), `io.rs`'s `a_key_is_written_at_once` (fails
+before: the key was queued for the I/O thread) and
+`idle_terminals_are_left_alone` (fails before: 91 turns for an idle
+terminal during another's flood). `flood --idle N` measures the cost of
+idle terminals.
+
+### Later (seen, not done)
+
+- pitter's key delay is still about 1 ms against tmux's 0.3: the rest is
+  the way through pitter's client and the server's threads per client
+  (a reader, a writer and a channel), not measured apart yet.
+- If a future macOS refused a terminal in a kqueue, its pane would end
+  at once (reported, not silent); a `poll` fallback for one descriptor
+  is not there.
 
 ## Review (2026-12-01, after M8)
 

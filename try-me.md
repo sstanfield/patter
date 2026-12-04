@@ -924,6 +924,12 @@ several panes:
 - [ ] The server's threads in Activity Monitor (`pitter __server`): about
       seven, plus one a pane (four a pane before).
 
+- [ ] (D-130, later the same day) Typing feels the same or quicker in
+      patter and in pitter; a paste of a few hundred KB into vim arrives
+      whole and in order; with twenty panes open, `cat` of a big file in
+      one is as quick as with one pane, and typing in another stays
+      prompt meanwhile.
+
 ## 16. pitter's menu, Help and About (2026-12-04, new)
 
 Drawn with characters, so they should look the same in patter, Terminal,
