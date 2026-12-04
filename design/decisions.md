@@ -2720,7 +2720,8 @@ The application, packaging, CI:
   what opens in an editor or viewer would not.
 - `conf.rs`: a relative `XDG_CONFIG_HOME` or an empty `HOME` gives a
   configuration file relative to the working directory; a repeated
-  `[section]` and raw control characters in strings are accepted.
+  `[section]` and raw control characters in strings are accepted. Done
+  since.
 - About shows the configured `scrollback_lines` after a reload though the
   terminal keeps its old size; a reload applies defaults for keys whose
   lines have problems. Both done since (D-135).
@@ -3776,9 +3777,10 @@ Shift taking it, the status row). Looked at in patter
 - The menu has no submenus (patter's has none either) and no entries for
   windows by name; leader `1` to `9` and the status row choose those.
 - A terminal narrower than the box cuts its labels; a terminal shorter
-  than the menu scrolls it (▲ ▼). Neither was tried by hand.
+  than the menu scrolls it (▲ ▼). Neither was tried by hand. Tried in a
+  test since ("The Later lists cleared").
 - The Help lists keys, not what each command takes as an argument (the
-  manual and `pitter --commands` do).
+  manual and `pitter --commands` do). Done since.
 
 ### Steve's report (2026-12-04)
 
@@ -4053,6 +4055,41 @@ use stays)". A key that had no line before takes the default, as at
 start. pitter's reload of a file that cannot be read changes nothing
 (it reset every setting); patter's already did. Tests: `command.rs`'s
 and `config.rs`'s `a_reload_keeps_a_value_whose_line_has_a_problem`.
+
+**The menu in a small terminal, tried** (D-129's list: "a terminal
+narrower than the box cuts its labels; a terminal shorter than the menu
+scrolls it; neither was tried by hand"). Driven at 24 by 10 in a test:
+it fits, scrolls with ▲ and ▼, End reaches About and Enter runs it. One
+thing found: keys were cut when only the two blanks before them did not
+fit ("Ctrl+A…" where "Ctrl+A %" fits after one); one blank is enough
+there now. Test: `menu.rs`'s `the_menu_in_a_small_terminal`.
+
+**Not done: submenus and windows by name in the menu** (D-129's list).
+Pushed back: the status row and leader 1 to 9 choose windows; a list of
+them would make the everyday menu long and change as windows come and
+go.
+
+**The Help says what commands take** (D-129's list: "the Help lists
+keys, not what each command takes as an argument"): a last section,
+"Commands with an argument", from the commands' own table (so it cannot
+fall behind). Test: `help.rs`'s `the_help_lists_the_keys_as_bound`.
+
+**Only absolute directories name files** (the fourth review's list: "a
+relative `XDG_CONFIG_HOME` or an empty `HOME` gives a configuration file
+relative to the working directory"). The configuration file, pitter's
+`include = "~/…"`, and by the same token patter's font directories and
+font index (`XDG_DATA_HOME`, `XDG_CACHE_HOME`: the index would have been
+written under the working directory) use a variable only if it is an
+absolute path (`conf::absolute`, `conf::home`). Tests: `conf.rs`'s
+`only_absolute_directories_name_the_file`, `discovery.rs`'s
+`only_absolute_directories_are_used`.
+
+**A repeated `[section]` and raw control characters are problems** (same
+list). TOML refuses both. A second `[colors]` in one file is reported,
+and its keys are still read as its own (else they would fall into the
+section above). A raw control character other than a tab in a string is
+a problem that says how to write it (`\u001b`). Test: `conf.rs`'s
+`a_repeated_section_and_control_characters_are_problems`.
 
 ## Review (2026-12-01, after M8)
 

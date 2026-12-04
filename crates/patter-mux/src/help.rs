@@ -244,6 +244,15 @@ pub fn help_lines(cfg: &Config, config_file: Option<&Path>, home: Option<&Path>)
                 s("man pitter", "The manual page"),
             ],
         ),
+        // What the commands written with an argument take, in pitter.conf
+        // (`"leader m" = "select_window 3"`) and from a shell.
+        (
+            "Commands with an argument",
+            Command::names()
+                .filter_map(|(name, arg)| arg.map(|a| (name.to_string(), a.to_string())))
+                .map(Some)
+                .collect(),
+        ),
     ];
     let mut out = vec![
         Line::text(format!("The leader is {lead}: press it, let go, then the next key.")),
@@ -473,6 +482,12 @@ mod tests {
         assert_eq!(line(&lines, "This help"), Some("Ctrl+A ?"));
         assert_eq!(line(&lines, "About pitter"), None, "no key: left out");
         assert!(lines.iter().any(|l| l.heading && l.text == "Copy mode"));
+        // What a command written with an argument takes (D-129's Later
+        // list: the Help said nothing of it).
+        assert!(lines.iter().any(|l| l.heading && l.text == "Commands with an argument"));
+        assert_eq!(line(&lines, "select_window"), Some("a number"));
+        assert_eq!(line(&lines, "resize_left"), Some("cells (default 1)"));
+        assert_eq!(line(&lines, "rename_session"), Some("a name"));
         assert!(lines.iter().filter(|l| l.heading).count() >= 8);
         // Every line fits 80 columns less the box's edges.
         let longest = lines.iter().map(|l| l.text.chars().count()).max().unwrap();

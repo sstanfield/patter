@@ -536,7 +536,9 @@ impl Config {
         for name in names {
             let path = match (name.strip_prefix("~/"), dir) {
                 (Some(rest), _) => {
-                    std::env::var_os("HOME").map_or_else(|| PathBuf::from(&name), |h| PathBuf::from(h).join(rest))
+                    // Without an absolute HOME the name stays as written,
+                    // and reading it is a reported problem.
+                    patter_session::conf::home().map_or_else(|| PathBuf::from(&name), |h| h.join(rest))
                 }
                 (None, Some(d)) => d.join(&name),
                 (None, None) => PathBuf::from(&name),

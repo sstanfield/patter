@@ -221,3 +221,28 @@ fn ctrl_click_opens_the_menu() {
     t.wait_for_row(0, &format!("{:<30}│$", "$"));
     assert!(!menu_open(&t));
 }
+
+/// The menu in a terminal smaller than it (D-129's Later list: never
+/// tried): 24 columns by 10 rows. It fits inside, keys cut only when
+/// they do not fit; ▼ says there is more; End scrolls to the last entry
+/// (▲ then), and Enter runs it.
+#[test]
+fn the_menu_in_a_small_terminal() {
+    let srv = Server::with_config("menusmall", SH);
+    let mut t = srv.tty(&["new", "-s", "m"], (24, 10));
+    t.wait_for("[m] 1:sh*");
+    t.send(b"\x01m");
+    wait_until(&mut t, "the menu", |t| t.text().contains("┌ pitter"));
+    let got = rows(&t.text());
+    assert_eq!(got[0], format!("┌ pitter {}┐", "─".repeat(14)), "{}", t.text());
+    assert_eq!(got[1], "│ Copy        Ctrl+A y │");
+    assert_eq!(got[3], "│ Select All Ctrl+Shi… │", "cut, one blank before");
+    assert_eq!(got[7], "│ Split Right Ctrl+A % │", "fits with one blank");
+    assert_eq!(got[9], format!("└ leader Ctrl+A {}▼┘", "─".repeat(6)));
+    t.send(b"\x1b[F"); // End: About pitter
+    wait_until(&mut t, "scrolled", |t| rows(&t.text())[0].ends_with("▲┐"));
+    let got = rows(&t.text());
+    assert_eq!(got[8], "│ About pitter         │", "{}", t.text());
+    t.send(b"\r");
+    wait_until(&mut t, "About", |t| t.text().contains("┌ About pitter"));
+}

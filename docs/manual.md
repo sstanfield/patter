@@ -148,8 +148,12 @@ patter reads the first of these that exists:
 
 The format is a subset of TOML: `key = value` lines, `[colors]` and
 `[keybindings]` sections, and `#` comments. Strings are in double quotes
-and understand `\"`, `\\`, `\n`, `\t` and `\uXXXX`. Numbers are written as
-TOML writes them (`13`, `1.5`, `1_000`); `1.`, `.5` and `01` are mistakes.
+and understand `\"`, `\\`, `\n`, `\t` and `\uXXXX`; a control character
+other than a tab is written as an escape (`\u001b`), never as itself.
+Numbers are written as TOML writes them (`13`, `1.5`, `1_000`); `1.`, `.5`
+and `01` are mistakes. A section appears once in a file (a second
+`[colors]` is reported; its keys still apply). `XDG_CONFIG_HOME` is used
+only if it is an absolute path, as the XDG specification says.
 
 Start from the full default file:
 
@@ -1198,12 +1202,15 @@ the entry; Escape or `q` closes the menu. With the mouse: point at an
 entry and click it, or press the right button (or Ctrl+click), move onto the entry and
 let it go; a press outside closes the menu; the wheel moves over the
 entries. An entry acts on the pane the menu was opened on. A terminal
-shorter than the menu scrolls it.
+shorter than the menu scrolls it (▲ and ▼ in its edges say there is
+more); in one narrower than the menu, keys that do not fit are cut
+(`…`).
 
 **The Help** (leader `?`, or the menu): the whole terminal, every
 command with its keys as bound now (those without a key are left out),
-the find prompt's keys, copy mode's, the mouse, and the commands to run
-from a shell. It scrolls with the arrows, `j` `k`, PageUp and PageDown
+the find prompt's keys, copy mode's, the mouse, the commands to run
+from a shell, and what the commands written with an argument take
+(`select_window`: a number). It scrolls with the arrows, `j` `k`, PageUp and PageDown
 (also Space, `b`, `f`, Ctrl+U, Ctrl+D), Home and End (`g`, `G`), and the
 wheel; `q` or Escape closes it. Long lines go on below.
 

@@ -304,8 +304,11 @@ impl Menu {
                     };
                     frame.fill((r.x as usize + 1, y), (r.w as usize - 2, 1), &st);
                     frame.put_str(x0, y, label, &st, inner);
-                    // The keys at the right, as much as the label leaves.
-                    let room = inner.saturating_sub(width(label) + 2);
+                    // The keys at the right, as much as the label leaves: two
+                    // blanks between, one where that is all the room there is
+                    // (a narrow terminal: "Ctrl+A…" where "Ctrl+A %" fits).
+                    let gap = if width(label) + 2 + width(keys) <= inner { 2 } else { 1 };
+                    let room = inner.saturating_sub(width(label) + gap);
                     let shown = cut_start(keys, room);
                     let kw = width(&shown);
                     let dim = if *enabled && self.selected != Some(k) {

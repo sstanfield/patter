@@ -39,7 +39,17 @@ pub struct Entry {
 
 /// The font directories of this platform, most specific first.
 pub fn default_dirs() -> Vec<PathBuf> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    dirs_from(absolute(std::env::var_os("HOME")), absolute(std::env::var_os("XDG_DATA_HOME")))
+}
+
+/// A directory from an environment variable, if absolute (the XDG base
+/// directory specification ignores a relative one; an empty or relative
+/// `HOME` would name a place under the working directory).
+fn absolute(v: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    v.map(PathBuf::from).filter(|p| p.is_absolute())
+}
+
+fn dirs_from(home: Option<PathBuf>, xdg_data: Option<PathBuf>) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     if cfg!(target_os = "macos") {
         if let Some(h) = &home {
@@ -49,9 +59,7 @@ pub fn default_dirs() -> Vec<PathBuf> {
             ["/Library/Fonts", "/System/Library/Fonts", "/System/Library/Fonts/Supplemental"].map(PathBuf::from),
         );
     } else {
-        let data_home = std::env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .or_else(|| home.as_ref().map(|h| h.join(".local/share")));
+        let data_home = xdg_data.or_else(|| home.as_ref().map(|h| h.join(".local/share")));
         if let Some(d) = data_home {
             dirs.push(d.join("fonts"));
         }
@@ -65,9 +73,11 @@ pub fn default_dirs() -> Vec<PathBuf> {
 
 /// The default index file: `$XDG_CACHE_HOME/patter/fonts.idx` (or `~/.cache`).
 pub fn default_cache_path() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))?;
+    cache_from(absolute(std::env::var_os("XDG_CACHE_HOME")), absolute(std::env::var_os("HOME")))
+}
+
+fn cache_from(xdg_cache: Option<PathBuf>, home: Option<PathBuf>) -> Option<PathBuf> {
+    let base = xdg_cache.or_else(|| home.map(|h| h.join(".cache")))?;
     Some(base.join("patter/fonts.idx"))
 }
 
@@ -294,4 +304,22 @@ pub fn read_file(path: &Path) -> Vec<Entry> {
     // Nameless faces cannot be found by family.
     entries.retain(|e| !e.family.is_empty());
     entries
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A relative `XDG_CACHE_HOME` wrote the font index under the working
+    /// directory, an empty `HOME` too (the fourth review's Later list, by
+    /// the same token as the configuration file's).
+    #[test]
+    fn only_absolute_directories_are_used() {
+        let a = |s: &str| absolute(Some(std::ffi::OsString::from(s)));
+        assert_eq!(cache_from(a("rel"), a("/h")), Some(PathBuf::from("/h/.cache/patter/fonts.idx")));
+        assert_eq!(cache_from(a("/c"), a("/h")), Some(PathBuf::from("/c/patter/fonts.idx")));
+        assert_eq!(cache_from(None, a("")), None);
+        let dirs = dirs_from(a(""), a("rel"));
+        assert!(dirs.iter().all(|d| d.is_absolute()), "{dirs:?}");
+    }
 }

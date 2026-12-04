@@ -135,6 +135,12 @@ impl Cursor<'_> {
                         }
                     }
                 }
+                // A raw control character (other than a tab) is not text in
+                // TOML; written as an escape it is (`\u001b`).
+                c if (c < 0x20 && c != b'\t') || c == 0x7f => {
+                    self.i -= 1;
+                    return self.err(format!("a control character (0x{c:02x}) in a string: write it as \\u{c:04x}"));
+                }
                 c => out.push(c),
             }
         }
@@ -238,6 +244,7 @@ pub fn parse(text: &str) -> (Vec<Entry>, Vec<Problem>) {
     let mut seen: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
     let mut problems = Vec::new();
     let mut section = String::new();
+    let mut sections: std::collections::HashSet<String> = std::collections::HashSet::new();
     for (n, line) in text.lines().enumerate() {
         let mut c = Cursor { s: line.as_bytes(), i: 0, line: n + 1 };
         let r: Result<(), Problem> = (|| {
@@ -256,7 +263,13 @@ pub fn parse(text: &str) -> (Vec<Entry>, Vec<Problem>) {
                 if !c.at_end() {
                     return c.err("unexpected text after the section header");
                 }
-                section = name;
+                section = name.clone();
+                // Twice in a file is a mistake TOML refuses; its keys are
+                // still read as the section's (they would otherwise fall
+                // into the section before).
+                if !sections.insert(name.clone()) {
+                    return Err(Problem { line: n + 1, col: 1, msg: format!("`[{name}]` appears twice in the file") });
+                }
                 return Ok(());
             }
             let key = match c.peek() {
@@ -370,11 +383,27 @@ impl fmt::Display for Report<'_> {
 /// `$XDG_CONFIG_HOME/<program>/<program>.conf` (else under `~/.config`),
 /// and on macOS `~/Library/Application Support/<program>/<program>.conf`.
 pub fn default_paths(program: &str) -> Vec<PathBuf> {
+    paths_from(program, home(), absolute(std::env::var_os("XDG_CONFIG_HOME")))
+}
+
+/// A directory named by an environment variable, if it is one: set, not
+/// empty, and absolute. The XDG base directory specification has a
+/// relative one ignored; an empty or relative `HOME` made a file relative
+/// to the working directory (the fourth review's Later list).
+pub fn absolute(v: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    v.map(PathBuf::from).filter(|p| p.is_absolute())
+}
+
+/// The home directory (`HOME`), if it is an absolute path.
+pub fn home() -> Option<PathBuf> {
+    absolute(std::env::var_os("HOME"))
+}
+
+fn paths_from(program: &str, home: Option<PathBuf>, xdg_config: Option<PathBuf>) -> Vec<PathBuf> {
     let mut v = Vec::new();
-    let home = std::env::var_os("HOME").map(PathBuf::from);
     let file = format!("{program}/{program}.conf");
-    match std::env::var_os("XDG_CONFIG_HOME").filter(|x| !x.is_empty()) {
-        Some(x) => v.push(PathBuf::from(x).join(&file)),
+    match xdg_config {
+        Some(x) => v.push(x.join(&file)),
         None => v.extend(home.as_ref().map(|h| h.join(".config").join(&file))),
     }
     if cfg!(target_os = "macos") {
@@ -543,5 +572,40 @@ mod tests {
     fn paths_follow_xdg_and_the_program() {
         let paths = default_paths("pitter");
         assert!(paths[0].ends_with("pitter/pitter.conf"), "{paths:?}");
+    }
+
+    /// The fourth review's Later list: a repeated `[section]` and raw
+    /// control characters in strings were accepted. Both are problems; the
+    /// repeated section's keys are still its own.
+    #[test]
+    fn a_repeated_section_and_control_characters_are_problems() {
+        let (entries, problems) = parse("[a]\nx = 1\n[b]\ny = 2\n[a]\nz = 3\n");
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert_eq!((problems[0].line, problems[0].msg.as_str()), (5, "`[a]` appears twice in the file"));
+        assert_eq!(
+            entries.iter().map(|e| (e.section.as_str(), e.key.as_str())).collect::<Vec<_>>(),
+            [("a", "x"), ("b", "y"), ("a", "z")]
+        );
+        let (entries, problems) =
+            parse("t = \"a\u{1b}[31m\"\nu = \"tab\there\"\nv = 'del\u{7f}'\nw = \"\\u001b ok\"\n");
+        assert_eq!(problems.iter().map(|p| p.line).collect::<Vec<_>>(), [1, 3], "{problems:?}");
+        assert!(problems[0].msg.contains("\\u001b"), "{}", problems[0].msg);
+        assert_eq!(entries.iter().map(|e| e.key.as_str()).collect::<Vec<_>>(), ["u", "w"]);
+    }
+
+    /// The fourth review's Later list: a relative `XDG_CONFIG_HOME` or an
+    /// empty `HOME` named a file relative to the working directory.
+    #[test]
+    fn only_absolute_directories_name_the_file() {
+        use std::ffi::OsString;
+        let os = |s: &str| Some(OsString::from(s));
+        assert_eq!(absolute(os("")), None);
+        assert_eq!(absolute(os("rel/dir")), None);
+        assert_eq!(absolute(os("/abs")), Some(PathBuf::from("/abs")));
+        let first = |home, xdg| paths_from("p", absolute(home), absolute(xdg)).first().cloned();
+        assert_eq!(first(os("/h"), os("cfg")), Some(PathBuf::from("/h/.config/p/p.conf")), "relative XDG ignored");
+        assert_eq!(first(os("/h"), os("/x")), Some(PathBuf::from("/x/p/p.conf")));
+        assert_eq!(first(os(""), None), None, "no file when HOME is empty");
+        assert_eq!(first(os("h"), None), None, "nor relative");
     }
 }

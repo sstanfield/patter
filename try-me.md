@@ -974,6 +974,11 @@ lists cleared"). In pitter:
 - [ ] With a bar cursor set in your terminal's own settings, attach:
       the shell's cursor is your bar, not a block; vim's insert mode
       still turns it into a bar and back.
+- [ ] pitter in a small terminal (about 24 by 10): leader `m`, the menu
+      fits, ▼ at its bottom; End scrolls to About (▲ at the top); Enter
+      opens it.
+- [ ] Leader `?`, End: the last section lists `select_window`,
+      `resize_*` and `rename_*` with what each takes.
 - [ ] A typo in a setting you had (`escape_time = "x"` where it was 50),
       then reload: the message ends "the value in use stays" and the old
       value stays. The same in patter (`font_size = "14"`: the size does
