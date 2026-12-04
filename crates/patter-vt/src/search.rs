@@ -63,6 +63,8 @@ struct Line {
 pub struct Search {
     text: String,
     needle: Vec<char>,
+    /// The needle's border table ([`borders`]).
+    border: Vec<usize>,
     fold: bool,
     limit: usize,
     /// The grid width the cache was made at (it decides where rows wrap).
@@ -96,6 +98,7 @@ impl Search {
         self.text = text.into();
         self.fold = !text.chars().any(char::is_uppercase);
         self.needle = text.chars().map(|c| if self.fold { lower(c) } else { c }).collect();
+        self.border = borders(&self.needle);
         self.lines.clear();
         self.matches.clear();
         self.starts.clear();
@@ -190,17 +193,12 @@ impl Search {
                     }
                 }
                 line.found.clear();
-                let mut i = 0;
-                while i + n <= chars.len() {
-                    if chars[i..i + n] == self.needle[..] {
-                        let (r0, c0, _) = cells[i];
-                        let (r1, c1, w1) = cells[i + n - 1];
-                        line.found.push(((r0, c0), (r1, c1 + w1)));
-                        i += n;
-                    } else {
-                        i += 1;
-                    }
-                }
+                let found = &mut line.found;
+                occurrences(&chars, &self.needle, &self.border, |i| {
+                    let (r0, c0, _) = cells[i];
+                    let (r1, c1, w1) = cells[i + n - 1];
+                    found.push(((r0, c0), (r1, c1 + w1)));
+                });
                 line.rows.clone_from(&rows);
             }
             line.seen = true;
@@ -218,6 +216,55 @@ impl Search {
             || self.matches.first().copied() != old_first
             || self.matches.last().copied() != old_last
     }
+}
+
+/// For each prefix `needle[..=i]`, the length of its longest proper
+/// prefix that is also its suffix (Knuth, Morris and Pratt's table).
+fn borders(needle: &[char]) -> Vec<usize> {
+    let mut b = alloc::vec![0; needle.len()];
+    let mut k = 0;
+    for i in 1..needle.len() {
+        while k > 0 && needle[i] != needle[k] {
+            k = b[k - 1];
+        }
+        if needle[i] == needle[k] {
+            k += 1;
+        }
+        b[i] = k;
+    }
+    b
+}
+
+/// Calls `f` with the start of each occurrence of `needle` in `hay`, from
+/// the left, none overlapping the one before (after a match the search
+/// goes on at its end). Linear in `hay` (naive matching was quadratic for
+/// a long needle with a long repeated prefix over a long wrapped line);
+/// returns the number of character comparisons it made. `border` is
+/// [`borders`] of `needle`.
+fn occurrences(hay: &[char], needle: &[char], border: &[usize], mut f: impl FnMut(usize)) -> usize {
+    let n = needle.len();
+    let (mut k, mut steps) = (0, 0);
+    if n == 0 {
+        return 0;
+    }
+    for (i, &c) in hay.iter().enumerate() {
+        loop {
+            steps += 1;
+            if c == needle[k] {
+                k += 1;
+                break;
+            }
+            if k == 0 {
+                break;
+            }
+            k = border[k - 1];
+        }
+        if k == n {
+            f(i + 1 - n);
+            k = 0;
+        }
+    }
+    steps
 }
 
 fn lower(c: char) -> char {
@@ -259,4 +306,66 @@ pub(crate) fn push_row(
         chars.push(if fold { lower(c) } else { c });
         cells.push((line, col, w));
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{borders, occurrences};
+    use alloc::vec::Vec;
+
+    /// What naive matching finds: leftmost, then on from the match's end.
+    fn naive(hay: &[char], needle: &[char]) -> Vec<usize> {
+        let (mut out, mut i) = (Vec::new(), 0);
+        while i + needle.len() <= hay.len() {
+            if hay[i..i + needle.len()] == *needle {
+                out.push(i);
+                i += needle.len();
+            } else {
+                i += 1;
+            }
+        }
+        out
+    }
+
+    fn find(hay: &[char], needle: &[char]) -> (Vec<usize>, usize) {
+        let mut out = Vec::new();
+        let steps = occurrences(hay, needle, &borders(needle), |i| out.push(i));
+        (out, steps)
+    }
+
+    /// The same matches as naive matching (non-overlapping, from the left),
+    /// on every haystack and needle over a two-letter alphabet up to a size,
+    /// where repeated prefixes and overlaps are everywhere.
+    #[test]
+    fn the_matches_are_the_naive_ones() {
+        let word =
+            |bits: u32, len: u32| (0..len).map(|i| if bits >> i & 1 == 1 { 'b' } else { 'a' }).collect::<Vec<_>>();
+        for nl in 1..=5 {
+            for nb in 0..1 << nl {
+                let needle = word(nb, nl);
+                for hl in 0..=11 {
+                    for hb in 0..1 << hl {
+                        let hay = word(hb, hl);
+                        assert_eq!(find(&hay, &needle).0, naive(&hay, &needle), "{hay:?} {needle:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// The Later list's case: a needle of 2,000 `a` and a `b`, over a line
+    /// of 200,000 `a` (a long wrapped line). Naive matching compared
+    /// 2,000 characters at each of 200,000 places; now at most two
+    /// comparisons per character of the line.
+    #[test]
+    fn a_long_needle_with_a_long_repeated_prefix_is_linear() {
+        let mut needle = alloc::vec!['a'; 2000];
+        needle.push('b');
+        let mut hay = alloc::vec!['a'; 200_000];
+        let (found, steps) = find(&hay, &needle);
+        assert!(found.is_empty());
+        assert!(steps <= 2 * hay.len(), "{steps} comparisons");
+        hay.extend_from_slice(&needle);
+        assert_eq!(find(&hay, &needle).0, [200_000]);
+    }
 }

@@ -2718,7 +2718,8 @@ The application, packaging, CI:
   synchronized output, and replaces the user's own while attached. Done
   since: D-134.
 - Search: naive matching is quadratic for a long needle with a long common
-  prefix on a huge wrapped line.
+  prefix on a huge wrapped line. Done since: "Search in one pass" in "The
+  Later lists cleared".
 - The launcher list is a deny-list and will miss types; an allow-list of
   what opens in an editor or viewer would not.
 - `conf.rs`: a relative `XDG_CONFIG_HOME` or an empty `HOME` gives a
@@ -4128,6 +4129,19 @@ was laid out when the terminal's window is resized"):
 - An open dialog is fitted again when the window is resized: inside a
   smaller window, saying "(scroll for more)" only while it must. Test
   `a_text_window_follows_the_window_size`.
+
+**Search in one pass** (the third review's list: "naive matching is
+quadratic for a long needle with a long common prefix on a huge wrapped
+line"). `patter-vt`'s search (patter's search bar, pitter's find and copy
+mode) compared the whole needle at every place of a logical line: 2,000
+`a` and a `b` over a wrapped line of 200,000 `a` took 396 million
+comparisons. It is Knuth, Morris and Pratt's matcher now (a table per
+needle, made when the text is set), at most two comparisons per character
+of the line, the same matches (leftmost, none overlapping). Tests in
+`search.rs`: `the_matches_are_the_naive_ones` (every needle up to 5 and
+line up to 11 over two letters) and
+`a_long_needle_with_a_long_repeated_prefix_is_linear` (fails with the
+naive matcher: its count of comparisons).
 
 ## Review (2026-12-01, after M8)
 
