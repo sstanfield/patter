@@ -984,6 +984,20 @@ lists cleared"). In pitter:
       value stays. The same in patter (`font_size = "14"`: the size does
       not jump back to the default).
 
+In patter:
+
+- [ ] Change `background` (or the font) in `patter.conf`, reload from the
+      menu: the menu, the search bar and About open in the new colours
+      and font (they kept the first ones). With the search bar open, its
+      text stays and typing goes on after it.
+- [ ] Cmd+F, type a word on screen several times: `n/m` left of the field;
+      Enter moves the count; a word that is nowhere says `no matches`.
+- [ ] With the bar open, click the terminal: typing goes to the shell
+      and the matches stay highlighted; click the bar and typing goes to
+      it again.
+- [ ] Open About, then make the window small and big again: the window
+      stays inside, its title says "(scroll for more)" only while small.
+
 ## What to send back
 
 For each problem: the item, what happened, and the output of

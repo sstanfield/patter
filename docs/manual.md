@@ -519,8 +519,13 @@ a search bar at the bottom right:
 
 - Matches are highlighted as you type, and the current one is shown in its
   own colour.
+- Left of the field, which match is shown of how many (`3/7`, or
+  `no matches`).
 - Enter goes to the next older match, Shift+Enter to the next newer one.
 - Escape closes the bar.
+- A click on the terminal gives it the keyboard again and leaves the bar
+  open with its matches (select, copy, type); a click on the bar, or Find,
+  goes back to it.
 - Upper-case letters make the search case-sensitive; otherwise case is
   ignored.
 - A match can cross a line that wrapped.
@@ -546,7 +551,8 @@ starts, and when it reloads it.
 menu, the `reload_config` action (not bound by default), or
 `kill -USR1 <pid>` (`pkill -USR1 patter` reloads every window) read the
 file again. Fonts, font size, colours, padding, key bindings, the cursor
-shape and the other settings apply at once. Colours or a cursor shape a
+shape and the other settings apply at once, to the menu, the search bar
+and the windows too (one open at that moment takes them when it closes). Colours or a cursor shape a
 program set (your shell's theme through OSC 4, say) stay as the program
 set them. `scrollback_lines`, `shell`, `term` and `backend` take effect in a new window.
 A line with a mistake keeps the value its setting had (the message ends

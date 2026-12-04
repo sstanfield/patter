@@ -252,6 +252,7 @@ impl Term {
         let ms = self.search.matches();
         let at = ms.iter().rposition(|m| m.start.0 < bottom).or_else(|| ms.len().checked_sub(1));
         self.search.set_current(at);
+        self.show_search_count();
         self.show_current_match();
     }
 
@@ -262,12 +263,23 @@ impl Term {
         if self.search.current().is_none() {
             self.search.set_current(self.search.matches().len().checked_sub(1));
         }
+        self.show_search_count();
         self.dirty = true;
+    }
+
+    /// The search bar's count: the current match of how many (as pitter's
+    /// find prompt says it).
+    fn show_search_count(&mut self) {
+        let text = search_count(self.search.text(), self.search.current(), self.search.matches().len());
+        if let Some(p) = &mut self.popups {
+            p.set_search_count(&text);
+        }
     }
 
     /// Enter: the next older match (Shift: newer), wrapping around.
     fn search_step(&mut self, newer: bool) {
         self.search.step(newer);
+        self.show_search_count();
         self.show_current_match();
     }
 
@@ -545,10 +557,29 @@ fn paste_question(text: &str) -> Option<(usize, String)> {
     Some((lines.len(), message.join("\n")))
 }
 
+/// What the search bar's count says for `text`, match `current` of `n`.
+fn search_count(text: &str, current: Option<usize>, n: usize) -> String {
+    match current {
+        _ if text.is_empty() => String::new(),
+        _ if n == 0 => String::from("no matches"),
+        Some(i) => format!("{}/{n}", i + 1),
+        None => n.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{MenuEntry, MenuItem, menu_entries, menu_items, paste_question};
+    use super::{MenuEntry, MenuItem, menu_entries, menu_items, paste_question, search_count};
     use crate::config::Config;
+
+    /// D-137: the search bar's count, as pitter's find prompt says it.
+    #[test]
+    fn the_search_count() {
+        assert_eq!(search_count("", None, 0), "");
+        assert_eq!(search_count("x", None, 0), "no matches");
+        assert_eq!(search_count("x", Some(2), 7), "3/7");
+        assert_eq!(search_count("x", None, 7), "7");
+    }
 
     /// The context menu: Copy is always in it, dimmed while nothing is
     /// selected; each entry shows the key bound to it now (the user's

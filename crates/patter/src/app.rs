@@ -101,6 +101,11 @@ pub struct Setup {
     pub child_is_program: bool,
 }
 
+/// The popups' colours, from the terminal's.
+fn popup_theme(cfg: &Config) -> Theme {
+    Theme { background: cfg.colors.background, foreground: cfg.colors.foreground, accent: cfg.colors.selection }
+}
+
 #[derive(Default)]
 struct Stats {
     since: Option<Instant>,
@@ -255,11 +260,7 @@ impl Term {
                 s.fontset.fallback.len()
             );
         }
-        let theme = Theme {
-            background: s.cfg.colors.background,
-            foreground: s.cfg.colors.foreground,
-            accent: s.cfg.colors.selection,
-        };
+        let theme = popup_theme(&s.cfg);
         // The UI uses the terminal's own fonts (Turbo Ferret reads the first
         // face of a collection: for a regular face further in, the UI shows
         // the file's first face).
@@ -514,7 +515,8 @@ impl Term {
         };
         let mut cfg = cfg;
         let mut font_problem = None;
-        if !same_fonts(&cfg, &self.cfg) {
+        let fonts_changed = !same_fonts(&cfg, &self.cfg);
+        if fonts_changed {
             match crate::fonts::load_set(&cfg, self.cli_font.as_deref()) {
                 Ok(set) => self.fontset = set,
                 Err(e) => {
@@ -531,6 +533,14 @@ impl Term {
         self.keyboard.set_option_as_alt(cfg.option_as_alt());
         self.cfg = cfg;
         self.reload_fonts();
+        // The popups take the new fonts and colours (D-136).
+        let theme = popup_theme(&self.cfg);
+        let (font, fallback) = (self.fontset.regular.clone(), self.fontset.fallback.clone());
+        if let Some(p) = &mut self.popups
+            && (fonts_changed || p.theme() != theme)
+        {
+            p.restyle(font, fallback, theme);
+        }
         self.request_frame();
         match (problems, font_problem) {
             (Some((file, mut lines)), f) => {
@@ -714,7 +724,8 @@ impl Term {
 
     /// Looks for a link under the pointer while the link modifier is held.
     fn update_hover(&mut self) {
-        let popup = self.popups.as_ref().is_some_and(Popups::is_open);
+        // A menu or a question over the terminal; the search bar is beside it.
+        let popup = self.popups.as_ref().is_some_and(Popups::is_modal);
         let hover = if Self::link_modifier(self.mods) && !popup && !self.gestures.selecting() {
             self.link_at(self.pointer)
         } else {

@@ -316,7 +316,7 @@ pub enum UiEvent {
 }
 
 /// Colors for the skin, from the terminal's.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Theme {
     /// The terminal's background.
     pub background: Rgb,
@@ -419,7 +419,16 @@ pub struct Popups {
     menu: Option<WidgetId>,
     search: Option<WidgetId>,
     search_text: String,
+    /// Beside the search bar: which match is current, of how many.
+    search_count: Option<WidgetId>,
+    /// The search bar has the keys; a click on the terminal gives them back
+    /// to it (the bar stays, its matches shown), a click on the bar takes
+    /// them again.
+    search_focus: bool,
     dialog: Option<(WidgetId, Dialog)>,
+    /// The open dialog's title and text, to fit it again when the window
+    /// is resized.
+    shown: (String, String),
     /// Questions waiting for the open one to be answered.
     queued: VecDeque<Question>,
     scale: f32,
@@ -439,6 +448,11 @@ pub struct Popups {
     fallback: Rc<Vec<Fallback>>,
     /// Which fallbacks were added to the UI.
     added: Vec<bool>,
+    /// The colours the skin was made with.
+    theme: Theme,
+    /// New fonts and colours from a reload, waiting for the open menu or
+    /// message window to close ([`Popups::restyle`]).
+    restyled: Option<(FontData, Vec<Fallback>, Theme)>,
 }
 
 /// How long after it appears a question that a program caused takes no
@@ -517,6 +531,7 @@ elements\n\
 \tTBButton.focused\n\t\tbackground-color {accent}\n\t\tpadding 4 12\n\
 \tTBEditField\n\t\tbackground-color {field}\n\t\tpadding 4 6\n\
 \tTBEditField.selection\n\t\tbackground-color {accent}\n\
+\tPatterCount\n\t\tbackground-color {line}\n\t\tpadding 4 8\n\
 \tTBWindow\n\t\tbackground-color {panel}\n\t\tpadding 10\n\
 \tTBWindow.mover\n\t\tbackground-color {line}\n\t\tpadding 3 8\n\
 \tTBPopupWindow\n\t\tbackground-color {panel}\n\t\tpadding 3\n\
@@ -615,7 +630,10 @@ impl Popups {
             menu: None,
             search: None,
             search_text: String::new(),
+            search_count: None,
+            search_focus: false,
             dialog: None,
+            shown: (String::new(), String::new()),
             queued: VecDeque::new(),
             scale: 0.0,
             start: Instant::now(),
@@ -626,9 +644,46 @@ impl Popups {
             main: font,
             fallback,
             added,
+            theme,
+            restyled: None,
         };
         p.resize(size, scale);
         p
+    }
+
+    /// New fonts or colours (a configuration reload): the UI is made again
+    /// with them (they were the ones from the start, D-136). An open menu or
+    /// message window is left as it is and the change waits for it to close
+    /// (made again, it would vanish under the user); an open search bar is
+    /// opened again with its text.
+    pub fn restyle(&mut self, font: FontData, fallback: Vec<Fallback>, theme: Theme) {
+        self.restyled = Some((font, fallback, theme));
+        self.apply_restyle();
+    }
+
+    fn apply_restyle(&mut self) {
+        if self.menu.is_some() || self.dialog.is_some() {
+            return;
+        }
+        let Some((font, fallback, theme)) = self.restyled.take() else { return };
+        let vp = self.ui.viewport();
+        let mut new = Popups::new(font, fallback, theme, self.scale, (vp.w.max(0) as u32, vp.h.max(0) as u32));
+        new.animate = self.animate;
+        if self.search.is_some() {
+            let text = std::mem::take(&mut self.search_text);
+            new.open_search(&text);
+            new.search_focus = self.search_focus;
+            if let Some(c) = self.search_count.and_then(|c| self.ui.get::<TextField>(c)) {
+                let count = c.text.clone();
+                new.set_search_count(&count);
+            }
+        }
+        *self = new;
+    }
+
+    /// The colours the popups are drawn in.
+    pub fn theme(&self) -> Theme {
+        self.theme
     }
 
     /// The window's size (framebuffer pixels) or scale changed.
@@ -643,6 +698,15 @@ impl Popups {
         self.ui.set_viewport(Size::new(size.0 as i32, size.1 as i32));
         if let Some(f) = self.search {
             self.place_search(f);
+        }
+        // An open dialog fits the new size (About and Help kept their first
+        // size and place: cut off by a smaller window, D-137).
+        if let Some((w, d)) = self.dialog
+            && self.ui.exists(w)
+        {
+            let (title, message) = std::mem::take(&mut self.shown);
+            self.widen_message(w, d, &title, &message);
+            self.shown = (title, message);
         }
     }
 
@@ -708,15 +772,23 @@ impl Popups {
 
     /// Opens (or focuses) the search bar at the bottom, with `text`.
     pub fn open_search(&mut self, text: &str) {
+        self.search_focus = true;
         if let Some(f) = self.search {
             self.ui.set_focus(f);
             return;
         }
         let root = self.ui.root();
+        let count =
+            self.open(|ui| ui.add(root, TextField { text: String::new(), align: TextAlign::Right, squeezable: false }));
+        self.ui.set_skin(count, tbid!("PatterCount"));
+        self.search_count = Some(count);
         let f = self.open(|ui| ui.add(root, EditField::default()));
         self.ui.with_widget::<EditField, _>(f, |e, cx| e.set_placeholder(cx, "Find in scrollback"));
         self.cover(text);
-        self.ui.set_text(f, text);
+        // The caret after the text: typing goes on from it (it was before
+        // it, and typing went in front).
+        self.ui
+            .with_widget::<EditField, _>(f, |e, cx| e.set_text_and_caret(cx, text, turbo_ferret::edit::CaretPos::End));
         self.search_text = text.to_string();
         let q = self.events.clone();
         self.ui.on_event(f, move |_, ev| match (ev.kind, ev.special) {
@@ -743,6 +815,24 @@ impl Popups {
         let ph = self.ui.preferred_size(f, SizeConstraints::NONE).pref.h;
         let width = (w / 2).max((320.0 * self.scale) as i32).min(w);
         self.ui.set_rect(f, Rect::new(w - width, h - ph, width, ph));
+        // The count to its left, as wide as its text (nothing without one).
+        if let Some(c) = self.search_count {
+            let has = self.ui.get::<TextField>(c).is_some_and(|t| !t.text.is_empty());
+            let cw = if has { self.ui.preferred_size(c, SizeConstraints::NONE).pref.w.min(w - width) } else { 0 };
+            self.ui.set_rect(c, Rect::new(w - width - cw, h - ph, cw, ph));
+        }
+    }
+
+    /// What the search bar's count says: `3/7`, `no matches`, or nothing.
+    pub fn set_search_count(&mut self, text: &str) {
+        let Some(c) = self.search_count else { return };
+        if self.ui.get::<TextField>(c).is_some_and(|t| t.text == text) {
+            return;
+        }
+        self.ui.set_text(c, text);
+        if let Some(f) = self.search {
+            self.place_search(f);
+        }
     }
 
     /// Closes the search bar.
@@ -750,6 +840,10 @@ impl Popups {
         if let Some(f) = self.search.take() {
             self.ui.remove(f);
         }
+        if let Some(c) = self.search_count.take() {
+            self.ui.remove(c);
+        }
+        self.search_focus = false;
     }
 
     /// Asks `d` in a message window: `ok` and `cancel` are the button labels
@@ -799,6 +893,7 @@ impl Popups {
             self.widen_message(w, d, title, message);
         }
         self.dialog = w.map(|w| (w, d));
+        self.shown = (title.to_string(), message.to_string());
         // A press under way now is not an answer to this (see `too_soon`).
         self.shown_ms = self.now_ms();
         self.press_ignored = d == Dialog::ClipboardRead;
@@ -811,10 +906,17 @@ impl Popups {
     /// that it scrolls.
     fn widen_message(&mut self, win: WidgetId, d: Dialog, title: &str, message: &str) {
         let Some(text) = message_text(&self.ui, win) else { return };
-        let px = UI_FONT_PX * self.scale;
-        let chars = message.lines().chain([title]).map(|l| l.chars().count()).max().unwrap_or(0);
+        // Fitted with its own title (a resize may find "scroll for more").
+        self.ui.set_text(win, title);
+        // The longest line as the UI's font draws it (with its fallbacks:
+        // CJK is two cells), and two widths of a character to spare. It was
+        // an estimate from the number of characters, too narrow for wide
+        // ones and too wide for a narrow font.
+        let font = self.ui.default_font();
+        let measured = message.lines().chain([title]).map(|l| self.ui.text_width(font, l)).max().unwrap_or(0);
+        let spare = 2 * self.ui.text_width(font, "M");
         let vp = self.ui.viewport();
-        let width = ((chars as f32 + 2.0) * px * 0.62).round() as i32;
+        let width = measured + spare;
         let width = width.min(vp.w * 9 / 10);
         let lp = turbo_ferret::LayoutParams { pref_w: Some(width), min_w: Some(width), ..Default::default() };
         self.ui.set_layout_params(text, Some(lp));
@@ -936,6 +1038,11 @@ impl Popups {
             self.after_input();
             return Some(true); // modal
         }
+        // The search bar without the keys (the terminal was clicked): they
+        // are the terminal's.
+        if self.dialog.is_none() && self.search.is_some() && !self.search_focus {
+            return None;
+        }
         // Shortcuts in the search field: Cmd (macOS) or Ctrl with a letter.
         let chord = if cfg!(target_os = "macos") { m.logo } else { m.ctrl };
         if chord && let KeyCode::Char(c) = key {
@@ -980,6 +1087,9 @@ impl Popups {
         if self.dialog() == Some(Dialog::ClipboardRead) {
             return true; // see `key`: typing does not answer this one
         }
+        if self.dialog.is_none() && self.search.is_some() && !self.search_focus {
+            return false;
+        }
         if self.ui.focused().is_some() && self.menu.is_none() {
             self.ui.set_time(self.now_ms());
             self.ui.key(Some(ch), SpecialKey::None, mods(m), true);
@@ -1015,6 +1125,15 @@ impl Popups {
         self.ui.set_time(now_ms);
         let hit = self.ui.pointer_down(Point::new(at.0 as i32, at.1 as i32), u32::from(clicks.max(1)), mods(m));
         self.after_input();
+        // A click on the search bar gives it the keys; one on the terminal
+        // gives them to the terminal (Turbo Ferret keeps the field focused:
+        // which way keys go is decided here, in `key` and `text`).
+        if self.search.is_some() && !was_modal {
+            self.search_focus = hit;
+            if let Some(f) = self.search.filter(|_| hit) {
+                self.ui.set_focus(f);
+            }
+        }
         hit || was_modal
     }
 
@@ -1095,6 +1214,7 @@ impl Popups {
         {
             self.show(&q);
         }
+        self.apply_restyle();
         events
     }
 
@@ -1204,6 +1324,114 @@ mod tests {
         assert_eq!(p.key(KeyCode::Char('q'), none, None), None, "closed: keys go to the terminal again");
     }
 
+    /// D-136: a reload's colours and fonts reach the popups (they kept the
+    /// ones from the start). An open menu is left alone until it closes;
+    /// an open search bar comes back with its text and keys.
+    #[test]
+    fn a_reload_restyles_the_popups() {
+        let none = Mods::default();
+        let other =
+            Theme { background: Rgb::new(1, 2, 3), foreground: Rgb::new(200, 200, 200), accent: Rgb::new(9, 9, 99) };
+        let mut p = popups();
+        assert_eq!(p.theme(), theme());
+        p.restyle(font(), Vec::new(), other);
+        assert_eq!(p.theme(), other, "nothing open: at once");
+        // The search bar, open: again, with its text, and typing goes on.
+        p.open_search("ab");
+        p.restyle(font(), Vec::new(), theme());
+        assert_eq!(p.theme(), theme());
+        assert!(p.is_open());
+        assert_eq!(p.key(KeyCode::Char('c'), none, None), Some(false));
+        assert!(p.text('c', none));
+        let ev = p.take_events();
+        assert!(ev.contains(&UiEvent::SearchText("abc".into())), "{ev:?}");
+        p.close_search();
+        // A menu open: the change waits for it to close.
+        p.open_menu((20.0, 20.0), &plain(&[MenuItem::Copy, MenuItem::Paste]));
+        p.paint_at(0);
+        p.restyle(font(), Vec::new(), other);
+        assert_eq!(p.theme(), theme(), "the open menu stays as it is");
+        p.key(KeyCode::Down, none, None);
+        p.key(KeyCode::Enter, none, None);
+        assert!(!p.take_events().is_empty());
+        assert_eq!(p.theme(), other, "applied once it closed");
+    }
+
+    /// D-137: a click on the terminal gives it the keys while the search
+    /// bar stays open (with its count); a click on the bar takes them back.
+    #[test]
+    fn a_click_on_the_terminal_takes_the_keys_from_the_search_bar() {
+        let none = Mods::default();
+        let mut p = popups();
+        p.open_search("");
+        p.set_search_count("2/5");
+        let count = p.search_count.unwrap();
+        let field = p.search.unwrap();
+        let (c, f) = (p.ui.rect(count), p.ui.rect(field));
+        assert!(c.w > 0 && c.x + c.w == f.x && c.y == f.y, "the count left of the field: {c:?} {f:?}");
+        assert_eq!(p.key(KeyCode::Char('a'), none, None), Some(false), "the bar's");
+        assert!(p.text('a', none));
+        // The terminal, above the bar.
+        assert!(!p.pointer_down((50.0, 50.0), 1, none), "the terminal's click");
+        p.pointer_up((50.0, 50.0), none);
+        assert!(p.is_open(), "the bar stays");
+        assert_eq!(p.key(KeyCode::Char('b'), none, None), None, "keys are the terminal's");
+        assert!(!p.text('b', none));
+        assert_eq!(p.key(KeyCode::Escape, none, None), None, "Escape too");
+        // The bar again.
+        let at = ((f.x + 10) as f32, (f.y + f.h / 2) as f32);
+        assert!(p.pointer_down(at, 1, none));
+        p.pointer_up(at, none);
+        assert_eq!(p.key(KeyCode::Char('c'), none, None), Some(false));
+        assert!(p.text('c', none));
+        let ev = p.take_events();
+        assert!(ev.contains(&UiEvent::SearchText("ac".into())), "{ev:?}");
+        // No count: no room taken.
+        p.set_search_count("");
+        assert_eq!(p.ui.rect(count).w, 0);
+    }
+
+    /// D-137: a message window is as wide as its text drawn, not as an
+    /// estimate from its number of characters: wide characters (two cells
+    /// each) get a window twice as wide.
+    #[test]
+    fn a_message_window_is_as_wide_as_its_text() {
+        let width = |message: &str| {
+            let mut p = Popups::new(font(), vec![test_font("PatterTestCJK.ttf").into()], theme(), 1.0, (1600, 600));
+            p.set_animate(false);
+            p.ask(Dialog::CloseRunning, "t", message, "OK", None);
+            let (w, _) = p.dialog.unwrap();
+            let text = message_text(&p.ui, w).unwrap();
+            p.ui.rect(text).w
+        };
+        let narrow = width("abcdefghijklmnop");
+        let wide = width("漢字漢字漢字漢字漢字漢字漢字漢字");
+        assert!(wide > narrow * 3 / 2, "wide characters take their room: {wide} vs {narrow}");
+    }
+
+    /// D-137: About and Help fit the window again when it is resized: in it
+    /// when it shrinks (they kept their first size and place), saying they
+    /// scroll only while they do.
+    #[test]
+    fn a_text_window_follows_the_window_size() {
+        let mut p = popups();
+        p.resize((1200, 900), 1.0);
+        let text: String = (0..30).map(|i| format!("line {i} of the help\n")).collect();
+        p.show_text(Dialog::Help, "Help", &text, None);
+        let (w, _) = p.dialog.unwrap();
+        let title = |p: &Popups| p.ui.text(w).map(str::to_string);
+        let big = p.ui.rect(w);
+        assert_eq!(title(&p).as_deref(), Some("Help"));
+        p.resize((400, 300), 1.0);
+        let small = p.ui.rect(w);
+        assert!(small.x >= 0 && small.y >= 0 && small.x + small.w <= 400 && small.y + small.h <= 300, "{small:?}");
+        assert!(small.h < big.h);
+        assert_eq!(title(&p).as_deref(), Some("Help (scroll for more)"));
+        p.resize((1200, 900), 1.0);
+        assert_eq!(p.ui.rect(w), big, "back as it was");
+        assert_eq!(title(&p).as_deref(), Some("Help"));
+    }
+
     /// The context menu: arrows and Enter choose; a press outside closes it
     /// and is not passed on.
     #[test]
@@ -1293,6 +1521,7 @@ mod tests {
         golden("ui_context_menu", &mut p);
         let mut p = popups();
         p.open_search("crates");
+        p.set_search_count("1/1");
         golden("ui_search_bar", &mut p);
         let mut p = popups();
         p.ask(Dialog::CloseRunning, "Close patter?", "A program is still running.", "Close", Some("Cancel"));

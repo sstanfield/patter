@@ -944,7 +944,8 @@ passed on). The test now checks the answer, not only that text is accepted.
 
 Not done: a match count in the search bar; clicking the terminal does not
 take the focus from the search field (Esc does); message windows are sized
-by an estimate of the text width (monospace font).
+by an estimate of the text width (monospace font). (All three done since:
+D-137.)
 
 ## Turbo Ferret font work (2026-12-01, before M7)
 
@@ -1343,7 +1344,8 @@ otherwise), and hands the terminal new options through
 configured value only if it still had the old one, so what a program set
 (Steve's shell sets its palette with OSC 4) stays. The scrollback size
 and limits apply to new windows. Problems show as at start; an unreadable
-file changes nothing. Not reloaded: the popups' skin colors (built once).
+file changes nothing. Not reloaded: the popups' skin colors (built once;
+done since, D-136).
 Checked live: a background color changed and SIGUSR1 sent from the child,
 the screenshot shows the new color.
 
@@ -1790,7 +1792,7 @@ Later, noted and not done:
   `print` calls per sequence. Writing the cells directly per row would
   bring it to the ASCII path's 80 ms.
 - A configuration reload does not reach the popups (their colors and
-  fonts are from the start).
+  fonts are from the start). (Done since: D-136.)
 - X11 PRIMARY: a late answer to a read that timed out is taken as the
   answer to the next read.
 - Not confirmed on Linux then (no machine here): D-80, the X11 PRIMARY
@@ -1892,7 +1894,8 @@ window, a tall one and one too small; golden `ui_context_menu_low`),
 Not done: the window stays as it was laid out when the terminal's window
 is resized under it; the popups still do not follow a configuration reload
 (the "Later" list above), so a reloaded key binding shows in the menu and
-in Help (both are built when opened) but new colors do not.
+in Help (both are built when opened) but new colors do not. (Both done
+since: D-136, D-137.)
 
 ## The multiplexer, pitter (2026-12-02; P0 to P7 done)
 
@@ -4090,6 +4093,41 @@ and its keys are still read as its own (else they would fall into the
 section above). A raw control character other than a tab in a string is
 a problem that says how to write it (`\u001b`). Test: `conf.rs`'s
 `a_repeated_section_and_control_characters_are_problems`.
+
+**D-136 The popups follow a reload** (M6's and the third review's lists:
+"a configuration reload does not reach the popups"). Turbo Ferret's skin
+and fonts are loaded once with the `Ui`; a reload whose fonts or colours
+changed now makes the popups again (`Popups::restyle`). A menu or a
+question open at that moment stays as it is and the change waits for it
+to close (made again under the user, it would vanish); an open search bar
+is opened again with its text, its count and its focus. Found on the
+way: the search bar opened with text (Find again) put the caret before
+it, so typing went in front; it goes after it now. Test:
+`a_reload_restyles_the_popups` (the theme before and after, the search
+bar's text typed on, the menu left alone until it closes).
+
+**D-137 The search bar counts, gives the keys back, and windows fit**
+(M6's "Not done" and D-129's sibling in patter: "the window stays as it
+was laid out when the terminal's window is resized"):
+- A count left of the search field, as pitter's find prompt says it:
+  `3/7`, `no matches`, nothing while the field is empty. Golden
+  `ui_search_bar`; test `the_search_count`.
+- A click on the terminal gives it the keys (and Escape) while the bar
+  stays open with its matches; a click on the bar, or Find, takes them
+  back. Turbo Ferret keeps the field focused: `Popups` decides where keys
+  go (`search_focus`). Links hover with the bar open (only a menu or a
+  question stops them now). Test
+  `a_click_on_the_terminal_takes_the_keys_from_the_search_bar`.
+- A message window, About and Help are as wide as their longest line as
+  the UI's font draws it (`Ui::text_width`, with its fallbacks), not an
+  estimate from the number of characters (too narrow for CJK, too wide
+  for a narrow font). Test `a_message_window_is_as_wide_as_its_text`
+  (fails with the estimate: the same width for sixteen wide characters
+  as for sixteen narrow ones); goldens `ui_message`, `ui_about`,
+  `ui_help`, `ui_help_small*` a few pixels narrower.
+- An open dialog is fitted again when the window is resized: inside a
+  smaller window, saying "(scroll for more)" only while it must. Test
+  `a_text_window_follows_the_window_size`.
 
 ## Review (2026-12-01, after M8)
 
