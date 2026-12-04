@@ -61,6 +61,8 @@ pub(crate) fn reflow(
     let mut out = Vec::with_capacity(rows.len());
     let mut moved = points.to_vec();
     let mut line: Vec<Line> = Vec::new();
+    // `wrap_line`'s row of cells.
+    let mut buf = Vec::new();
     let mut first = 0;
     for (i, row) in rows.into_iter().enumerate() {
         let wrapped = row.wrapped();
@@ -90,19 +92,15 @@ pub(crate) fn reflow(
             }
             out.push(l);
         } else {
-            wrap_line(&line, cells, old, first, cols, points, &mut moved, &mut out, ids);
-            for mut l in line.drain(..) {
-                cells.release(&mut l);
-            }
+            wrap_line(&mut line, cells, &mut buf, old, first, cols, points, &mut moved, &mut out, ids);
+            line.clear();
         }
         first = i + 1;
     }
     if !line.is_empty() {
         // The last row was wrapped (nothing after it): a line all the same.
-        wrap_line(&line, cells, old, first, cols, points, &mut moved, &mut out, ids);
-        for mut l in line.drain(..) {
-            cells.release(&mut l);
-        }
+        wrap_line(&mut line, cells, &mut buf, old, first, cols, points, &mut moved, &mut out, ids);
+        line.clear();
     }
     points.copy_from_slice(&moved);
     out
@@ -131,11 +129,18 @@ fn fill_of(row: Row<'_>, old: usize) -> Cell {
 }
 
 /// One logical line: `line` are its rows, the first being row `first` of
-/// the input.
+/// the input. Each is released once its cells are placed (its line keeps
+/// its side table for what was placed from it).
+///
+/// The cells are read from the rows as they are placed, and each row's
+/// given back once passed: a line as long as the scrollback (a file with no
+/// newline, 30 million cells at 300 columns) made a copy of every cell
+/// first, 24 bytes each, beside both the old rows and the new.
 #[allow(clippy::too_many_arguments)]
 fn wrap_line(
-    line: &[Line],
+    line: &mut [Line],
     store: &mut Cells,
+    buf: &mut Vec<Cell>,
     old: usize,
     first: usize,
     cols: usize,
@@ -144,13 +149,14 @@ fn wrap_line(
     out: &mut Vec<Line>,
     ids: &mut u64,
 ) {
-    // The line's cells: (row in `line`, cell), and where each row starts.
-    let mut cells: Vec<(usize, Cell)> = Vec::new();
+    // How many cells each row gives the line, and where each row starts.
+    let mut counts = Vec::with_capacity(line.len());
     let mut starts = Vec::with_capacity(line.len());
+    let mut len = 0;
     let mut fill = Cell::DEFAULT;
     for (k, l) in line.iter().enumerate() {
         let row = Row::new(store, l);
-        starts.push(cells.len());
+        starts.push(len);
         // A row wrapped onward is all text, to the old width (erased cells
         // in it are blanks, stored or not)...
         let mut n = old;
@@ -163,12 +169,20 @@ fn wrap_line(
             n = row.cells().iter().rposition(|c| !blank(c)).map_or(0, |i| i + 1);
             fill = fill_of(row, old);
         }
-        // The padding mark belongs to the old layout: a marked cell moved
-        // inside a row (DCH) is text now, and the new layout marks its own.
-        let unmarked = |c: Cell| Cell { attrs: Attrs(c.attrs.0 & !Attrs::WRAP_PAD), ..c };
-        cells.extend((0..n).map(|c| (k, unmarked(row.cell(c)))));
+        counts.push(n);
+        len += n;
     }
-    let len = cells.len();
+    // The padding mark belongs to the old layout: a marked cell moved
+    // inside a row (DCH) is text now, and the new layout marks its own.
+    let unmarked = |cell: Cell| Cell { attrs: Attrs(cell.attrs.0 & !Attrs::WRAP_PAD), ..cell };
+    // The place after `(k, c)`, past rows that give nothing.
+    let after = |(mut k, mut c): (usize, usize)| {
+        c += 1;
+        while k < counts.len() && c >= counts[k] {
+            (k, c) = (k + 1, 0);
+        }
+        (k, c)
+    };
     // Offsets of the points on this line.
     let offsets: Vec<(usize, usize)> = points
         .iter()
@@ -188,15 +202,38 @@ fn wrap_line(
     let mut new = Line::new(next_id(ids));
     let mut col = 0;
     let mut i = 0;
+    // Where cell `i` is, and the rows before it already given back.
+    let mut place = (counts.iter().position(|&n| n > 0).unwrap_or(counts.len()), 0);
+    let mut released = 0;
+    // The cells of the row being placed, read at once (one row's worth).
+    let mut buf_row = usize::MAX;
     // The next mark to place: they are in order of `at` (a pass over all
     // of them per cell made one long line with a mark on each row
     // quadratic: seconds to resize).
     let mut next_mark = 0;
     while i < len {
-        let mut row = RowMut { line: &mut new, cells: store, cols };
-        let (k, mut cell) = cells[i];
-        let src = &line[k];
-        let pair = cell.is_wide() && cells.get(i + 1).is_some_and(|(_, c)| c.is_spacer());
+        let k = place.0;
+        if buf_row != k {
+            // Rows wholly placed: their cells back to the store, for the
+            // new rows to take.
+            while released < k {
+                store.release(&mut line[released]);
+                released += 1;
+            }
+            let row = Row::new(store, &line[k]);
+            let stored = row.cells();
+            buf.clear();
+            buf.extend(stored[..counts[k].min(stored.len())].iter().map(|&c| unmarked(c)));
+            buf.resize(counts[k], Cell::DEFAULT);
+            buf_row = k;
+        }
+        let mut cell = buf[place.1];
+        let next = if place.1 + 1 < buf.len() { (k, place.1 + 1) } else { after(place) };
+        let following = (i + 1 < len).then(|| {
+            let c = if next.0 == k { buf[next.1] } else { unmarked(Row::new(store, &line[next.0]).cell(next.1)) };
+            (next.0, c)
+        });
+        let pair = cell.is_wide() && following.is_some_and(|(_, c)| c.is_spacer());
         if cell.is_spacer() || (cell.is_wide() && !pair) {
             // Half of a pair cut by an earlier resize: a blank.
             cell = Cell::blank(cell.bg);
@@ -207,6 +244,8 @@ fn wrap_line(
             cell = Cell::blank(cell.bg);
             w = 1;
         }
+        let src = &line[k];
+        let mut row = RowMut { line: &mut new, cells: store, cols };
         if col + w > cols {
             if col < cols {
                 // The cell left over is padding.
@@ -232,7 +271,7 @@ fn wrap_line(
         }
         if w == 2 {
             row.put_from(col, src, cell);
-            let (k2, spacer) = cells[i + 1];
+            let (k2, spacer) = following.expect("a pair has its second half");
             row.put_from(col + 1, &line[k2], spacer);
         } else {
             let mut c = cell;
@@ -243,6 +282,11 @@ fn wrap_line(
         }
         col += w;
         i += if pair { 2 } else { 1 };
+        place = match pair {
+            true if next.0 == k && next.1 + 1 < buf.len() => (k, next.1 + 1),
+            true => after(next),
+            false => next,
+        };
     }
     let here = out.len();
     let mut row = RowMut { line: &mut new, cells: store, cols };
@@ -266,4 +310,7 @@ fn wrap_line(
         }
     }
     out.push(new);
+    for l in &mut line[released..] {
+        store.release(l);
+    }
 }

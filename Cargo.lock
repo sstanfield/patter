@@ -203,7 +203,7 @@ dependencies = [
 
 [[package]]
 name = "patter"
-version = "0.5.22"
+version = "0.5.23"
 dependencies = [
  "patter-font",
  "patter-keys",
@@ -373,7 +373,7 @@ dependencies = [
 
 [[package]]
 name = "pitter"
-version = "0.7.8"
+version = "0.7.9"
 dependencies = [
  "patter-mux",
  "patter-pty",

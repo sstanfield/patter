@@ -214,6 +214,53 @@ const TITLE_STACK_MAX: usize = 10;
 const IGNORED_KINDS_MAX: usize = 64;
 /// An OSC 8 `id` is kept to this many bytes (cut at a character boundary).
 const LINK_ID_MAX: usize = 256;
+/// What the OSC 8 links alive in a terminal may take, their text and what
+/// each costs besides (`LINK_OVERHEAD`); more are refused (D-141). A day of
+/// `ls --hyperlink` in a full scrollback takes some 20 MB.
+const LINK_BUDGET: usize = 32 << 20;
+const LINK_OVERHEAD: usize = 64;
+
+/// The OSC 8 links a terminal made that may still be alive, and what they
+/// take. A link lives as long as a cell (or the pen) holds it; it is not
+/// told when it dies, so the dead are found when the budget looks spent,
+/// and no more often than input pays for: a prune that leaves the budget
+/// all but full waits for a quarter of it in refused links before the next.
+#[derive(Default)]
+struct LinkBudget {
+    links: Vec<(alloc::sync::Weak<Hyperlink>, usize)>,
+    /// What `links` take, the dead included until the next prune.
+    bytes: usize,
+    /// The last prune left the budget nearly full.
+    full: bool,
+    /// Refused since then.
+    refused: usize,
+}
+
+impl LinkBudget {
+    /// Whether `link` may be made (and then it is counted).
+    fn admit(&mut self, link: &Arc<Hyperlink>) -> bool {
+        let size = link.uri.len() + link.id.as_ref().map_or(0, String::len) + LINK_OVERHEAD;
+        if self.bytes + size > LINK_BUDGET {
+            if self.full {
+                self.refused += size;
+                if self.refused < LINK_BUDGET / 4 {
+                    return false;
+                }
+            }
+            self.links.retain(|(l, _)| l.strong_count() > 0);
+            self.bytes = self.links.iter().map(|&(_, n)| n).sum();
+            self.refused = 0;
+            self.full = self.bytes > LINK_BUDGET - LINK_BUDGET / 8;
+            if self.full || self.bytes + size > LINK_BUDGET {
+                self.full = true;
+                return false;
+            }
+        }
+        self.links.push((Arc::downgrade(link), size));
+        self.bytes += size;
+        true
+    }
+}
 
 /// The terminal emulator core.
 ///
@@ -263,6 +310,7 @@ struct State {
     seen_cursor: Option<CursorView>,
     seen_offset: usize,
     stats: Stats,
+    links: LinkBudget,
 }
 
 impl core::fmt::Debug for Terminal {
@@ -312,6 +360,7 @@ impl Terminal {
             seen_cursor: None,
             seen_offset: 0,
             stats: Stats::default(),
+            links: LinkBudget::default(),
             opts,
         };
         Terminal { parser: Parser::new(st.opts.limits), st }
@@ -2401,10 +2450,17 @@ impl Handler<'_> {
             id.truncate(end);
             id
         });
-        self.st.cur.pen.extra.link = Some(Arc::new(Hyperlink { id, uri: uri.into_owned() }));
+        let link = Arc::new(Hyperlink { id, uri: uri.into_owned() });
+        if !self.st.links.admit(&link) {
+            // The text is printed, not linked.
+            self.st.ignored(|| String::from("OSC 8 over the links' budget"));
+            self.st.cur.pen.extra.link = None;
+            return;
+        }
+        self.st.cur.pen.extra.link = Some(link);
     }
 
-    fn osc_clipboard(&mut self, rest: &[u8], term: &[u8]) {
+    fn osc_clipboard(&mut self, rest: &[u8], term: &'static [u8]) {
         let policy = self.st.opts.osc52;
         if policy == Osc52::Off {
             self.st.ignored(|| String::from("OSC 52 (off)"));
