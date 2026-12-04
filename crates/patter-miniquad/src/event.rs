@@ -124,6 +124,8 @@ pub enum KeyCode {
     Kp8 = 0xffb8,
     Kp9 = 0xffb9,
     KpDecimal = 0xffae,
+    /// The keypad's middle key with Num Lock off (`XK_KP_Begin`; patter's).
+    KpBegin = 0xff9d,
     KpDivide = 0xffaf,
     KpMultiply = 0xffaa,
     KpSubtract = 0xffad,

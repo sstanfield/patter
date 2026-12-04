@@ -50,6 +50,7 @@ fn legacy_keys() -> Vec<Key> {
         Key::Right,
         Key::Home,
         Key::End,
+        Key::Begin,
         Key::PageUp,
         Key::PageDown,
         Key::Insert,

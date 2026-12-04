@@ -286,6 +286,7 @@ fn vt_key(k: KeyCode) -> Option<Key> {
         KeyCode::Right => Key::Right,
         KeyCode::Home => Key::Home,
         KeyCode::End => Key::End,
+        KeyCode::Begin => Key::Begin,
         KeyCode::PageUp => Key::PageUp,
         KeyCode::PageDown => Key::PageDown,
         KeyCode::Insert => Key::Insert,

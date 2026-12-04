@@ -495,6 +495,7 @@ fn csi_event(params: &[u8], fin: u8, pixels: bool) -> Option<CsiEvent> {
         b'D' => key(Key::Left, &f),
         b'H' => key(Key::Home, &f),
         b'F' => key(Key::End, &f),
+        b'E' => key(Key::Begin, &f),
         b'P' => key(Key::F(1), &f),
         b'Q' => key(Key::F(2), &f),
         b'S' => key(Key::F(4), &f),
@@ -586,6 +587,7 @@ fn kitty_key(code: u32) -> Option<Key> {
         57424 => Key::End,
         57425 => Key::Insert,
         57426 => Key::Delete,
+        57427 => Key::Begin,
         57344..=63743 => return None,
         c => Key::Char(char::from_u32(c)?),
     })
@@ -600,6 +602,7 @@ fn ss3_key(f: u8) -> Option<Key> {
         b'D' => Key::Left,
         b'H' => Key::Home,
         b'F' => Key::End,
+        b'E' => Key::Begin,
         b'P' => Key::F(1),
         b'Q' => Key::F(2),
         b'R' => Key::F(3),

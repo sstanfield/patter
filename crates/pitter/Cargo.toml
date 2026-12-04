@@ -3,7 +3,7 @@ name = "pitter"
 description = "A terminal multiplexer built on patter's terminal core: sessions that outlive the terminal, drawn into any terminal."
 # pitter's own version (D-86 S-1), bumped as patter's is: patch for a fix
 # or a small change, minor for a feature.
-version = "0.7.11"
+version = "0.7.12"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

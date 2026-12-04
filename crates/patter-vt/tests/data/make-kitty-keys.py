@@ -8,7 +8,7 @@ import kitty.fast_data_types as f
 FKEYS = ["ENTER", "TAB", "BACKSPACE", "ESCAPE", "UP", "DOWN", "LEFT", "RIGHT", "HOME", "END",
          "INSERT", "DELETE", "PAGE_UP", "PAGE_DOWN"] + ["F%d" % i for i in range(1, 14)] + \
         ["KP_%d" % i for i in range(10)] + ["KP_DECIMAL", "KP_DIVIDE", "KP_MULTIPLY", "KP_SUBTRACT",
-         "KP_ADD", "KP_ENTER", "KP_EQUAL", "LEFT_SHIFT", "LEFT_CONTROL", "LEFT_ALT"]
+         "KP_ADD", "KP_ENTER", "KP_EQUAL", "KP_BEGIN", "LEFT_SHIFT", "LEFT_CONTROL", "LEFT_ALT"]
 CHARS = "a z 1 / [ ` space".split()
 SHIFTED = {"a": "A", "z": "Z", "1": "!", "/": "?", "[": "{", "`": "~", "space": " "}
 MODS = {"": 0, "s": f.GLFW_MOD_SHIFT, "a": f.GLFW_MOD_ALT, "c": f.GLFW_MOD_CONTROL,

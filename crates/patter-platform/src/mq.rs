@@ -280,6 +280,7 @@ pub(crate) fn key(k: MqKey) -> KeyCode {
         K::Right => KeyCode::Right,
         K::Home => KeyCode::Home,
         K::End => KeyCode::End,
+        K::KpBegin => KeyCode::Begin,
         K::PageUp => KeyCode::PageUp,
         K::PageDown => KeyCode::PageDown,
         K::Insert => KeyCode::Insert,

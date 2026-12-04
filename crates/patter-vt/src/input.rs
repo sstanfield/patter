@@ -37,6 +37,9 @@ pub enum Key {
     Home,
     /// End.
     End,
+    /// The keypad's middle key with Num Lock off (`KP_Begin`): `CSI E`,
+    /// as xterm sends it.
+    Begin,
     /// Page up.
     PageUp,
     /// Page down.
@@ -194,6 +197,7 @@ pub fn encode_key(key: Key, mods: Mods, modes: &Modes, out: &mut Vec<u8>) {
         Key::Left => cursor_like(out, b'D', mods, modes.app_cursor),
         Key::Home => cursor_like(out, b'H', mods, modes.app_cursor),
         Key::End => cursor_like(out, b'F', mods, modes.app_cursor),
+        Key::Begin => cursor_like(out, b'E', mods, modes.app_cursor),
         Key::Insert => tilde(out, 2, mods),
         Key::Delete => tilde(out, 3, mods),
         Key::PageUp => tilde(out, 5, mods),
@@ -284,6 +288,8 @@ fn kitty_code(key: Key) -> Option<(u32, u8)> {
         Key::Left => (1, b'D'),
         Key::End => (1, b'F'),
         Key::Home => (1, b'H'),
+        // Kitty's KP_BEGIN, written as legacy terminals write it.
+        Key::Begin => (1, b'E'),
         Key::Insert => (2, b'~'),
         Key::Delete => (3, b'~'),
         Key::PageUp => (5, b'~'),

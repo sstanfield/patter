@@ -74,6 +74,17 @@ fn cursor_keys_normal_application_and_modified() {
     assert_eq!(key(Key::Left, Mods::CTRL | Mods::SHIFT | Mods::ALT, &m), "^[[1;8D");
 }
 
+/// The keypad's middle key with Num Lock off (`KP_Begin`), as xterm and
+/// kitty send it: like Home, with the letter E. It sent nothing (D-109).
+#[test]
+fn the_keypad_middle_key_without_num_lock() {
+    let mut m = Modes::default();
+    assert_eq!(key(Key::Begin, Mods::NONE, &m), "^[[E");
+    assert_eq!(key(Key::Begin, Mods::CTRL, &m), "^[[1;5E");
+    m.app_cursor = true;
+    assert_eq!(key(Key::Begin, Mods::NONE, &m), "^[OE");
+}
+
 #[test]
 fn editing_and_function_keys() {
     let m = Modes::default();

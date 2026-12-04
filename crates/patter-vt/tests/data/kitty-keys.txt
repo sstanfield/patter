@@ -49,6 +49,7 @@
 1 press - f:KP_ADD \x1b[57413u
 1 press - f:KP_ENTER \x1b[57414u
 1 press - f:KP_EQUAL \x1b[57415u
+1 press - f:KP_BEGIN \x1b[E
 1 press - f:LEFT_SHIFT -
 1 press - f:LEFT_CONTROL -
 1 press - f:LEFT_ALT -
@@ -103,6 +104,7 @@
 1 press s f:KP_ADD \x1b[57413;2u
 1 press s f:KP_ENTER \x1b[57414;2u
 1 press s f:KP_EQUAL \x1b[57415;2u
+1 press s f:KP_BEGIN \x1b[1;2E
 1 press s f:LEFT_SHIFT -
 1 press s f:LEFT_CONTROL -
 1 press s f:LEFT_ALT -
@@ -157,6 +159,7 @@
 1 press a f:KP_ADD \x1b[57413;3u
 1 press a f:KP_ENTER \x1b[57414;3u
 1 press a f:KP_EQUAL \x1b[57415;3u
+1 press a f:KP_BEGIN \x1b[1;3E
 1 press a f:LEFT_SHIFT -
 1 press a f:LEFT_CONTROL -
 1 press a f:LEFT_ALT -
@@ -211,6 +214,7 @@
 1 press c f:KP_ADD \x1b[57413;5u
 1 press c f:KP_ENTER \x1b[57414;5u
 1 press c f:KP_EQUAL \x1b[57415;5u
+1 press c f:KP_BEGIN \x1b[1;5E
 1 press c f:LEFT_SHIFT -
 1 press c f:LEFT_CONTROL -
 1 press c f:LEFT_ALT -
@@ -265,6 +269,7 @@
 1 press cs f:KP_ADD \x1b[57413;6u
 1 press cs f:KP_ENTER \x1b[57414;6u
 1 press cs f:KP_EQUAL \x1b[57415;6u
+1 press cs f:KP_BEGIN \x1b[1;6E
 1 press cs f:LEFT_SHIFT -
 1 press cs f:LEFT_CONTROL -
 1 press cs f:LEFT_ALT -
@@ -319,6 +324,7 @@
 1 press as f:KP_ADD \x1b[57413;4u
 1 press as f:KP_ENTER \x1b[57414;4u
 1 press as f:KP_EQUAL \x1b[57415;4u
+1 press as f:KP_BEGIN \x1b[1;4E
 1 press as f:LEFT_SHIFT -
 1 press as f:LEFT_CONTROL -
 1 press as f:LEFT_ALT -
@@ -373,6 +379,7 @@
 1 press ca f:KP_ADD \x1b[57413;7u
 1 press ca f:KP_ENTER \x1b[57414;7u
 1 press ca f:KP_EQUAL \x1b[57415;7u
+1 press ca f:KP_BEGIN \x1b[1;7E
 1 press ca f:LEFT_SHIFT -
 1 press ca f:LEFT_CONTROL -
 1 press ca f:LEFT_ALT -
@@ -427,6 +434,7 @@
 1 repeat - f:KP_ADD \x1b[57413u
 1 repeat - f:KP_ENTER \x1b[57414u
 1 repeat - f:KP_EQUAL \x1b[57415u
+1 repeat - f:KP_BEGIN \x1b[E
 1 repeat - f:LEFT_SHIFT -
 1 repeat - f:LEFT_CONTROL -
 1 repeat - f:LEFT_ALT -
@@ -481,6 +489,7 @@
 1 repeat s f:KP_ADD \x1b[57413;2u
 1 repeat s f:KP_ENTER \x1b[57414;2u
 1 repeat s f:KP_EQUAL \x1b[57415;2u
+1 repeat s f:KP_BEGIN \x1b[1;2E
 1 repeat s f:LEFT_SHIFT -
 1 repeat s f:LEFT_CONTROL -
 1 repeat s f:LEFT_ALT -
@@ -535,6 +544,7 @@
 1 repeat a f:KP_ADD \x1b[57413;3u
 1 repeat a f:KP_ENTER \x1b[57414;3u
 1 repeat a f:KP_EQUAL \x1b[57415;3u
+1 repeat a f:KP_BEGIN \x1b[1;3E
 1 repeat a f:LEFT_SHIFT -
 1 repeat a f:LEFT_CONTROL -
 1 repeat a f:LEFT_ALT -
@@ -589,6 +599,7 @@
 1 repeat c f:KP_ADD \x1b[57413;5u
 1 repeat c f:KP_ENTER \x1b[57414;5u
 1 repeat c f:KP_EQUAL \x1b[57415;5u
+1 repeat c f:KP_BEGIN \x1b[1;5E
 1 repeat c f:LEFT_SHIFT -
 1 repeat c f:LEFT_CONTROL -
 1 repeat c f:LEFT_ALT -
@@ -643,6 +654,7 @@
 1 repeat cs f:KP_ADD \x1b[57413;6u
 1 repeat cs f:KP_ENTER \x1b[57414;6u
 1 repeat cs f:KP_EQUAL \x1b[57415;6u
+1 repeat cs f:KP_BEGIN \x1b[1;6E
 1 repeat cs f:LEFT_SHIFT -
 1 repeat cs f:LEFT_CONTROL -
 1 repeat cs f:LEFT_ALT -
@@ -697,6 +709,7 @@
 1 repeat as f:KP_ADD \x1b[57413;4u
 1 repeat as f:KP_ENTER \x1b[57414;4u
 1 repeat as f:KP_EQUAL \x1b[57415;4u
+1 repeat as f:KP_BEGIN \x1b[1;4E
 1 repeat as f:LEFT_SHIFT -
 1 repeat as f:LEFT_CONTROL -
 1 repeat as f:LEFT_ALT -
@@ -751,6 +764,7 @@
 1 repeat ca f:KP_ADD \x1b[57413;7u
 1 repeat ca f:KP_ENTER \x1b[57414;7u
 1 repeat ca f:KP_EQUAL \x1b[57415;7u
+1 repeat ca f:KP_BEGIN \x1b[1;7E
 1 repeat ca f:LEFT_SHIFT -
 1 repeat ca f:LEFT_CONTROL -
 1 repeat ca f:LEFT_ALT -
@@ -805,6 +819,7 @@
 1 release - f:KP_ADD -
 1 release - f:KP_ENTER -
 1 release - f:KP_EQUAL -
+1 release - f:KP_BEGIN -
 1 release - f:LEFT_SHIFT -
 1 release - f:LEFT_CONTROL -
 1 release - f:LEFT_ALT -
@@ -859,6 +874,7 @@
 1 release s f:KP_ADD -
 1 release s f:KP_ENTER -
 1 release s f:KP_EQUAL -
+1 release s f:KP_BEGIN -
 1 release s f:LEFT_SHIFT -
 1 release s f:LEFT_CONTROL -
 1 release s f:LEFT_ALT -
@@ -913,6 +929,7 @@
 1 release a f:KP_ADD -
 1 release a f:KP_ENTER -
 1 release a f:KP_EQUAL -
+1 release a f:KP_BEGIN -
 1 release a f:LEFT_SHIFT -
 1 release a f:LEFT_CONTROL -
 1 release a f:LEFT_ALT -
@@ -967,6 +984,7 @@
 1 release c f:KP_ADD -
 1 release c f:KP_ENTER -
 1 release c f:KP_EQUAL -
+1 release c f:KP_BEGIN -
 1 release c f:LEFT_SHIFT -
 1 release c f:LEFT_CONTROL -
 1 release c f:LEFT_ALT -
@@ -1021,6 +1039,7 @@
 1 release cs f:KP_ADD -
 1 release cs f:KP_ENTER -
 1 release cs f:KP_EQUAL -
+1 release cs f:KP_BEGIN -
 1 release cs f:LEFT_SHIFT -
 1 release cs f:LEFT_CONTROL -
 1 release cs f:LEFT_ALT -
@@ -1075,6 +1094,7 @@
 1 release as f:KP_ADD -
 1 release as f:KP_ENTER -
 1 release as f:KP_EQUAL -
+1 release as f:KP_BEGIN -
 1 release as f:LEFT_SHIFT -
 1 release as f:LEFT_CONTROL -
 1 release as f:LEFT_ALT -
@@ -1129,6 +1149,7 @@
 1 release ca f:KP_ADD -
 1 release ca f:KP_ENTER -
 1 release ca f:KP_EQUAL -
+1 release ca f:KP_BEGIN -
 1 release ca f:LEFT_SHIFT -
 1 release ca f:LEFT_CONTROL -
 1 release ca f:LEFT_ALT -
@@ -1183,6 +1204,7 @@
 2 press - f:KP_ADD +
 2 press - f:KP_ENTER \x0d
 2 press - f:KP_EQUAL =
+2 press - f:KP_BEGIN \x1b[E
 2 press - f:LEFT_SHIFT -
 2 press - f:LEFT_CONTROL -
 2 press - f:LEFT_ALT -
@@ -1237,6 +1259,7 @@
 2 press s f:KP_ADD +
 2 press s f:KP_ENTER \x1b[13;2u
 2 press s f:KP_EQUAL =
+2 press s f:KP_BEGIN \x1b[1;2E
 2 press s f:LEFT_SHIFT -
 2 press s f:LEFT_CONTROL -
 2 press s f:LEFT_ALT -
@@ -1291,6 +1314,7 @@
 2 press a f:KP_ADD \x1b+
 2 press a f:KP_ENTER \x1b[13;3u
 2 press a f:KP_EQUAL \x1b=
+2 press a f:KP_BEGIN \x1b[1;3E
 2 press a f:LEFT_SHIFT -
 2 press a f:LEFT_CONTROL -
 2 press a f:LEFT_ALT -
@@ -1345,6 +1369,7 @@
 2 press c f:KP_ADD +
 2 press c f:KP_ENTER \x1b[13;5u
 2 press c f:KP_EQUAL =
+2 press c f:KP_BEGIN \x1b[1;5E
 2 press c f:LEFT_SHIFT -
 2 press c f:LEFT_CONTROL -
 2 press c f:LEFT_ALT -
@@ -1399,6 +1424,7 @@
 2 press cs f:KP_ADD \x1b[43;6u
 2 press cs f:KP_ENTER \x1b[13;6u
 2 press cs f:KP_EQUAL \x1b[61;6u
+2 press cs f:KP_BEGIN \x1b[1;6E
 2 press cs f:LEFT_SHIFT -
 2 press cs f:LEFT_CONTROL -
 2 press cs f:LEFT_ALT -
@@ -1453,6 +1479,7 @@
 2 press as f:KP_ADD \x1b[43;4u
 2 press as f:KP_ENTER \x1b[13;4u
 2 press as f:KP_EQUAL \x1b[61;4u
+2 press as f:KP_BEGIN \x1b[1;4E
 2 press as f:LEFT_SHIFT -
 2 press as f:LEFT_CONTROL -
 2 press as f:LEFT_ALT -
@@ -1507,6 +1534,7 @@
 2 press ca f:KP_ADD \x1b+
 2 press ca f:KP_ENTER \x1b[13;7u
 2 press ca f:KP_EQUAL \x1b=
+2 press ca f:KP_BEGIN \x1b[1;7E
 2 press ca f:LEFT_SHIFT -
 2 press ca f:LEFT_CONTROL -
 2 press ca f:LEFT_ALT -
@@ -1561,6 +1589,7 @@
 2 repeat - f:KP_ADD \x1b[43;1:2u
 2 repeat - f:KP_ENTER \x0d
 2 repeat - f:KP_EQUAL \x1b[61;1:2u
+2 repeat - f:KP_BEGIN \x1b[1;1:2E
 2 repeat - f:LEFT_SHIFT -
 2 repeat - f:LEFT_CONTROL -
 2 repeat - f:LEFT_ALT -
@@ -1615,6 +1644,7 @@
 2 repeat s f:KP_ADD \x1b[43;2:2u
 2 repeat s f:KP_ENTER \x1b[13;2:2u
 2 repeat s f:KP_EQUAL \x1b[61;2:2u
+2 repeat s f:KP_BEGIN \x1b[1;2:2E
 2 repeat s f:LEFT_SHIFT -
 2 repeat s f:LEFT_CONTROL -
 2 repeat s f:LEFT_ALT -
@@ -1669,6 +1699,7 @@
 2 repeat a f:KP_ADD \x1b[43;3:2u
 2 repeat a f:KP_ENTER \x1b[13;3:2u
 2 repeat a f:KP_EQUAL \x1b[61;3:2u
+2 repeat a f:KP_BEGIN \x1b[1;3:2E
 2 repeat a f:LEFT_SHIFT -
 2 repeat a f:LEFT_CONTROL -
 2 repeat a f:LEFT_ALT -
@@ -1723,6 +1754,7 @@
 2 repeat c f:KP_ADD \x1b[43;5:2u
 2 repeat c f:KP_ENTER \x1b[13;5:2u
 2 repeat c f:KP_EQUAL \x1b[61;5:2u
+2 repeat c f:KP_BEGIN \x1b[1;5:2E
 2 repeat c f:LEFT_SHIFT -
 2 repeat c f:LEFT_CONTROL -
 2 repeat c f:LEFT_ALT -
@@ -1777,6 +1809,7 @@
 2 repeat cs f:KP_ADD \x1b[43;6:2u
 2 repeat cs f:KP_ENTER \x1b[13;6:2u
 2 repeat cs f:KP_EQUAL \x1b[61;6:2u
+2 repeat cs f:KP_BEGIN \x1b[1;6:2E
 2 repeat cs f:LEFT_SHIFT -
 2 repeat cs f:LEFT_CONTROL -
 2 repeat cs f:LEFT_ALT -
@@ -1831,6 +1864,7 @@
 2 repeat as f:KP_ADD \x1b[43;4:2u
 2 repeat as f:KP_ENTER \x1b[13;4:2u
 2 repeat as f:KP_EQUAL \x1b[61;4:2u
+2 repeat as f:KP_BEGIN \x1b[1;4:2E
 2 repeat as f:LEFT_SHIFT -
 2 repeat as f:LEFT_CONTROL -
 2 repeat as f:LEFT_ALT -
@@ -1885,6 +1919,7 @@
 2 repeat ca f:KP_ADD \x1b[43;7:2u
 2 repeat ca f:KP_ENTER \x1b[13;7:2u
 2 repeat ca f:KP_EQUAL \x1b[61;7:2u
+2 repeat ca f:KP_BEGIN \x1b[1;7:2E
 2 repeat ca f:LEFT_SHIFT -
 2 repeat ca f:LEFT_CONTROL -
 2 repeat ca f:LEFT_ALT -
@@ -1939,6 +1974,7 @@
 2 release - f:KP_ADD \x1b[43;1:3u
 2 release - f:KP_ENTER -
 2 release - f:KP_EQUAL \x1b[61;1:3u
+2 release - f:KP_BEGIN \x1b[1;1:3E
 2 release - f:LEFT_SHIFT -
 2 release - f:LEFT_CONTROL -
 2 release - f:LEFT_ALT -
@@ -1993,6 +2029,7 @@
 2 release s f:KP_ADD \x1b[43;2:3u
 2 release s f:KP_ENTER \x1b[13;2:3u
 2 release s f:KP_EQUAL \x1b[61;2:3u
+2 release s f:KP_BEGIN \x1b[1;2:3E
 2 release s f:LEFT_SHIFT -
 2 release s f:LEFT_CONTROL -
 2 release s f:LEFT_ALT -
@@ -2047,6 +2084,7 @@
 2 release a f:KP_ADD \x1b[43;3:3u
 2 release a f:KP_ENTER \x1b[13;3:3u
 2 release a f:KP_EQUAL \x1b[61;3:3u
+2 release a f:KP_BEGIN \x1b[1;3:3E
 2 release a f:LEFT_SHIFT -
 2 release a f:LEFT_CONTROL -
 2 release a f:LEFT_ALT -
@@ -2101,6 +2139,7 @@
 2 release c f:KP_ADD \x1b[43;5:3u
 2 release c f:KP_ENTER \x1b[13;5:3u
 2 release c f:KP_EQUAL \x1b[61;5:3u
+2 release c f:KP_BEGIN \x1b[1;5:3E
 2 release c f:LEFT_SHIFT -
 2 release c f:LEFT_CONTROL -
 2 release c f:LEFT_ALT -
@@ -2155,6 +2194,7 @@
 2 release cs f:KP_ADD \x1b[43;6:3u
 2 release cs f:KP_ENTER \x1b[13;6:3u
 2 release cs f:KP_EQUAL \x1b[61;6:3u
+2 release cs f:KP_BEGIN \x1b[1;6:3E
 2 release cs f:LEFT_SHIFT -
 2 release cs f:LEFT_CONTROL -
 2 release cs f:LEFT_ALT -
@@ -2209,6 +2249,7 @@
 2 release as f:KP_ADD \x1b[43;4:3u
 2 release as f:KP_ENTER \x1b[13;4:3u
 2 release as f:KP_EQUAL \x1b[61;4:3u
+2 release as f:KP_BEGIN \x1b[1;4:3E
 2 release as f:LEFT_SHIFT -
 2 release as f:LEFT_CONTROL -
 2 release as f:LEFT_ALT -
@@ -2263,6 +2304,7 @@
 2 release ca f:KP_ADD \x1b[43;7:3u
 2 release ca f:KP_ENTER \x1b[13;7:3u
 2 release ca f:KP_EQUAL \x1b[61;7:3u
+2 release ca f:KP_BEGIN \x1b[1;7:3E
 2 release ca f:LEFT_SHIFT -
 2 release ca f:LEFT_CONTROL -
 2 release ca f:LEFT_ALT -
@@ -2317,6 +2359,7 @@
 3 press - f:KP_ADD \x1b[57413u
 3 press - f:KP_ENTER \x1b[57414u
 3 press - f:KP_EQUAL \x1b[57415u
+3 press - f:KP_BEGIN \x1b[E
 3 press - f:LEFT_SHIFT -
 3 press - f:LEFT_CONTROL -
 3 press - f:LEFT_ALT -
@@ -2371,6 +2414,7 @@
 3 press s f:KP_ADD \x1b[57413;2u
 3 press s f:KP_ENTER \x1b[57414;2u
 3 press s f:KP_EQUAL \x1b[57415;2u
+3 press s f:KP_BEGIN \x1b[1;2E
 3 press s f:LEFT_SHIFT -
 3 press s f:LEFT_CONTROL -
 3 press s f:LEFT_ALT -
@@ -2425,6 +2469,7 @@
 3 press a f:KP_ADD \x1b[57413;3u
 3 press a f:KP_ENTER \x1b[57414;3u
 3 press a f:KP_EQUAL \x1b[57415;3u
+3 press a f:KP_BEGIN \x1b[1;3E
 3 press a f:LEFT_SHIFT -
 3 press a f:LEFT_CONTROL -
 3 press a f:LEFT_ALT -
@@ -2479,6 +2524,7 @@
 3 press c f:KP_ADD \x1b[57413;5u
 3 press c f:KP_ENTER \x1b[57414;5u
 3 press c f:KP_EQUAL \x1b[57415;5u
+3 press c f:KP_BEGIN \x1b[1;5E
 3 press c f:LEFT_SHIFT -
 3 press c f:LEFT_CONTROL -
 3 press c f:LEFT_ALT -
@@ -2533,6 +2579,7 @@
 3 press cs f:KP_ADD \x1b[57413;6u
 3 press cs f:KP_ENTER \x1b[57414;6u
 3 press cs f:KP_EQUAL \x1b[57415;6u
+3 press cs f:KP_BEGIN \x1b[1;6E
 3 press cs f:LEFT_SHIFT -
 3 press cs f:LEFT_CONTROL -
 3 press cs f:LEFT_ALT -
@@ -2587,6 +2634,7 @@
 3 press as f:KP_ADD \x1b[57413;4u
 3 press as f:KP_ENTER \x1b[57414;4u
 3 press as f:KP_EQUAL \x1b[57415;4u
+3 press as f:KP_BEGIN \x1b[1;4E
 3 press as f:LEFT_SHIFT -
 3 press as f:LEFT_CONTROL -
 3 press as f:LEFT_ALT -
@@ -2641,6 +2689,7 @@
 3 press ca f:KP_ADD \x1b[57413;7u
 3 press ca f:KP_ENTER \x1b[57414;7u
 3 press ca f:KP_EQUAL \x1b[57415;7u
+3 press ca f:KP_BEGIN \x1b[1;7E
 3 press ca f:LEFT_SHIFT -
 3 press ca f:LEFT_CONTROL -
 3 press ca f:LEFT_ALT -
@@ -2695,6 +2744,7 @@
 3 repeat - f:KP_ADD \x1b[57413;1:2u
 3 repeat - f:KP_ENTER \x1b[57414;1:2u
 3 repeat - f:KP_EQUAL \x1b[57415;1:2u
+3 repeat - f:KP_BEGIN \x1b[1;1:2E
 3 repeat - f:LEFT_SHIFT -
 3 repeat - f:LEFT_CONTROL -
 3 repeat - f:LEFT_ALT -
@@ -2749,6 +2799,7 @@
 3 repeat s f:KP_ADD \x1b[57413;2:2u
 3 repeat s f:KP_ENTER \x1b[57414;2:2u
 3 repeat s f:KP_EQUAL \x1b[57415;2:2u
+3 repeat s f:KP_BEGIN \x1b[1;2:2E
 3 repeat s f:LEFT_SHIFT -
 3 repeat s f:LEFT_CONTROL -
 3 repeat s f:LEFT_ALT -
@@ -2803,6 +2854,7 @@
 3 repeat a f:KP_ADD \x1b[57413;3:2u
 3 repeat a f:KP_ENTER \x1b[57414;3:2u
 3 repeat a f:KP_EQUAL \x1b[57415;3:2u
+3 repeat a f:KP_BEGIN \x1b[1;3:2E
 3 repeat a f:LEFT_SHIFT -
 3 repeat a f:LEFT_CONTROL -
 3 repeat a f:LEFT_ALT -
@@ -2857,6 +2909,7 @@
 3 repeat c f:KP_ADD \x1b[57413;5:2u
 3 repeat c f:KP_ENTER \x1b[57414;5:2u
 3 repeat c f:KP_EQUAL \x1b[57415;5:2u
+3 repeat c f:KP_BEGIN \x1b[1;5:2E
 3 repeat c f:LEFT_SHIFT -
 3 repeat c f:LEFT_CONTROL -
 3 repeat c f:LEFT_ALT -
@@ -2911,6 +2964,7 @@
 3 repeat cs f:KP_ADD \x1b[57413;6:2u
 3 repeat cs f:KP_ENTER \x1b[57414;6:2u
 3 repeat cs f:KP_EQUAL \x1b[57415;6:2u
+3 repeat cs f:KP_BEGIN \x1b[1;6:2E
 3 repeat cs f:LEFT_SHIFT -
 3 repeat cs f:LEFT_CONTROL -
 3 repeat cs f:LEFT_ALT -
@@ -2965,6 +3019,7 @@
 3 repeat as f:KP_ADD \x1b[57413;4:2u
 3 repeat as f:KP_ENTER \x1b[57414;4:2u
 3 repeat as f:KP_EQUAL \x1b[57415;4:2u
+3 repeat as f:KP_BEGIN \x1b[1;4:2E
 3 repeat as f:LEFT_SHIFT -
 3 repeat as f:LEFT_CONTROL -
 3 repeat as f:LEFT_ALT -
@@ -3019,6 +3074,7 @@
 3 repeat ca f:KP_ADD \x1b[57413;7:2u
 3 repeat ca f:KP_ENTER \x1b[57414;7:2u
 3 repeat ca f:KP_EQUAL \x1b[57415;7:2u
+3 repeat ca f:KP_BEGIN \x1b[1;7:2E
 3 repeat ca f:LEFT_SHIFT -
 3 repeat ca f:LEFT_CONTROL -
 3 repeat ca f:LEFT_ALT -
@@ -3073,6 +3129,7 @@
 3 release - f:KP_ADD \x1b[57413;1:3u
 3 release - f:KP_ENTER \x1b[57414;1:3u
 3 release - f:KP_EQUAL \x1b[57415;1:3u
+3 release - f:KP_BEGIN \x1b[1;1:3E
 3 release - f:LEFT_SHIFT -
 3 release - f:LEFT_CONTROL -
 3 release - f:LEFT_ALT -
@@ -3127,6 +3184,7 @@
 3 release s f:KP_ADD \x1b[57413;2:3u
 3 release s f:KP_ENTER \x1b[57414;2:3u
 3 release s f:KP_EQUAL \x1b[57415;2:3u
+3 release s f:KP_BEGIN \x1b[1;2:3E
 3 release s f:LEFT_SHIFT -
 3 release s f:LEFT_CONTROL -
 3 release s f:LEFT_ALT -
@@ -3181,6 +3239,7 @@
 3 release a f:KP_ADD \x1b[57413;3:3u
 3 release a f:KP_ENTER \x1b[57414;3:3u
 3 release a f:KP_EQUAL \x1b[57415;3:3u
+3 release a f:KP_BEGIN \x1b[1;3:3E
 3 release a f:LEFT_SHIFT -
 3 release a f:LEFT_CONTROL -
 3 release a f:LEFT_ALT -
@@ -3235,6 +3294,7 @@
 3 release c f:KP_ADD \x1b[57413;5:3u
 3 release c f:KP_ENTER \x1b[57414;5:3u
 3 release c f:KP_EQUAL \x1b[57415;5:3u
+3 release c f:KP_BEGIN \x1b[1;5:3E
 3 release c f:LEFT_SHIFT -
 3 release c f:LEFT_CONTROL -
 3 release c f:LEFT_ALT -
@@ -3289,6 +3349,7 @@
 3 release cs f:KP_ADD \x1b[57413;6:3u
 3 release cs f:KP_ENTER \x1b[57414;6:3u
 3 release cs f:KP_EQUAL \x1b[57415;6:3u
+3 release cs f:KP_BEGIN \x1b[1;6:3E
 3 release cs f:LEFT_SHIFT -
 3 release cs f:LEFT_CONTROL -
 3 release cs f:LEFT_ALT -
@@ -3343,6 +3404,7 @@
 3 release as f:KP_ADD \x1b[57413;4:3u
 3 release as f:KP_ENTER \x1b[57414;4:3u
 3 release as f:KP_EQUAL \x1b[57415;4:3u
+3 release as f:KP_BEGIN \x1b[1;4:3E
 3 release as f:LEFT_SHIFT -
 3 release as f:LEFT_CONTROL -
 3 release as f:LEFT_ALT -
@@ -3397,6 +3459,7 @@
 3 release ca f:KP_ADD \x1b[57413;7:3u
 3 release ca f:KP_ENTER \x1b[57414;7:3u
 3 release ca f:KP_EQUAL \x1b[57415;7:3u
+3 release ca f:KP_BEGIN \x1b[1;7:3E
 3 release ca f:LEFT_SHIFT -
 3 release ca f:LEFT_CONTROL -
 3 release ca f:LEFT_ALT -
@@ -3451,6 +3514,7 @@
 5 press - f:KP_ADD \x1b[57413u
 5 press - f:KP_ENTER \x1b[57414u
 5 press - f:KP_EQUAL \x1b[57415u
+5 press - f:KP_BEGIN \x1b[E
 5 press - f:LEFT_SHIFT -
 5 press - f:LEFT_CONTROL -
 5 press - f:LEFT_ALT -
@@ -3505,6 +3569,7 @@
 5 press s f:KP_ADD \x1b[57413;2u
 5 press s f:KP_ENTER \x1b[57414;2u
 5 press s f:KP_EQUAL \x1b[57415;2u
+5 press s f:KP_BEGIN \x1b[1;2E
 5 press s f:LEFT_SHIFT -
 5 press s f:LEFT_CONTROL -
 5 press s f:LEFT_ALT -
@@ -3559,6 +3624,7 @@
 5 press a f:KP_ADD \x1b[57413;3u
 5 press a f:KP_ENTER \x1b[57414;3u
 5 press a f:KP_EQUAL \x1b[57415;3u
+5 press a f:KP_BEGIN \x1b[1;3E
 5 press a f:LEFT_SHIFT -
 5 press a f:LEFT_CONTROL -
 5 press a f:LEFT_ALT -
@@ -3613,6 +3679,7 @@
 5 press c f:KP_ADD \x1b[57413;5u
 5 press c f:KP_ENTER \x1b[57414;5u
 5 press c f:KP_EQUAL \x1b[57415;5u
+5 press c f:KP_BEGIN \x1b[1;5E
 5 press c f:LEFT_SHIFT -
 5 press c f:LEFT_CONTROL -
 5 press c f:LEFT_ALT -
@@ -3667,6 +3734,7 @@
 5 press cs f:KP_ADD \x1b[57413;6u
 5 press cs f:KP_ENTER \x1b[57414;6u
 5 press cs f:KP_EQUAL \x1b[57415;6u
+5 press cs f:KP_BEGIN \x1b[1;6E
 5 press cs f:LEFT_SHIFT -
 5 press cs f:LEFT_CONTROL -
 5 press cs f:LEFT_ALT -
@@ -3721,6 +3789,7 @@
 5 press as f:KP_ADD \x1b[57413;4u
 5 press as f:KP_ENTER \x1b[57414;4u
 5 press as f:KP_EQUAL \x1b[57415;4u
+5 press as f:KP_BEGIN \x1b[1;4E
 5 press as f:LEFT_SHIFT -
 5 press as f:LEFT_CONTROL -
 5 press as f:LEFT_ALT -
@@ -3775,6 +3844,7 @@
 5 press ca f:KP_ADD \x1b[57413;7u
 5 press ca f:KP_ENTER \x1b[57414;7u
 5 press ca f:KP_EQUAL \x1b[57415;7u
+5 press ca f:KP_BEGIN \x1b[1;7E
 5 press ca f:LEFT_SHIFT -
 5 press ca f:LEFT_CONTROL -
 5 press ca f:LEFT_ALT -
@@ -3829,6 +3899,7 @@
 5 repeat - f:KP_ADD \x1b[57413u
 5 repeat - f:KP_ENTER \x1b[57414u
 5 repeat - f:KP_EQUAL \x1b[57415u
+5 repeat - f:KP_BEGIN \x1b[E
 5 repeat - f:LEFT_SHIFT -
 5 repeat - f:LEFT_CONTROL -
 5 repeat - f:LEFT_ALT -
@@ -3883,6 +3954,7 @@
 5 repeat s f:KP_ADD \x1b[57413;2u
 5 repeat s f:KP_ENTER \x1b[57414;2u
 5 repeat s f:KP_EQUAL \x1b[57415;2u
+5 repeat s f:KP_BEGIN \x1b[1;2E
 5 repeat s f:LEFT_SHIFT -
 5 repeat s f:LEFT_CONTROL -
 5 repeat s f:LEFT_ALT -
@@ -3937,6 +4009,7 @@
 5 repeat a f:KP_ADD \x1b[57413;3u
 5 repeat a f:KP_ENTER \x1b[57414;3u
 5 repeat a f:KP_EQUAL \x1b[57415;3u
+5 repeat a f:KP_BEGIN \x1b[1;3E
 5 repeat a f:LEFT_SHIFT -
 5 repeat a f:LEFT_CONTROL -
 5 repeat a f:LEFT_ALT -
@@ -3991,6 +4064,7 @@
 5 repeat c f:KP_ADD \x1b[57413;5u
 5 repeat c f:KP_ENTER \x1b[57414;5u
 5 repeat c f:KP_EQUAL \x1b[57415;5u
+5 repeat c f:KP_BEGIN \x1b[1;5E
 5 repeat c f:LEFT_SHIFT -
 5 repeat c f:LEFT_CONTROL -
 5 repeat c f:LEFT_ALT -
@@ -4045,6 +4119,7 @@
 5 repeat cs f:KP_ADD \x1b[57413;6u
 5 repeat cs f:KP_ENTER \x1b[57414;6u
 5 repeat cs f:KP_EQUAL \x1b[57415;6u
+5 repeat cs f:KP_BEGIN \x1b[1;6E
 5 repeat cs f:LEFT_SHIFT -
 5 repeat cs f:LEFT_CONTROL -
 5 repeat cs f:LEFT_ALT -
@@ -4099,6 +4174,7 @@
 5 repeat as f:KP_ADD \x1b[57413;4u
 5 repeat as f:KP_ENTER \x1b[57414;4u
 5 repeat as f:KP_EQUAL \x1b[57415;4u
+5 repeat as f:KP_BEGIN \x1b[1;4E
 5 repeat as f:LEFT_SHIFT -
 5 repeat as f:LEFT_CONTROL -
 5 repeat as f:LEFT_ALT -
@@ -4153,6 +4229,7 @@
 5 repeat ca f:KP_ADD \x1b[57413;7u
 5 repeat ca f:KP_ENTER \x1b[57414;7u
 5 repeat ca f:KP_EQUAL \x1b[57415;7u
+5 repeat ca f:KP_BEGIN \x1b[1;7E
 5 repeat ca f:LEFT_SHIFT -
 5 repeat ca f:LEFT_CONTROL -
 5 repeat ca f:LEFT_ALT -
@@ -4207,6 +4284,7 @@
 5 release - f:KP_ADD -
 5 release - f:KP_ENTER -
 5 release - f:KP_EQUAL -
+5 release - f:KP_BEGIN -
 5 release - f:LEFT_SHIFT -
 5 release - f:LEFT_CONTROL -
 5 release - f:LEFT_ALT -
@@ -4261,6 +4339,7 @@
 5 release s f:KP_ADD -
 5 release s f:KP_ENTER -
 5 release s f:KP_EQUAL -
+5 release s f:KP_BEGIN -
 5 release s f:LEFT_SHIFT -
 5 release s f:LEFT_CONTROL -
 5 release s f:LEFT_ALT -
@@ -4315,6 +4394,7 @@
 5 release a f:KP_ADD -
 5 release a f:KP_ENTER -
 5 release a f:KP_EQUAL -
+5 release a f:KP_BEGIN -
 5 release a f:LEFT_SHIFT -
 5 release a f:LEFT_CONTROL -
 5 release a f:LEFT_ALT -
@@ -4369,6 +4449,7 @@
 5 release c f:KP_ADD -
 5 release c f:KP_ENTER -
 5 release c f:KP_EQUAL -
+5 release c f:KP_BEGIN -
 5 release c f:LEFT_SHIFT -
 5 release c f:LEFT_CONTROL -
 5 release c f:LEFT_ALT -
@@ -4423,6 +4504,7 @@
 5 release cs f:KP_ADD -
 5 release cs f:KP_ENTER -
 5 release cs f:KP_EQUAL -
+5 release cs f:KP_BEGIN -
 5 release cs f:LEFT_SHIFT -
 5 release cs f:LEFT_CONTROL -
 5 release cs f:LEFT_ALT -
@@ -4477,6 +4559,7 @@
 5 release as f:KP_ADD -
 5 release as f:KP_ENTER -
 5 release as f:KP_EQUAL -
+5 release as f:KP_BEGIN -
 5 release as f:LEFT_SHIFT -
 5 release as f:LEFT_CONTROL -
 5 release as f:LEFT_ALT -
@@ -4531,6 +4614,7 @@
 5 release ca f:KP_ADD -
 5 release ca f:KP_ENTER -
 5 release ca f:KP_EQUAL -
+5 release ca f:KP_BEGIN -
 5 release ca f:LEFT_SHIFT -
 5 release ca f:LEFT_CONTROL -
 5 release ca f:LEFT_ALT -
@@ -4585,6 +4669,7 @@
 8 press - f:KP_ADD \x1b[57413u
 8 press - f:KP_ENTER \x1b[57414u
 8 press - f:KP_EQUAL \x1b[57415u
+8 press - f:KP_BEGIN \x1b[E
 8 press - f:LEFT_SHIFT \x1b[57441u
 8 press - f:LEFT_CONTROL \x1b[57442u
 8 press - f:LEFT_ALT \x1b[57443u
@@ -4639,6 +4724,7 @@
 8 press s f:KP_ADD \x1b[57413;2u
 8 press s f:KP_ENTER \x1b[57414;2u
 8 press s f:KP_EQUAL \x1b[57415;2u
+8 press s f:KP_BEGIN \x1b[1;2E
 8 press s f:LEFT_SHIFT \x1b[57441;2u
 8 press s f:LEFT_CONTROL \x1b[57442;2u
 8 press s f:LEFT_ALT \x1b[57443;2u
@@ -4693,6 +4779,7 @@
 8 press a f:KP_ADD \x1b[57413;3u
 8 press a f:KP_ENTER \x1b[57414;3u
 8 press a f:KP_EQUAL \x1b[57415;3u
+8 press a f:KP_BEGIN \x1b[1;3E
 8 press a f:LEFT_SHIFT \x1b[57441;3u
 8 press a f:LEFT_CONTROL \x1b[57442;3u
 8 press a f:LEFT_ALT \x1b[57443;3u
@@ -4747,6 +4834,7 @@
 8 press c f:KP_ADD \x1b[57413;5u
 8 press c f:KP_ENTER \x1b[57414;5u
 8 press c f:KP_EQUAL \x1b[57415;5u
+8 press c f:KP_BEGIN \x1b[1;5E
 8 press c f:LEFT_SHIFT \x1b[57441;5u
 8 press c f:LEFT_CONTROL \x1b[57442;5u
 8 press c f:LEFT_ALT \x1b[57443;5u
@@ -4801,6 +4889,7 @@
 8 press cs f:KP_ADD \x1b[57413;6u
 8 press cs f:KP_ENTER \x1b[57414;6u
 8 press cs f:KP_EQUAL \x1b[57415;6u
+8 press cs f:KP_BEGIN \x1b[1;6E
 8 press cs f:LEFT_SHIFT \x1b[57441;6u
 8 press cs f:LEFT_CONTROL \x1b[57442;6u
 8 press cs f:LEFT_ALT \x1b[57443;6u
@@ -4855,6 +4944,7 @@
 8 press as f:KP_ADD \x1b[57413;4u
 8 press as f:KP_ENTER \x1b[57414;4u
 8 press as f:KP_EQUAL \x1b[57415;4u
+8 press as f:KP_BEGIN \x1b[1;4E
 8 press as f:LEFT_SHIFT \x1b[57441;4u
 8 press as f:LEFT_CONTROL \x1b[57442;4u
 8 press as f:LEFT_ALT \x1b[57443;4u
@@ -4909,6 +4999,7 @@
 8 press ca f:KP_ADD \x1b[57413;7u
 8 press ca f:KP_ENTER \x1b[57414;7u
 8 press ca f:KP_EQUAL \x1b[57415;7u
+8 press ca f:KP_BEGIN \x1b[1;7E
 8 press ca f:LEFT_SHIFT \x1b[57441;7u
 8 press ca f:LEFT_CONTROL \x1b[57442;7u
 8 press ca f:LEFT_ALT \x1b[57443;7u
@@ -4963,6 +5054,7 @@
 8 repeat - f:KP_ADD \x1b[57413u
 8 repeat - f:KP_ENTER \x1b[57414u
 8 repeat - f:KP_EQUAL \x1b[57415u
+8 repeat - f:KP_BEGIN \x1b[E
 8 repeat - f:LEFT_SHIFT \x1b[57441u
 8 repeat - f:LEFT_CONTROL \x1b[57442u
 8 repeat - f:LEFT_ALT \x1b[57443u
@@ -5017,6 +5109,7 @@
 8 repeat s f:KP_ADD \x1b[57413;2u
 8 repeat s f:KP_ENTER \x1b[57414;2u
 8 repeat s f:KP_EQUAL \x1b[57415;2u
+8 repeat s f:KP_BEGIN \x1b[1;2E
 8 repeat s f:LEFT_SHIFT \x1b[57441;2u
 8 repeat s f:LEFT_CONTROL \x1b[57442;2u
 8 repeat s f:LEFT_ALT \x1b[57443;2u
@@ -5071,6 +5164,7 @@
 8 repeat a f:KP_ADD \x1b[57413;3u
 8 repeat a f:KP_ENTER \x1b[57414;3u
 8 repeat a f:KP_EQUAL \x1b[57415;3u
+8 repeat a f:KP_BEGIN \x1b[1;3E
 8 repeat a f:LEFT_SHIFT \x1b[57441;3u
 8 repeat a f:LEFT_CONTROL \x1b[57442;3u
 8 repeat a f:LEFT_ALT \x1b[57443;3u
@@ -5125,6 +5219,7 @@
 8 repeat c f:KP_ADD \x1b[57413;5u
 8 repeat c f:KP_ENTER \x1b[57414;5u
 8 repeat c f:KP_EQUAL \x1b[57415;5u
+8 repeat c f:KP_BEGIN \x1b[1;5E
 8 repeat c f:LEFT_SHIFT \x1b[57441;5u
 8 repeat c f:LEFT_CONTROL \x1b[57442;5u
 8 repeat c f:LEFT_ALT \x1b[57443;5u
@@ -5179,6 +5274,7 @@
 8 repeat cs f:KP_ADD \x1b[57413;6u
 8 repeat cs f:KP_ENTER \x1b[57414;6u
 8 repeat cs f:KP_EQUAL \x1b[57415;6u
+8 repeat cs f:KP_BEGIN \x1b[1;6E
 8 repeat cs f:LEFT_SHIFT \x1b[57441;6u
 8 repeat cs f:LEFT_CONTROL \x1b[57442;6u
 8 repeat cs f:LEFT_ALT \x1b[57443;6u
@@ -5233,6 +5329,7 @@
 8 repeat as f:KP_ADD \x1b[57413;4u
 8 repeat as f:KP_ENTER \x1b[57414;4u
 8 repeat as f:KP_EQUAL \x1b[57415;4u
+8 repeat as f:KP_BEGIN \x1b[1;4E
 8 repeat as f:LEFT_SHIFT \x1b[57441;4u
 8 repeat as f:LEFT_CONTROL \x1b[57442;4u
 8 repeat as f:LEFT_ALT \x1b[57443;4u
@@ -5287,6 +5384,7 @@
 8 repeat ca f:KP_ADD \x1b[57413;7u
 8 repeat ca f:KP_ENTER \x1b[57414;7u
 8 repeat ca f:KP_EQUAL \x1b[57415;7u
+8 repeat ca f:KP_BEGIN \x1b[1;7E
 8 repeat ca f:LEFT_SHIFT \x1b[57441;7u
 8 repeat ca f:LEFT_CONTROL \x1b[57442;7u
 8 repeat ca f:LEFT_ALT \x1b[57443;7u
@@ -5341,6 +5439,7 @@
 8 release - f:KP_ADD -
 8 release - f:KP_ENTER -
 8 release - f:KP_EQUAL -
+8 release - f:KP_BEGIN -
 8 release - f:LEFT_SHIFT -
 8 release - f:LEFT_CONTROL -
 8 release - f:LEFT_ALT -
@@ -5395,6 +5494,7 @@
 8 release s f:KP_ADD -
 8 release s f:KP_ENTER -
 8 release s f:KP_EQUAL -
+8 release s f:KP_BEGIN -
 8 release s f:LEFT_SHIFT -
 8 release s f:LEFT_CONTROL -
 8 release s f:LEFT_ALT -
@@ -5449,6 +5549,7 @@
 8 release a f:KP_ADD -
 8 release a f:KP_ENTER -
 8 release a f:KP_EQUAL -
+8 release a f:KP_BEGIN -
 8 release a f:LEFT_SHIFT -
 8 release a f:LEFT_CONTROL -
 8 release a f:LEFT_ALT -
@@ -5503,6 +5604,7 @@
 8 release c f:KP_ADD -
 8 release c f:KP_ENTER -
 8 release c f:KP_EQUAL -
+8 release c f:KP_BEGIN -
 8 release c f:LEFT_SHIFT -
 8 release c f:LEFT_CONTROL -
 8 release c f:LEFT_ALT -
@@ -5557,6 +5659,7 @@
 8 release cs f:KP_ADD -
 8 release cs f:KP_ENTER -
 8 release cs f:KP_EQUAL -
+8 release cs f:KP_BEGIN -
 8 release cs f:LEFT_SHIFT -
 8 release cs f:LEFT_CONTROL -
 8 release cs f:LEFT_ALT -
@@ -5611,6 +5714,7 @@
 8 release as f:KP_ADD -
 8 release as f:KP_ENTER -
 8 release as f:KP_EQUAL -
+8 release as f:KP_BEGIN -
 8 release as f:LEFT_SHIFT -
 8 release as f:LEFT_CONTROL -
 8 release as f:LEFT_ALT -
@@ -5665,6 +5769,7 @@
 8 release ca f:KP_ADD -
 8 release ca f:KP_ENTER -
 8 release ca f:KP_EQUAL -
+8 release ca f:KP_BEGIN -
 8 release ca f:LEFT_SHIFT -
 8 release ca f:LEFT_CONTROL -
 8 release ca f:LEFT_ALT -
@@ -5719,6 +5824,7 @@
 9 press - f:KP_ADD \x1b[57413u
 9 press - f:KP_ENTER \x1b[57414u
 9 press - f:KP_EQUAL \x1b[57415u
+9 press - f:KP_BEGIN \x1b[E
 9 press - f:LEFT_SHIFT \x1b[57441u
 9 press - f:LEFT_CONTROL \x1b[57442u
 9 press - f:LEFT_ALT \x1b[57443u
@@ -5773,6 +5879,7 @@
 9 press s f:KP_ADD \x1b[57413;2u
 9 press s f:KP_ENTER \x1b[57414;2u
 9 press s f:KP_EQUAL \x1b[57415;2u
+9 press s f:KP_BEGIN \x1b[1;2E
 9 press s f:LEFT_SHIFT \x1b[57441;2u
 9 press s f:LEFT_CONTROL \x1b[57442;2u
 9 press s f:LEFT_ALT \x1b[57443;2u
@@ -5827,6 +5934,7 @@
 9 press a f:KP_ADD \x1b[57413;3u
 9 press a f:KP_ENTER \x1b[57414;3u
 9 press a f:KP_EQUAL \x1b[57415;3u
+9 press a f:KP_BEGIN \x1b[1;3E
 9 press a f:LEFT_SHIFT \x1b[57441;3u
 9 press a f:LEFT_CONTROL \x1b[57442;3u
 9 press a f:LEFT_ALT \x1b[57443;3u
@@ -5881,6 +5989,7 @@
 9 press c f:KP_ADD \x1b[57413;5u
 9 press c f:KP_ENTER \x1b[57414;5u
 9 press c f:KP_EQUAL \x1b[57415;5u
+9 press c f:KP_BEGIN \x1b[1;5E
 9 press c f:LEFT_SHIFT \x1b[57441;5u
 9 press c f:LEFT_CONTROL \x1b[57442;5u
 9 press c f:LEFT_ALT \x1b[57443;5u
@@ -5935,6 +6044,7 @@
 9 press cs f:KP_ADD \x1b[57413;6u
 9 press cs f:KP_ENTER \x1b[57414;6u
 9 press cs f:KP_EQUAL \x1b[57415;6u
+9 press cs f:KP_BEGIN \x1b[1;6E
 9 press cs f:LEFT_SHIFT \x1b[57441;6u
 9 press cs f:LEFT_CONTROL \x1b[57442;6u
 9 press cs f:LEFT_ALT \x1b[57443;6u
@@ -5989,6 +6099,7 @@
 9 press as f:KP_ADD \x1b[57413;4u
 9 press as f:KP_ENTER \x1b[57414;4u
 9 press as f:KP_EQUAL \x1b[57415;4u
+9 press as f:KP_BEGIN \x1b[1;4E
 9 press as f:LEFT_SHIFT \x1b[57441;4u
 9 press as f:LEFT_CONTROL \x1b[57442;4u
 9 press as f:LEFT_ALT \x1b[57443;4u
@@ -6043,6 +6154,7 @@
 9 press ca f:KP_ADD \x1b[57413;7u
 9 press ca f:KP_ENTER \x1b[57414;7u
 9 press ca f:KP_EQUAL \x1b[57415;7u
+9 press ca f:KP_BEGIN \x1b[1;7E
 9 press ca f:LEFT_SHIFT \x1b[57441;7u
 9 press ca f:LEFT_CONTROL \x1b[57442;7u
 9 press ca f:LEFT_ALT \x1b[57443;7u
@@ -6097,6 +6209,7 @@
 9 repeat - f:KP_ADD \x1b[57413u
 9 repeat - f:KP_ENTER \x1b[57414u
 9 repeat - f:KP_EQUAL \x1b[57415u
+9 repeat - f:KP_BEGIN \x1b[E
 9 repeat - f:LEFT_SHIFT \x1b[57441u
 9 repeat - f:LEFT_CONTROL \x1b[57442u
 9 repeat - f:LEFT_ALT \x1b[57443u
@@ -6151,6 +6264,7 @@
 9 repeat s f:KP_ADD \x1b[57413;2u
 9 repeat s f:KP_ENTER \x1b[57414;2u
 9 repeat s f:KP_EQUAL \x1b[57415;2u
+9 repeat s f:KP_BEGIN \x1b[1;2E
 9 repeat s f:LEFT_SHIFT \x1b[57441;2u
 9 repeat s f:LEFT_CONTROL \x1b[57442;2u
 9 repeat s f:LEFT_ALT \x1b[57443;2u
@@ -6205,6 +6319,7 @@
 9 repeat a f:KP_ADD \x1b[57413;3u
 9 repeat a f:KP_ENTER \x1b[57414;3u
 9 repeat a f:KP_EQUAL \x1b[57415;3u
+9 repeat a f:KP_BEGIN \x1b[1;3E
 9 repeat a f:LEFT_SHIFT \x1b[57441;3u
 9 repeat a f:LEFT_CONTROL \x1b[57442;3u
 9 repeat a f:LEFT_ALT \x1b[57443;3u
@@ -6259,6 +6374,7 @@
 9 repeat c f:KP_ADD \x1b[57413;5u
 9 repeat c f:KP_ENTER \x1b[57414;5u
 9 repeat c f:KP_EQUAL \x1b[57415;5u
+9 repeat c f:KP_BEGIN \x1b[1;5E
 9 repeat c f:LEFT_SHIFT \x1b[57441;5u
 9 repeat c f:LEFT_CONTROL \x1b[57442;5u
 9 repeat c f:LEFT_ALT \x1b[57443;5u
@@ -6313,6 +6429,7 @@
 9 repeat cs f:KP_ADD \x1b[57413;6u
 9 repeat cs f:KP_ENTER \x1b[57414;6u
 9 repeat cs f:KP_EQUAL \x1b[57415;6u
+9 repeat cs f:KP_BEGIN \x1b[1;6E
 9 repeat cs f:LEFT_SHIFT \x1b[57441;6u
 9 repeat cs f:LEFT_CONTROL \x1b[57442;6u
 9 repeat cs f:LEFT_ALT \x1b[57443;6u
@@ -6367,6 +6484,7 @@
 9 repeat as f:KP_ADD \x1b[57413;4u
 9 repeat as f:KP_ENTER \x1b[57414;4u
 9 repeat as f:KP_EQUAL \x1b[57415;4u
+9 repeat as f:KP_BEGIN \x1b[1;4E
 9 repeat as f:LEFT_SHIFT \x1b[57441;4u
 9 repeat as f:LEFT_CONTROL \x1b[57442;4u
 9 repeat as f:LEFT_ALT \x1b[57443;4u
@@ -6421,6 +6539,7 @@
 9 repeat ca f:KP_ADD \x1b[57413;7u
 9 repeat ca f:KP_ENTER \x1b[57414;7u
 9 repeat ca f:KP_EQUAL \x1b[57415;7u
+9 repeat ca f:KP_BEGIN \x1b[1;7E
 9 repeat ca f:LEFT_SHIFT \x1b[57441;7u
 9 repeat ca f:LEFT_CONTROL \x1b[57442;7u
 9 repeat ca f:LEFT_ALT \x1b[57443;7u
@@ -6475,6 +6594,7 @@
 9 release - f:KP_ADD -
 9 release - f:KP_ENTER -
 9 release - f:KP_EQUAL -
+9 release - f:KP_BEGIN -
 9 release - f:LEFT_SHIFT -
 9 release - f:LEFT_CONTROL -
 9 release - f:LEFT_ALT -
@@ -6529,6 +6649,7 @@
 9 release s f:KP_ADD -
 9 release s f:KP_ENTER -
 9 release s f:KP_EQUAL -
+9 release s f:KP_BEGIN -
 9 release s f:LEFT_SHIFT -
 9 release s f:LEFT_CONTROL -
 9 release s f:LEFT_ALT -
@@ -6583,6 +6704,7 @@
 9 release a f:KP_ADD -
 9 release a f:KP_ENTER -
 9 release a f:KP_EQUAL -
+9 release a f:KP_BEGIN -
 9 release a f:LEFT_SHIFT -
 9 release a f:LEFT_CONTROL -
 9 release a f:LEFT_ALT -
@@ -6637,6 +6759,7 @@
 9 release c f:KP_ADD -
 9 release c f:KP_ENTER -
 9 release c f:KP_EQUAL -
+9 release c f:KP_BEGIN -
 9 release c f:LEFT_SHIFT -
 9 release c f:LEFT_CONTROL -
 9 release c f:LEFT_ALT -
@@ -6691,6 +6814,7 @@
 9 release cs f:KP_ADD -
 9 release cs f:KP_ENTER -
 9 release cs f:KP_EQUAL -
+9 release cs f:KP_BEGIN -
 9 release cs f:LEFT_SHIFT -
 9 release cs f:LEFT_CONTROL -
 9 release cs f:LEFT_ALT -
@@ -6745,6 +6869,7 @@
 9 release as f:KP_ADD -
 9 release as f:KP_ENTER -
 9 release as f:KP_EQUAL -
+9 release as f:KP_BEGIN -
 9 release as f:LEFT_SHIFT -
 9 release as f:LEFT_CONTROL -
 9 release as f:LEFT_ALT -
@@ -6799,6 +6924,7 @@
 9 release ca f:KP_ADD -
 9 release ca f:KP_ENTER -
 9 release ca f:KP_EQUAL -
+9 release ca f:KP_BEGIN -
 9 release ca f:LEFT_SHIFT -
 9 release ca f:LEFT_CONTROL -
 9 release ca f:LEFT_ALT -
@@ -6853,6 +6979,7 @@
 11 press - f:KP_ADD \x1b[57413u
 11 press - f:KP_ENTER \x1b[57414u
 11 press - f:KP_EQUAL \x1b[57415u
+11 press - f:KP_BEGIN \x1b[E
 11 press - f:LEFT_SHIFT \x1b[57441u
 11 press - f:LEFT_CONTROL \x1b[57442u
 11 press - f:LEFT_ALT \x1b[57443u
@@ -6907,6 +7034,7 @@
 11 press s f:KP_ADD \x1b[57413;2u
 11 press s f:KP_ENTER \x1b[57414;2u
 11 press s f:KP_EQUAL \x1b[57415;2u
+11 press s f:KP_BEGIN \x1b[1;2E
 11 press s f:LEFT_SHIFT \x1b[57441;2u
 11 press s f:LEFT_CONTROL \x1b[57442;2u
 11 press s f:LEFT_ALT \x1b[57443;2u
@@ -6961,6 +7089,7 @@
 11 press a f:KP_ADD \x1b[57413;3u
 11 press a f:KP_ENTER \x1b[57414;3u
 11 press a f:KP_EQUAL \x1b[57415;3u
+11 press a f:KP_BEGIN \x1b[1;3E
 11 press a f:LEFT_SHIFT \x1b[57441;3u
 11 press a f:LEFT_CONTROL \x1b[57442;3u
 11 press a f:LEFT_ALT \x1b[57443;3u
@@ -7015,6 +7144,7 @@
 11 press c f:KP_ADD \x1b[57413;5u
 11 press c f:KP_ENTER \x1b[57414;5u
 11 press c f:KP_EQUAL \x1b[57415;5u
+11 press c f:KP_BEGIN \x1b[1;5E
 11 press c f:LEFT_SHIFT \x1b[57441;5u
 11 press c f:LEFT_CONTROL \x1b[57442;5u
 11 press c f:LEFT_ALT \x1b[57443;5u
@@ -7069,6 +7199,7 @@
 11 press cs f:KP_ADD \x1b[57413;6u
 11 press cs f:KP_ENTER \x1b[57414;6u
 11 press cs f:KP_EQUAL \x1b[57415;6u
+11 press cs f:KP_BEGIN \x1b[1;6E
 11 press cs f:LEFT_SHIFT \x1b[57441;6u
 11 press cs f:LEFT_CONTROL \x1b[57442;6u
 11 press cs f:LEFT_ALT \x1b[57443;6u
@@ -7123,6 +7254,7 @@
 11 press as f:KP_ADD \x1b[57413;4u
 11 press as f:KP_ENTER \x1b[57414;4u
 11 press as f:KP_EQUAL \x1b[57415;4u
+11 press as f:KP_BEGIN \x1b[1;4E
 11 press as f:LEFT_SHIFT \x1b[57441;4u
 11 press as f:LEFT_CONTROL \x1b[57442;4u
 11 press as f:LEFT_ALT \x1b[57443;4u
@@ -7177,6 +7309,7 @@
 11 press ca f:KP_ADD \x1b[57413;7u
 11 press ca f:KP_ENTER \x1b[57414;7u
 11 press ca f:KP_EQUAL \x1b[57415;7u
+11 press ca f:KP_BEGIN \x1b[1;7E
 11 press ca f:LEFT_SHIFT \x1b[57441;7u
 11 press ca f:LEFT_CONTROL \x1b[57442;7u
 11 press ca f:LEFT_ALT \x1b[57443;7u
@@ -7231,6 +7364,7 @@
 11 repeat - f:KP_ADD \x1b[57413;1:2u
 11 repeat - f:KP_ENTER \x1b[57414;1:2u
 11 repeat - f:KP_EQUAL \x1b[57415;1:2u
+11 repeat - f:KP_BEGIN \x1b[1;1:2E
 11 repeat - f:LEFT_SHIFT \x1b[57441;1:2u
 11 repeat - f:LEFT_CONTROL \x1b[57442;1:2u
 11 repeat - f:LEFT_ALT \x1b[57443;1:2u
@@ -7285,6 +7419,7 @@
 11 repeat s f:KP_ADD \x1b[57413;2:2u
 11 repeat s f:KP_ENTER \x1b[57414;2:2u
 11 repeat s f:KP_EQUAL \x1b[57415;2:2u
+11 repeat s f:KP_BEGIN \x1b[1;2:2E
 11 repeat s f:LEFT_SHIFT \x1b[57441;2:2u
 11 repeat s f:LEFT_CONTROL \x1b[57442;2:2u
 11 repeat s f:LEFT_ALT \x1b[57443;2:2u
@@ -7339,6 +7474,7 @@
 11 repeat a f:KP_ADD \x1b[57413;3:2u
 11 repeat a f:KP_ENTER \x1b[57414;3:2u
 11 repeat a f:KP_EQUAL \x1b[57415;3:2u
+11 repeat a f:KP_BEGIN \x1b[1;3:2E
 11 repeat a f:LEFT_SHIFT \x1b[57441;3:2u
 11 repeat a f:LEFT_CONTROL \x1b[57442;3:2u
 11 repeat a f:LEFT_ALT \x1b[57443;3:2u
@@ -7393,6 +7529,7 @@
 11 repeat c f:KP_ADD \x1b[57413;5:2u
 11 repeat c f:KP_ENTER \x1b[57414;5:2u
 11 repeat c f:KP_EQUAL \x1b[57415;5:2u
+11 repeat c f:KP_BEGIN \x1b[1;5:2E
 11 repeat c f:LEFT_SHIFT \x1b[57441;5:2u
 11 repeat c f:LEFT_CONTROL \x1b[57442;5:2u
 11 repeat c f:LEFT_ALT \x1b[57443;5:2u
@@ -7447,6 +7584,7 @@
 11 repeat cs f:KP_ADD \x1b[57413;6:2u
 11 repeat cs f:KP_ENTER \x1b[57414;6:2u
 11 repeat cs f:KP_EQUAL \x1b[57415;6:2u
+11 repeat cs f:KP_BEGIN \x1b[1;6:2E
 11 repeat cs f:LEFT_SHIFT \x1b[57441;6:2u
 11 repeat cs f:LEFT_CONTROL \x1b[57442;6:2u
 11 repeat cs f:LEFT_ALT \x1b[57443;6:2u
@@ -7501,6 +7639,7 @@
 11 repeat as f:KP_ADD \x1b[57413;4:2u
 11 repeat as f:KP_ENTER \x1b[57414;4:2u
 11 repeat as f:KP_EQUAL \x1b[57415;4:2u
+11 repeat as f:KP_BEGIN \x1b[1;4:2E
 11 repeat as f:LEFT_SHIFT \x1b[57441;4:2u
 11 repeat as f:LEFT_CONTROL \x1b[57442;4:2u
 11 repeat as f:LEFT_ALT \x1b[57443;4:2u
@@ -7555,6 +7694,7 @@
 11 repeat ca f:KP_ADD \x1b[57413;7:2u
 11 repeat ca f:KP_ENTER \x1b[57414;7:2u
 11 repeat ca f:KP_EQUAL \x1b[57415;7:2u
+11 repeat ca f:KP_BEGIN \x1b[1;7:2E
 11 repeat ca f:LEFT_SHIFT \x1b[57441;7:2u
 11 repeat ca f:LEFT_CONTROL \x1b[57442;7:2u
 11 repeat ca f:LEFT_ALT \x1b[57443;7:2u
@@ -7609,6 +7749,7 @@
 11 release - f:KP_ADD \x1b[57413;1:3u
 11 release - f:KP_ENTER \x1b[57414;1:3u
 11 release - f:KP_EQUAL \x1b[57415;1:3u
+11 release - f:KP_BEGIN \x1b[1;1:3E
 11 release - f:LEFT_SHIFT \x1b[57441;1:3u
 11 release - f:LEFT_CONTROL \x1b[57442;1:3u
 11 release - f:LEFT_ALT \x1b[57443;1:3u
@@ -7663,6 +7804,7 @@
 11 release s f:KP_ADD \x1b[57413;2:3u
 11 release s f:KP_ENTER \x1b[57414;2:3u
 11 release s f:KP_EQUAL \x1b[57415;2:3u
+11 release s f:KP_BEGIN \x1b[1;2:3E
 11 release s f:LEFT_SHIFT \x1b[57441;2:3u
 11 release s f:LEFT_CONTROL \x1b[57442;2:3u
 11 release s f:LEFT_ALT \x1b[57443;2:3u
@@ -7717,6 +7859,7 @@
 11 release a f:KP_ADD \x1b[57413;3:3u
 11 release a f:KP_ENTER \x1b[57414;3:3u
 11 release a f:KP_EQUAL \x1b[57415;3:3u
+11 release a f:KP_BEGIN \x1b[1;3:3E
 11 release a f:LEFT_SHIFT \x1b[57441;3:3u
 11 release a f:LEFT_CONTROL \x1b[57442;3:3u
 11 release a f:LEFT_ALT \x1b[57443;3:3u
@@ -7771,6 +7914,7 @@
 11 release c f:KP_ADD \x1b[57413;5:3u
 11 release c f:KP_ENTER \x1b[57414;5:3u
 11 release c f:KP_EQUAL \x1b[57415;5:3u
+11 release c f:KP_BEGIN \x1b[1;5:3E
 11 release c f:LEFT_SHIFT \x1b[57441;5:3u
 11 release c f:LEFT_CONTROL \x1b[57442;5:3u
 11 release c f:LEFT_ALT \x1b[57443;5:3u
@@ -7825,6 +7969,7 @@
 11 release cs f:KP_ADD \x1b[57413;6:3u
 11 release cs f:KP_ENTER \x1b[57414;6:3u
 11 release cs f:KP_EQUAL \x1b[57415;6:3u
+11 release cs f:KP_BEGIN \x1b[1;6:3E
 11 release cs f:LEFT_SHIFT \x1b[57441;6:3u
 11 release cs f:LEFT_CONTROL \x1b[57442;6:3u
 11 release cs f:LEFT_ALT \x1b[57443;6:3u
@@ -7879,6 +8024,7 @@
 11 release as f:KP_ADD \x1b[57413;4:3u
 11 release as f:KP_ENTER \x1b[57414;4:3u
 11 release as f:KP_EQUAL \x1b[57415;4:3u
+11 release as f:KP_BEGIN \x1b[1;4:3E
 11 release as f:LEFT_SHIFT \x1b[57441;4:3u
 11 release as f:LEFT_CONTROL \x1b[57442;4:3u
 11 release as f:LEFT_ALT \x1b[57443;4:3u
@@ -7933,6 +8079,7 @@
 11 release ca f:KP_ADD \x1b[57413;7:3u
 11 release ca f:KP_ENTER \x1b[57414;7:3u
 11 release ca f:KP_EQUAL \x1b[57415;7:3u
+11 release ca f:KP_BEGIN \x1b[1;7:3E
 11 release ca f:LEFT_SHIFT \x1b[57441;7:3u
 11 release ca f:LEFT_CONTROL \x1b[57442;7:3u
 11 release ca f:LEFT_ALT \x1b[57443;7:3u
@@ -7987,6 +8134,7 @@
 13 press - f:KP_ADD \x1b[57413u
 13 press - f:KP_ENTER \x1b[57414u
 13 press - f:KP_EQUAL \x1b[57415u
+13 press - f:KP_BEGIN \x1b[E
 13 press - f:LEFT_SHIFT \x1b[57441u
 13 press - f:LEFT_CONTROL \x1b[57442u
 13 press - f:LEFT_ALT \x1b[57443u
@@ -8041,6 +8189,7 @@
 13 press s f:KP_ADD \x1b[57413;2u
 13 press s f:KP_ENTER \x1b[57414;2u
 13 press s f:KP_EQUAL \x1b[57415;2u
+13 press s f:KP_BEGIN \x1b[1;2E
 13 press s f:LEFT_SHIFT \x1b[57441;2u
 13 press s f:LEFT_CONTROL \x1b[57442;2u
 13 press s f:LEFT_ALT \x1b[57443;2u
@@ -8095,6 +8244,7 @@
 13 press a f:KP_ADD \x1b[57413;3u
 13 press a f:KP_ENTER \x1b[57414;3u
 13 press a f:KP_EQUAL \x1b[57415;3u
+13 press a f:KP_BEGIN \x1b[1;3E
 13 press a f:LEFT_SHIFT \x1b[57441;3u
 13 press a f:LEFT_CONTROL \x1b[57442;3u
 13 press a f:LEFT_ALT \x1b[57443;3u
@@ -8149,6 +8299,7 @@
 13 press c f:KP_ADD \x1b[57413;5u
 13 press c f:KP_ENTER \x1b[57414;5u
 13 press c f:KP_EQUAL \x1b[57415;5u
+13 press c f:KP_BEGIN \x1b[1;5E
 13 press c f:LEFT_SHIFT \x1b[57441;5u
 13 press c f:LEFT_CONTROL \x1b[57442;5u
 13 press c f:LEFT_ALT \x1b[57443;5u
@@ -8203,6 +8354,7 @@
 13 press cs f:KP_ADD \x1b[57413;6u
 13 press cs f:KP_ENTER \x1b[57414;6u
 13 press cs f:KP_EQUAL \x1b[57415;6u
+13 press cs f:KP_BEGIN \x1b[1;6E
 13 press cs f:LEFT_SHIFT \x1b[57441;6u
 13 press cs f:LEFT_CONTROL \x1b[57442;6u
 13 press cs f:LEFT_ALT \x1b[57443;6u
@@ -8257,6 +8409,7 @@
 13 press as f:KP_ADD \x1b[57413;4u
 13 press as f:KP_ENTER \x1b[57414;4u
 13 press as f:KP_EQUAL \x1b[57415;4u
+13 press as f:KP_BEGIN \x1b[1;4E
 13 press as f:LEFT_SHIFT \x1b[57441;4u
 13 press as f:LEFT_CONTROL \x1b[57442;4u
 13 press as f:LEFT_ALT \x1b[57443;4u
@@ -8311,6 +8464,7 @@
 13 press ca f:KP_ADD \x1b[57413;7u
 13 press ca f:KP_ENTER \x1b[57414;7u
 13 press ca f:KP_EQUAL \x1b[57415;7u
+13 press ca f:KP_BEGIN \x1b[1;7E
 13 press ca f:LEFT_SHIFT \x1b[57441;7u
 13 press ca f:LEFT_CONTROL \x1b[57442;7u
 13 press ca f:LEFT_ALT \x1b[57443;7u
@@ -8365,6 +8519,7 @@
 13 repeat - f:KP_ADD \x1b[57413u
 13 repeat - f:KP_ENTER \x1b[57414u
 13 repeat - f:KP_EQUAL \x1b[57415u
+13 repeat - f:KP_BEGIN \x1b[E
 13 repeat - f:LEFT_SHIFT \x1b[57441u
 13 repeat - f:LEFT_CONTROL \x1b[57442u
 13 repeat - f:LEFT_ALT \x1b[57443u
@@ -8419,6 +8574,7 @@
 13 repeat s f:KP_ADD \x1b[57413;2u
 13 repeat s f:KP_ENTER \x1b[57414;2u
 13 repeat s f:KP_EQUAL \x1b[57415;2u
+13 repeat s f:KP_BEGIN \x1b[1;2E
 13 repeat s f:LEFT_SHIFT \x1b[57441;2u
 13 repeat s f:LEFT_CONTROL \x1b[57442;2u
 13 repeat s f:LEFT_ALT \x1b[57443;2u
@@ -8473,6 +8629,7 @@
 13 repeat a f:KP_ADD \x1b[57413;3u
 13 repeat a f:KP_ENTER \x1b[57414;3u
 13 repeat a f:KP_EQUAL \x1b[57415;3u
+13 repeat a f:KP_BEGIN \x1b[1;3E
 13 repeat a f:LEFT_SHIFT \x1b[57441;3u
 13 repeat a f:LEFT_CONTROL \x1b[57442;3u
 13 repeat a f:LEFT_ALT \x1b[57443;3u
@@ -8527,6 +8684,7 @@
 13 repeat c f:KP_ADD \x1b[57413;5u
 13 repeat c f:KP_ENTER \x1b[57414;5u
 13 repeat c f:KP_EQUAL \x1b[57415;5u
+13 repeat c f:KP_BEGIN \x1b[1;5E
 13 repeat c f:LEFT_SHIFT \x1b[57441;5u
 13 repeat c f:LEFT_CONTROL \x1b[57442;5u
 13 repeat c f:LEFT_ALT \x1b[57443;5u
@@ -8581,6 +8739,7 @@
 13 repeat cs f:KP_ADD \x1b[57413;6u
 13 repeat cs f:KP_ENTER \x1b[57414;6u
 13 repeat cs f:KP_EQUAL \x1b[57415;6u
+13 repeat cs f:KP_BEGIN \x1b[1;6E
 13 repeat cs f:LEFT_SHIFT \x1b[57441;6u
 13 repeat cs f:LEFT_CONTROL \x1b[57442;6u
 13 repeat cs f:LEFT_ALT \x1b[57443;6u
@@ -8635,6 +8794,7 @@
 13 repeat as f:KP_ADD \x1b[57413;4u
 13 repeat as f:KP_ENTER \x1b[57414;4u
 13 repeat as f:KP_EQUAL \x1b[57415;4u
+13 repeat as f:KP_BEGIN \x1b[1;4E
 13 repeat as f:LEFT_SHIFT \x1b[57441;4u
 13 repeat as f:LEFT_CONTROL \x1b[57442;4u
 13 repeat as f:LEFT_ALT \x1b[57443;4u
@@ -8689,6 +8849,7 @@
 13 repeat ca f:KP_ADD \x1b[57413;7u
 13 repeat ca f:KP_ENTER \x1b[57414;7u
 13 repeat ca f:KP_EQUAL \x1b[57415;7u
+13 repeat ca f:KP_BEGIN \x1b[1;7E
 13 repeat ca f:LEFT_SHIFT \x1b[57441;7u
 13 repeat ca f:LEFT_CONTROL \x1b[57442;7u
 13 repeat ca f:LEFT_ALT \x1b[57443;7u
@@ -8743,6 +8904,7 @@
 13 release - f:KP_ADD -
 13 release - f:KP_ENTER -
 13 release - f:KP_EQUAL -
+13 release - f:KP_BEGIN -
 13 release - f:LEFT_SHIFT -
 13 release - f:LEFT_CONTROL -
 13 release - f:LEFT_ALT -
@@ -8797,6 +8959,7 @@
 13 release s f:KP_ADD -
 13 release s f:KP_ENTER -
 13 release s f:KP_EQUAL -
+13 release s f:KP_BEGIN -
 13 release s f:LEFT_SHIFT -
 13 release s f:LEFT_CONTROL -
 13 release s f:LEFT_ALT -
@@ -8851,6 +9014,7 @@
 13 release a f:KP_ADD -
 13 release a f:KP_ENTER -
 13 release a f:KP_EQUAL -
+13 release a f:KP_BEGIN -
 13 release a f:LEFT_SHIFT -
 13 release a f:LEFT_CONTROL -
 13 release a f:LEFT_ALT -
@@ -8905,6 +9069,7 @@
 13 release c f:KP_ADD -
 13 release c f:KP_ENTER -
 13 release c f:KP_EQUAL -
+13 release c f:KP_BEGIN -
 13 release c f:LEFT_SHIFT -
 13 release c f:LEFT_CONTROL -
 13 release c f:LEFT_ALT -
@@ -8959,6 +9124,7 @@
 13 release cs f:KP_ADD -
 13 release cs f:KP_ENTER -
 13 release cs f:KP_EQUAL -
+13 release cs f:KP_BEGIN -
 13 release cs f:LEFT_SHIFT -
 13 release cs f:LEFT_CONTROL -
 13 release cs f:LEFT_ALT -
@@ -9013,6 +9179,7 @@
 13 release as f:KP_ADD -
 13 release as f:KP_ENTER -
 13 release as f:KP_EQUAL -
+13 release as f:KP_BEGIN -
 13 release as f:LEFT_SHIFT -
 13 release as f:LEFT_CONTROL -
 13 release as f:LEFT_ALT -
@@ -9067,6 +9234,7 @@
 13 release ca f:KP_ADD -
 13 release ca f:KP_ENTER -
 13 release ca f:KP_EQUAL -
+13 release ca f:KP_BEGIN -
 13 release ca f:LEFT_SHIFT -
 13 release ca f:LEFT_CONTROL -
 13 release ca f:LEFT_ALT -
@@ -9121,6 +9289,7 @@
 15 press - f:KP_ADD \x1b[57413u
 15 press - f:KP_ENTER \x1b[57414u
 15 press - f:KP_EQUAL \x1b[57415u
+15 press - f:KP_BEGIN \x1b[E
 15 press - f:LEFT_SHIFT \x1b[57441u
 15 press - f:LEFT_CONTROL \x1b[57442u
 15 press - f:LEFT_ALT \x1b[57443u
@@ -9175,6 +9344,7 @@
 15 press s f:KP_ADD \x1b[57413;2u
 15 press s f:KP_ENTER \x1b[57414;2u
 15 press s f:KP_EQUAL \x1b[57415;2u
+15 press s f:KP_BEGIN \x1b[1;2E
 15 press s f:LEFT_SHIFT \x1b[57441;2u
 15 press s f:LEFT_CONTROL \x1b[57442;2u
 15 press s f:LEFT_ALT \x1b[57443;2u
@@ -9229,6 +9399,7 @@
 15 press a f:KP_ADD \x1b[57413;3u
 15 press a f:KP_ENTER \x1b[57414;3u
 15 press a f:KP_EQUAL \x1b[57415;3u
+15 press a f:KP_BEGIN \x1b[1;3E
 15 press a f:LEFT_SHIFT \x1b[57441;3u
 15 press a f:LEFT_CONTROL \x1b[57442;3u
 15 press a f:LEFT_ALT \x1b[57443;3u
@@ -9283,6 +9454,7 @@
 15 press c f:KP_ADD \x1b[57413;5u
 15 press c f:KP_ENTER \x1b[57414;5u
 15 press c f:KP_EQUAL \x1b[57415;5u
+15 press c f:KP_BEGIN \x1b[1;5E
 15 press c f:LEFT_SHIFT \x1b[57441;5u
 15 press c f:LEFT_CONTROL \x1b[57442;5u
 15 press c f:LEFT_ALT \x1b[57443;5u
@@ -9337,6 +9509,7 @@
 15 press cs f:KP_ADD \x1b[57413;6u
 15 press cs f:KP_ENTER \x1b[57414;6u
 15 press cs f:KP_EQUAL \x1b[57415;6u
+15 press cs f:KP_BEGIN \x1b[1;6E
 15 press cs f:LEFT_SHIFT \x1b[57441;6u
 15 press cs f:LEFT_CONTROL \x1b[57442;6u
 15 press cs f:LEFT_ALT \x1b[57443;6u
@@ -9391,6 +9564,7 @@
 15 press as f:KP_ADD \x1b[57413;4u
 15 press as f:KP_ENTER \x1b[57414;4u
 15 press as f:KP_EQUAL \x1b[57415;4u
+15 press as f:KP_BEGIN \x1b[1;4E
 15 press as f:LEFT_SHIFT \x1b[57441;4u
 15 press as f:LEFT_CONTROL \x1b[57442;4u
 15 press as f:LEFT_ALT \x1b[57443;4u
@@ -9445,6 +9619,7 @@
 15 press ca f:KP_ADD \x1b[57413;7u
 15 press ca f:KP_ENTER \x1b[57414;7u
 15 press ca f:KP_EQUAL \x1b[57415;7u
+15 press ca f:KP_BEGIN \x1b[1;7E
 15 press ca f:LEFT_SHIFT \x1b[57441;7u
 15 press ca f:LEFT_CONTROL \x1b[57442;7u
 15 press ca f:LEFT_ALT \x1b[57443;7u
@@ -9499,6 +9674,7 @@
 15 repeat - f:KP_ADD \x1b[57413;1:2u
 15 repeat - f:KP_ENTER \x1b[57414;1:2u
 15 repeat - f:KP_EQUAL \x1b[57415;1:2u
+15 repeat - f:KP_BEGIN \x1b[1;1:2E
 15 repeat - f:LEFT_SHIFT \x1b[57441;1:2u
 15 repeat - f:LEFT_CONTROL \x1b[57442;1:2u
 15 repeat - f:LEFT_ALT \x1b[57443;1:2u
@@ -9553,6 +9729,7 @@
 15 repeat s f:KP_ADD \x1b[57413;2:2u
 15 repeat s f:KP_ENTER \x1b[57414;2:2u
 15 repeat s f:KP_EQUAL \x1b[57415;2:2u
+15 repeat s f:KP_BEGIN \x1b[1;2:2E
 15 repeat s f:LEFT_SHIFT \x1b[57441;2:2u
 15 repeat s f:LEFT_CONTROL \x1b[57442;2:2u
 15 repeat s f:LEFT_ALT \x1b[57443;2:2u
@@ -9607,6 +9784,7 @@
 15 repeat a f:KP_ADD \x1b[57413;3:2u
 15 repeat a f:KP_ENTER \x1b[57414;3:2u
 15 repeat a f:KP_EQUAL \x1b[57415;3:2u
+15 repeat a f:KP_BEGIN \x1b[1;3:2E
 15 repeat a f:LEFT_SHIFT \x1b[57441;3:2u
 15 repeat a f:LEFT_CONTROL \x1b[57442;3:2u
 15 repeat a f:LEFT_ALT \x1b[57443;3:2u
@@ -9661,6 +9839,7 @@
 15 repeat c f:KP_ADD \x1b[57413;5:2u
 15 repeat c f:KP_ENTER \x1b[57414;5:2u
 15 repeat c f:KP_EQUAL \x1b[57415;5:2u
+15 repeat c f:KP_BEGIN \x1b[1;5:2E
 15 repeat c f:LEFT_SHIFT \x1b[57441;5:2u
 15 repeat c f:LEFT_CONTROL \x1b[57442;5:2u
 15 repeat c f:LEFT_ALT \x1b[57443;5:2u
@@ -9715,6 +9894,7 @@
 15 repeat cs f:KP_ADD \x1b[57413;6:2u
 15 repeat cs f:KP_ENTER \x1b[57414;6:2u
 15 repeat cs f:KP_EQUAL \x1b[57415;6:2u
+15 repeat cs f:KP_BEGIN \x1b[1;6:2E
 15 repeat cs f:LEFT_SHIFT \x1b[57441;6:2u
 15 repeat cs f:LEFT_CONTROL \x1b[57442;6:2u
 15 repeat cs f:LEFT_ALT \x1b[57443;6:2u
@@ -9769,6 +9949,7 @@
 15 repeat as f:KP_ADD \x1b[57413;4:2u
 15 repeat as f:KP_ENTER \x1b[57414;4:2u
 15 repeat as f:KP_EQUAL \x1b[57415;4:2u
+15 repeat as f:KP_BEGIN \x1b[1;4:2E
 15 repeat as f:LEFT_SHIFT \x1b[57441;4:2u
 15 repeat as f:LEFT_CONTROL \x1b[57442;4:2u
 15 repeat as f:LEFT_ALT \x1b[57443;4:2u
@@ -9823,6 +10004,7 @@
 15 repeat ca f:KP_ADD \x1b[57413;7:2u
 15 repeat ca f:KP_ENTER \x1b[57414;7:2u
 15 repeat ca f:KP_EQUAL \x1b[57415;7:2u
+15 repeat ca f:KP_BEGIN \x1b[1;7:2E
 15 repeat ca f:LEFT_SHIFT \x1b[57441;7:2u
 15 repeat ca f:LEFT_CONTROL \x1b[57442;7:2u
 15 repeat ca f:LEFT_ALT \x1b[57443;7:2u
@@ -9877,6 +10059,7 @@
 15 release - f:KP_ADD \x1b[57413;1:3u
 15 release - f:KP_ENTER \x1b[57414;1:3u
 15 release - f:KP_EQUAL \x1b[57415;1:3u
+15 release - f:KP_BEGIN \x1b[1;1:3E
 15 release - f:LEFT_SHIFT \x1b[57441;1:3u
 15 release - f:LEFT_CONTROL \x1b[57442;1:3u
 15 release - f:LEFT_ALT \x1b[57443;1:3u
@@ -9931,6 +10114,7 @@
 15 release s f:KP_ADD \x1b[57413;2:3u
 15 release s f:KP_ENTER \x1b[57414;2:3u
 15 release s f:KP_EQUAL \x1b[57415;2:3u
+15 release s f:KP_BEGIN \x1b[1;2:3E
 15 release s f:LEFT_SHIFT \x1b[57441;2:3u
 15 release s f:LEFT_CONTROL \x1b[57442;2:3u
 15 release s f:LEFT_ALT \x1b[57443;2:3u
@@ -9985,6 +10169,7 @@
 15 release a f:KP_ADD \x1b[57413;3:3u
 15 release a f:KP_ENTER \x1b[57414;3:3u
 15 release a f:KP_EQUAL \x1b[57415;3:3u
+15 release a f:KP_BEGIN \x1b[1;3:3E
 15 release a f:LEFT_SHIFT \x1b[57441;3:3u
 15 release a f:LEFT_CONTROL \x1b[57442;3:3u
 15 release a f:LEFT_ALT \x1b[57443;3:3u
@@ -10039,6 +10224,7 @@
 15 release c f:KP_ADD \x1b[57413;5:3u
 15 release c f:KP_ENTER \x1b[57414;5:3u
 15 release c f:KP_EQUAL \x1b[57415;5:3u
+15 release c f:KP_BEGIN \x1b[1;5:3E
 15 release c f:LEFT_SHIFT \x1b[57441;5:3u
 15 release c f:LEFT_CONTROL \x1b[57442;5:3u
 15 release c f:LEFT_ALT \x1b[57443;5:3u
@@ -10093,6 +10279,7 @@
 15 release cs f:KP_ADD \x1b[57413;6:3u
 15 release cs f:KP_ENTER \x1b[57414;6:3u
 15 release cs f:KP_EQUAL \x1b[57415;6:3u
+15 release cs f:KP_BEGIN \x1b[1;6:3E
 15 release cs f:LEFT_SHIFT \x1b[57441;6:3u
 15 release cs f:LEFT_CONTROL \x1b[57442;6:3u
 15 release cs f:LEFT_ALT \x1b[57443;6:3u
@@ -10147,6 +10334,7 @@
 15 release as f:KP_ADD \x1b[57413;4:3u
 15 release as f:KP_ENTER \x1b[57414;4:3u
 15 release as f:KP_EQUAL \x1b[57415;4:3u
+15 release as f:KP_BEGIN \x1b[1;4:3E
 15 release as f:LEFT_SHIFT \x1b[57441;4:3u
 15 release as f:LEFT_CONTROL \x1b[57442;4:3u
 15 release as f:LEFT_ALT \x1b[57443;4:3u
@@ -10201,6 +10389,7 @@
 15 release ca f:KP_ADD \x1b[57413;7:3u
 15 release ca f:KP_ENTER \x1b[57414;7:3u
 15 release ca f:KP_EQUAL \x1b[57415;7:3u
+15 release ca f:KP_BEGIN \x1b[1;7:3E
 15 release ca f:LEFT_SHIFT \x1b[57441;7:3u
 15 release ca f:LEFT_CONTROL \x1b[57442;7:3u
 15 release ca f:LEFT_ALT \x1b[57443;7:3u
@@ -10255,6 +10444,7 @@
 24 press - f:KP_ADD \x1b[57413u
 24 press - f:KP_ENTER \x1b[57414u
 24 press - f:KP_EQUAL \x1b[57415u
+24 press - f:KP_BEGIN \x1b[E
 24 press - f:LEFT_SHIFT \x1b[57441u
 24 press - f:LEFT_CONTROL \x1b[57442u
 24 press - f:LEFT_ALT \x1b[57443u
@@ -10309,6 +10499,7 @@
 24 press s f:KP_ADD \x1b[57413;2u
 24 press s f:KP_ENTER \x1b[57414;2u
 24 press s f:KP_EQUAL \x1b[57415;2u
+24 press s f:KP_BEGIN \x1b[1;2E
 24 press s f:LEFT_SHIFT \x1b[57441;2u
 24 press s f:LEFT_CONTROL \x1b[57442;2u
 24 press s f:LEFT_ALT \x1b[57443;2u
@@ -10363,6 +10554,7 @@
 24 press a f:KP_ADD \x1b[57413;3u
 24 press a f:KP_ENTER \x1b[57414;3u
 24 press a f:KP_EQUAL \x1b[57415;3u
+24 press a f:KP_BEGIN \x1b[1;3E
 24 press a f:LEFT_SHIFT \x1b[57441;3u
 24 press a f:LEFT_CONTROL \x1b[57442;3u
 24 press a f:LEFT_ALT \x1b[57443;3u
@@ -10417,6 +10609,7 @@
 24 press c f:KP_ADD \x1b[57413;5u
 24 press c f:KP_ENTER \x1b[57414;5u
 24 press c f:KP_EQUAL \x1b[57415;5u
+24 press c f:KP_BEGIN \x1b[1;5E
 24 press c f:LEFT_SHIFT \x1b[57441;5u
 24 press c f:LEFT_CONTROL \x1b[57442;5u
 24 press c f:LEFT_ALT \x1b[57443;5u
@@ -10471,6 +10664,7 @@
 24 press cs f:KP_ADD \x1b[57413;6u
 24 press cs f:KP_ENTER \x1b[57414;6u
 24 press cs f:KP_EQUAL \x1b[57415;6u
+24 press cs f:KP_BEGIN \x1b[1;6E
 24 press cs f:LEFT_SHIFT \x1b[57441;6u
 24 press cs f:LEFT_CONTROL \x1b[57442;6u
 24 press cs f:LEFT_ALT \x1b[57443;6u
@@ -10525,6 +10719,7 @@
 24 press as f:KP_ADD \x1b[57413;4u
 24 press as f:KP_ENTER \x1b[57414;4u
 24 press as f:KP_EQUAL \x1b[57415;4u
+24 press as f:KP_BEGIN \x1b[1;4E
 24 press as f:LEFT_SHIFT \x1b[57441;4u
 24 press as f:LEFT_CONTROL \x1b[57442;4u
 24 press as f:LEFT_ALT \x1b[57443;4u
@@ -10579,6 +10774,7 @@
 24 press ca f:KP_ADD \x1b[57413;7u
 24 press ca f:KP_ENTER \x1b[57414;7u
 24 press ca f:KP_EQUAL \x1b[57415;7u
+24 press ca f:KP_BEGIN \x1b[1;7E
 24 press ca f:LEFT_SHIFT \x1b[57441;7u
 24 press ca f:LEFT_CONTROL \x1b[57442;7u
 24 press ca f:LEFT_ALT \x1b[57443;7u
@@ -10633,6 +10829,7 @@
 24 repeat - f:KP_ADD \x1b[57413u
 24 repeat - f:KP_ENTER \x1b[57414u
 24 repeat - f:KP_EQUAL \x1b[57415u
+24 repeat - f:KP_BEGIN \x1b[E
 24 repeat - f:LEFT_SHIFT \x1b[57441u
 24 repeat - f:LEFT_CONTROL \x1b[57442u
 24 repeat - f:LEFT_ALT \x1b[57443u
@@ -10687,6 +10884,7 @@
 24 repeat s f:KP_ADD \x1b[57413;2u
 24 repeat s f:KP_ENTER \x1b[57414;2u
 24 repeat s f:KP_EQUAL \x1b[57415;2u
+24 repeat s f:KP_BEGIN \x1b[1;2E
 24 repeat s f:LEFT_SHIFT \x1b[57441;2u
 24 repeat s f:LEFT_CONTROL \x1b[57442;2u
 24 repeat s f:LEFT_ALT \x1b[57443;2u
@@ -10741,6 +10939,7 @@
 24 repeat a f:KP_ADD \x1b[57413;3u
 24 repeat a f:KP_ENTER \x1b[57414;3u
 24 repeat a f:KP_EQUAL \x1b[57415;3u
+24 repeat a f:KP_BEGIN \x1b[1;3E
 24 repeat a f:LEFT_SHIFT \x1b[57441;3u
 24 repeat a f:LEFT_CONTROL \x1b[57442;3u
 24 repeat a f:LEFT_ALT \x1b[57443;3u
@@ -10795,6 +10994,7 @@
 24 repeat c f:KP_ADD \x1b[57413;5u
 24 repeat c f:KP_ENTER \x1b[57414;5u
 24 repeat c f:KP_EQUAL \x1b[57415;5u
+24 repeat c f:KP_BEGIN \x1b[1;5E
 24 repeat c f:LEFT_SHIFT \x1b[57441;5u
 24 repeat c f:LEFT_CONTROL \x1b[57442;5u
 24 repeat c f:LEFT_ALT \x1b[57443;5u
@@ -10849,6 +11049,7 @@
 24 repeat cs f:KP_ADD \x1b[57413;6u
 24 repeat cs f:KP_ENTER \x1b[57414;6u
 24 repeat cs f:KP_EQUAL \x1b[57415;6u
+24 repeat cs f:KP_BEGIN \x1b[1;6E
 24 repeat cs f:LEFT_SHIFT \x1b[57441;6u
 24 repeat cs f:LEFT_CONTROL \x1b[57442;6u
 24 repeat cs f:LEFT_ALT \x1b[57443;6u
@@ -10903,6 +11104,7 @@
 24 repeat as f:KP_ADD \x1b[57413;4u
 24 repeat as f:KP_ENTER \x1b[57414;4u
 24 repeat as f:KP_EQUAL \x1b[57415;4u
+24 repeat as f:KP_BEGIN \x1b[1;4E
 24 repeat as f:LEFT_SHIFT \x1b[57441;4u
 24 repeat as f:LEFT_CONTROL \x1b[57442;4u
 24 repeat as f:LEFT_ALT \x1b[57443;4u
@@ -10957,6 +11159,7 @@
 24 repeat ca f:KP_ADD \x1b[57413;7u
 24 repeat ca f:KP_ENTER \x1b[57414;7u
 24 repeat ca f:KP_EQUAL \x1b[57415;7u
+24 repeat ca f:KP_BEGIN \x1b[1;7E
 24 repeat ca f:LEFT_SHIFT \x1b[57441;7u
 24 repeat ca f:LEFT_CONTROL \x1b[57442;7u
 24 repeat ca f:LEFT_ALT \x1b[57443;7u
@@ -11011,6 +11214,7 @@
 24 release - f:KP_ADD -
 24 release - f:KP_ENTER -
 24 release - f:KP_EQUAL -
+24 release - f:KP_BEGIN -
 24 release - f:LEFT_SHIFT -
 24 release - f:LEFT_CONTROL -
 24 release - f:LEFT_ALT -
@@ -11065,6 +11269,7 @@
 24 release s f:KP_ADD -
 24 release s f:KP_ENTER -
 24 release s f:KP_EQUAL -
+24 release s f:KP_BEGIN -
 24 release s f:LEFT_SHIFT -
 24 release s f:LEFT_CONTROL -
 24 release s f:LEFT_ALT -
@@ -11119,6 +11324,7 @@
 24 release a f:KP_ADD -
 24 release a f:KP_ENTER -
 24 release a f:KP_EQUAL -
+24 release a f:KP_BEGIN -
 24 release a f:LEFT_SHIFT -
 24 release a f:LEFT_CONTROL -
 24 release a f:LEFT_ALT -
@@ -11173,6 +11379,7 @@
 24 release c f:KP_ADD -
 24 release c f:KP_ENTER -
 24 release c f:KP_EQUAL -
+24 release c f:KP_BEGIN -
 24 release c f:LEFT_SHIFT -
 24 release c f:LEFT_CONTROL -
 24 release c f:LEFT_ALT -
@@ -11227,6 +11434,7 @@
 24 release cs f:KP_ADD -
 24 release cs f:KP_ENTER -
 24 release cs f:KP_EQUAL -
+24 release cs f:KP_BEGIN -
 24 release cs f:LEFT_SHIFT -
 24 release cs f:LEFT_CONTROL -
 24 release cs f:LEFT_ALT -
@@ -11281,6 +11489,7 @@
 24 release as f:KP_ADD -
 24 release as f:KP_ENTER -
 24 release as f:KP_EQUAL -
+24 release as f:KP_BEGIN -
 24 release as f:LEFT_SHIFT -
 24 release as f:LEFT_CONTROL -
 24 release as f:LEFT_ALT -
@@ -11335,6 +11544,7 @@
 24 release ca f:KP_ADD -
 24 release ca f:KP_ENTER -
 24 release ca f:KP_EQUAL -
+24 release ca f:KP_BEGIN -
 24 release ca f:LEFT_SHIFT -
 24 release ca f:LEFT_CONTROL -
 24 release ca f:LEFT_ALT -
@@ -11389,6 +11599,7 @@
 25 press - f:KP_ADD \x1b[57413u
 25 press - f:KP_ENTER \x1b[57414u
 25 press - f:KP_EQUAL \x1b[57415u
+25 press - f:KP_BEGIN \x1b[E
 25 press - f:LEFT_SHIFT \x1b[57441u
 25 press - f:LEFT_CONTROL \x1b[57442u
 25 press - f:LEFT_ALT \x1b[57443u
@@ -11443,6 +11654,7 @@
 25 press s f:KP_ADD \x1b[57413;2u
 25 press s f:KP_ENTER \x1b[57414;2u
 25 press s f:KP_EQUAL \x1b[57415;2u
+25 press s f:KP_BEGIN \x1b[1;2E
 25 press s f:LEFT_SHIFT \x1b[57441;2u
 25 press s f:LEFT_CONTROL \x1b[57442;2u
 25 press s f:LEFT_ALT \x1b[57443;2u
@@ -11497,6 +11709,7 @@
 25 press a f:KP_ADD \x1b[57413;3u
 25 press a f:KP_ENTER \x1b[57414;3u
 25 press a f:KP_EQUAL \x1b[57415;3u
+25 press a f:KP_BEGIN \x1b[1;3E
 25 press a f:LEFT_SHIFT \x1b[57441;3u
 25 press a f:LEFT_CONTROL \x1b[57442;3u
 25 press a f:LEFT_ALT \x1b[57443;3u
@@ -11551,6 +11764,7 @@
 25 press c f:KP_ADD \x1b[57413;5u
 25 press c f:KP_ENTER \x1b[57414;5u
 25 press c f:KP_EQUAL \x1b[57415;5u
+25 press c f:KP_BEGIN \x1b[1;5E
 25 press c f:LEFT_SHIFT \x1b[57441;5u
 25 press c f:LEFT_CONTROL \x1b[57442;5u
 25 press c f:LEFT_ALT \x1b[57443;5u
@@ -11605,6 +11819,7 @@
 25 press cs f:KP_ADD \x1b[57413;6u
 25 press cs f:KP_ENTER \x1b[57414;6u
 25 press cs f:KP_EQUAL \x1b[57415;6u
+25 press cs f:KP_BEGIN \x1b[1;6E
 25 press cs f:LEFT_SHIFT \x1b[57441;6u
 25 press cs f:LEFT_CONTROL \x1b[57442;6u
 25 press cs f:LEFT_ALT \x1b[57443;6u
@@ -11659,6 +11874,7 @@
 25 press as f:KP_ADD \x1b[57413;4u
 25 press as f:KP_ENTER \x1b[57414;4u
 25 press as f:KP_EQUAL \x1b[57415;4u
+25 press as f:KP_BEGIN \x1b[1;4E
 25 press as f:LEFT_SHIFT \x1b[57441;4u
 25 press as f:LEFT_CONTROL \x1b[57442;4u
 25 press as f:LEFT_ALT \x1b[57443;4u
@@ -11713,6 +11929,7 @@
 25 press ca f:KP_ADD \x1b[57413;7u
 25 press ca f:KP_ENTER \x1b[57414;7u
 25 press ca f:KP_EQUAL \x1b[57415;7u
+25 press ca f:KP_BEGIN \x1b[1;7E
 25 press ca f:LEFT_SHIFT \x1b[57441;7u
 25 press ca f:LEFT_CONTROL \x1b[57442;7u
 25 press ca f:LEFT_ALT \x1b[57443;7u
@@ -11767,6 +11984,7 @@
 25 repeat - f:KP_ADD \x1b[57413u
 25 repeat - f:KP_ENTER \x1b[57414u
 25 repeat - f:KP_EQUAL \x1b[57415u
+25 repeat - f:KP_BEGIN \x1b[E
 25 repeat - f:LEFT_SHIFT \x1b[57441u
 25 repeat - f:LEFT_CONTROL \x1b[57442u
 25 repeat - f:LEFT_ALT \x1b[57443u
@@ -11821,6 +12039,7 @@
 25 repeat s f:KP_ADD \x1b[57413;2u
 25 repeat s f:KP_ENTER \x1b[57414;2u
 25 repeat s f:KP_EQUAL \x1b[57415;2u
+25 repeat s f:KP_BEGIN \x1b[1;2E
 25 repeat s f:LEFT_SHIFT \x1b[57441;2u
 25 repeat s f:LEFT_CONTROL \x1b[57442;2u
 25 repeat s f:LEFT_ALT \x1b[57443;2u
@@ -11875,6 +12094,7 @@
 25 repeat a f:KP_ADD \x1b[57413;3u
 25 repeat a f:KP_ENTER \x1b[57414;3u
 25 repeat a f:KP_EQUAL \x1b[57415;3u
+25 repeat a f:KP_BEGIN \x1b[1;3E
 25 repeat a f:LEFT_SHIFT \x1b[57441;3u
 25 repeat a f:LEFT_CONTROL \x1b[57442;3u
 25 repeat a f:LEFT_ALT \x1b[57443;3u
@@ -11929,6 +12149,7 @@
 25 repeat c f:KP_ADD \x1b[57413;5u
 25 repeat c f:KP_ENTER \x1b[57414;5u
 25 repeat c f:KP_EQUAL \x1b[57415;5u
+25 repeat c f:KP_BEGIN \x1b[1;5E
 25 repeat c f:LEFT_SHIFT \x1b[57441;5u
 25 repeat c f:LEFT_CONTROL \x1b[57442;5u
 25 repeat c f:LEFT_ALT \x1b[57443;5u
@@ -11983,6 +12204,7 @@
 25 repeat cs f:KP_ADD \x1b[57413;6u
 25 repeat cs f:KP_ENTER \x1b[57414;6u
 25 repeat cs f:KP_EQUAL \x1b[57415;6u
+25 repeat cs f:KP_BEGIN \x1b[1;6E
 25 repeat cs f:LEFT_SHIFT \x1b[57441;6u
 25 repeat cs f:LEFT_CONTROL \x1b[57442;6u
 25 repeat cs f:LEFT_ALT \x1b[57443;6u
@@ -12037,6 +12259,7 @@
 25 repeat as f:KP_ADD \x1b[57413;4u
 25 repeat as f:KP_ENTER \x1b[57414;4u
 25 repeat as f:KP_EQUAL \x1b[57415;4u
+25 repeat as f:KP_BEGIN \x1b[1;4E
 25 repeat as f:LEFT_SHIFT \x1b[57441;4u
 25 repeat as f:LEFT_CONTROL \x1b[57442;4u
 25 repeat as f:LEFT_ALT \x1b[57443;4u
@@ -12091,6 +12314,7 @@
 25 repeat ca f:KP_ADD \x1b[57413;7u
 25 repeat ca f:KP_ENTER \x1b[57414;7u
 25 repeat ca f:KP_EQUAL \x1b[57415;7u
+25 repeat ca f:KP_BEGIN \x1b[1;7E
 25 repeat ca f:LEFT_SHIFT \x1b[57441;7u
 25 repeat ca f:LEFT_CONTROL \x1b[57442;7u
 25 repeat ca f:LEFT_ALT \x1b[57443;7u
@@ -12145,6 +12369,7 @@
 25 release - f:KP_ADD -
 25 release - f:KP_ENTER -
 25 release - f:KP_EQUAL -
+25 release - f:KP_BEGIN -
 25 release - f:LEFT_SHIFT -
 25 release - f:LEFT_CONTROL -
 25 release - f:LEFT_ALT -
@@ -12199,6 +12424,7 @@
 25 release s f:KP_ADD -
 25 release s f:KP_ENTER -
 25 release s f:KP_EQUAL -
+25 release s f:KP_BEGIN -
 25 release s f:LEFT_SHIFT -
 25 release s f:LEFT_CONTROL -
 25 release s f:LEFT_ALT -
@@ -12253,6 +12479,7 @@
 25 release a f:KP_ADD -
 25 release a f:KP_ENTER -
 25 release a f:KP_EQUAL -
+25 release a f:KP_BEGIN -
 25 release a f:LEFT_SHIFT -
 25 release a f:LEFT_CONTROL -
 25 release a f:LEFT_ALT -
@@ -12307,6 +12534,7 @@
 25 release c f:KP_ADD -
 25 release c f:KP_ENTER -
 25 release c f:KP_EQUAL -
+25 release c f:KP_BEGIN -
 25 release c f:LEFT_SHIFT -
 25 release c f:LEFT_CONTROL -
 25 release c f:LEFT_ALT -
@@ -12361,6 +12589,7 @@
 25 release cs f:KP_ADD -
 25 release cs f:KP_ENTER -
 25 release cs f:KP_EQUAL -
+25 release cs f:KP_BEGIN -
 25 release cs f:LEFT_SHIFT -
 25 release cs f:LEFT_CONTROL -
 25 release cs f:LEFT_ALT -
@@ -12415,6 +12644,7 @@
 25 release as f:KP_ADD -
 25 release as f:KP_ENTER -
 25 release as f:KP_EQUAL -
+25 release as f:KP_BEGIN -
 25 release as f:LEFT_SHIFT -
 25 release as f:LEFT_CONTROL -
 25 release as f:LEFT_ALT -
@@ -12469,6 +12699,7 @@
 25 release ca f:KP_ADD -
 25 release ca f:KP_ENTER -
 25 release ca f:KP_EQUAL -
+25 release ca f:KP_BEGIN -
 25 release ca f:LEFT_SHIFT -
 25 release ca f:LEFT_CONTROL -
 25 release ca f:LEFT_ALT -
@@ -12523,6 +12754,7 @@
 31 press - f:KP_ADD \x1b[57413u
 31 press - f:KP_ENTER \x1b[57414u
 31 press - f:KP_EQUAL \x1b[57415u
+31 press - f:KP_BEGIN \x1b[E
 31 press - f:LEFT_SHIFT \x1b[57441u
 31 press - f:LEFT_CONTROL \x1b[57442u
 31 press - f:LEFT_ALT \x1b[57443u
@@ -12577,6 +12809,7 @@
 31 press s f:KP_ADD \x1b[57413;2u
 31 press s f:KP_ENTER \x1b[57414;2u
 31 press s f:KP_EQUAL \x1b[57415;2u
+31 press s f:KP_BEGIN \x1b[1;2E
 31 press s f:LEFT_SHIFT \x1b[57441;2u
 31 press s f:LEFT_CONTROL \x1b[57442;2u
 31 press s f:LEFT_ALT \x1b[57443;2u
@@ -12631,6 +12864,7 @@
 31 press a f:KP_ADD \x1b[57413;3u
 31 press a f:KP_ENTER \x1b[57414;3u
 31 press a f:KP_EQUAL \x1b[57415;3u
+31 press a f:KP_BEGIN \x1b[1;3E
 31 press a f:LEFT_SHIFT \x1b[57441;3u
 31 press a f:LEFT_CONTROL \x1b[57442;3u
 31 press a f:LEFT_ALT \x1b[57443;3u
@@ -12685,6 +12919,7 @@
 31 press c f:KP_ADD \x1b[57413;5u
 31 press c f:KP_ENTER \x1b[57414;5u
 31 press c f:KP_EQUAL \x1b[57415;5u
+31 press c f:KP_BEGIN \x1b[1;5E
 31 press c f:LEFT_SHIFT \x1b[57441;5u
 31 press c f:LEFT_CONTROL \x1b[57442;5u
 31 press c f:LEFT_ALT \x1b[57443;5u
@@ -12739,6 +12974,7 @@
 31 press cs f:KP_ADD \x1b[57413;6u
 31 press cs f:KP_ENTER \x1b[57414;6u
 31 press cs f:KP_EQUAL \x1b[57415;6u
+31 press cs f:KP_BEGIN \x1b[1;6E
 31 press cs f:LEFT_SHIFT \x1b[57441;6u
 31 press cs f:LEFT_CONTROL \x1b[57442;6u
 31 press cs f:LEFT_ALT \x1b[57443;6u
@@ -12793,6 +13029,7 @@
 31 press as f:KP_ADD \x1b[57413;4u
 31 press as f:KP_ENTER \x1b[57414;4u
 31 press as f:KP_EQUAL \x1b[57415;4u
+31 press as f:KP_BEGIN \x1b[1;4E
 31 press as f:LEFT_SHIFT \x1b[57441;4u
 31 press as f:LEFT_CONTROL \x1b[57442;4u
 31 press as f:LEFT_ALT \x1b[57443;4u
@@ -12847,6 +13084,7 @@
 31 press ca f:KP_ADD \x1b[57413;7u
 31 press ca f:KP_ENTER \x1b[57414;7u
 31 press ca f:KP_EQUAL \x1b[57415;7u
+31 press ca f:KP_BEGIN \x1b[1;7E
 31 press ca f:LEFT_SHIFT \x1b[57441;7u
 31 press ca f:LEFT_CONTROL \x1b[57442;7u
 31 press ca f:LEFT_ALT \x1b[57443;7u
@@ -12901,6 +13139,7 @@
 31 repeat - f:KP_ADD \x1b[57413;1:2u
 31 repeat - f:KP_ENTER \x1b[57414;1:2u
 31 repeat - f:KP_EQUAL \x1b[57415;1:2u
+31 repeat - f:KP_BEGIN \x1b[1;1:2E
 31 repeat - f:LEFT_SHIFT \x1b[57441;1:2u
 31 repeat - f:LEFT_CONTROL \x1b[57442;1:2u
 31 repeat - f:LEFT_ALT \x1b[57443;1:2u
@@ -12955,6 +13194,7 @@
 31 repeat s f:KP_ADD \x1b[57413;2:2u
 31 repeat s f:KP_ENTER \x1b[57414;2:2u
 31 repeat s f:KP_EQUAL \x1b[57415;2:2u
+31 repeat s f:KP_BEGIN \x1b[1;2:2E
 31 repeat s f:LEFT_SHIFT \x1b[57441;2:2u
 31 repeat s f:LEFT_CONTROL \x1b[57442;2:2u
 31 repeat s f:LEFT_ALT \x1b[57443;2:2u
@@ -13009,6 +13249,7 @@
 31 repeat a f:KP_ADD \x1b[57413;3:2u
 31 repeat a f:KP_ENTER \x1b[57414;3:2u
 31 repeat a f:KP_EQUAL \x1b[57415;3:2u
+31 repeat a f:KP_BEGIN \x1b[1;3:2E
 31 repeat a f:LEFT_SHIFT \x1b[57441;3:2u
 31 repeat a f:LEFT_CONTROL \x1b[57442;3:2u
 31 repeat a f:LEFT_ALT \x1b[57443;3:2u
@@ -13063,6 +13304,7 @@
 31 repeat c f:KP_ADD \x1b[57413;5:2u
 31 repeat c f:KP_ENTER \x1b[57414;5:2u
 31 repeat c f:KP_EQUAL \x1b[57415;5:2u
+31 repeat c f:KP_BEGIN \x1b[1;5:2E
 31 repeat c f:LEFT_SHIFT \x1b[57441;5:2u
 31 repeat c f:LEFT_CONTROL \x1b[57442;5:2u
 31 repeat c f:LEFT_ALT \x1b[57443;5:2u
@@ -13117,6 +13359,7 @@
 31 repeat cs f:KP_ADD \x1b[57413;6:2u
 31 repeat cs f:KP_ENTER \x1b[57414;6:2u
 31 repeat cs f:KP_EQUAL \x1b[57415;6:2u
+31 repeat cs f:KP_BEGIN \x1b[1;6:2E
 31 repeat cs f:LEFT_SHIFT \x1b[57441;6:2u
 31 repeat cs f:LEFT_CONTROL \x1b[57442;6:2u
 31 repeat cs f:LEFT_ALT \x1b[57443;6:2u
@@ -13171,6 +13414,7 @@
 31 repeat as f:KP_ADD \x1b[57413;4:2u
 31 repeat as f:KP_ENTER \x1b[57414;4:2u
 31 repeat as f:KP_EQUAL \x1b[57415;4:2u
+31 repeat as f:KP_BEGIN \x1b[1;4:2E
 31 repeat as f:LEFT_SHIFT \x1b[57441;4:2u
 31 repeat as f:LEFT_CONTROL \x1b[57442;4:2u
 31 repeat as f:LEFT_ALT \x1b[57443;4:2u
@@ -13225,6 +13469,7 @@
 31 repeat ca f:KP_ADD \x1b[57413;7:2u
 31 repeat ca f:KP_ENTER \x1b[57414;7:2u
 31 repeat ca f:KP_EQUAL \x1b[57415;7:2u
+31 repeat ca f:KP_BEGIN \x1b[1;7:2E
 31 repeat ca f:LEFT_SHIFT \x1b[57441;7:2u
 31 repeat ca f:LEFT_CONTROL \x1b[57442;7:2u
 31 repeat ca f:LEFT_ALT \x1b[57443;7:2u
@@ -13279,6 +13524,7 @@
 31 release - f:KP_ADD \x1b[57413;1:3u
 31 release - f:KP_ENTER \x1b[57414;1:3u
 31 release - f:KP_EQUAL \x1b[57415;1:3u
+31 release - f:KP_BEGIN \x1b[1;1:3E
 31 release - f:LEFT_SHIFT \x1b[57441;1:3u
 31 release - f:LEFT_CONTROL \x1b[57442;1:3u
 31 release - f:LEFT_ALT \x1b[57443;1:3u
@@ -13333,6 +13579,7 @@
 31 release s f:KP_ADD \x1b[57413;2:3u
 31 release s f:KP_ENTER \x1b[57414;2:3u
 31 release s f:KP_EQUAL \x1b[57415;2:3u
+31 release s f:KP_BEGIN \x1b[1;2:3E
 31 release s f:LEFT_SHIFT \x1b[57441;2:3u
 31 release s f:LEFT_CONTROL \x1b[57442;2:3u
 31 release s f:LEFT_ALT \x1b[57443;2:3u
@@ -13387,6 +13634,7 @@
 31 release a f:KP_ADD \x1b[57413;3:3u
 31 release a f:KP_ENTER \x1b[57414;3:3u
 31 release a f:KP_EQUAL \x1b[57415;3:3u
+31 release a f:KP_BEGIN \x1b[1;3:3E
 31 release a f:LEFT_SHIFT \x1b[57441;3:3u
 31 release a f:LEFT_CONTROL \x1b[57442;3:3u
 31 release a f:LEFT_ALT \x1b[57443;3:3u
@@ -13441,6 +13689,7 @@
 31 release c f:KP_ADD \x1b[57413;5:3u
 31 release c f:KP_ENTER \x1b[57414;5:3u
 31 release c f:KP_EQUAL \x1b[57415;5:3u
+31 release c f:KP_BEGIN \x1b[1;5:3E
 31 release c f:LEFT_SHIFT \x1b[57441;5:3u
 31 release c f:LEFT_CONTROL \x1b[57442;5:3u
 31 release c f:LEFT_ALT \x1b[57443;5:3u
@@ -13495,6 +13744,7 @@
 31 release cs f:KP_ADD \x1b[57413;6:3u
 31 release cs f:KP_ENTER \x1b[57414;6:3u
 31 release cs f:KP_EQUAL \x1b[57415;6:3u
+31 release cs f:KP_BEGIN \x1b[1;6:3E
 31 release cs f:LEFT_SHIFT \x1b[57441;6:3u
 31 release cs f:LEFT_CONTROL \x1b[57442;6:3u
 31 release cs f:LEFT_ALT \x1b[57443;6:3u
@@ -13549,6 +13799,7 @@
 31 release as f:KP_ADD \x1b[57413;4:3u
 31 release as f:KP_ENTER \x1b[57414;4:3u
 31 release as f:KP_EQUAL \x1b[57415;4:3u
+31 release as f:KP_BEGIN \x1b[1;4:3E
 31 release as f:LEFT_SHIFT \x1b[57441;4:3u
 31 release as f:LEFT_CONTROL \x1b[57442;4:3u
 31 release as f:LEFT_ALT \x1b[57443;4:3u
@@ -13603,6 +13854,7 @@
 31 release ca f:KP_ADD \x1b[57413;7:3u
 31 release ca f:KP_ENTER \x1b[57414;7:3u
 31 release ca f:KP_EQUAL \x1b[57415;7:3u
+31 release ca f:KP_BEGIN \x1b[1;7:3E
 31 release ca f:LEFT_SHIFT \x1b[57441;7:3u
 31 release ca f:LEFT_CONTROL \x1b[57442;7:3u
 31 release ca f:LEFT_ALT \x1b[57443;7:3u

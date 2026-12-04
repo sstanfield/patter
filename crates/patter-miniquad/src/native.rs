@@ -96,7 +96,7 @@ impl Focus {
 /// map's choice). With Num Lock off that is `KP_Home`, `KP_Up` and the
 /// rest, the key types nothing, and it is the navigation key: other programs' terminals send Home and the arrows
 /// for it, and upstream said `Kp7` either way, so an application could not
-/// tell a 7 from Home. The middle key (`KP_Begin`) has no `KeyCode`.
+/// tell a 7 from Home. The middle key is `KpBegin` then.
 pub(crate) fn keypad_now(key: KeyCode, keysym: u32) -> KeyCode {
     let digit_key = matches!(
         key,
@@ -125,7 +125,7 @@ pub(crate) fn keypad_now(key: KeyCode, keysym: u32) -> KeyCode {
         0xff9a => KeyCode::PageUp,
         0xff9b => KeyCode::PageDown,
         0xff9c => KeyCode::End,
-        0xff9d => KeyCode::Unknown,
+        0xff9d => KeyCode::KpBegin,
         0xff9e => KeyCode::Insert,
         0xff9f => KeyCode::Delete,
         _ => key,
@@ -153,7 +153,8 @@ mod keypad_tests {
             (KeyCode::Kp9, 0xff9a, KeyCode::PageUp),
             (KeyCode::Kp3, 0xff9b, KeyCode::PageDown),
             (KeyCode::Kp1, 0xff9c, KeyCode::End),
-            (KeyCode::Kp5, 0xff9d, KeyCode::Unknown),
+            // (It was `Unknown`, and sent nothing.)
+            (KeyCode::Kp5, 0xff9d, KeyCode::KpBegin),
             (KeyCode::Kp0, 0xff9e, KeyCode::Insert),
             (KeyCode::KpDecimal, 0xff9f, KeyCode::Delete),
         ];

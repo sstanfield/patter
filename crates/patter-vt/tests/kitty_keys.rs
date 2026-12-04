@@ -52,6 +52,7 @@ fn fkey(name: &str) -> Option<Key> {
         "KP_ADD" => Key::KpAdd,
         "KP_ENTER" => Key::KpEnter,
         "KP_EQUAL" => Key::KpEqual,
+        "KP_BEGIN" => Key::Begin,
         f if f.starts_with("KP_") => Key::KpDigit(f[3..].parse().ok()?),
         f if f.starts_with('F') => Key::F(f[1..].parse().ok()?),
         _ => return None, // modifier keys

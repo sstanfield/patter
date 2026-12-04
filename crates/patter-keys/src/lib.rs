@@ -43,6 +43,8 @@ pub enum KeyCode {
     Home,
     /// End.
     End,
+    /// The keypad's middle key with Num Lock off (X11's `KP_Begin`).
+    Begin,
     /// Page up.
     PageUp,
     /// Page down.
@@ -157,6 +159,7 @@ impl Chord {
             "right" => K::Right,
             "home" => K::Home,
             "end" => K::End,
+            "begin" => K::Begin,
             "pageup" => K::PageUp,
             "pagedown" => K::PageDown,
             "insert" => K::Insert,
