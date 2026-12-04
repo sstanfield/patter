@@ -80,8 +80,6 @@ const MAX_SESSIONS: usize = 1000;
 const MAX_PANES: usize = 2000;
 /// How long a message stays in the status row.
 const MESSAGE_TIME: Duration = Duration::from_secs(4);
-/// Lines the wheel scrolls per notch (patter's).
-const WHEEL_LINES: usize = 3;
 /// Characters of a pane's title or program name kept (the outer
 /// terminal's title and the window's label).
 const TITLE_MAX: usize = 256;
@@ -1658,7 +1656,7 @@ impl Server {
             // Copy mode has the pane: the program hears nothing (it was
             // sent arrows or mouse reports under the copy cursor).
             let mut g = e.pane.shared.lock_main();
-            let n = WHEEL_LINES as isize;
+            let n = self.cfg.wheel_lines as isize;
             g.term.scroll_display(ScrollDelta::Lines(if up { n } else { -n }));
             copy.in_view(&g.term);
             drop(g);
@@ -1676,14 +1674,14 @@ impl Server {
         }
         if modes.alt_screen {
             let mut out = Vec::new();
-            for _ in 0..WHEEL_LINES {
+            for _ in 0..self.cfg.wheel_lines {
                 encode_key(if up { Key::Up } else { Key::Down }, VtMods::NONE, &modes, &mut out);
             }
             drop(g);
             e.pane.send(out);
             return;
         }
-        let n = WHEEL_LINES as isize;
+        let n = self.cfg.wheel_lines as isize;
         g.term.scroll_display(ScrollDelta::Lines(if up { n } else { -n }));
         drop(g);
         if let Some((sid, _)) = self.model.find_pane(p) {

@@ -36,8 +36,6 @@ const BLINK: Duration = Duration::from_millis(500);
 /// The shortest time between frames for output (120 Hz; where the swap
 /// waits for vsync, that sets the pace instead).
 const FRAME_INTERVAL: Duration = Duration::from_micros(8_333);
-/// Lines per wheel notch.
-const WHEEL_LINES: f32 = 3.0;
 
 /// A configuration reload was asked for (SIGUSR1); the main thread
 /// reloads at its next frame.
@@ -804,13 +802,8 @@ impl Term {
 
     /// `dy` in notches (the platform converts its units).
     fn wheel(&mut self, dy: f32, mods: Mods) {
-        self.wheel += dy * WHEEL_LINES;
-        let lines = self.wheel.trunc();
-        if lines == 0.0 {
-            return;
-        }
-        self.wheel -= lines;
-        let n = lines as i32;
+        let per_notch = self.cfg.wheel_lines;
+        let Some((n, notches)) = wheel_step(&mut self.wheel, dy, per_notch) else { return };
         let mut g = self.shared.lock_main();
         let modes = *g.term.modes();
         let mut out = Vec::new();
@@ -820,7 +813,6 @@ impl Term {
             // One wheel event per notch, at the pointer.
             let p = self.grid_pos(self.pointer.0, self.pointer.1);
             let button = if n > 0 { VtButton::WheelUp } else { VtButton::WheelDown };
-            let notches = (n.unsigned_abs() as f32 / WHEEL_LINES).ceil() as u32;
             for _ in 0..notches {
                 let ev = MouseEvent {
                     kind: MouseEventKind::Press,
@@ -1393,9 +1385,47 @@ impl App for Term {
     }
 }
 
+/// The wheel turned `dy` notches with `per_notch` lines to each (the
+/// `wheel_lines` setting): the whole lines to scroll now (positive towards
+/// the top), and how many wheel events a program that has the mouse gets
+/// for them (one a notch, whatever `per_notch`). What is not a whole line
+/// yet stays in `acc` for the next turn.
+fn wheel_step(acc: &mut f32, dy: f32, per_notch: f32) -> Option<(i32, u32)> {
+    *acc += dy * per_notch;
+    let lines = acc.trunc();
+    if lines == 0.0 {
+        return None;
+    }
+    *acc -= lines;
+    let n = lines as i32;
+    Some((n, (n.unsigned_abs() as f32 / per_notch).ceil() as u32))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `wheel_lines`: lines per notch, fractions kept for the next turn; a
+    /// program with the mouse gets one event per notch at any setting (the
+    /// setting was a constant, 3).
+    #[test]
+    fn the_wheel_scrolls_as_set() {
+        let mut acc = 0.0;
+        assert_eq!(wheel_step(&mut acc, 1.0, 3.0), Some((3, 1)));
+        assert_eq!(wheel_step(&mut acc, -2.0, 5.0), Some((-10, 2)));
+        assert_eq!(wheel_step(&mut acc, 1.0, 1.0), Some((1, 1)));
+        // A trackpad's quarter notches at 1.5 lines a notch: a line every
+        // turn or so, nothing lost.
+        let mut lines = 0;
+        for _ in 0..8 {
+            lines += wheel_step(&mut acc, 0.25, 1.5).map_or(0, |(n, _)| n);
+        }
+        assert_eq!(lines, 3);
+        let (c, p) = crate::config::Config::from_text("wheel_lines = 7.5\n");
+        assert!(p.is_empty() && c.wheel_lines == 7.5, "{p:?}");
+        let (c, p) = crate::config::Config::from_text("wheel_lines = 0\n");
+        assert_eq!((p.len(), c.wheel_lines), (1, 3.0));
+    }
 
     /// A reload that changes `font_size` moves Cmd/Ctrl+0's size too, and
     /// `-s` keeps winning (review, after M9).

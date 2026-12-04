@@ -158,6 +158,25 @@ fn two_clients_of_different_sizes() {
     a.wait_end();
 }
 
+/// `wheel_lines`: a notch of the wheel scrolls a pane that many lines (it
+/// was always 3).
+#[test]
+fn the_wheel_scrolls_as_set() {
+    let srv = Server::with_config("wheel5", &format!("{SH}wheel_lines = 5\n"));
+    let mut t = srv.tty(&["new", "-s", "w"], (20, 8));
+    t.wait_for("[w] 1:sh*");
+    t.send(b"clear; seq 1 30\r");
+    let mut s: Vec<String> = (25..=30).map(|n| n.to_string()).collect();
+    s.push("$".into());
+    s.push("[w] 1:sh*".into());
+    t.wait_screen(&s);
+    t.send(b"\x1b[<64;5;5M");
+    let mut back: Vec<String> = (20..=26).map(|n| n.to_string()).collect();
+    back.push("[w] 1:sh*".into());
+    t.wait_screen(&back);
+    t.send(b"exit\r");
+}
+
 /// The mouse: a click focuses a pane, a drag moves a divider, the wheel
 /// scrolls a pane's history, a click in the status row picks a window.
 /// (SGR reports, 1-based: `ESC [ < button ; col ; row M`.)

@@ -372,6 +372,8 @@ pub struct Config {
     pub copy_on_select: bool,
     /// What ends a word for double-click selection (patter's setting).
     pub word_separators: String,
+    /// Lines the wheel scrolls a pane per notch (patter's setting).
+    pub wheel_lines: usize,
     /// The bindings: keys (with `leader` resolved) and what they do; later
     /// entries win.
     pub bindings: Vec<(Sequence, Command)>,
@@ -414,6 +416,7 @@ impl Default for Config {
             mouse: true,
             copy_on_select: false,
             word_separators: patter_vt::DEFAULT_WORD_SEPARATORS.to_string(),
+            wheel_lines: 3,
             bindings: Vec::new(),
             escape_time: std::time::Duration::from_millis(20),
             term: None,
@@ -582,6 +585,7 @@ impl Config {
             ("", "mouse") => self.mouse = want_bool(v)?,
             ("", "copy_on_select") => self.copy_on_select = want_bool(v)?,
             ("", "word_separators") => self.word_separators = want_str(v)?.to_string(),
+            ("", "wheel_lines") => self.wheel_lines = want_int(v, 1, 100)? as usize,
             ("", "escape_time") => self.escape_time = std::time::Duration::from_millis(want_int(v, 0, 2000)? as u64),
             ("", "term") => self.term = want_optional_str(v)?,
             ("", "terminal_colors") => {
@@ -761,6 +765,11 @@ pub const DEFAULT_CONFIG: &str = r##"# pitter configuration. Location: $XDG_CONF
 # What ends a word for double-click selection.
 # word_separators = " \t`'\"()[]{}<>|,;│"
 
+# Lines the wheel scrolls a pane per notch (its scrollback, copy mode, the
+# arrows sent to a full-screen program). A program that takes the mouse
+# gets the wheel itself.
+# wheel_lines = 3
+
 # Milliseconds a lone ESC from the terminal may be the start of a key's
 # sequence before it is the Escape key (tmux's escape-time). Terminals that
 # report keys in the kitty protocol (patter, kitty) never send a lone ESC.
@@ -906,6 +915,15 @@ mod tests {
         assert!(msgs[0].1.contains("unknown color `nothing`"), "{msgs:?}");
         assert!(msgs[1].1.contains("#rrggbb"), "{msgs:?}");
         assert!(msgs[2].1.contains("0 to 255"), "{msgs:?}");
+    }
+
+    /// `wheel_lines`: 1 to 100, 3 unless set.
+    #[test]
+    fn wheel_lines_read() {
+        let (c, p) = Config::from_text("wheel_lines = 7\n");
+        assert!(p.is_empty() && c.wheel_lines == 7, "{p:?}");
+        let (c, p) = Config::from_text("wheel_lines = 0\n");
+        assert_eq!((p.len(), c.wheel_lines), (1, 3));
     }
 
     /// The settings for tmux's `escape-time`, `default-terminal`, `Tc` and

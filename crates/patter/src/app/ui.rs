@@ -100,7 +100,8 @@ impl Term {
     /// Help) scrolls; nothing else does.
     pub(super) fn popup_wheel(&mut self, dy: f32) {
         // `dy` positive is towards the top, as for the scrollback.
-        if self.popups.as_mut().is_some_and(|p| p.scroll_text(-dy * super::WHEEL_LINES)) {
+        let lines = self.cfg.wheel_lines;
+        if self.popups.as_mut().is_some_and(|p| p.scroll_text(-dy * lines)) {
             self.dirty = true;
             self.request_frame();
         }

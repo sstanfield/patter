@@ -224,6 +224,9 @@ pub struct Config {
     pub copy_on_select: bool,
     /// Characters that end a word for double-click selection.
     pub word_separators: String,
+    /// Lines the wheel scrolls per notch (a trackpad's fractions of a
+    /// notch add up).
+    pub wheel_lines: f32,
     /// Programs may ask for the session's chords (key pass-through, D-91):
     /// pitter then gets copy, find, scrolling and Cmd chords.
     pub key_passthrough: bool,
@@ -313,6 +316,7 @@ impl Default for Config {
             paste_sanitize: true,
             key_passthrough: true,
             copy_on_select: false,
+            wheel_lines: 3.0,
             word_separators: patter_vt::DEFAULT_WORD_SEPARATORS.to_string(),
             confirm_close: true,
             confirm_multiline_paste: false,
@@ -391,6 +395,7 @@ impl Config {
             }
             ("", "paste_sanitize") => self.paste_sanitize = want_bool(v)?,
             ("", "copy_on_select") => self.copy_on_select = want_bool(v)?,
+            ("", "wheel_lines") => self.wheel_lines = want_num(v, 0.1, 100.0)? as f32,
             ("", "key_passthrough") => self.key_passthrough = want_bool(v)?,
             ("", "word_separators") => self.word_separators = want_str(v)?.to_string(),
             ("", "confirm_close") => self.confirm_close = want_bool(v)?,
@@ -578,6 +583,9 @@ pub const DEFAULT_CONFIG: &str = r##"# patter configuration. Location: $XDG_CONF
 # italic_font = ""
 # bold_italic_font = ""
 # Tried in order for characters the font lacks (before patter's built-in list).
+# For example, ["STIX Two Math"] (macOS) draws ⎿ and the other bracket
+# pieces full height, where Apple Symbols, first in the built-in list, has a
+# small L.
 # fallback_fonts = []
 # Points (13 on macOS, 11 elsewhere).
 # font_size = 11
@@ -619,6 +627,10 @@ pub const DEFAULT_CONFIG: &str = r##"# patter configuration. Location: $XDG_CONF
 # copy_on_select = false
 # Characters that end a word for double-click selection.
 # word_separators = " \t`'\"()[]{}<>|,;│"
+# Lines the wheel scrolls per notch (0.1 to 100; a trackpad's fractions of
+# a notch add up). A program that takes the mouse gets one wheel event per
+# notch whatever this is.
+# wheel_lines = 3
 # Programs may ask for the keys patter would use on this session (copy,
 # find, select all, scrolling, prompt jumps) and for Cmd chords: pitter
 # asks, so they act in its focused pane. false: patter keeps them.

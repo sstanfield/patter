@@ -199,6 +199,7 @@ configuration (section 5: the context menu, the `reload_config` action or
 | `osc52` | `"copy"` | Clipboard access for programs: `"off"`, `"copy"` (set it), `"copy-paste"` (also read it) |
 | `paste_sanitize` | true | Remove control characters from pastes (when the program doesn't use bracketed paste) |
 | `copy_on_select` | false | Selecting also copies to the clipboard (it always sets the primary selection) |
+| `wheel_lines` | 3 | Lines the wheel scrolls per notch, 0.1 to 100 (a trackpad's fractions of a notch add up); also the arrows it sends to a full-screen program. A program that takes the mouse gets one wheel event per notch whatever this is |
 | `key_passthrough` | true | A program may ask for the session's keys (copy, find, select all, scrolling, prompt jumps) and Cmd chords (mode 7288; pitter asks): section 7. false: patter keeps them |
 | `confirm_close` | true | Ask before closing while a program other than the shell runs (also the program given with `-e`, unless it is a shell) |
 | `confirm_multiline_paste` | false | Ask before pasting several lines into a program that does not use bracketed paste |
@@ -430,6 +431,7 @@ X10, SGR and SGR-pixel formats (modes 1000, 1002, 1003, 1006, 1016).
 - In a program that uses the mouse, the wheel goes to it.
 - In full-screen programs that don't (less, man), it sends arrow keys.
 - Otherwise it scrolls the scrollback.
+- `wheel_lines` sets how many lines (or arrows) a notch is: 3 unless set.
 
 **Programs setting the clipboard (OSC 52).** Programs can put text on your
 clipboard. This is how tmux (`set -g set-clipboard on`) and vim plugins
@@ -585,6 +587,11 @@ every face of a `.ttc` collection):
      Symbols 2, STIX Two Math, Symbols Nerd Font, Noto Sans CJK SC, Source Han Sans SC,
      Droid Sans Fallback, WenQuanYi Zen Hei and Unifont. These are read from
      disk only when a character first needs them.
+
+  A font in `fallback_fonts` wins over the built-in list for every
+  character it has. For example, on macOS Apple Symbols draws ⎿ (and the
+  other bracket pieces, ⎾ ⏋ ⏌) as a small corner; with
+  `fallback_fonts = ["STIX Two Math"]` they are drawn full height.
 - **Popups** use the same font, and take characters it lacks from the same
   fallback fonts.
 - **Emoji** are drawn in colour from a colour emoji font (Apple Color
@@ -909,6 +916,7 @@ read changes nothing.
 | `mouse` | `true` | pitter takes the mouse (11.5); `false`: your terminal keeps it, and the active pane's program gets it if it asks |
 | `copy_on_select` | `false` | A selection made with the mouse also goes to the clipboard, not only to the primary selection |
 | `word_separators` | patter's | What ends a word for a double click |
+| `wheel_lines` | `3` | Lines the wheel scrolls a pane per notch, 1 to 100 (its scrollback, copy mode, and the arrows sent to a full-screen program); a program that takes the mouse gets the wheel itself |
 | `escape_time` | `20` | Milliseconds a lone ESC (or ESC and one character) may be the start of a key's sequence before it is the Escape key (or Alt and that key). Only that waits: a sequence already begun is completed by what arrives next, however late. Terminals that report keys in the kitty protocol (patter, kitty) never send a lone ESC; `0` suits a terminal on this machine |
 | `term` | `""` | `TERM` for programs in panes (`""`: `patter` if its entry is installed, else `xterm-256color`) |
 | `terminal_colors` | `"auto"` | What your terminal can show: `"auto"` (from `TERM`, `COLORTERM` and what the terminal says it is when pitter asks: patter, a pitter around this one, kitty, WezTerm, foot, ghostty, contour, iTerm2 and xterm get 24-bit colours even over ssh), `"truecolor"`, `"256"` or `"16"` |
@@ -969,7 +977,8 @@ With `mouse = true`, pitter asks your terminal for presses and drags:
   key, another terminal on the session).
 - **The wheel** over a pane: to its program if it asked for the mouse;
   arrows on the alternate screen (less, vim); otherwise it scrolls the
-  pane's history (any key returns to the live screen).
+  pane's history (any key returns to the live screen). A notch is
+  `wheel_lines` lines or arrows (3).
 - **A click on a window's name** in the status row chooses it (not
   while the find prompt covers the row).
 - **Selecting text** in a pane, as in patter: drag to select (the cells

@@ -76,6 +76,7 @@ details. Every key:
 | `paste_sanitize`, `copy_on_select`, `confirm_close`, `confirm_multiline_paste` | Paste and selection behaviour, questions before closing or pasting |
 | `key_passthrough` | Let pitter (or another program that asks) have the session's keys and Cmd chords |
 | `word_separators` | Characters that end a word for double-click selection |
+| `wheel_lines` | Lines the wheel scrolls per notch (3) |
 | `[colors]` | `foreground`, `background`, `cursor`, `selection`, and the 16 colours (`red` … `bright_white`, or `color0` … `color15`) |
 | `[keybindings]` | `"ctrl+shift+c" = "copy"` and the like: copy, paste, paste_primary, select_all, find, font sizes, scrolling, new_window, previous_prompt, next_prompt, reload_config, help, about, none |
 
