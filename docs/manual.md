@@ -463,16 +463,20 @@ click.
 
 File links are opened with care:
 
-- A file opens with its application only if opening it cannot run it.
-  Programs and scripts you could run, applications and other bundles
-  (macOS), and launcher files are shown in the Finder (on Linux: their
-  folder is opened) instead. Launcher files are those that start
-  something rather than show a document: `.command`, `.terminal`, `.term`,
-  location files (`.webloc`, `.inetloc`, `.fileloc`, `.afploc`, `.ftploc`,
-  `.mailloc`, `.vncloc`, `.newsloc`), `.rdp`, `.vnc`, `.webarchive`,
-  Automator workflows (`.workflow`, `.wflow`), configuration profiles
-  (`.mobileconfig`, `.configprofile`), `.jar`, `.desktop`, installers,
-  disk images and the like.
+- A link opens a folder, or a document of a type whose applications only
+  show or edit it: text and data (`.txt`, `.md`, `.json`, `.toml`,
+  `.yaml`, `.csv`, `.log`, `.diff` and the like), source code of
+  languages no system runs on opening (`.rs`, `.c`, `.h`, `.cpp`, `.go`,
+  `.java`, `.swift` and others), images, PDF, audio and video. A file
+  that is executable is never opened.
+- Everything else is shown in the Finder (on Linux: its folder is
+  opened) instead, and the status line says `(shown, not opened)`:
+  programs and scripts (`.sh`, `.py`, `.command`), applications and other
+  bundles (macOS), launcher files (`.terminal`, `.webloc`, `.desktop`),
+  installers, disk images, web pages, archives, files with no extension
+  (`Makefile`, `README`) and any type not listed. This is an allow-list:
+  a type nobody thought of is shown, not opened. Open it from there if
+  you meant to.
 - A Finder alias (macOS) stands for another file, whatever its own name
   says: `notes.txt` may be an alias of a script. It is shown in the
   Finder, not opened, and the status line says `(an alias: shown, not

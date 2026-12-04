@@ -136,7 +136,7 @@ compiles the shaders (cached after that). Nothing to report there.
       window) reads `https://evil.example/login`; it goes when you
       release the key. Right click on the link: the line shows while the
       menu is open. On the `looks harmless` link above it reads the
-      file's path and "(a program: shown, not opened)". Is it easy to
+      file's path and "(shown, not opened)". Is it easy to
       notice, and out of the way?
 - [ ] (new) A link to a file on another machine is only named:
       `printf '\e]8;;file://elsewhere/etc/hosts\e\\remote\e]8;;\e\\\n'`,
@@ -1078,6 +1078,17 @@ font_ligatures = true
       Monaspace Neon have ligatures; Hack, Source Code Pro, IBM Plex
       Mono, Inconsolata do not): each loads, bold included.
 - [ ] Your own font and config back: nothing looks different from before.
+
+## 21. The last of the lists (2026-12-04, new)
+
+`design/decisions.md`, "The last of the lists" (D-151 on).
+
+- [ ] Links open only listed document types (D-152): `ls --hyperlink`
+      in a source tree, then Cmd+click (Ctrl+click on Linux) a `.rs`
+      or `.md` file: it opens in its editor. Cmd+click `Makefile`,
+      `README` (no extension) or a `.sh`: the Finder shows it, and the
+      status line said `(shown, not opened)` while you pointed at it.
+      A folder opens in the Finder as before.
 
 ## What to send back
 

@@ -10,7 +10,9 @@
 //!
 //! - `http`, `https` and `mailto` URIs go to the opener as they are;
 //! - a `file` URI must name this machine, and its file is opened only when
-//!   opening cannot run it; otherwise it is shown in the file manager;
+//!   it is a folder or a document of a type that opens in a viewer or an
+//!   editor (an allow-list, D-152: text, source code, images, PDF, audio,
+//!   video); anything else is shown in the file manager, never opened;
 //! - a file on another machine (`ls --hyperlink` over ssh) is not opened:
 //!   the same path here is another file.
 //!
@@ -44,62 +46,22 @@ pub enum Target {
 /// URI schemes handed to the system's opener unchanged.
 const URL_SCHEMES: [&str; 3] = ["http://", "https://", "mailto:"];
 
-/// Files that start something when opened, whatever their permissions
-/// (lower case). Executable files and, on macOS, directories with an
-/// extension (bundles) are covered without this list.
-const LAUNCHERS: &[&str] = &[
-    // macOS: scripts and saved sessions for Terminal, location files (a
-    // URL of any scheme: every type of `com.apple.internet-location`),
-    // installers and disk images, Automator and Shortcuts, plug-ins,
-    // configuration profiles, saved pages (Safari runs their scripts),
-    // remote-desktop connections.
-    "command",
-    "tool",
-    "terminal",
-    "term",
-    "inetloc",
-    "fileloc",
-    "webloc",
-    "afploc",
-    "ftploc",
-    "mailloc",
-    "vncloc",
-    "newsloc",
-    "url",
-    "wflow",
-    "configprofile",
-    "webarchive",
-    "rdp",
-    "vnc",
-    "app",
-    "pkg",
-    "mpkg",
-    "dmg",
-    "iso",
-    "sparseimage",
-    "scpt",
-    "scptd",
-    "workflow",
-    "action",
-    "shortcut",
-    "prefpane",
-    "mobileconfig",
-    "jar",
-    "jnlp",
-    // Linux: launchers and packages; Windows programs (Wine registers them).
-    "desktop",
-    "appimage",
-    "run",
-    "deb",
-    "rpm",
-    "flatpakref",
-    "exe",
-    "msi",
-    "bat",
-    "cmd",
-    "com",
-    "scr",
-    "lnk",
+/// The types a click opens (lower case): documents whose usual
+/// applications show or edit them and run nothing (D-152). Everything else
+/// is shown in the file manager: a program or script, a launcher, a bundle,
+/// an installer, a page with scripts, a file with no extension, a type
+/// nobody listed. A deny-list of launchers missed types (Steve: links "not
+/// to be an attack vector").
+const OPENS: &[&str] = &[
+    // Text and data.
+    "txt", "text", "md", "markdown", "rst", "adoc", "org", "log", "csv", "tsv", "json", "jsonl", "toml", "yaml", "yml",
+    "ini", "conf", "cfg", "diff", "patch", "tex", "bib", "sql",
+    // Source code of languages whose files no system runs when opened.
+    "rs", "c", "h", "cc", "cpp", "cxx", "hpp", "hh", "hxx", "go", "java", "kt", "swift", "m", "mm", "zig", "hs", "ml",
+    "mli", "ex", "exs", "erl", "cs", "fs", "scala", "dart", "proto", "glsl", "wgsl",
+    // Images, PDF, audio and video.
+    "png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "heic", "heif", "avif", "ico", "pdf", "mp3", "m4a",
+    "aac", "flac", "wav", "ogg", "oga", "opus", "aif", "aiff", "mp4", "m4v", "mov", "mkv", "webm", "avi", "ogv",
 ];
 
 /// What to do with `uri`: `None` if it is not a link patter opens (another
@@ -135,7 +97,7 @@ pub fn describe(uri: &str, local_host: Option<&str>) -> String {
         Some(Target::File { path, reveal: true }) if stands_for_another(&path) => {
             format!("{} (an alias: shown, not opened)", path.display())
         }
-        Some(Target::File { path, reveal: true }) => format!("{} (a program: shown, not opened)", path.display()),
+        Some(Target::File { path, reveal: true }) => format!("{} (shown, not opened)", path.display()),
         Some(Target::Elsewhere { host, path }) => format!("{host}: {path} (another computer: not opened)"),
         None => format!("{uri} (not opened)"),
     };
@@ -229,7 +191,7 @@ pub fn file_target(path: &Path, macos: bool) -> Option<Target> {
     };
     #[cfg(not(unix))]
     let executable = false;
-    let reveal = runs_when_opened(&path, meta.is_dir(), executable, macos) || stands_for_another(&path);
+    let reveal = !opens(&path, meta.is_dir(), executable, macos) || stands_for_another(&path);
     Some(Target::File { path, reveal })
 }
 
@@ -242,16 +204,16 @@ fn stands_for_another(path: &Path) -> bool {
     patter_platform::resolves_elsewhere(path)
 }
 
-/// True if opening `path` with the system's opener could run something:
-/// an executable file, a launcher by its extension, or on macOS a
-/// directory with an extension (an application or another bundle; a plain
-/// folder only opens in the Finder).
-pub fn runs_when_opened(path: &Path, is_dir: bool, executable: bool, macos: bool) -> bool {
+/// True if a click opens `path` with the system's opener: a folder (on
+/// macOS one with no extension: with one it is an application or another
+/// bundle), or a file that is not executable and whose extension is one of
+/// [`OPENS`] (D-152). Anything else is only shown.
+pub fn opens(path: &Path, is_dir: bool, executable: bool, macos: bool) -> bool {
     let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase());
     if is_dir {
-        return macos && ext.is_some();
+        return !macos || ext.is_none();
     }
-    executable || ext.is_some_and(|e| LAUNCHERS.contains(&e.as_str()))
+    !executable && ext.is_some_and(|e| OPENS.contains(&e.as_str()))
 }
 
 #[cfg(test)]
@@ -305,7 +267,7 @@ mod tests {
         assert_eq!(describe("file:///no/such/file.txt", None), "file:///no/such/file.txt (not opened)");
         // Local files: the resolved path, and what will happen to a program.
         let sh = std::fs::canonicalize("/bin/sh").unwrap();
-        assert_eq!(describe("file:///bin/sh", None), format!("{} (a program: shown, not opened)", sh.display()));
+        assert_eq!(describe("file:///bin/sh", None), format!("{} (shown, not opened)", sh.display()));
         let dir = std::fs::canonicalize(std::env::temp_dir()).unwrap();
         assert_eq!(describe(&format!("file://{}", dir.display()), None), dir.display().to_string());
     }
@@ -344,30 +306,38 @@ mod tests {
         assert_eq!((host.as_str(), path.len()), ("other", 200));
     }
 
-    /// What may be opened and what is only shown: executables, launchers by
-    /// extension (in any case), and bundles on macOS.
+    /// What a click opens: folders, and documents of the listed types (in
+    /// any case) that are not executable. Everything else is only shown:
+    /// programs, launchers, bundles on macOS, files with no extension, and
+    /// types nobody listed (D-152: an allow-list).
     #[test]
-    fn files_that_would_run_are_only_revealed() {
-        let runs = |p: &str, dir: bool, exec: bool, mac: bool| runs_when_opened(Path::new(p), dir, exec, mac);
+    fn only_listed_documents_and_folders_are_opened() {
+        let opens = |p: &str, dir: bool, exec: bool, mac: bool| opens(Path::new(p), dir, exec, mac);
         for mac in [true, false] {
-            assert!(!runs("/src/notes.txt", false, false, mac));
-            assert!(!runs("/src/Makefile", false, false, mac));
-            assert!(!runs("/src/build.sh", false, false, mac), "not executable: opens in an editor");
-            assert!(runs("/src/build.sh", false, true, mac));
-            assert!(runs("/usr/bin/true", false, true, mac));
-            for name in ["x.command", "x.COMMAND", "x.terminal", "x.inetloc", "x.webloc", "x.jar", "x.desktop"] {
-                assert!(runs(name, false, false, mac), "{name}");
+            for name in ["/src/notes.txt", "/src/main.rs", "/a/b.PNG", "/a/paper.pdf", "/a/clip.mov", "/a/c.toml"] {
+                assert!(opens(name, false, false, mac), "{name}");
             }
-            assert!(runs("/tmp/setup.exe", false, false, mac));
-            assert!(!runs("/src", true, false, mac), "a folder opens in the file manager");
+            assert!(!opens("/src/main.rs", false, true, mac), "executable");
+            assert!(!opens("/src/Makefile", false, false, mac), "no extension");
+            assert!(!opens("/src/build.sh", false, false, mac), "a script, executable or not");
+            assert!(!opens("/src/tool.py", false, false, mac), "Python Launcher runs it on macOS");
+            assert!(!opens("/usr/bin/true", false, true, mac));
+            assert!(!opens("/a/page.html", false, false, mac), "a page with scripts");
+            assert!(!opens("/a/x.unheard-of", false, false, mac), "a type nobody listed");
+            assert!(!opens("/a/archive.tar.gz", false, false, mac));
+            for name in ["x.command", "x.COMMAND", "x.terminal", "x.inetloc", "x.webloc", "x.jar", "x.desktop", "x.exe"]
+            {
+                assert!(!opens(name, false, false, mac), "{name}");
+            }
+            assert!(opens("/src", true, false, mac), "a folder opens in the file manager");
         }
-        assert!(runs("/Applications/Calculator.app", true, false, true));
-        assert!(runs("/tmp/x.workflow", true, false, true));
-        assert!(!runs("/src/v1.2", true, false, false), "no bundles on Linux");
+        assert!(!opens("/Applications/Calculator.app", true, false, true));
+        assert!(!opens("/tmp/x.workflow", true, false, true));
+        assert!(opens("/src/v1.2", true, false, false), "no bundles on Linux");
     }
 
-    /// With real files: a text file opens, a script with the executable bit
-    /// and a launcher do not, a symbolic link is judged by what it points
+    /// With real files: a text file opens, a script with the executable bit,
+    /// a launcher and a file with no extension do not, a symbolic link is judged by what it points
     /// to, and a missing file is nothing.
     #[cfg(unix)]
     #[test]
@@ -386,6 +356,7 @@ mod tests {
         let script = file("run me.command", 0o755);
         let settings = file("x.terminal", 0o644);
         let tool = file("tool", 0o755);
+        let readme = file("README", 0o644);
         let link = dir.join("readme.txt");
         std::os::unix::fs::symlink(&tool, &link).unwrap();
 
@@ -396,6 +367,7 @@ mod tests {
         // The extension hidden by percent-encoding is still seen.
         assert_eq!(target(&uri(&script).replace(".command", "%2Ecommand"), None), open(&script, true));
         assert_eq!(target(&uri(&settings), None), open(&settings, true));
+        assert_eq!(target(&uri(&readme), None), open(&readme, true), "no extension: not a listed type");
         assert_eq!(target(&uri(&link), None), open(&tool, true), "the link's target, a program");
         assert_eq!(target(&uri(&dir), None), open(&dir, false));
         assert_eq!(target(&uri(&dir.join("missing")), None), None);
@@ -406,38 +378,63 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Every type macOS opens as the listed ones is listed too: the
-    /// internet-location files (`.afploc`, `.ftploc`, `.mailloc`,
-    /// `.vncloc` and `.newsloc` conform to `com.apple.internet-location`
-    /// exactly as `.inetloc`, `.fileloc` and `.webloc` do, and opening one
-    /// goes wherever the file says: it mounts a server, starts Screen
-    /// Sharing) and Terminal's `.term` next to `.terminal`. And what else
-    /// starts something rather than shows a document: an Automator
-    /// workflow, a configuration profile, a saved page with its scripts, a
-    /// remote-desktop connection.
+    /// The launchers the deny-list named (before D-152) are all shown,
+    /// with no list of them: none is a type a click opens.
     #[test]
-    fn location_files_sessions_and_connections_are_launchers() {
+    fn every_launcher_the_old_list_named_is_shown() {
         let names = [
-            "x.afploc",
-            "x.ftploc",
-            "x.mailloc",
-            "x.vncloc",
-            "x.newsloc",
-            "x.term",
-            "x.wflow",
-            "x.configprofile",
-            "x.webarchive",
-            "x.rdp",
-            "x.vnc",
-            "x.VNCLOC",
+            "command",
+            "tool",
+            "terminal",
+            "term",
+            "inetloc",
+            "fileloc",
+            "webloc",
+            "afploc",
+            "ftploc",
+            "mailloc",
+            "vncloc",
+            "newsloc",
+            "url",
+            "wflow",
+            "configprofile",
+            "webarchive",
+            "rdp",
+            "vnc",
+            "app",
+            "pkg",
+            "mpkg",
+            "dmg",
+            "iso",
+            "sparseimage",
+            "scpt",
+            "scptd",
+            "workflow",
+            "action",
+            "shortcut",
+            "prefpane",
+            "mobileconfig",
+            "jar",
+            "jnlp",
+            "desktop",
+            "appimage",
+            "run",
+            "deb",
+            "rpm",
+            "flatpakref",
+            "exe",
+            "msi",
+            "bat",
+            "cmd",
+            "com",
+            "scr",
+            "lnk",
         ];
-        for name in names {
-            for mac in [true, false] {
-                assert!(runs_when_opened(Path::new(name), false, false, mac), "{name} is shown, not opened");
+        for ext in names {
+            for (mac, dir) in [(true, false), (false, false), (true, true)] {
+                assert!(!opens(Path::new(&format!("x.{ext}")), dir, false, mac), "{ext}");
             }
         }
-        // A script that is not executable opens in an editor, as before.
-        assert!(!runs_when_opened(Path::new("x.py"), false, false, true));
     }
 
     /// A Finder alias is a regular file of any name, not executable, which

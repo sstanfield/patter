@@ -2733,7 +2733,7 @@ The application, packaging, CI:
   prefix on a huge wrapped line. Done since: "Search in one pass" in "The
   Later lists cleared".
 - The launcher list is a deny-list and will miss types; an allow-list of
-  what opens in an editor or viewer would not.
+  what opens in an editor or viewer would not. Done since: D-152.
 - `conf.rs`: a relative `XDG_CONFIG_HOME` or an empty `HOME` gives a
   configuration file relative to the working directory; a repeated
   `[section]` and raw control characters in strings are accepted. Done
@@ -4889,4 +4889,21 @@ is not its region's size sliced past it; it is not written now, and
 Metal, which skipped short data, skips any other size too. Tests:
 `patter-miniquad/tests/misuse.rs` (under Xvfb),
 `patter-render-soft`'s `an_atlas_update_of_the_wrong_size_is_not_written`.
+
+**D-152 A link opens only folders and listed document types** (an
+allow-list; Steve: links "not to be an attack vector"). The deny-list of
+launchers (D-78) opened every file but those it named, and a type it did
+not know (a new launcher, a handler someone installed) ran. Now a file
+opens only if it is not executable and its extension is one of `OPENS`
+in `links.rs`: text and data, source code of languages whose files no
+system runs when opened (`.py` is out: macOS's Python Launcher runs it;
+`.sh`, `.js`, `.html` and the like too), images, PDF, audio and video.
+Everything else is shown in the file manager, as programs were: no
+extension (`Makefile`, `README`), archives, office documents, fonts
+(Font Book installs them), web pages. Folders open as before (on macOS
+not one with an extension: a bundle). The status line says
+`(shown, not opened)` (it said "a program"). The aliases' check (D-100)
+stays. Tests: `links.rs` `only_listed_documents_and_folders_are_opened`,
+`every_launcher_the_old_list_named_is_shown`, and a file with no
+extension in `local_files_are_checked_on_disk`.
 
