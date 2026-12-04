@@ -429,3 +429,67 @@ fn the_status_line_covers_its_row_and_is_cut_to_it() {
         b.build(&t, &mut f, Size::new(cols as u32 * m.width, rows as u32 * m.height), &ov);
     }
 }
+
+fn fira() -> Fonts {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fonts/FiraCode");
+    Fonts::new(FontConfig::new(FontData::load(dir.join("FiraCode-Regular.ttf")).unwrap(), 16.0))
+}
+
+/// The glyphs of display row `row`, as (x, atlas position).
+fn row_glyphs(frame: &patter_render::Frame<'_>, m: patter_font::CellMetrics, row: usize) -> Vec<(i16, [u16; 2])> {
+    let (top, bottom) = (row as i32 * m.height as i32, (row as i32 + 1) * m.height as i32);
+    let mut g: Vec<_> = frame
+        .glyphs
+        .iter()
+        .filter(|g| {
+            let y = g.pos[1] as i32 + g.size[1] as i32 / 2;
+            (top..bottom).contains(&y)
+        })
+        .map(|g| (g.pos[0], g.uv))
+        .collect();
+    g.sort();
+    g
+}
+
+/// Ligatures (D-149): off by default and then nothing changes; on, the
+/// font's pieces replace the characters' glyphs except in the word under
+/// the cursor, whose row alone is built again as the cursor moves.
+#[test]
+fn ligatures_are_drawn_when_asked_except_under_the_cursor() {
+    let mut f = fira();
+    let m = f.metrics();
+    // Two rows with the same arrow; the cursor on the second row, away.
+    let mut t = term(20, 3, "a -> b\r\na -> b\r\n");
+    let mut b = FrameBuilder::new(FrameOptions::default());
+    let off = row_glyphs(&b.build(&t, &mut f, VIEW, &Overlays::default()), m, 0);
+    assert_eq!(off.len(), 4, "a - > b");
+    // (The cursor is not drawn: a block adds its character's glyph. The
+    // word under it is plain whether it is drawn or blinking.)
+    let mut lig = FrameBuilder::new(FrameOptions { ligatures: true, cursor_on: false, ..FrameOptions::default() });
+    let frame = lig.build(&t, &mut f, VIEW, &Overlays::default());
+    let on = row_glyphs(&frame, m, 0);
+    assert_ne!(on, off, "the arrow is the font's");
+    assert_eq!(row_glyphs(&frame, m, 1), on, "both rows alike");
+    assert!(on.iter().any(|g| g.0 < 4 * m.width as i16 - 2), "the head draws back over the hyphen's cell");
+    // The cursor onto the second row's arrow: that row is plain, and only
+    // it is built again.
+    t.advance(b"\x1b[2;4H", &mut NoHost);
+    let frame = lig.build(&t, &mut f, VIEW, &Overlays::default());
+    let (r0, r1) = (row_glyphs(&frame, m, 0), row_glyphs(&frame, m, 1));
+    assert_eq!(r1, off, "the word under the cursor is plain");
+    assert_eq!(r0, on);
+    assert_eq!(lig.stats().rows_rebuilt, 1, "{:?}", lig.stats());
+    // Along the word, still plain; past it, the arrow again.
+    t.advance(b"\x1b[2;3H", &mut NoHost);
+    assert_eq!(row_glyphs(&lig.build(&t, &mut f, VIEW, &Overlays::default()), m, 1), off);
+    t.advance(b"\x1b[2;6H", &mut NoHost);
+    assert_eq!(row_glyphs(&lig.build(&t, &mut f, VIEW, &Overlays::default()), m, 1), on);
+    // A hidden cursor hides nothing.
+    t.advance(b"\x1b[2;4H\x1b[?25l", &mut NoHost);
+    assert_eq!(row_glyphs(&lig.build(&t, &mut f, VIEW, &Overlays::default()), m, 1), on);
+    // Turned off: every row again, as without.
+    lig.set_options(FrameOptions::default());
+    let r0 = row_glyphs(&lig.build(&t, &mut f, VIEW, &Overlays::default()), m, 0);
+    assert!(lig.stats().full);
+    assert_eq!(r0, off);
+}

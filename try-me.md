@@ -1057,6 +1057,28 @@ Ferret's now:
 - [ ] `printf 'é\e[9999b'` a few hundred times (`for i in $(seq 300);
       do printf 'é\e[9999b'; done`): the window keeps up, as with `x`.
 
+## 20. Ligatures, and fonts to try (2026-12-04, new)
+
+`design/decisions.md`, "Ligatures, and fonts to try" (D-149, D-150).
+Put this in `patter.conf` (the path to your checkout):
+
+```toml
+font = "~/work/patter/fonts/FiraCode/FiraCode-Regular.ttf"
+bold_font = "~/work/patter/fonts/FiraCode/FiraCode-Bold.ttf"
+font_ligatures = true
+```
+
+- [ ] Reload (`pkill -USR1 patter`): Fira Code, and `printf 'a -> b != c
+      === d <= e\n'` draws arrows and ≠ ≡ ≤ as one shape each.
+- [ ] Type `x->y` at the prompt: while the cursor is on it the arrow is
+      plain `->`; type a space after it and it becomes →.
+- [ ] Select and copy `!=`: the paste is `!=`.
+- [ ] `font_ligatures = false`, reload: plain again. Then the other
+      folders of `fonts/` (JetBrains Mono, Cascadia Code, Victor Mono,
+      Monaspace Neon have ligatures; Hack, Source Code Pro, IBM Plex
+      Mono, Inconsolata do not): each loads, bold included.
+- [ ] Your own font and config back: nothing looks different from before.
+
 ## What to send back
 
 For each problem: the item, what happened, and the output of

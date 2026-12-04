@@ -183,6 +183,7 @@ configuration (section 5: the context menu, the `reload_config` action or
 | `fallback_fonts` | `[]` | Tried in order for characters the font lacks, before patter's built-in list |
 | `font_size` | 13 (macOS), 11 (elsewhere) | Points |
 | `font_gamma` | 1.0 | Above 1 makes text heavier, below 1 lighter |
+| `font_ligatures` | false | Draw the font's ligatures for code (`->`, `!=`, `===`) where it has them; the word under the cursor stays plain |
 | `line_height` | 1.0 | Multiplies the cell height |
 | `cell_width_adjust` | 0 | Pixels added to (or taken from) the cell width |
 | `padding` | 2 | Space around the text, in logical pixels |
@@ -620,6 +621,28 @@ every face of a `.ttc` collection):
   follows the scale.
 - **Look:** text weight is adjustable with `font_gamma`, and spacing with
   `line_height` and `cell_width_adjust`.
+- **Ligatures:** with `font_ligatures = true`, a font made for code that
+  has ligatures (Fira Code, JetBrains Mono, Cascadia Code, Victor Mono,
+  Monaspace) draws `->`, `=>`, `!=`, `===`, `<=` and the like as one shape.
+  They are off unless set. Each character keeps its cell: the cursor,
+  selection and copying work on the characters as before, and copying `!=`
+  gives `!=`. The word under the cursor is drawn plain, so what you are
+  typing stays readable. A font without ligatures is unchanged (and so is
+  everything when the setting is off). `font_ligatures` follows a reload,
+  so you can try a font and the setting without restarting.
+- **Fonts to try:** the source tree's `fonts/` folder has the Regular and
+  Bold faces of popular open-licensed fonts for terminals: Fira Code,
+  JetBrains Mono, Cascadia Code, Victor Mono and Monaspace Neon (all with
+  ligatures), Hack, Source Code Pro, IBM Plex Mono and Inconsolata. Use one
+  without installing it by naming its files:
+
+  ```toml
+  font = "~/src/patter/fonts/FiraCode/FiraCode-Regular.ttf"
+  bold_font = "~/src/patter/fonts/FiraCode/FiraCode-Bold.ttf"
+  font_ligatures = true
+  ```
+
+  (`fonts/README.md` lists them with their versions and licences.)
 
 Not yet:
 
@@ -630,7 +653,6 @@ Not yet:
   but vowel signs that go before their consonant (such as ि) appear after
   it, and conjuncts are shown as their parts. In mode 2027 such a cluster
   is squeezed into one cell.
-- Ligatures, which aren't planned.
 
 ## 7. What programs can use
 
@@ -733,7 +755,7 @@ Not there yet (see PLAN.md section 15, "Later"):
 
 - Input methods on Linux (composition and candidate windows); committed
   text works.
-- Ligatures, and shaping for scripts that need it (Devanagari and others).
+- Shaping for scripts that need it (Devanagari and others).
 - Windows.
 - Wayland has had less use than X11.
 

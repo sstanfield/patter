@@ -1,5 +1,5 @@
 //! Emoji sequences (M7): the one glyph a color font has for a flag, a skin
-//! tone, a ZWJ sequence or a keycap. Only this, not shaping (`PLAN.md` 8.6):
+//! tone, a ZWJ sequence or a keycap (ligatures for code are `shape.rs`):
 //! the code points of one cluster, mapped to glyphs, run through the font's
 //! ligatures, and used only if a single glyph comes out.
 //!
@@ -22,12 +22,12 @@ use alloc::vec::Vec;
 
 use turbo_ferret_ttf::Font;
 
-fn u16_at(d: &[u8], o: usize) -> Option<u16> {
+pub(crate) fn u16_at(d: &[u8], o: usize) -> Option<u16> {
     let b = d.get(o..o.checked_add(2)?)?;
     Some(u16::from_be_bytes([b[0], b[1]]))
 }
 
-fn u32_at(d: &[u8], o: usize) -> Option<u32> {
+pub(crate) fn u32_at(d: &[u8], o: usize) -> Option<u32> {
     let b = d.get(o..o.checked_add(4)?)?;
     Some(u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
 }
@@ -93,7 +93,7 @@ fn single(glyphs: Vec<u16>) -> Option<u16> {
 // --- GSUB ------------------------------------------------------------------
 
 /// Index of `glyph` in a coverage table.
-fn coverage(t: &[u8], glyph: u16) -> Option<usize> {
+pub(crate) fn coverage(t: &[u8], glyph: u16) -> Option<usize> {
     match u16_at(t, 0)? {
         1 => {
             let n = u16_at(t, 2)? as usize;

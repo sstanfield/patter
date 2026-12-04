@@ -37,6 +37,7 @@ the newest section is "Turbo Ferret's fixes taken in, fonts mapped
 | A λ prompt for the icon (D-138) | Done 2026-12-04, awaiting Steve's look (`try-me.md` section 17) | macOS's `.icns`, Linux's desktop icons and `install.sh`, X11's window icon (checked under Xvfb); made once and checked in, no generator |
 | Turbo Ferret's fixes taken in, fonts mapped (D-139, D-140) | Done 2026-12-04, Turbo Ferret pinned at `8445c8f` (Steve pushes Turbo Ferret first). Awaiting Steve's checks (`try-me.md` section 18) | Font files mapped: an emoji on screen 288 to 93 MB, the font scan's peak 429 to 4 MB. The popups' workarounds gone: Turbo Ferret's menu items, keys, placement and message windows |
 | The leftovers, and nvim's cursor (D-141 to D-148) | Done 2026-12-04. Awaiting Steve's checks (`try-me.md` section 19) | Memory a program can make the core hold bounded (links, reflow); PRIMARY's late answers and big selections; REP of non-ASCII as fast as ASCII; OSC 52's terminator; the keypad's middle key; `wheel_lines`; a bar cursor that stands out (nvim with solarized); images not supported, by design |
+| Ligatures, and fonts to try (D-149, D-150) | Done 2026-12-04. Awaiting Steve's checks (`try-me.md` section 20) | `font_ligatures` (off unless set, follows a reload): the font's `calt`, `liga`, `clig` through our own `GSUB` shaper, checked cell by cell against HarfBuzz; the word under the cursor plain. `fonts/`: nine open-licensed terminal fonts, Regular and Bold, 5.0 MB |
 | pitter's menu, Help and About (D-129) | Built 2026-12-04, awaiting Steve's use | Drawn with characters over the panes, in any terminal: a right click or leader `m`, leader `?`, About from the menu. Its section below; `try-me.md` section 16 |
 
 ### M0 acceptance
@@ -4449,6 +4450,100 @@ compositor, the wheel over a decoration, seat version 9), input methods
 on Linux, the launcher's allow-list, drawing atlas pages apart, a packed
 form for old rows, and ligatures (Steve: "we probably want" them, where
 a font has them): to be talked over next.
+
+## Ligatures, and fonts to try (2026-12-04, at Steve's request)
+
+Steve: "lets do it but default it to off (since it is not my
+preference...). I should be able to reload a config to test it. Pull down
+some open licensed fonts and include them for testing, in fact a small
+collection of open licensed fonts popular with terms would be good as
+long as they are not too large." And: font support that belongs in Turbo
+Ferret goes there (none did; below).
+
+**D-149 Ligatures for code, off unless set** (departs from `PLAN.md`
+section 2 and 8.6, which left a seam and no shaper). `font_ligatures =
+true` makes a font's `calt`, `liga` and `clig` substitutions draw: `->`,
+`!=`, `===`, `<!--` as the font's shapes. It follows a reload (the frame
+options are taken from the configuration again; the row caches' key
+holds the setting, so every row is drawn again).
+
+- **Why it fits the grid:** coding fonts (Fira Code, JetBrains Mono,
+  Cascadia Code, Victor Mono, Monaspace) draw a ligature as pieces, one
+  glyph per character, the last drawing back over the cells before it.
+  Nothing about cells, the cursor, selection or copying changes; only the
+  glyph some cells draw. A type 4 ligature (one glyph for several
+  characters) is drawn in its first cell, the others blank; a glyph split
+  back into as many as its cells (Monaspace) maps one per cell; anything
+  else (Fira Code makes one long dash three glyphs) leaves the word
+  plain.
+- **What shapes:** `patter-font/src/shape.rs`, our own, beside the emoji
+  sequences' `GSUB` reader (`seq.rs`), not HarfBuzz (no dependency) and
+  not Turbo Ferret (its UI text is proportional and has no use for it;
+  T-8, emoji ligatures in Turbo Ferret, was declined for the same
+  reason). Lookup types 1, 2, 4, 5, 6, 7, every format; the lookup flags
+  through `GDEF`'s classes and mark filtering sets; `DFLT`, else `latn`.
+  Bounded as `seq.rs` is (every read checked) and more: nested lookups
+  eight deep, 64 glyphs a rule, a budget of 400,000 steps a word.
+- **What takes part:** runs of one style of characters the style's own
+  face draws (no blanks, box drawing, emoji, fallback faces, wide or
+  hidden cells), shaped a word at a time with a neighbouring space as
+  context, and cached by word (`CACHE_CAP`). The word under the cursor is
+  drawn plain (kitty's "cursor" choice), so what is being typed stays
+  readable; a cursor on a blank (the end of a line being typed) changes
+  nothing, so only a cursor moving along a word rebuilds its row.
+- **Colours:** a piece takes its own cell's colour, so a `!=` coloured
+  red then green is a green `≠` (the font draws it from the second cell).
+  Other terminals do the same.
+
+Measurements (300×80, release, M2): a full-screen frame in Fira Code 308
+µs without ligatures, 793 µs with them (the words cached; about 120 ns a
+word, most of it the lookup); a one-row change 18.5 to 22.7 µs, a scroll
+4.6 to 6.2 µs; a word never seen before 6.8 µs to shape. Every target
+(`PLAN.md` M3) holds.
+
+Tests:
+- `patter-font/tests/ligatures.rs` against HarfBuzz 15.0.0: 118 words,
+  each alone and between spaces, in Fira Code Regular and Bold, JetBrains
+  Mono, Cascadia Code, Victor Mono, Monaspace Neon and Hack (1,652 cases),
+  cell by cell; `tests/data/make-ligatures.py` writes the data with
+  `uharfbuzz` (only `calt`, `liga`, `clig`). All agree; without `calt`
+  930 of the 1,652 lines differ (the test was checked that way).
+- `damaged_ligature_tables_never_panic`: bytes of `GSUB` or `GDEF`
+  damaged where they are, in four fonts; 2,000 runs in release, 98% still
+  shaping. `exercise` (every damaged font) and the cargo-fuzz target
+  shape words too; the fuzzer ran five minutes seeded with the ligature
+  fonts: 377,916 runs, no crash.
+- `ligatures_are_drawn_when_asked_except_under_the_cursor` (the builder:
+  off is unchanged, the cursor's word, one row rebuilt, a hidden cursor
+  hides nothing, turned off rebuilds all); `ligatures_follow_the_file_and_
+  its_reload`; golden `ligatures` (Fira Code: arrows, comparisons, bold,
+  colours, the cursor's word; looked at; Metal matches exactly; OpenGL on
+  Linux).
+- `bench_frame -- --ligatures`.
+
+**D-150 Fonts to try, in the source tree** (`fonts/`): the Regular and
+Bold faces of nine open-licensed fonts popular in terminals, as
+released, each with its licence: Fira Code, JetBrains Mono, Cascadia
+Code, Victor Mono, Monaspace Neon (with ligatures), Hack, Source Code Pro,
+IBM Plex Mono, Inconsolata. 5.0 MB; `fonts/README.md` has versions,
+sources and licences. Named by path in `patter.conf` (`font`,
+`bold_font`), nothing to install. Not in the app bundle. The ligature
+tests and the golden scene use them; `tests/fonts` keeps the small
+subsets the other tests use. Italic faces are left out (patter slants
+the regular).
+
+### Later (seen, not done)
+
+- `font_features` (stylistic sets, character variants such as Fira
+  Code's `ss01` or `cv01`): the shaper would take more feature tags;
+  nobody asked.
+- Shaping for scripts that need it (Devanagari, Arabic): still not done;
+  it needs positioning (`GPOS`) and reordering, not only substitutions.
+- `morx` ligatures (Apple's own fonts): none of the macOS monospaced
+  fonts has code ligatures.
+- A full-screen frame with ligatures costs some 120 ns a word for the
+  cache lookup (a sorted map): fine for the targets, a hash would halve
+  it.
 
 ## Review (2026-12-01, after M8)
 

@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use patter_font::{AtlasFormat, AtlasUpdate, CellMetrics, Fonts, Style};
+use patter_font::{AtlasFormat, AtlasUpdate, CellMetrics, Fonts, Shaped, Style};
 use patter_vt::{
     Attrs, Cell, CellText, Color, ColorKind, CursorShape, Palette, Rgb, Row, RowId, Terminal, UnderlineStyle,
 };
@@ -73,6 +73,9 @@ pub struct FrameOptions {
     pub cursor_on: bool,
     /// Coverage gamma for the backend.
     pub font_gamma: f32,
+    /// Draw the font's ligatures for code (`->`, `!=`), except in the word
+    /// under the cursor (D-149).
+    pub ligatures: bool,
 }
 
 impl Default for FrameOptions {
@@ -87,6 +90,7 @@ impl Default for FrameOptions {
             focused: true,
             cursor_on: true,
             font_gamma: 1.0,
+            ligatures: false,
         }
     }
 }
@@ -118,6 +122,7 @@ struct Key {
     padding: Insets,
     bold_is_bright: bool,
     dim: u32,
+    ligatures: bool,
     cols: usize,
     /// Columns drawn (the rest is outside the viewport).
     vis_cols: usize,
@@ -125,7 +130,10 @@ struct Key {
 
 #[derive(Clone, Debug, Default)]
 struct RowCache {
-    key: Option<(RowId, u32)>,
+    /// The row, its contents' sequence number, and the cursor's column if
+    /// it is on the row and ligatures are drawn (the word under it is
+    /// drawn plain), else `u16::MAX`.
+    key: Option<(RowId, u32, u16)>,
     bg: Vec<BgInstance>,
     /// Positions with y relative to the row's top.
     glyphs: Vec<GlyphInstance>,
@@ -163,6 +171,10 @@ struct Scratch {
     spare: Vec<RowCache>,
     /// The previous frame's row list, reused for the next one.
     rows: Vec<RowCache>,
+    /// Ligatures: what each cell of the row being built draws, and a word.
+    shaped: Vec<Shaped>,
+    word_shaped: Vec<Shaped>,
+    word: Vec<char>,
 }
 
 fn rgba(c: Rgb) -> Rgba {
@@ -335,6 +347,7 @@ impl FrameBuilder {
                 padding: self.opts.padding,
                 bold_is_bright: self.opts.bold_is_bright,
                 dim: self.opts.dim.to_bits(),
+                ligatures: self.opts.ligatures,
                 cols,
                 vis_cols,
             };
@@ -351,7 +364,7 @@ impl FrameBuilder {
             let mut prev = core::mem::take(&mut self.rows);
             let sc = &mut self.scratch;
             sc.by_id.clear();
-            sc.by_id.extend(prev.iter().enumerate().filter_map(|(j, c)| c.key.map(|(id, _)| (id, j))));
+            sc.by_id.extend(prev.iter().enumerate().filter_map(|(j, c)| c.key.map(|(id, _, _)| (id, j))));
             sc.by_id.sort_unstable();
             sc.taken.clear();
             sc.taken.resize(prev.len(), false);
@@ -391,12 +404,27 @@ impl FrameBuilder {
             let generation = fonts.generation();
             let opts = self.opts;
             let ctx = Ctx { palette, default_fg, default_bg, opts: &opts };
+            // The cursor's display row and column, when ligatures are drawn.
+            let c = term.cursor();
+            let cursor_at = (opts.ligatures && c.visible).then(|| (c.row + term.display_offset(), c.col));
             for i in 0..vis_lines {
                 let row = term.display_row(i);
                 let cache = &mut self.rows[i];
-                let rk = Some((row.id(), row.seq()));
+                // Only a cursor on a character that may take part matters (one
+                // on a blank, where typing goes on, changes no word).
+                let cursor_col = cursor_at
+                    .filter(|&(r, _)| r == i)
+                    .map(|(_, col)| col)
+                    .filter(|&col| ligature_cell(fonts, row, &row.cell(col)).is_some());
+                let rk =
+                    Some((row.id(), row.seq(), cursor_col.map_or(u16::MAX, |c| c.min(u16::MAX as usize - 1) as u16)));
                 if cache.key != rk {
-                    build_row(cache, row, cols, vis_cols, &ctx, fonts, m, pad.left as i32);
+                    if opts.ligatures {
+                        shape_row(&mut self.scratch, row, vis_cols, fonts, cursor_col);
+                    } else {
+                        self.scratch.shaped.clear();
+                    }
+                    build_row(cache, row, cols, vis_cols, &ctx, fonts, m, pad.left as i32, &self.scratch.shaped);
                     cache.key = rk;
                     self.stats.rows_rebuilt += 1;
                 } else {
@@ -854,7 +882,57 @@ fn glyph(fonts: &mut Fonts, row: Row<'_>, cell: &Cell, span: u8) -> Option<patte
     }
 }
 
-/// Builds one row's instances, with y relative to the row's top.
+/// The character a cell draws if it may take part in ligatures (one cell
+/// wide, one code point, the style's own face), with its style.
+fn ligature_cell(fonts: &mut Fonts, row: Row<'_>, cell: &Cell) -> Option<(char, Style)> {
+    if cell.is_wide() || cell.is_spacer() || cell.attrs.has(Attrs::HIDDEN) {
+        return None;
+    }
+    let CellText::Char(c) = row.text_of(cell.ch) else { return None };
+    let style = style_of(cell);
+    fonts.ligature_char(c, style).then_some((c, style))
+}
+
+/// Fills `sc.shaped` with what each cell of the row draws under the font's
+/// ligatures: words (runs of cells that take part, of one style) shaped
+/// one at a time, a space on either side seen as context. The word under
+/// the cursor is drawn plain, so what is being typed stays readable.
+fn shape_row(sc: &mut Scratch, row: Row<'_>, vis_cols: usize, fonts: &mut Fonts, cursor: Option<usize>) {
+    sc.shaped.clear();
+    sc.shaped.resize(vis_cols, Shaped::Same);
+    let cells = row.cells();
+    let cell_at = |col: usize| cells.get(col).copied().unwrap_or(Cell::DEFAULT);
+    let is_space = |col: usize| matches!(row.text_of(cell_at(col).ch), CellText::Char(' ') | CellText::Empty);
+    let mut col = 0;
+    while col < vis_cols {
+        let Some((c, style)) = ligature_cell(fonts, row, &cell_at(col)) else {
+            col += 1;
+            continue;
+        };
+        let start = col;
+        sc.word.clear();
+        sc.word.push(c);
+        col += 1;
+        while col < vis_cols {
+            match ligature_cell(fonts, row, &cell_at(col)) {
+                Some((c, s)) if s == style => sc.word.push(c),
+                _ => break,
+            }
+            col += 1;
+        }
+        if cursor.is_some_and(|k| (start..col).contains(&k)) || sc.word.len() < 2 {
+            continue;
+        }
+        let before = start > 0 && is_space(start - 1);
+        let after = col < vis_cols && is_space(col);
+        if fonts.ligatures(&sc.word, style, before, after, &mut sc.word_shaped) {
+            sc.shaped[start..col].copy_from_slice(&sc.word_shaped);
+        }
+    }
+}
+
+/// Builds one row's instances, with y relative to the row's top. `shaped`:
+/// what each cell draws under ligatures (empty: none).
 #[allow(clippy::too_many_arguments)]
 fn build_row(
     cache: &mut RowCache,
@@ -865,6 +943,7 @@ fn build_row(
     fonts: &mut Fonts,
     m: CellMetrics,
     x0: i32,
+    shaped: &[Shaped],
 ) {
     cache.bg.clear();
     cache.glyphs.clear();
@@ -911,9 +990,13 @@ fn build_row(
             continue;
         }
         let x = x0 + col as i32 * cw;
-        if !cell.ch.is_empty()
-            && let Some(slot) = glyph(fonts, row, &cell, span as u8)
-        {
+        let slot = match shaped.get(col) {
+            Some(Shaped::Glyph(g)) => fonts.glyph_id(*g, style_of(&cell)),
+            Some(Shaped::Nothing) => None,
+            _ if cell.ch.is_empty() => None,
+            _ => glyph(fonts, row, &cell, span as u8),
+        };
+        if let Some(slot) = slot {
             cache.glyphs.push(GlyphInstance {
                 pos: [(x + slot.left as i32) as i16, slot.top],
                 size: [slot.w, slot.h],

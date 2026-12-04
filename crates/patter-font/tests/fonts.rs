@@ -1,7 +1,7 @@
 //! Discovery on a directory of fonts, and damaged font files (`PLAN.md` 13.3).
 
 use patter_font::discovery::FontIndex;
-use patter_font::{FontConfig, FontData, Fonts, Style};
+use patter_font::{FontConfig, FontData, Fonts, Shaped, Style};
 
 const MONO: &[u8] = include_bytes!("../../../tests/fonts/DejaVuSansMono.ttf");
 const BOLD: &[u8] = include_bytes!("../../../tests/fonts/DejaVuSansMono-Bold.ttf");
@@ -237,7 +237,81 @@ fn exercise(bytes: Vec<u8>) {
     ] {
         let _ = fonts.glyph_cluster(seq, Style::Regular, 2);
     }
+    let _ = shape_words(&mut fonts);
     let _ = fonts.take_atlas_updates();
+}
+
+/// Words with ligatures in the fonts that have them, shaped, and whatever
+/// glyphs come out drawn; how many words changed.
+fn shape_words(fonts: &mut Fonts) -> usize {
+    let mut out = Vec::new();
+    let mut changed = 0;
+    for word in ["->", "!==", "<!--", "www", "a::b", "|||>", "=====", "x->y!=z", "...", "fi"] {
+        let chars: Vec<char> = word.chars().collect();
+        for (before, after) in [(false, false), (true, true)] {
+            for style in [Style::Regular, Style::Bold] {
+                if fonts.ligatures(&chars, style, before, after, &mut out) {
+                    changed += 1;
+                    assert_eq!(out.len(), chars.len());
+                    for s in out.clone() {
+                        if let Shaped::Glyph(g) = s {
+                            let _ = fonts.glyph_id(g, style);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    changed
+}
+
+/// The offset and length of table `tag` in a font file.
+fn table_range(d: &[u8], tag: &[u8; 4]) -> Option<(usize, usize)> {
+    let be32 = |o: usize| u32::from_be_bytes(d[o..o + 4].try_into().unwrap()) as usize;
+    let n = u16::from_be_bytes([d[4], d[5]]) as usize;
+    (0..n).map(|i| 12 + 16 * i).find(|&rec| &d[rec..rec + 4] == tag).map(|rec| (be32(rec + 8), be32(rec + 12)))
+}
+
+/// Ligature tables (`GSUB`, `GDEF`) damaged where they are: offsets that
+/// point anywhere, counts that do not fit, lookups that call themselves.
+/// Shaping must neither panic nor run on (each word's work is bounded).
+#[test]
+fn damaged_ligature_tables_never_panic() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fonts");
+    let files = [
+        "FiraCode/FiraCode-Regular.ttf",
+        "JetBrainsMono/JetBrainsMono-Regular.ttf",
+        "CascadiaCode/CascadiaCode-Regular.ttf",
+        "MonaspaceNeon/MonaspaceNeon-Regular.otf",
+    ];
+    let fonts: Vec<Vec<u8>> = files.iter().map(|f| std::fs::read(dir.join(f)).unwrap()).collect();
+    let iterations = std::env::var("FONT_FUZZ_ITER").ok().and_then(|s| s.parse().ok()).unwrap_or(40);
+    let mut r = Rng(0x5eed_1a7e_c0de_0f0f);
+    let start = std::time::Instant::now();
+    let (mut shaped, mut tried) = (0, 0);
+    for i in 0..iterations {
+        let mut d = fonts[i % fonts.len()].clone();
+        let tag = if r.below(4) == 0 { b"GDEF" } else { b"GSUB" };
+        let Some((off, len)) = table_range(&d, tag) else { continue };
+        // Near the start (headers, lists, the first lookups) or anywhere.
+        let span = if r.below(2) == 0 { len.min(2048) } else { len };
+        for _ in 0..1 + r.below(16) {
+            let k = off + r.below(span.max(1));
+            if k < d.len() {
+                d[k] = r.next() as u8;
+            }
+        }
+        let Ok(font) = FontData::parse(d) else { continue };
+        let mut f = Fonts::new(FontConfig::new(font, 14.0));
+        tried += 1;
+        shaped += usize::from(shape_words(&mut f) > 0);
+    }
+    // The damage leaves most fonts shaping (else this tests only the
+    // first checks).
+    assert!(shaped * 2 > tried, "{shaped} of {tried} damaged fonts still had ligatures");
+    eprintln!("{shaped} of {tried} damaged fonts still had ligatures");
+    // Bounded work: debug builds included, well under a second a font.
+    assert!(start.elapsed().as_secs_f64() < iterations as f64 * 1.0, "{:?}", start.elapsed());
 }
 
 #[test]

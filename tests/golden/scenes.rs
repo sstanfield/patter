@@ -34,9 +34,18 @@ enum Faces {
     /// The regular file only, with 64-pixel atlas pages: one screen's
     /// glyphs spread over several pages.
     SmallPages,
+    /// Fira Code, regular and bold (`fonts/` at the top of the tree): a
+    /// font with ligatures for code.
+    Ligatures,
 }
 
 fn test_fonts(faces: Faces, px: f32) -> Fonts {
+    if let Faces::Ligatures = faces {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fonts/FiraCode");
+        let mut cfg = FontConfig::new(FontData::load(dir.join("FiraCode-Regular.ttf")).unwrap(), px);
+        cfg.bold = Some(FontData::load(dir.join("FiraCode-Bold.ttf")).unwrap());
+        return Fonts::new(cfg);
+    }
     let mut cfg = FontConfig::new(test_font("DejaVuSansMono.ttf"), px);
     if let Faces::Normal | Faces::CffFallback | Faces::Emoji(_) | Faces::Page = faces {
         cfg.bold = Some(test_font("DejaVuSansMono-Bold.ttf"));
@@ -290,6 +299,20 @@ fn scenes() -> Vec<Scene> {
         true,
     ));
     v.push(Scene::cursor("cursor_on_wide", "ab中文\x1b[1;5H", true));
+    // Ligatures for code (D-149), in Fira Code: arrows, comparisons, a
+    // comment's start, bold, colours changing inside a ligature; on the
+    // last row the word under the cursor (a bar on the `>`) is plain and
+    // the same word after it is not.
+    let mut s = Scene::new(
+        "ligatures",
+        "a -> b => c != d === e\r\n<= >= <!-- --> www ||\r\n\x1b[1mx->y\x1b[m \x1b[31m!\x1b[32m=\x1b[m\r\nf->g f->g\x1b[6 q\x1b[4;3H",
+        24,
+        4,
+    );
+    s.faces = Faces::Ligatures;
+    s.opts.ligatures = true;
+    s.opts.cursor_on = true;
+    v.push(s);
     // Input method text at the cursor, underlined, in place of the cursor
     // (a dead key's accent, a CJK composition); near the right edge it
     // shifts left to fit, over the text there.

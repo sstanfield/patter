@@ -73,6 +73,8 @@ dependencies = [
 name = "patter-font"
 version = "0.1.0"
 dependencies = [
+ "patter-pty",
+ "patter-unicode",
  "turbo-ferret",
  "turbo-ferret-ttf",
 ]
@@ -84,6 +86,17 @@ dependencies = [
  "libfuzzer-sys",
  "patter-font",
 ]
+
+[[package]]
+name = "patter-pty"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
+name = "patter-unicode"
+version = "0.1.0"
 
 [[package]]
 name = "r-efi"
@@ -100,12 +113,12 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 [[package]]
 name = "turbo-ferret"
 version = "0.1.0"
-source = "git+https://github.com/sstanfield/turbo-ferret?rev=7c4492726e4589dbb542817a21f8cd13cd6f1661#7c4492726e4589dbb542817a21f8cd13cd6f1661"
+source = "git+https://github.com/sstanfield/turbo-ferret?rev=8445c8f8ab39b436e7d587535ddaaa09ecab5918#8445c8f8ab39b436e7d587535ddaaa09ecab5918"
 
 [[package]]
 name = "turbo-ferret-ttf"
 version = "0.1.0"
-source = "git+https://github.com/sstanfield/turbo-ferret?rev=7c4492726e4589dbb542817a21f8cd13cd6f1661#7c4492726e4589dbb542817a21f8cd13cd6f1661"
+source = "git+https://github.com/sstanfield/turbo-ferret?rev=8445c8f8ab39b436e7d587535ddaaa09ecab5918#8445c8f8ab39b436e7d587535ddaaa09ecab5918"
 dependencies = [
  "turbo-ferret",
 ]

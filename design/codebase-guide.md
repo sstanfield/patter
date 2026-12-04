@@ -356,7 +356,8 @@ git revision in the root `Cargo.toml`.
 | `lib.rs` | `FontData` (one parsed face, with its OS/2, post and names), `Fallback` (a face, or a `LazyFace` loaded when first needed), `FontConfig`, `CellMetrics`, `Fonts` (faces, resolution, the glyph cache, rasterization), `compute_metrics` |
 | `atlas.rs` | `Atlas`: square pages, shelf packing, 1 px padding, dirty rectangles (`take_updates`) |
 | `color.rs` | Color emoji: `wants_emoji` (which text asks for emoji presentation), `resample` (integer box filter on premultiplied RGBA) |
-| `seq.rs` | Emoji sequences: `ligature(font, face, cluster)` through `GSUB` ligature lookups or `morx` state machines (types 4, 2, 1); raw table access (`table`) |
+| `seq.rs` | Emoji sequences: `ligature(font, face, cluster)` through `GSUB` ligature lookups or `morx` state machines (types 4, 2, 1); raw table access (`table`, `u16_at`, `coverage`) |
+| `shape.rs` | Ligatures for code (D-149): `Shaper` (a face's `calt`, `liga`, `clig` lookups for `DFLT`, else `latn`, each with a digest of the glyphs it may start at), `shape` (lookup types 1, 2, 4, 5, 6, 7 over a run, in lookup order; `GDEF` classes for the lookup flags), `per_cell` (the glyphs back onto the cells they came from), `Shaped` |
 | `boxdraw.rs` | U+2500..U+259F, braille, Powerline, drawn to the cell size |
 | `discovery.rs` (`std`) | `FontIndex`: scan font directories, one `Entry` per face (path and face index), cache in `fonts.idx` (its first line names the format: a new number makes old indexes stale); `read_file` lists one file's faces from one mapping, `best_style` picks among them |
 
@@ -389,6 +390,28 @@ laid out with a pen: spacing glyphs one after another, a zero-advance mark
 at the pen, a mark with an advance (monospace fonts) at its base's origin;
 the run is centred and fitted into its cells (D-68).
 Procedural characters bypass the fonts (`boxdraw::draw`).
+
+**Ligatures** (D-149, `shape.rs`): coding fonts draw `->` as pieces, one
+glyph per character (a blank, then a wide glyph drawing back over it), so
+the grid never changes; only some cells draw another glyph of the same
+face. `ligature_char(c, style)` says whether a character may take part (the
+style's own face draws it; not a blank, box drawing or an emoji).
+`ligatures(word, style, space_before, space_after, out)` shapes a word with
+the spaces beside it as context and says what each cell draws
+(`Shaped::Same`, `Glyph(id)`, or `Nothing` under a ligature drawn from an
+earlier cell); words are cached by text and context (`words`, capped at
+`CACHE_CAP`). Each run glyph carries the first cell it came from and how
+many (`Glyph::cell`, `span`): a ligature (type 4) covers its components'
+cells; a multiple substitution keeps its source's; `per_cell` maps a group
+of glyphs back only if it is one glyph or one per cell, else the word stays
+plain (Fira Code turns one dash into three glyphs). Lookups are applied as
+HarfBuzz does (each over the whole run, first subtable that applies wins,
+nested lookups at matched positions), bounded: eight levels, a budget of
+steps per word, 64 glyphs a rule. `glyph_id(g, style)` rasterizes a piece
+like any glyph of the face (`GlyphKey::Id`, same cache). The test is
+HarfBuzz itself: `tests/data/make-ligatures.py` writes what HarfBuzz makes
+of 118 words in seven font files of `fonts/`, cell by cell, and
+`tests/ligatures.rs` must agree with every one.
 
 **Color glyphs** (D-66): `rasterize` asks `wants_emoji` about the key's
 text; `resolve(c, style, emoji)` then looks in the color fallbacks first
@@ -444,7 +467,13 @@ The builder (`builder.rs`):
    is dropped.
 2. Row caches follow their rows: the previous frame's caches are looked up by
    `RowId`, so after a scroll only new rows are built. Unclaimed caches are
-   reused as buffers.
+   reused as buffers. A cache is good while its row's `seq` is the same;
+   with ligatures on (`FrameOptions::ligatures`, D-149) its key also holds
+   the cursor's column when the cursor is on a character that may take
+   part (the word under it is drawn plain), so a cursor moving along a
+   word rebuilds that row only; `shape_row` shapes the row's words (runs
+   of one style) into the builder's scratch before `build_row` draws
+   them.
 3. `build_row` resolves colors (bold-is-bright, inverse, dim, hidden, reverse
    video), merges background runs, looks up glyphs, and merges decorations
    (underline styles and colors from the cell's extra, strike, overline).

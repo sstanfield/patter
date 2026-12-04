@@ -1,5 +1,6 @@
 //! A font file from arbitrary bytes: parsing, metrics, rasterizing a few
-//! glyphs and a cluster must never panic.
+//! glyphs and a cluster, and its ligatures (seed with `fonts/` for those),
+//! must never panic.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
@@ -17,5 +18,16 @@ fuzz_target!(|data: &[u8]| {
         let _ = fonts.glyph_char(c, Style::BoldItalic, 2);
     }
     let _ = fonts.glyph_cluster("e\u{301}", Style::Regular, 1);
+    let mut out = Vec::new();
+    for word in ["->", "!==", "<!--", "x->y!=z", "www"] {
+        let chars: Vec<char> = word.chars().collect();
+        if fonts.ligatures(&chars, Style::Regular, true, false, &mut out) {
+            for s in out.clone() {
+                if let patter_font::Shaped::Glyph(g) = s {
+                    let _ = fonts.glyph_id(g, Style::Regular);
+                }
+            }
+        }
+    }
     let _ = fonts.take_atlas_updates();
 });

@@ -1,27 +1,52 @@
 //! Frame builder timings (`PLAN.md` M3): a full-damage frame for 300×80
 //! cells (< 1 ms), a one-row change (< 50 µs), and a scroll by one line.
+//! With `--ligatures`: the same in Fira Code with its ligatures drawn
+//! (D-149), and what shaping a word costs the first time it is seen.
 //!
 //! ```text
 //! cargo run --release -p patter-render --example bench_frame
+//! cargo run --release -p patter-render --example bench_frame -- --ligatures
 //! ```
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use patter_font::{FontConfig, FontData, Fonts};
+use patter_font::{FontConfig, FontData, Fonts, Style};
 use patter_render::{FrameBuilder, FrameOptions, Overlays, Size};
 use patter_vt::{GridSize, NoHost, TermOptions, Terminal};
 
 fn main() {
-    let fonts_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fonts");
-    let mut cfg = FontConfig::new(FontData::load(fonts_dir.join("DejaVuSansMono.ttf")).unwrap(), 14.0);
-    cfg.bold = Some(FontData::load(fonts_dir.join("DejaVuSansMono-Bold.ttf")).unwrap());
+    let ligatures = std::env::args().any(|a| a == "--ligatures");
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let (dir, regular, bold) = if ligatures {
+        (root.join("fonts/FiraCode"), "FiraCode-Regular.ttf", "FiraCode-Bold.ttf")
+    } else {
+        (root.join("tests/fonts"), "DejaVuSansMono.ttf", "DejaVuSansMono-Bold.ttf")
+    };
+    let mut cfg = FontConfig::new(FontData::load(dir.join(regular)).unwrap(), 14.0);
+    cfg.bold = Some(FontData::load(dir.join(bold)).unwrap());
     let mut fonts = Fonts::new(cfg);
     let (cols, rows) = (300u16, 80u16);
     let mut term = Terminal::new(GridSize::new(cols, rows), TermOptions::default());
     // A full screen of text: words in a few colors and styles, like source code.
-    let words =
-        ["fn", "let", "mut", "self", "match", "impl", "Some(x)", "=>", "{", "}", "0x1F", "// comment", "return"];
+    let words = [
+        "fn",
+        "let",
+        "mut",
+        "self",
+        "match",
+        "impl",
+        "Some(x)",
+        "=>",
+        "{",
+        "}",
+        "0x1F",
+        "// comment",
+        "return",
+        "a->b",
+        "x!=y",
+        "===",
+    ];
     let mut s = String::new();
     let mut seed = 1u32;
     for _ in 0..rows {
@@ -38,7 +63,7 @@ fn main() {
     term.advance(s.as_bytes(), &mut NoHost);
     let m = fonts.metrics();
     let viewport = Size::new(cols as u32 * m.width, rows as u32 * m.height);
-    let mut opts = FrameOptions::default();
+    let mut opts = FrameOptions { ligatures, ..FrameOptions::default() };
     let mut b = FrameBuilder::new(opts);
     let ov = Overlays::default();
     // Warm up: glyphs rasterized, buffers grown.
@@ -78,6 +103,16 @@ fn main() {
         let f = b.build(&term, &mut fonts, viewport, &ov);
         assert!(f.glyphs.len() > 100);
     });
+    if ligatures {
+        // Words never seen before (as in the output of `ls` or a log).
+        let mut out = Vec::new();
+        let mut k = 0u32;
+        time("shaping a new word", 20_000, &mut || {
+            k += 1;
+            let w: Vec<char> = format!("v{k}->next!=x").chars().collect();
+            fonts.ligatures(&w, Style::Regular, true, true, &mut out);
+        });
+    }
     println!("({cols}x{rows} cells, {glyphs} glyph instances, cell {}x{} px)", m.width, m.height);
     let ok = |d: Duration, limit: Duration| if d < limit { "ok" } else { "OVER" };
     println!(

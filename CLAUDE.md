@@ -25,7 +25,8 @@ test, are in `design/escape-sequences.md`.
 
 ## Where things stand (picking up after a break)
 
-Last updated 2026-12-04 (the leftovers, D-141 to D-148: output's memory
+Last updated 2026-12-04 (ligatures for code, off unless set, and fonts
+to try in `fonts/`, D-149 and D-150; before that the leftovers, D-141 to D-148: output's memory
 bounded, PRIMARY's late answers and big selections, REP, OSC 52, the
 keypad's 5, `wheel_lines`, a bar cursor that stands out, images not
 supported; before that Turbo Ferret's fixes taken in and font files
@@ -47,10 +48,18 @@ what he has not pushed yet.
   changed; section 12 is pitter, section 13 is what the fourth review
   changed, section 14 the rows in chunks, section 15 one thread a
   pane, section 16 pitter's menu, section 17 the Later lists cleared, section 18
-Turbo Ferret's fixes and the mapped fonts, section 19 the leftovers and nvim's cursor). His reports come back as bug fixes; record each in
+Turbo Ferret's fixes and the mapped fonts, section 19 the leftovers and nvim's cursor, section 20 ligatures). His reports come back as bug fixes; record each in
   `design/decisions.md` next to the decision it touches. He uses patter
   and pitter daily on the Mac.
-- **Versions:** patter 0.6.1, pitter 0.8.0 (each has its own; see "Rules").
+- **Versions:** patter 0.7.0, pitter 0.8.0 (each has its own; see "Rules").
+- **Ligatures, and fonts to try** (2026-12-04, D-149 and D-150,
+  "Ligatures, and fonts to try" in `design/decisions.md`): Steve wanted
+  them supported but off (he won't use them). `font_ligatures = true`
+  (follows a reload): our own `GSUB` shaper in `patter-font/src/shape.rs`
+  (types 1, 2, 4, 5, 6, 7; `GDEF` flags), checked cell by cell against
+  HarfBuzz on 1,652 cases; the word under the cursor is plain; nothing
+  went into Turbo Ferret. `fonts/` has nine open-licensed terminal fonts
+  (Regular and Bold, 5.0 MB) to name by path in `patter.conf`.
 - **The leftovers** (2026-12-04, D-141 to D-148, "The leftovers" in
   `design/decisions.md`): Steve's "do next" list and his closures. The
   core bounds what output can make it hold (OSC 8 links 32 MiB in all;
@@ -64,8 +73,7 @@ Turbo Ferret's fixes and the mapped fonts, section 19 the leftovers and nvim's c
   Closed and documented: the kitty protocol's details and where
   terminals disagree (`escape-sequences.md`), drag and drop, the −1.8%,
   key delay, impossible blocking, other Unixes. To talk over next:
-  ligatures (Steve wants them where a font has them), input methods on
-  Linux, the launcher's allow-list, atlas pages, packed old rows, a
+  input methods on Linux, the launcher's allow-list, atlas pages, packed old rows, a
   thicker bar, and Turbo Ferret's N1 to N4.
 - **Turbo Ferret's fixes taken in, fonts mapped** (2026-12-04, D-139 and
   D-140, "Turbo Ferret's fixes taken in, fonts mapped" in
@@ -219,7 +227,7 @@ Turbo Ferret's fixes and the mapped fonts, section 19 the leftovers and nvim's c
 | `crates/patter-vt/fuzz` | cargo-fuzz target (not a workspace member) |
 | `crates/patter-vt/examples/shim` | `shim`: runs a program headless and prints the screen (runner in `run.rs`, shared with `tests/shim.rs`) |
 | `crates/patter-pty` | Pseudo-terminal and child process (Unix: macOS and Linux run, FreeBSD, NetBSD, illumos build; other targets return `Unsupported`), and the other system calls its users need: raw mode and the size of standard input, signals as callbacks (`on_sigwinch`, `on_sigusr1`, `on_end`), a new session, the peer of a socket, the descriptor limit, closing inherited descriptors (pitter's client and server), a file mapped read-only (`MappedFile`, `map.rs`: font files, D-139); one thread watching every child's exit (`exits.rs`, D-128), and a non-blocking handle with a safe `poll` for serving many terminals from one thread (`Pty::port`, `PollFd`), and `Poller` (`poller.rs`, D-130: kqueue, epoll, descriptors registered once). `unsafe` allowed (syscalls). Example `cat-pty` |
-| `crates/patter-font` | Faces, fallback, cell metrics, glyph rasterization (via `turbo-ferret-ttf`), the atlases (R8 coverage pages and RGBA pages for color glyphs, `color.rs`), emoji sequences through `GSUB`/`morx` (`seq.rs`), procedural box drawing, font discovery (`std` feature). `no_std` + `alloc` without `std` |
+| `crates/patter-font` | Faces, fallback, cell metrics, glyph rasterization (via `turbo-ferret-ttf`), the atlases (R8 coverage pages and RGBA pages for color glyphs, `color.rs`), emoji sequences through `GSUB`/`morx` (`seq.rs`), ligatures for code through our own `GSUB` shaper (`shape.rs`, D-149; `tests/ligatures.rs` checks it against HarfBuzz's answers in `tests/data/ligatures.txt`, made by `make-ligatures.py`), procedural box drawing, font discovery (`std` feature). `no_std` + `alloc` without `std` |
 | `crates/patter-font/fuzz` | cargo-fuzz target for damaged fonts (not a workspace member) |
 | `crates/patter-render` | Frame builder (row cache, overlays), instance types, the `Renderer` trait. `no_std`. Example `bench_frame` |
 | `crates/patter-render-soft` | CPU `Renderer`: the reference for what a frame looks like; golden-image tests |
@@ -236,6 +244,7 @@ Turbo Ferret's fixes and the mapped fonts, section 19 the leftovers and nvim's c
 | `terminfo/patter.terminfo` | The terminfo entry (`patter --install-terminfo`) |
 | `tools/ucdgen` | Generates `patter-unicode/src/tables.rs` from the UCD (not published) |
 | `tools/vtreplay` | Replays recorded output into the core: final screen, or MB/s (not published) |
+| `fonts` | Fonts to try (D-150): Regular and Bold of nine open-licensed terminal fonts, as released, each with its licence (`README.md`: versions, sources). Fira Code, JetBrains Mono, Cascadia Code, Victor Mono, Monaspace Neon have ligatures; the ligature tests and the `ligatures` golden scene use them. Not in the bundle |
 | `tests/fonts` | Test fonts with their licences (DejaVu Sans Mono, CJK subsets in TrueType and CFF, emoji subsets in CBDT, sbix, COLR and one keeping `GSUB` sequences, Devanagari, Nerd symbols), their subset scripts, and `ttc.rs` (builds a `.ttc` in tests); see its README |
 | `tests/golden` | Golden images written by `patter-render-soft`'s tests; `scenes.rs` defines them, `check.rs` compares a GPU backend with the soft renderer (both shared by `include!`) |
 | `tests/unicode` | The Unicode test page (M7 acceptance): goldens `unicode_page*`, cursor snapshot in `patter-vt`'s `wide_and_graphemes.rs` |
@@ -274,7 +283,8 @@ cargo run -p patter-vt --example shim -- --wait-for '~' --dump --send ':q\r' -- 
 BLESS=1 cargo test -p patter-vt --test shim                  # rewrite crates/patter-vt/tests/shim/*.snap (then LOOK at them)
 BLESS=1 cargo test -p patter-render-soft --test golden       # rewrite tests/golden/*.png (then LOOK at every one)
 BLESS=1 cargo test -p patter golden                          # rewrite tests/golden-ui/*.png (popups; LOOK at them)
-cargo run --release -p patter-render --example bench_frame   # frame builder timings (300x80)
+cargo run --release -p patter-render --example bench_frame   # frame builder timings (300x80); `-- --ligatures` for Fira Code with ligatures
+python3 crates/patter-font/tests/data/make-ligatures.py > crates/patter-font/tests/data/ligatures.txt   # HarfBuzz's ligatures for the test words (needs `uharfbuzz` in a venv)
 cargo test -p patter-render-metal --test check -- --nocapture   # Metal vs soft renderer, every golden scene (macOS, no window)
 cargo test -p pitter                                         # pitter end to end: sessions, splits, windows, mouse, config, selection, find, nesting, copy mode, the socket and signals (real children)
 cargo run -p pitter -- -S /tmp/pt/s new -- vim               # pitter by hand on a private socket (mkdir -m 700 /tmp/pt first)

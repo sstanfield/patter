@@ -187,6 +187,8 @@ pub struct Config {
     pub fallback_fonts: Vec<String>,
     /// Coverage gamma (1 = as rasterized; higher = heavier).
     pub font_gamma: f32,
+    /// Draw the font's ligatures for code (`->`, `!=`) where it has them.
+    pub font_ligatures: bool,
     /// Line height multiplier.
     pub line_height: f32,
     /// Pixels added to the cell width.
@@ -292,6 +294,7 @@ impl Default for Config {
             bold_italic_font: None,
             fallback_fonts: Vec::new(),
             font_gamma: 1.0,
+            font_ligatures: false,
             line_height: 1.0,
             cell_width_adjust: 0,
             padding: 2,
@@ -362,6 +365,7 @@ impl Config {
                     items.iter().map(|i| want_str(i).map(str::to_string)).collect::<Result<_, _>>()?;
             }
             ("", "font_gamma") => self.font_gamma = want_num(v, 0.25, 4.0)? as f32,
+            ("", "font_ligatures") => self.font_ligatures = want_bool(v)?,
             ("", "line_height") => self.line_height = want_num(v, 0.5, 3.0)? as f32,
             ("", "cell_width_adjust") => self.cell_width_adjust = want_int(v, -20, 50)? as i32,
             ("", "padding") => self.padding = want_int(v, 0, 200)? as u32,
@@ -591,6 +595,10 @@ pub const DEFAULT_CONFIG: &str = r##"# patter configuration. Location: $XDG_CONF
 # font_size = 11
 # Heavier (above 1) or lighter text.
 # font_gamma = 1.0
+# Ligatures for code: a font that has them (Fira Code, JetBrains Mono,
+# Cascadia Code, Victor Mono, Monaspace) draws -> != === as one shape.
+# The word under the cursor stays plain.
+# font_ligatures = false
 # line_height = 1.0
 # cell_width_adjust = 0
 # Space around the text, in logical pixels.

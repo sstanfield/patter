@@ -1,0 +1,1653 @@
+# Made by make-ligatures.py with HarfBuzz 15.0.0 (do not edit)
+FiraCode/FiraCode-Regular.ttf	alone	->	1186 1458
+FiraCode/FiraCode-Regular.ttf	ctx	->	1186 1458
+FiraCode/FiraCode-Regular.ttf	alone	=>	1457 1461
+FiraCode/FiraCode-Regular.ttf	ctx	=>	1457 1461
+FiraCode/FiraCode-Regular.ttf	alone	==	1649 1387
+FiraCode/FiraCode-Regular.ttf	ctx	==	1649 1387
+FiraCode/FiraCode-Regular.ttf	alone	===	1649 1649 1388
+FiraCode/FiraCode-Regular.ttf	ctx	===	1649 1649 1388
+FiraCode/FiraCode-Regular.ttf	alone	!=	1204 1135
+FiraCode/FiraCode-Regular.ttf	ctx	!=	1204 1135
+FiraCode/FiraCode-Regular.ttf	alone	!==	1204 1649 1136
+FiraCode/FiraCode-Regular.ttf	ctx	!==	1204 1649 1136
+FiraCode/FiraCode-Regular.ttf	alone	<=	1651 1403
+FiraCode/FiraCode-Regular.ttf	ctx	<=	1651 1403
+FiraCode/FiraCode-Regular.ttf	alone	>=	1650 1389
+FiraCode/FiraCode-Regular.ttf	ctx	>=	1650 1389
+FiraCode/FiraCode-Regular.ttf	alone	<->	1472 1185 1458
+FiraCode/FiraCode-Regular.ttf	ctx	<->	1472 1185 1458
+FiraCode/FiraCode-Regular.ttf	alone	<=>	1475 1456 1461
+FiraCode/FiraCode-Regular.ttf	ctx	<=>	1475 1456 1461
+FiraCode/FiraCode-Regular.ttf	alone	|>	1484 1334
+FiraCode/FiraCode-Regular.ttf	ctx	|>	1484 1334
+FiraCode/FiraCode-Regular.ttf	alone	<|	1651 1395
+FiraCode/FiraCode-Regular.ttf	ctx	<|	1651 1395
+FiraCode/FiraCode-Regular.ttf	alone	::	1202 1125
+FiraCode/FiraCode-Regular.ttf	ctx	::	1202 1125
+FiraCode/FiraCode-Regular.ttf	alone	:::	1202 1202 1126
+FiraCode/FiraCode-Regular.ttf	ctx	:::	1202 1202 1126
+FiraCode/FiraCode-Regular.ttf	alone	//	1208 1165
+FiraCode/FiraCode-Regular.ttf	ctx	//	1208 1165
+FiraCode/FiraCode-Regular.ttf	alone	///	1208 1208 1166
+FiraCode/FiraCode-Regular.ttf	ctx	///	1208 1208 1166
+FiraCode/FiraCode-Regular.ttf	alone	/*	1208 1163
+FiraCode/FiraCode-Regular.ttf	ctx	/*	1208 1163
+FiraCode/FiraCode-Regular.ttf	alone	*/	1206 1149
+FiraCode/FiraCode-Regular.ttf	ctx	*/	1206 1149
+FiraCode/FiraCode-Regular.ttf	alone	&&	1483 1319
+FiraCode/FiraCode-Regular.ttf	ctx	&&	1483 1319
+FiraCode/FiraCode-Regular.ttf	alone	||	1484 1330
+FiraCode/FiraCode-Regular.ttf	ctx	||	1484 1330
+FiraCode/FiraCode-Regular.ttf	alone	++	1648 1384
+FiraCode/FiraCode-Regular.ttf	ctx	++	1648 1384
+FiraCode/FiraCode-Regular.ttf	alone	--	1236 1112
+FiraCode/FiraCode-Regular.ttf	ctx	--	1236 1112
+FiraCode/FiraCode-Regular.ttf	alone	-->	1186 1185 1458
+FiraCode/FiraCode-Regular.ttf	ctx	-->	1186 1185 1458
+FiraCode/FiraCode-Regular.ttf	alone	<!--	1651 1204 1236 1392
+FiraCode/FiraCode-Regular.ttf	ctx	<!--	1651 1204 1236 1392
+FiraCode/FiraCode-Regular.ttf	alone	www	361 361 367
+FiraCode/FiraCode-Regular.ttf	ctx	www	361 361 367
+FiraCode/FiraCode-Regular.ttf	alone	0xFF	= 358 = =
+FiraCode/FiraCode-Regular.ttf	ctx	0xFF	= 358 = =
+FiraCode/FiraCode-Regular.ttf	alone	0x1	= 358 =
+FiraCode/FiraCode-Regular.ttf	ctx	0x1	= 358 =
+FiraCode/FiraCode-Regular.ttf	alone	1x2	= 358 =
+FiraCode/FiraCode-Regular.ttf	ctx	1x2	= 358 =
+FiraCode/FiraCode-Regular.ttf	alone	#{	1207 1153
+FiraCode/FiraCode-Regular.ttf	ctx	#{	1207 1153
+FiraCode/FiraCode-Regular.ttf	alone	#[	1207 1154
+FiraCode/FiraCode-Regular.ttf	ctx	#[	1207 1154
+FiraCode/FiraCode-Regular.ttf	alone	#(	1207 1152
+FiraCode/FiraCode-Regular.ttf	ctx	#(	1207 1152
+FiraCode/FiraCode-Regular.ttf	alone	#!	1207 1157
+FiraCode/FiraCode-Regular.ttf	ctx	#!	1207 1157
+FiraCode/FiraCode-Regular.ttf	alone	#=	1207 1159
+FiraCode/FiraCode-Regular.ttf	ctx	#=	1207 1159
+FiraCode/FiraCode-Regular.ttf	alone	..	1201 1118
+FiraCode/FiraCode-Regular.ttf	ctx	..	1201 1118
+FiraCode/FiraCode-Regular.ttf	alone	...	1201 1201 1119
+FiraCode/FiraCode-Regular.ttf	ctx	...	1201 1201 1119
+FiraCode/FiraCode-Regular.ttf	alone	..=	1201 1201 1120
+FiraCode/FiraCode-Regular.ttf	ctx	..=	1201 1201 1120
+FiraCode/FiraCode-Regular.ttf	alone	..<	1201 1201 1121
+FiraCode/FiraCode-Regular.ttf	ctx	..<	1201 1201 1121
+FiraCode/FiraCode-Regular.ttf	alone	?.	1205 1139
+FiraCode/FiraCode-Regular.ttf	ctx	?.	1205 1139
+FiraCode/FiraCode-Regular.ttf	alone	??	1205 1140
+FiraCode/FiraCode-Regular.ttf	ctx	??	1205 1140
+FiraCode/FiraCode-Regular.ttf	alone	>>=	1650 1390 =
+FiraCode/FiraCode-Regular.ttf	ctx	>>=	1650 1390 =
+FiraCode/FiraCode-Regular.ttf	alone	<<=	1651 1405 =
+FiraCode/FiraCode-Regular.ttf	ctx	<<=	1651 1405 =
+FiraCode/FiraCode-Regular.ttf	alone	=/=	1457 1193 1455
+FiraCode/FiraCode-Regular.ttf	ctx	=/=	1457 1193 1455
+FiraCode/FiraCode-Regular.ttf	alone	~>	1652 1414
+FiraCode/FiraCode-Regular.ttf	ctx	~>	1652 1414
+FiraCode/FiraCode-Regular.ttf	alone	<~	1651 1407
+FiraCode/FiraCode-Regular.ttf	ctx	<~	1651 1407
+FiraCode/FiraCode-Regular.ttf	alone	~~	1652 1415
+FiraCode/FiraCode-Regular.ttf	ctx	~~	1652 1415
+FiraCode/FiraCode-Regular.ttf	alone	-<<	1186 1651 1476
+FiraCode/FiraCode-Regular.ttf	ctx	-<<	1186 1651 1476
+FiraCode/FiraCode-Regular.ttf	alone	>>-	1650 1466 1184
+FiraCode/FiraCode-Regular.ttf	ctx	>>-	1650 1466 1184
+FiraCode/FiraCode-Regular.ttf	alone	|||>	1484 1484 1484 1332
+FiraCode/FiraCode-Regular.ttf	ctx	|||>	1484 1484 1484 1332
+FiraCode/FiraCode-Regular.ttf	alone	<|||	1651 1484 1484 1397
+FiraCode/FiraCode-Regular.ttf	ctx	<|||	1651 1484 1484 1397
+FiraCode/FiraCode-Regular.ttf	alone	__	1200 1198
+FiraCode/FiraCode-Regular.ttf	ctx	__	1200 1198
+FiraCode/FiraCode-Regular.ttf	alone	fi	= 364
+FiraCode/FiraCode-Regular.ttf	ctx	fi	= 364
+FiraCode/FiraCode-Regular.ttf	alone	fl	= =
+FiraCode/FiraCode-Regular.ttf	ctx	fl	= =
+FiraCode/FiraCode-Regular.ttf	alone	if(a!=b)	= = = = 1204 1135 = =
+FiraCode/FiraCode-Regular.ttf	ctx	if(a!=b)	= = = = 1204 1135 = =
+FiraCode/FiraCode-Regular.ttf	alone	x->y	= 1186 1458 =
+FiraCode/FiraCode-Regular.ttf	ctx	x->y	= 1186 1458 =
+FiraCode/FiraCode-Regular.ttf	alone	a==b	= 1649 1387 =
+FiraCode/FiraCode-Regular.ttf	ctx	a==b	= 1649 1387 =
+FiraCode/FiraCode-Regular.ttf	alone	foo	= = =
+FiraCode/FiraCode-Regular.ttf	ctx	foo	= = =
+FiraCode/FiraCode-Regular.ttf	alone	hello	= = = = =
+FiraCode/FiraCode-Regular.ttf	ctx	hello	= = = = =
+FiraCode/FiraCode-Regular.ttf	alone	www.example.com	361 361 367 = = = = = = = = = = = =
+FiraCode/FiraCode-Regular.ttf	ctx	www.example.com	361 361 367 = = = = = = = = = = = =
+FiraCode/FiraCode-Regular.ttf	alone	========	1457 1456 1456 1456 1456 1456 1456 1455
+FiraCode/FiraCode-Regular.ttf	ctx	========	1457 1456 1456 1456 1456 1456 1456 1455
+FiraCode/FiraCode-Regular.ttf	alone	--------	1186 1185 1185 1185 1185 1185 1185 1184
+FiraCode/FiraCode-Regular.ttf	ctx	--------	1186 1185 1185 1185 1185 1185 1185 1184
+FiraCode/FiraCode-Regular.ttf	alone	<!---->	= = 1186 1185 1185 1185 1458
+FiraCode/FiraCode-Regular.ttf	ctx	<!---->	= = 1186 1185 1185 1185 1458
+FiraCode/FiraCode-Regular.ttf	alone	<>	1651 1404
+FiraCode/FiraCode-Regular.ttf	ctx	<>	1651 1404
+FiraCode/FiraCode-Regular.ttf	alone	</	1651 1410
+FiraCode/FiraCode-Regular.ttf	ctx	</	1651 1410
+FiraCode/FiraCode-Regular.ttf	alone	/>	1208 1164
+FiraCode/FiraCode-Regular.ttf	ctx	/>	1208 1164
+FiraCode/FiraCode-Regular.ttf	alone	</>	1651 1208 1411
+FiraCode/FiraCode-Regular.ttf	ctx	</>	1651 1208 1411
+FiraCode/FiraCode-Regular.ttf	alone	[|	1267 1115
+FiraCode/FiraCode-Regular.ttf	ctx	[|	1267 1115
+FiraCode/FiraCode-Regular.ttf	alone	|]	1484 1329
+FiraCode/FiraCode-Regular.ttf	ctx	|]	1484 1329
+FiraCode/FiraCode-Regular.ttf	alone	{|	1265 1114
+FiraCode/FiraCode-Regular.ttf	ctx	{|	1265 1114
+FiraCode/FiraCode-Regular.ttf	alone	|}	1484 1328
+FiraCode/FiraCode-Regular.ttf	ctx	|}	1484 1328
+FiraCode/FiraCode-Regular.ttf	alone	%%	1654 1418
+FiraCode/FiraCode-Regular.ttf	ctx	%%	1654 1418
+FiraCode/FiraCode-Regular.ttf	alone	**	1206 1146
+FiraCode/FiraCode-Regular.ttf	ctx	**	1206 1146
+FiraCode/FiraCode-Regular.ttf	alone	***	1206 1206 1147
+FiraCode/FiraCode-Regular.ttf	ctx	***	1206 1206 1147
+FiraCode/FiraCode-Regular.ttf	alone	;;	1203 1130
+FiraCode/FiraCode-Regular.ttf	ctx	;;	1203 1130
+FiraCode/FiraCode-Regular.ttf	alone	;;;	= = =
+FiraCode/FiraCode-Regular.ttf	ctx	;;;	= = =
+FiraCode/FiraCode-Regular.ttf	alone	!!	1204 1133
+FiraCode/FiraCode-Regular.ttf	ctx	!!	1204 1133
+FiraCode/FiraCode-Regular.ttf	alone	@_	= =
+FiraCode/FiraCode-Regular.ttf	ctx	@_	= =
+FiraCode/FiraCode-Regular.ttf	alone	=<<	1457 1651 1479
+FiraCode/FiraCode-Regular.ttf	ctx	=<<	1457 1651 1479
+FiraCode/FiraCode-Regular.ttf	alone	>=>	1463 1456 1461
+FiraCode/FiraCode-Regular.ttf	ctx	>=>	1463 1456 1461
+FiraCode/FiraCode-Regular.ttf	alone	<=<	1475 1456 1473
+FiraCode/FiraCode-Regular.ttf	ctx	<=<	1475 1456 1473
+FiraCode/FiraCode-Regular.ttf	alone	=>>	1457 1650 1467
+FiraCode/FiraCode-Regular.ttf	ctx	=>>	1457 1650 1467
+FiraCode/FiraCode-Regular.ttf	alone	<<-	1651 1478 1184
+FiraCode/FiraCode-Regular.ttf	ctx	<<-	1651 1478 1184
+FiraCode/FiraCode-Regular.ttf	alone	->>	1186 1650 1464
+FiraCode/FiraCode-Regular.ttf	ctx	->>	1186 1650 1464
+FiraCode/FiraCode-Regular.ttf	alone	:=	1202 1128
+FiraCode/FiraCode-Regular.ttf	ctx	:=	1202 1128
+FiraCode/FiraCode-Regular.ttf	alone	=:	1457 =
+FiraCode/FiraCode-Regular.ttf	ctx	=:	1457 =
+FiraCode/FiraCode-Regular.ttf	alone	::=	1202 1202 1127
+FiraCode/FiraCode-Regular.ttf	ctx	::=	1202 1202 1127
+FiraCode/FiraCode-Regular.ttf	alone	<:<	1640 1173 1640
+FiraCode/FiraCode-Regular.ttf	ctx	<:<	1640 1173 1640
+FiraCode/FiraCode-Regular.ttf	alone	>:>	1639 1173 1639
+FiraCode/FiraCode-Regular.ttf	ctx	>:>	1639 1173 1639
+FiraCode/FiraCode-Regular.ttf	alone	|=	= =
+FiraCode/FiraCode-Regular.ttf	ctx	|=	= =
+FiraCode/FiraCode-Regular.ttf	alone	=|	1457 1451
+FiraCode/FiraCode-Regular.ttf	ctx	=|	1457 1451
+FiraCode/FiraCode-Regular.ttf	alone	||=	1484 1330 =
+FiraCode/FiraCode-Regular.ttf	ctx	||=	1484 1330 =
+FiraCode/FiraCode-Regular.ttf	alone	|->	1444 1185 1458
+FiraCode/FiraCode-Regular.ttf	ctx	|->	1444 1185 1458
+FiraCode/FiraCode-Regular.ttf	alone	<-|	1472 1185 1442
+FiraCode/FiraCode-Regular.ttf	ctx	<-|	1472 1185 1442
+FiraCode/FiraCode-Regular.ttf	alone	-|-	1186 1443 1184
+FiraCode/FiraCode-Regular.ttf	ctx	-|-	1186 1443 1184
+FiraCode/FiraCode-Regular.ttf	alone	==>	1457 1456 1461
+FiraCode/FiraCode-Regular.ttf	ctx	==>	1457 1456 1461
+FiraCode/FiraCode-Regular.ttf	alone	<==	1475 1456 1455
+FiraCode/FiraCode-Regular.ttf	ctx	<==	1475 1456 1455
+FiraCode/FiraCode-Regular.ttf	alone	<=|	1475 1456 1451
+FiraCode/FiraCode-Regular.ttf	ctx	<=|	1475 1456 1451
+FiraCode/FiraCode-Regular.ttf	alone	|=>	1453 1456 1461
+FiraCode/FiraCode-Regular.ttf	ctx	|=>	1453 1456 1461
+FiraCode/FiraCode-Regular.ttf	alone	>>>	1650 1650 1391
+FiraCode/FiraCode-Regular.ttf	ctx	>>>	1650 1650 1391
+FiraCode/FiraCode-Regular.ttf	alone	<<<	1651 1651 1406
+FiraCode/FiraCode-Regular.ttf	ctx	<<<	1651 1651 1406
+FiraCode/FiraCode-Regular.ttf	alone	###	1191 1190 1189
+FiraCode/FiraCode-Regular.ttf	ctx	###	1191 1190 1189
+FiraCode/FiraCode-Regular.ttf	alone	####	1191 1190 1190 1189
+FiraCode/FiraCode-Regular.ttf	ctx	####	1191 1190 1190 1189
+FiraCode/FiraCode-Regular.ttf	alone	#####	1191 1190 1190 1190 1189
+FiraCode/FiraCode-Regular.ttf	ctx	#####	1191 1190 1190 1190 1189
+FiraCode/FiraCode-Regular.ttf	alone	a::b	= 1202 1125 =
+FiraCode/FiraCode-Regular.ttf	ctx	a::b	= 1202 1125 =
+FiraCode/FiraCode-Regular.ttf	alone	println!("{}",x)	= = = = = = = = = = = = = = = =
+FiraCode/FiraCode-Regular.ttf	ctx	println!("{}",x)	= = = = = = = = = = = = = = = =
+FiraCode/FiraCode-Regular.ttf	alone	&&=	1483 1319 =
+FiraCode/FiraCode-Regular.ttf	ctx	&&=	1483 1319 =
+FiraCode/FiraCode-Regular.ttf	alone	//=	1208 1197 1455
+FiraCode/FiraCode-Regular.ttf	ctx	//=	1208 1197 1455
+FiraCode/FiraCode-Regular.ttf	alone	/**	= = =
+FiraCode/FiraCode-Regular.ttf	ctx	/**	= = =
+FiraCode/FiraCode-Regular.ttf	alone	**/	= = =
+FiraCode/FiraCode-Regular.ttf	ctx	**/	= = =
+FiraCode/FiraCode-Regular.ttf	alone	i++	= 1648 1384
+FiraCode/FiraCode-Regular.ttf	ctx	i++	= 1648 1384
+FiraCode/FiraCode-Regular.ttf	alone	--i	1236 1112 =
+FiraCode/FiraCode-Regular.ttf	ctx	--i	1236 1112 =
+FiraCode/FiraCode-Regular.ttf	alone	0b1010	= = = = = =
+FiraCode/FiraCode-Regular.ttf	ctx	0b1010	= = = = = =
+FiraCode/FiraCode-Regular.ttf	alone	1_000	= = = = =
+FiraCode/FiraCode-Regular.ttf	ctx	1_000	= = = = =
+FiraCode/FiraCode-Regular.ttf	alone	Fl	= 366
+FiraCode/FiraCode-Regular.ttf	ctx	Fl	= 366
+FiraCode/FiraCode-Regular.ttf	alone	Tl	= 366
+FiraCode/FiraCode-Regular.ttf	ctx	Tl	= 366
+FiraCode/FiraCode-Regular.ttf	alone	fj	= 365
+FiraCode/FiraCode-Regular.ttf	ctx	fj	= 365
+FiraCode/FiraCode-Regular.ttf	alone	ff	= =
+FiraCode/FiraCode-Regular.ttf	ctx	ff	= =
+FiraCode/FiraCode-Regular.ttf	alone	ffi	= = 364
+FiraCode/FiraCode-Regular.ttf	ctx	ffi	= = 364
+FiraCode/FiraCode-Regular.ttf	alone	www/ft	361 361 367 = = =
+FiraCode/FiraCode-Regular.ttf	ctx	www/ft	361 361 367 = = =
+FiraCode/FiraCode-Bold.ttf	alone	->	1186 1458
+FiraCode/FiraCode-Bold.ttf	ctx	->	1186 1458
+FiraCode/FiraCode-Bold.ttf	alone	=>	1457 1461
+FiraCode/FiraCode-Bold.ttf	ctx	=>	1457 1461
+FiraCode/FiraCode-Bold.ttf	alone	==	1649 1387
+FiraCode/FiraCode-Bold.ttf	ctx	==	1649 1387
+FiraCode/FiraCode-Bold.ttf	alone	===	1649 1649 1388
+FiraCode/FiraCode-Bold.ttf	ctx	===	1649 1649 1388
+FiraCode/FiraCode-Bold.ttf	alone	!=	1204 1135
+FiraCode/FiraCode-Bold.ttf	ctx	!=	1204 1135
+FiraCode/FiraCode-Bold.ttf	alone	!==	1204 1649 1136
+FiraCode/FiraCode-Bold.ttf	ctx	!==	1204 1649 1136
+FiraCode/FiraCode-Bold.ttf	alone	<=	1651 1403
+FiraCode/FiraCode-Bold.ttf	ctx	<=	1651 1403
+FiraCode/FiraCode-Bold.ttf	alone	>=	1650 1389
+FiraCode/FiraCode-Bold.ttf	ctx	>=	1650 1389
+FiraCode/FiraCode-Bold.ttf	alone	<->	1472 1185 1458
+FiraCode/FiraCode-Bold.ttf	ctx	<->	1472 1185 1458
+FiraCode/FiraCode-Bold.ttf	alone	<=>	1475 1456 1461
+FiraCode/FiraCode-Bold.ttf	ctx	<=>	1475 1456 1461
+FiraCode/FiraCode-Bold.ttf	alone	|>	1484 1334
+FiraCode/FiraCode-Bold.ttf	ctx	|>	1484 1334
+FiraCode/FiraCode-Bold.ttf	alone	<|	1651 1395
+FiraCode/FiraCode-Bold.ttf	ctx	<|	1651 1395
+FiraCode/FiraCode-Bold.ttf	alone	::	1202 1125
+FiraCode/FiraCode-Bold.ttf	ctx	::	1202 1125
+FiraCode/FiraCode-Bold.ttf	alone	:::	1202 1202 1126
+FiraCode/FiraCode-Bold.ttf	ctx	:::	1202 1202 1126
+FiraCode/FiraCode-Bold.ttf	alone	//	1208 1165
+FiraCode/FiraCode-Bold.ttf	ctx	//	1208 1165
+FiraCode/FiraCode-Bold.ttf	alone	///	1208 1208 1166
+FiraCode/FiraCode-Bold.ttf	ctx	///	1208 1208 1166
+FiraCode/FiraCode-Bold.ttf	alone	/*	1208 1163
+FiraCode/FiraCode-Bold.ttf	ctx	/*	1208 1163
+FiraCode/FiraCode-Bold.ttf	alone	*/	1206 1149
+FiraCode/FiraCode-Bold.ttf	ctx	*/	1206 1149
+FiraCode/FiraCode-Bold.ttf	alone	&&	1483 1319
+FiraCode/FiraCode-Bold.ttf	ctx	&&	1483 1319
+FiraCode/FiraCode-Bold.ttf	alone	||	1484 1330
+FiraCode/FiraCode-Bold.ttf	ctx	||	1484 1330
+FiraCode/FiraCode-Bold.ttf	alone	++	1648 1384
+FiraCode/FiraCode-Bold.ttf	ctx	++	1648 1384
+FiraCode/FiraCode-Bold.ttf	alone	--	1236 1112
+FiraCode/FiraCode-Bold.ttf	ctx	--	1236 1112
+FiraCode/FiraCode-Bold.ttf	alone	-->	1186 1185 1458
+FiraCode/FiraCode-Bold.ttf	ctx	-->	1186 1185 1458
+FiraCode/FiraCode-Bold.ttf	alone	<!--	1651 1204 1236 1392
+FiraCode/FiraCode-Bold.ttf	ctx	<!--	1651 1204 1236 1392
+FiraCode/FiraCode-Bold.ttf	alone	www	361 361 367
+FiraCode/FiraCode-Bold.ttf	ctx	www	361 361 367
+FiraCode/FiraCode-Bold.ttf	alone	0xFF	= 358 = =
+FiraCode/FiraCode-Bold.ttf	ctx	0xFF	= 358 = =
+FiraCode/FiraCode-Bold.ttf	alone	0x1	= 358 =
+FiraCode/FiraCode-Bold.ttf	ctx	0x1	= 358 =
+FiraCode/FiraCode-Bold.ttf	alone	1x2	= 358 =
+FiraCode/FiraCode-Bold.ttf	ctx	1x2	= 358 =
+FiraCode/FiraCode-Bold.ttf	alone	#{	1207 1153
+FiraCode/FiraCode-Bold.ttf	ctx	#{	1207 1153
+FiraCode/FiraCode-Bold.ttf	alone	#[	1207 1154
+FiraCode/FiraCode-Bold.ttf	ctx	#[	1207 1154
+FiraCode/FiraCode-Bold.ttf	alone	#(	1207 1152
+FiraCode/FiraCode-Bold.ttf	ctx	#(	1207 1152
+FiraCode/FiraCode-Bold.ttf	alone	#!	1207 1157
+FiraCode/FiraCode-Bold.ttf	ctx	#!	1207 1157
+FiraCode/FiraCode-Bold.ttf	alone	#=	1207 1159
+FiraCode/FiraCode-Bold.ttf	ctx	#=	1207 1159
+FiraCode/FiraCode-Bold.ttf	alone	..	1201 1118
+FiraCode/FiraCode-Bold.ttf	ctx	..	1201 1118
+FiraCode/FiraCode-Bold.ttf	alone	...	1201 1201 1119
+FiraCode/FiraCode-Bold.ttf	ctx	...	1201 1201 1119
+FiraCode/FiraCode-Bold.ttf	alone	..=	1201 1201 1120
+FiraCode/FiraCode-Bold.ttf	ctx	..=	1201 1201 1120
+FiraCode/FiraCode-Bold.ttf	alone	..<	1201 1201 1121
+FiraCode/FiraCode-Bold.ttf	ctx	..<	1201 1201 1121
+FiraCode/FiraCode-Bold.ttf	alone	?.	1205 1139
+FiraCode/FiraCode-Bold.ttf	ctx	?.	1205 1139
+FiraCode/FiraCode-Bold.ttf	alone	??	1205 1140
+FiraCode/FiraCode-Bold.ttf	ctx	??	1205 1140
+FiraCode/FiraCode-Bold.ttf	alone	>>=	1650 1390 =
+FiraCode/FiraCode-Bold.ttf	ctx	>>=	1650 1390 =
+FiraCode/FiraCode-Bold.ttf	alone	<<=	1651 1405 =
+FiraCode/FiraCode-Bold.ttf	ctx	<<=	1651 1405 =
+FiraCode/FiraCode-Bold.ttf	alone	=/=	1457 1193 1455
+FiraCode/FiraCode-Bold.ttf	ctx	=/=	1457 1193 1455
+FiraCode/FiraCode-Bold.ttf	alone	~>	1652 1414
+FiraCode/FiraCode-Bold.ttf	ctx	~>	1652 1414
+FiraCode/FiraCode-Bold.ttf	alone	<~	1651 1407
+FiraCode/FiraCode-Bold.ttf	ctx	<~	1651 1407
+FiraCode/FiraCode-Bold.ttf	alone	~~	1652 1415
+FiraCode/FiraCode-Bold.ttf	ctx	~~	1652 1415
+FiraCode/FiraCode-Bold.ttf	alone	-<<	1186 1651 1476
+FiraCode/FiraCode-Bold.ttf	ctx	-<<	1186 1651 1476
+FiraCode/FiraCode-Bold.ttf	alone	>>-	1650 1466 1184
+FiraCode/FiraCode-Bold.ttf	ctx	>>-	1650 1466 1184
+FiraCode/FiraCode-Bold.ttf	alone	|||>	1484 1484 1484 1332
+FiraCode/FiraCode-Bold.ttf	ctx	|||>	1484 1484 1484 1332
+FiraCode/FiraCode-Bold.ttf	alone	<|||	1651 1484 1484 1397
+FiraCode/FiraCode-Bold.ttf	ctx	<|||	1651 1484 1484 1397
+FiraCode/FiraCode-Bold.ttf	alone	__	1200 1198
+FiraCode/FiraCode-Bold.ttf	ctx	__	1200 1198
+FiraCode/FiraCode-Bold.ttf	alone	fi	= 364
+FiraCode/FiraCode-Bold.ttf	ctx	fi	= 364
+FiraCode/FiraCode-Bold.ttf	alone	fl	= =
+FiraCode/FiraCode-Bold.ttf	ctx	fl	= =
+FiraCode/FiraCode-Bold.ttf	alone	if(a!=b)	= = = = 1204 1135 = =
+FiraCode/FiraCode-Bold.ttf	ctx	if(a!=b)	= = = = 1204 1135 = =
+FiraCode/FiraCode-Bold.ttf	alone	x->y	= 1186 1458 =
+FiraCode/FiraCode-Bold.ttf	ctx	x->y	= 1186 1458 =
+FiraCode/FiraCode-Bold.ttf	alone	a==b	= 1649 1387 =
+FiraCode/FiraCode-Bold.ttf	ctx	a==b	= 1649 1387 =
+FiraCode/FiraCode-Bold.ttf	alone	foo	= = =
+FiraCode/FiraCode-Bold.ttf	ctx	foo	= = =
+FiraCode/FiraCode-Bold.ttf	alone	hello	= = = = =
+FiraCode/FiraCode-Bold.ttf	ctx	hello	= = = = =
+FiraCode/FiraCode-Bold.ttf	alone	www.example.com	361 361 367 = = = = = = = = = = = =
+FiraCode/FiraCode-Bold.ttf	ctx	www.example.com	361 361 367 = = = = = = = = = = = =
+FiraCode/FiraCode-Bold.ttf	alone	========	1457 1456 1456 1456 1456 1456 1456 1455
+FiraCode/FiraCode-Bold.ttf	ctx	========	1457 1456 1456 1456 1456 1456 1456 1455
+FiraCode/FiraCode-Bold.ttf	alone	--------	1186 1185 1185 1185 1185 1185 1185 1184
+FiraCode/FiraCode-Bold.ttf	ctx	--------	1186 1185 1185 1185 1185 1185 1185 1184
+FiraCode/FiraCode-Bold.ttf	alone	<!---->	= = 1186 1185 1185 1185 1458
+FiraCode/FiraCode-Bold.ttf	ctx	<!---->	= = 1186 1185 1185 1185 1458
+FiraCode/FiraCode-Bold.ttf	alone	<>	1651 1404
+FiraCode/FiraCode-Bold.ttf	ctx	<>	1651 1404
+FiraCode/FiraCode-Bold.ttf	alone	</	1651 1410
+FiraCode/FiraCode-Bold.ttf	ctx	</	1651 1410
+FiraCode/FiraCode-Bold.ttf	alone	/>	1208 1164
+FiraCode/FiraCode-Bold.ttf	ctx	/>	1208 1164
+FiraCode/FiraCode-Bold.ttf	alone	</>	1651 1208 1411
+FiraCode/FiraCode-Bold.ttf	ctx	</>	1651 1208 1411
+FiraCode/FiraCode-Bold.ttf	alone	[|	1267 1115
+FiraCode/FiraCode-Bold.ttf	ctx	[|	1267 1115
+FiraCode/FiraCode-Bold.ttf	alone	|]	1484 1329
+FiraCode/FiraCode-Bold.ttf	ctx	|]	1484 1329
+FiraCode/FiraCode-Bold.ttf	alone	{|	1265 1114
+FiraCode/FiraCode-Bold.ttf	ctx	{|	1265 1114
+FiraCode/FiraCode-Bold.ttf	alone	|}	1484 1328
+FiraCode/FiraCode-Bold.ttf	ctx	|}	1484 1328
+FiraCode/FiraCode-Bold.ttf	alone	%%	1654 1418
+FiraCode/FiraCode-Bold.ttf	ctx	%%	1654 1418
+FiraCode/FiraCode-Bold.ttf	alone	**	1206 1146
+FiraCode/FiraCode-Bold.ttf	ctx	**	1206 1146
+FiraCode/FiraCode-Bold.ttf	alone	***	1206 1206 1147
+FiraCode/FiraCode-Bold.ttf	ctx	***	1206 1206 1147
+FiraCode/FiraCode-Bold.ttf	alone	;;	1203 1130
+FiraCode/FiraCode-Bold.ttf	ctx	;;	1203 1130
+FiraCode/FiraCode-Bold.ttf	alone	;;;	= = =
+FiraCode/FiraCode-Bold.ttf	ctx	;;;	= = =
+FiraCode/FiraCode-Bold.ttf	alone	!!	1204 1133
+FiraCode/FiraCode-Bold.ttf	ctx	!!	1204 1133
+FiraCode/FiraCode-Bold.ttf	alone	@_	= =
+FiraCode/FiraCode-Bold.ttf	ctx	@_	= =
+FiraCode/FiraCode-Bold.ttf	alone	=<<	1457 1651 1479
+FiraCode/FiraCode-Bold.ttf	ctx	=<<	1457 1651 1479
+FiraCode/FiraCode-Bold.ttf	alone	>=>	1463 1456 1461
+FiraCode/FiraCode-Bold.ttf	ctx	>=>	1463 1456 1461
+FiraCode/FiraCode-Bold.ttf	alone	<=<	1475 1456 1473
+FiraCode/FiraCode-Bold.ttf	ctx	<=<	1475 1456 1473
+FiraCode/FiraCode-Bold.ttf	alone	=>>	1457 1650 1467
+FiraCode/FiraCode-Bold.ttf	ctx	=>>	1457 1650 1467
+FiraCode/FiraCode-Bold.ttf	alone	<<-	1651 1478 1184
+FiraCode/FiraCode-Bold.ttf	ctx	<<-	1651 1478 1184
+FiraCode/FiraCode-Bold.ttf	alone	->>	1186 1650 1464
+FiraCode/FiraCode-Bold.ttf	ctx	->>	1186 1650 1464
+FiraCode/FiraCode-Bold.ttf	alone	:=	1202 1128
+FiraCode/FiraCode-Bold.ttf	ctx	:=	1202 1128
+FiraCode/FiraCode-Bold.ttf	alone	=:	1457 =
+FiraCode/FiraCode-Bold.ttf	ctx	=:	1457 =
+FiraCode/FiraCode-Bold.ttf	alone	::=	1202 1202 1127
+FiraCode/FiraCode-Bold.ttf	ctx	::=	1202 1202 1127
+FiraCode/FiraCode-Bold.ttf	alone	<:<	1640 1173 1640
+FiraCode/FiraCode-Bold.ttf	ctx	<:<	1640 1173 1640
+FiraCode/FiraCode-Bold.ttf	alone	>:>	1639 1173 1639
+FiraCode/FiraCode-Bold.ttf	ctx	>:>	1639 1173 1639
+FiraCode/FiraCode-Bold.ttf	alone	|=	= =
+FiraCode/FiraCode-Bold.ttf	ctx	|=	= =
+FiraCode/FiraCode-Bold.ttf	alone	=|	1457 1451
+FiraCode/FiraCode-Bold.ttf	ctx	=|	1457 1451
+FiraCode/FiraCode-Bold.ttf	alone	||=	1484 1330 =
+FiraCode/FiraCode-Bold.ttf	ctx	||=	1484 1330 =
+FiraCode/FiraCode-Bold.ttf	alone	|->	1444 1185 1458
+FiraCode/FiraCode-Bold.ttf	ctx	|->	1444 1185 1458
+FiraCode/FiraCode-Bold.ttf	alone	<-|	1472 1185 1442
+FiraCode/FiraCode-Bold.ttf	ctx	<-|	1472 1185 1442
+FiraCode/FiraCode-Bold.ttf	alone	-|-	1186 1443 1184
+FiraCode/FiraCode-Bold.ttf	ctx	-|-	1186 1443 1184
+FiraCode/FiraCode-Bold.ttf	alone	==>	1457 1456 1461
+FiraCode/FiraCode-Bold.ttf	ctx	==>	1457 1456 1461
+FiraCode/FiraCode-Bold.ttf	alone	<==	1475 1456 1455
+FiraCode/FiraCode-Bold.ttf	ctx	<==	1475 1456 1455
+FiraCode/FiraCode-Bold.ttf	alone	<=|	1475 1456 1451
+FiraCode/FiraCode-Bold.ttf	ctx	<=|	1475 1456 1451
+FiraCode/FiraCode-Bold.ttf	alone	|=>	1453 1456 1461
+FiraCode/FiraCode-Bold.ttf	ctx	|=>	1453 1456 1461
+FiraCode/FiraCode-Bold.ttf	alone	>>>	1650 1650 1391
+FiraCode/FiraCode-Bold.ttf	ctx	>>>	1650 1650 1391
+FiraCode/FiraCode-Bold.ttf	alone	<<<	1651 1651 1406
+FiraCode/FiraCode-Bold.ttf	ctx	<<<	1651 1651 1406
+FiraCode/FiraCode-Bold.ttf	alone	###	1191 1190 1189
+FiraCode/FiraCode-Bold.ttf	ctx	###	1191 1190 1189
+FiraCode/FiraCode-Bold.ttf	alone	####	1191 1190 1190 1189
+FiraCode/FiraCode-Bold.ttf	ctx	####	1191 1190 1190 1189
+FiraCode/FiraCode-Bold.ttf	alone	#####	1191 1190 1190 1190 1189
+FiraCode/FiraCode-Bold.ttf	ctx	#####	1191 1190 1190 1190 1189
+FiraCode/FiraCode-Bold.ttf	alone	a::b	= 1202 1125 =
+FiraCode/FiraCode-Bold.ttf	ctx	a::b	= 1202 1125 =
+FiraCode/FiraCode-Bold.ttf	alone	println!("{}",x)	= = = = = = = = = = = = = = = =
+FiraCode/FiraCode-Bold.ttf	ctx	println!("{}",x)	= = = = = = = = = = = = = = = =
+FiraCode/FiraCode-Bold.ttf	alone	&&=	1483 1319 =
+FiraCode/FiraCode-Bold.ttf	ctx	&&=	1483 1319 =
+FiraCode/FiraCode-Bold.ttf	alone	//=	1208 1197 1455
+FiraCode/FiraCode-Bold.ttf	ctx	//=	1208 1197 1455
+FiraCode/FiraCode-Bold.ttf	alone	/**	= = =
+FiraCode/FiraCode-Bold.ttf	ctx	/**	= = =
+FiraCode/FiraCode-Bold.ttf	alone	**/	= = =
+FiraCode/FiraCode-Bold.ttf	ctx	**/	= = =
+FiraCode/FiraCode-Bold.ttf	alone	i++	= 1648 1384
+FiraCode/FiraCode-Bold.ttf	ctx	i++	= 1648 1384
+FiraCode/FiraCode-Bold.ttf	alone	--i	1236 1112 =
+FiraCode/FiraCode-Bold.ttf	ctx	--i	1236 1112 =
+FiraCode/FiraCode-Bold.ttf	alone	0b1010	= = = = = =
+FiraCode/FiraCode-Bold.ttf	ctx	0b1010	= = = = = =
+FiraCode/FiraCode-Bold.ttf	alone	1_000	= = = = =
+FiraCode/FiraCode-Bold.ttf	ctx	1_000	= = = = =
+FiraCode/FiraCode-Bold.ttf	alone	Fl	= 366
+FiraCode/FiraCode-Bold.ttf	ctx	Fl	= 366
+FiraCode/FiraCode-Bold.ttf	alone	Tl	= 366
+FiraCode/FiraCode-Bold.ttf	ctx	Tl	= 366
+FiraCode/FiraCode-Bold.ttf	alone	fj	= 365
+FiraCode/FiraCode-Bold.ttf	ctx	fj	= 365
+FiraCode/FiraCode-Bold.ttf	alone	ff	= =
+FiraCode/FiraCode-Bold.ttf	ctx	ff	= =
+FiraCode/FiraCode-Bold.ttf	alone	ffi	= = 364
+FiraCode/FiraCode-Bold.ttf	ctx	ffi	= = 364
+FiraCode/FiraCode-Bold.ttf	alone	www/ft	361 361 367 = = =
+FiraCode/FiraCode-Bold.ttf	ctx	www/ft	361 361 367 = = =
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	->	1742 881
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	->	1742 881
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	=>	1742 1574
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	=>	1742 1574
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	==	1742 1571
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	==	1742 1571
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	===	1742 1742 1572
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	===	1742 1742 1572
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	!=	1742 912
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	!=	1742 912
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	!==	1742 1742 913
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	!==	1742 1742 913
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	<=	1742 1607
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	<=	1742 1607
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	>=	1742 1582
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	>=	1742 1582
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	<->	1742 1742 1591
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	<->	1742 1742 1591
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	<=>	1742 1742 1611
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	<=>	1742 1742 1611
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	|>	1742 1563
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	|>	1742 1563
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	<|	1742 1598
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	<|	1742 1598
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	::	1742 900
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	::	1742 900
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	:::	1742 1742 901
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	:::	1742 1742 901
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	//	1742 939
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	//	1742 939
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	///	1742 1742 941
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	///	1742 1742 941
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	/*	1742 934
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	/*	1742 934
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	*/	1742 921
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	*/	1742 921
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	&&	1742 1548
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	&&	1742 1548
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	||	1742 1555
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	||	1742 1555
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	++	1742 1565
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	++	1742 1565
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	--	1742 876
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	--	1742 876
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	-->	1742 1742 879
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	-->	1742 1742 879
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	<!--	1742 1742 1742 1595
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	<!--	1742 1742 1742 1595
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	www	= = =
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	www	= = =
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	0xFF	= = = =
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	0xFF	= = = =
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	0x1	= = =
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	0x1	= = =
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	1x2	= = =
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	1x2	= = =
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	#{	1742 923
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	#{	1742 923
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	#[	1742 924
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	#[	1742 924
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	#(	1742 922
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	#(	1742 922
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	#!	1742 926
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	#!	1742 926
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	#=	1742 931
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	#=	1742 931
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	..	1742 895
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	..	1742 895
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	...	1742 1742 896
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	...	1742 1742 896
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	..=	1742 895 =
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	..=	1742 895 =
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	..<	1742 1742 897
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	..<	1742 1742 897
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	?.	1742 914
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	?.	1742 914
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	??	1742 916
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	??	1742 916
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	>>=	1742 1742 1586
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	>>=	1742 1742 1586
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	<<=	1742 1742 1616
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	<<=	1742 1742 1616
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	=/=	1742 1742 1577
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	=/=	1742 1742 1577
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	~>	1742 1626
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	~>	1742 1626
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	<~	1742 1619
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	<~	1742 1619
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	~~	1742 1627
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	~~	1742 1627
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	-<<	1742 1742 884
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	-<<	1742 1742 884
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	>>-	1742 1742 1585
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	>>-	1742 1742 1585
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	|||>	1742 1742 1742 1558
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	|||>	1742 1742 1742 1558
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	<|||	1742 1742 1742 1600
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	<|||	1742 1742 1742 1600
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	__	1742 945
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	__	1742 945
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	fi	= =
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	fi	= =
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	fl	= =
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	fl	= =
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	if(a!=b)	= = = = 1742 912 = =
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	if(a!=b)	= = = = 1742 912 = =
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	x->y	= 1742 881 =
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	x->y	= 1742 881 =
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	a==b	= 1742 1571 =
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	a==b	= 1742 1571 =
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	foo	= = =
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	foo	= = =
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	hello	= = = = =
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	hello	= = = = =
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	www.example.com	= = = = = = = = = = = = = = =
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	www.example.com	= = = = = = = = = = = = = = =
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	========	= = = = = = = =
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	========	= = = = = = = =
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	--------	= = = = = = = =
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	--------	= = = = = = = =
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	<!---->	= = = = = = =
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	<!---->	= = = = = = =
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	<>	1742 1613
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	<>	1742 1613
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	</	1742 1622
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	</	1742 1622
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	/>	1742 938
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	/>	1742 938
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	</>	1742 1742 1623
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	</>	1742 1742 1623
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	[|	1742 892
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	[|	1742 892
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	|]	1742 1554
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	|]	1742 1554
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	{|	1742 890
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	{|	1742 890
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	|}	1742 1553
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	|}	1742 1553
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	%%	= =
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	%%	= =
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	**	= =
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	**	= =
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	***	1742 1742 919
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	***	1742 1742 919
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	;;	1742 908
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	;;	1742 908
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	;;;	1742 1742 909
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	;;;	1742 1742 909
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	!!	1742 910
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	!!	1742 910
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	@_	1742 1547
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	@_	1742 1547
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	=<<	1742 1742 1576
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	=<<	1742 1742 1576
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	>=>	1742 1742 1583
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	>=>	1742 1742 1583
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	<=<	1742 1742 1612
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	<=<	1742 1742 1612
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	=>>	1742 1742 1575
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	=>>	1742 1742 1575
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	<<-	1742 1742 1615
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	<<-	1742 1742 1615
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	->>	1742 1742 882
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	->>	1742 1742 882
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	:=	1742 905
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	:=	1742 905
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	=:	1742 1568
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	=:	1742 1568
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	::=	1742 1742 902
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	::=	1742 1742 902
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	<:<	1742 1742 1594
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	<:<	1742 1742 1594
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	>:>	1742 1581 =
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	>:>	1742 1581 =
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	|=	1742 1561
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	|=	1742 1561
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	=|	= =
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	=|	= =
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	||=	1742 1742 1559
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	||=	1742 1742 1559
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	|->	1742 1742 1552
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	|->	1742 1742 1552
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	<-|	1742 1742 1590
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	<-|	1742 1742 1590
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	-|-	1742 880 =
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	-|-	1742 880 =
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	==>	1742 1742 1573
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	==>	1742 1742 1573
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	<==	1742 1742 1609
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	<==	1742 1742 1609
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	<=|	1742 1742 1608
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	<=|	1742 1742 1608
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	|=>	1742 1742 1562
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	|=>	1742 1742 1562
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	>>>	1742 1742 1587
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	>>>	1742 1742 1587
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	<<<	1742 1742 1617
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	<<<	1742 1742 1617
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	###	1742 1742 929
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	###	1742 1742 929
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	####	1742 1742 1742 930
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	####	1742 1742 1742 930
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	#####	= = = = =
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	#####	= = = = =
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	a::b	= 1742 900 =
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	a::b	= 1742 900 =
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	println!("{}",x)	= = = = = = = = = = = = = = = =
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	println!("{}",x)	= = = = = = = = = = = = = = = =
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	&&=	1742 1548 =
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	&&=	1742 1548 =
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	//=	1742 1742 940
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	//=	1742 1742 940
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	/**	1742 1742 935
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	/**	1742 1742 935
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	**/	= = =
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	**/	= = =
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	i++	= 1742 1565
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	i++	= 1742 1565
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	--i	1742 876 =
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	--i	1742 876 =
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	0b1010	= = = = = =
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	0b1010	= = = = = =
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	1_000	= = = = =
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	1_000	= = = = =
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	Fl	= =
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	Fl	= =
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	Tl	= =
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	Tl	= =
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	fj	= =
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	fj	= =
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	ff	= =
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	ff	= =
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	ffi	= = =
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	ffi	= = =
+JetBrainsMono/JetBrainsMono-Regular.ttf	alone	www/ft	= = = = = =
+JetBrainsMono/JetBrainsMono-Regular.ttf	ctx	www/ft	= = = = = =
+CascadiaCode/CascadiaCode-Regular.ttf	alone	->	1970 2728
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	->	1970 2728
+CascadiaCode/CascadiaCode-Regular.ttf	alone	=>	2716 2722
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	=>	2716 2722
+CascadiaCode/CascadiaCode-Regular.ttf	alone	==	2664 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	==	2664 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	===	2665 3125 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	===	2665 3125 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	!=	1940 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	!=	1940 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	!==	1941 3125 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	!==	1941 3125 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	<=	2683 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	<=	2683 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	>=	2668 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	>=	2668 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	<->	2740 1969 2728
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	<->	2740 1969 2728
+CascadiaCode/CascadiaCode-Regular.ttf	alone	<=>	2734 2714 2722
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	<=>	2734 2714 2722
+CascadiaCode/CascadiaCode-Regular.ttf	alone	|>	2659 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	|>	2659 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	<|	2675 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	<|	2675 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	::	1930 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	::	1930 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	:::	1931 3125 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	:::	1931 3125 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	//	1963 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	//	1963 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	///	1964 3125 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	///	1964 3125 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	/*	1961 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	/*	1961 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	*/	1951 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	*/	1951 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	&&	2652 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	&&	2652 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	||	2655 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	||	2655 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	++	2661 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	++	2661 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	--	1915 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	--	1915 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	-->	1970 1969 2728
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	-->	1970 1969 2728
+CascadiaCode/CascadiaCode-Regular.ttf	alone	<!--	2672 3125 3125 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	<!--	2672 3125 3125 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	www	453 3125 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	www	453 3125 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	0xFF	= = = =
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	0xFF	= = = =
+CascadiaCode/CascadiaCode-Regular.ttf	alone	0x1	= = =
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	0x1	= = =
+CascadiaCode/CascadiaCode-Regular.ttf	alone	1x2	= = =
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	1x2	= = =
+CascadiaCode/CascadiaCode-Regular.ttf	alone	#{	1953 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	#{	1953 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	#[	1954 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	#[	1954 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	#(	1952 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	#(	1952 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	#!	1956 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	#!	1956 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	#=	1958 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	#=	1958 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	..	1924 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	..	1924 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	...	1925 3125 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	...	1925 3125 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	..=	1926 3125 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	..=	1926 3125 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	..<	1927 3125 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	..<	1927 3125 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	?.	1942 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	?.	1942 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	??	1944 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	??	1944 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	>>=	2670 3125 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	>>=	2670 3125 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	<<=	2686 3125 =
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	<<=	2686 3125 =
+CascadiaCode/CascadiaCode-Regular.ttf	alone	=/=	2716 1978 2715
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	=/=	2716 1978 2715
+CascadiaCode/CascadiaCode-Regular.ttf	alone	~>	2696 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	~>	2696 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	<~	2688 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	<~	2688 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	~~	2697 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	~~	2697 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	-<<	1970 2737 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	-<<	1970 2737 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	>>-	2726 3125 1971
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	>>-	2726 3125 1971
+CascadiaCode/CascadiaCode-Regular.ttf	alone	|||>	2657 3125 3125 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	|||>	2657 3125 3125 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	<|||	2677 3125 3125 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	<|||	2677 3125 3125 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	__	1985 1983
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	__	1985 1983
+CascadiaCode/CascadiaCode-Regular.ttf	alone	fi	= =
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	fi	= =
+CascadiaCode/CascadiaCode-Regular.ttf	alone	fl	= =
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	fl	= =
+CascadiaCode/CascadiaCode-Regular.ttf	alone	if(a!=b)	= = = = 1940 3125 = =
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	if(a!=b)	= = = = 1940 3125 = =
+CascadiaCode/CascadiaCode-Regular.ttf	alone	x->y	= 1970 2728 =
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	x->y	= 1970 2728 =
+CascadiaCode/CascadiaCode-Regular.ttf	alone	a==b	= 2664 3125 =
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	a==b	= 2664 3125 =
+CascadiaCode/CascadiaCode-Regular.ttf	alone	foo	= = =
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	foo	= = =
+CascadiaCode/CascadiaCode-Regular.ttf	alone	hello	= = = = =
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	hello	= = = = =
+CascadiaCode/CascadiaCode-Regular.ttf	alone	www.example.com	453 3125 3125 = = = = = = = = = = = =
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	www.example.com	453 3125 3125 = = = = = = = = = = = =
+CascadiaCode/CascadiaCode-Regular.ttf	alone	========	2716 2714 2714 2714 2714 2714 2714 2715
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	========	2716 2714 2714 2714 2714 2714 2714 2715
+CascadiaCode/CascadiaCode-Regular.ttf	alone	--------	1970 1969 1969 1969 1969 1969 1969 1971
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	--------	1970 1969 1969 1969 1969 1969 1969 1971
+CascadiaCode/CascadiaCode-Regular.ttf	alone	<!---->	= = 1970 1969 1969 1969 2728
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	<!---->	= = 1970 1969 1969 1969 2728
+CascadiaCode/CascadiaCode-Regular.ttf	alone	<>	2684 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	<>	2684 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	</	2691 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	</	2691 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	/>	1962 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	/>	1962 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	</>	2692 3125 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	</>	2692 3125 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	[|	1921 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	[|	1921 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	|]	2654 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	|]	2654 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	{|	1919 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	{|	1919 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	|}	2653 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	|}	2653 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	%%	2700 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	%%	2700 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	**	1948 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	**	1948 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	***	1949 3125 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	***	1949 3125 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	;;	1935 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	;;	1935 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	;;;	= = =
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	;;;	= = =
+CascadiaCode/CascadiaCode-Regular.ttf	alone	!!	1938 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	!!	1938 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	@_	= =
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	@_	= =
+CascadiaCode/CascadiaCode-Regular.ttf	alone	=<<	2667 3125 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	=<<	2667 3125 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	>=>	2721 2714 2722
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	>=>	2721 2714 2722
+CascadiaCode/CascadiaCode-Regular.ttf	alone	<=<	2734 2714 2733
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	<=<	2734 2714 2733
+CascadiaCode/CascadiaCode-Regular.ttf	alone	=>>	2666 3125 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	=>>	2666 3125 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	<<-	2738 3125 1971
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	<<-	2738 3125 1971
+CascadiaCode/CascadiaCode-Regular.ttf	alone	->>	1970 2725 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	->>	1970 2725 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	:=	1933 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	:=	1933 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	=:	2716 =
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	=:	2716 =
+CascadiaCode/CascadiaCode-Regular.ttf	alone	::=	1932 3125 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	::=	1932 3125 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	<:<	2092 1880 2092
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	<:<	2092 1880 2092
+CascadiaCode/CascadiaCode-Regular.ttf	alone	>:>	2091 1880 2091
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	>:>	2091 1880 2091
+CascadiaCode/CascadiaCode-Regular.ttf	alone	|=	= =
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	|=	= =
+CascadiaCode/CascadiaCode-Regular.ttf	alone	=|	2716 2710
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	=|	2716 2710
+CascadiaCode/CascadiaCode-Regular.ttf	alone	||=	2705 3125 2715
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	||=	2705 3125 2715
+CascadiaCode/CascadiaCode-Regular.ttf	alone	|->	2713 1969 2728
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	|->	2713 1969 2728
+CascadiaCode/CascadiaCode-Regular.ttf	alone	<-|	2740 1969 2712
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	<-|	2740 1969 2712
+CascadiaCode/CascadiaCode-Regular.ttf	alone	-|-	1970 2707 1971
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	-|-	1970 2707 1971
+CascadiaCode/CascadiaCode-Regular.ttf	alone	==>	2716 2714 2722
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	==>	2716 2714 2722
+CascadiaCode/CascadiaCode-Regular.ttf	alone	<==	2734 2714 2715
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	<==	2734 2714 2715
+CascadiaCode/CascadiaCode-Regular.ttf	alone	<=|	2734 2714 2710
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	<=|	2734 2714 2710
+CascadiaCode/CascadiaCode-Regular.ttf	alone	|=>	2711 2714 2722
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	|=>	2711 2714 2722
+CascadiaCode/CascadiaCode-Regular.ttf	alone	>>>	2671 3125 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	>>>	2671 3125 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	<<<	2687 3125 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	<<<	2687 3125 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	###	1976 1975 1974
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	###	1976 1975 1974
+CascadiaCode/CascadiaCode-Regular.ttf	alone	####	1976 1975 1975 1974
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	####	1976 1975 1975 1974
+CascadiaCode/CascadiaCode-Regular.ttf	alone	#####	1976 1975 1975 1975 1974
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	#####	1976 1975 1975 1975 1974
+CascadiaCode/CascadiaCode-Regular.ttf	alone	a::b	= 1930 3125 =
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	a::b	= 1930 3125 =
+CascadiaCode/CascadiaCode-Regular.ttf	alone	println!("{}",x)	= = = = = = = = = = = = = = = =
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	println!("{}",x)	= = = = = = = = = = = = = = = =
+CascadiaCode/CascadiaCode-Regular.ttf	alone	&&=	2652 3125 =
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	&&=	2652 3125 =
+CascadiaCode/CascadiaCode-Regular.ttf	alone	//=	1982 3125 2715
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	//=	1982 3125 2715
+CascadiaCode/CascadiaCode-Regular.ttf	alone	/**	= = =
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	/**	= = =
+CascadiaCode/CascadiaCode-Regular.ttf	alone	**/	= = =
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	**/	= = =
+CascadiaCode/CascadiaCode-Regular.ttf	alone	i++	= 2661 3125
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	i++	= 2661 3125
+CascadiaCode/CascadiaCode-Regular.ttf	alone	--i	1915 3125 =
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	--i	1915 3125 =
+CascadiaCode/CascadiaCode-Regular.ttf	alone	0b1010	= = = = = =
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	0b1010	= = = = = =
+CascadiaCode/CascadiaCode-Regular.ttf	alone	1_000	= = = = =
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	1_000	= = = = =
+CascadiaCode/CascadiaCode-Regular.ttf	alone	Fl	= =
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	Fl	= =
+CascadiaCode/CascadiaCode-Regular.ttf	alone	Tl	= =
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	Tl	= =
+CascadiaCode/CascadiaCode-Regular.ttf	alone	fj	= =
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	fj	= =
+CascadiaCode/CascadiaCode-Regular.ttf	alone	ff	= =
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	ff	= =
+CascadiaCode/CascadiaCode-Regular.ttf	alone	ffi	= = =
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	ffi	= = =
+CascadiaCode/CascadiaCode-Regular.ttf	alone	www/ft	453 3125 3125 = = =
+CascadiaCode/CascadiaCode-Regular.ttf	ctx	www/ft	453 3125 3125 = = =
+VictorMono/VictorMono-Regular.ttf	alone	->	1435 834
+VictorMono/VictorMono-Regular.ttf	ctx	->	1435 834
+VictorMono/VictorMono-Regular.ttf	alone	=>	1435 1316
+VictorMono/VictorMono-Regular.ttf	ctx	=>	1435 1316
+VictorMono/VictorMono-Regular.ttf	alone	==	1435 1313
+VictorMono/VictorMono-Regular.ttf	ctx	==	1435 1313
+VictorMono/VictorMono-Regular.ttf	alone	===	1435 1435 1314
+VictorMono/VictorMono-Regular.ttf	ctx	===	1435 1435 1314
+VictorMono/VictorMono-Regular.ttf	alone	!=	1435 847
+VictorMono/VictorMono-Regular.ttf	ctx	!=	1435 847
+VictorMono/VictorMono-Regular.ttf	alone	!==	1435 1435 848
+VictorMono/VictorMono-Regular.ttf	ctx	!==	1435 1435 848
+VictorMono/VictorMono-Regular.ttf	alone	<=	1435 1344
+VictorMono/VictorMono-Regular.ttf	ctx	<=	1435 1344
+VictorMono/VictorMono-Regular.ttf	alone	>=	1435 1327
+VictorMono/VictorMono-Regular.ttf	ctx	>=	1435 1327
+VictorMono/VictorMono-Regular.ttf	alone	<->	1435 1435 1334
+VictorMono/VictorMono-Regular.ttf	ctx	<->	1435 1435 1334
+VictorMono/VictorMono-Regular.ttf	alone	<=>	1435 1435 1346
+VictorMono/VictorMono-Regular.ttf	ctx	<=>	1435 1435 1346
+VictorMono/VictorMono-Regular.ttf	alone	|>	1435 1306
+VictorMono/VictorMono-Regular.ttf	ctx	|>	1435 1306
+VictorMono/VictorMono-Regular.ttf	alone	<|	1435 1338
+VictorMono/VictorMono-Regular.ttf	ctx	<|	1435 1338
+VictorMono/VictorMono-Regular.ttf	alone	::	1435 841
+VictorMono/VictorMono-Regular.ttf	ctx	::	1435 841
+VictorMono/VictorMono-Regular.ttf	alone	:::	= = =
+VictorMono/VictorMono-Regular.ttf	ctx	:::	= = =
+VictorMono/VictorMono-Regular.ttf	alone	//	= =
+VictorMono/VictorMono-Regular.ttf	ctx	//	= =
+VictorMono/VictorMono-Regular.ttf	alone	///	= = =
+VictorMono/VictorMono-Regular.ttf	ctx	///	= = =
+VictorMono/VictorMono-Regular.ttf	alone	/*	= =
+VictorMono/VictorMono-Regular.ttf	ctx	/*	= =
+VictorMono/VictorMono-Regular.ttf	alone	*/	= =
+VictorMono/VictorMono-Regular.ttf	ctx	*/	= =
+VictorMono/VictorMono-Regular.ttf	alone	&&	1435 1300
+VictorMono/VictorMono-Regular.ttf	ctx	&&	1435 1300
+VictorMono/VictorMono-Regular.ttf	alone	||	= =
+VictorMono/VictorMono-Regular.ttf	ctx	||	= =
+VictorMono/VictorMono-Regular.ttf	alone	++	1435 1308
+VictorMono/VictorMono-Regular.ttf	ctx	++	1435 1308
+VictorMono/VictorMono-Regular.ttf	alone	--	= =
+VictorMono/VictorMono-Regular.ttf	ctx	--	= =
+VictorMono/VictorMono-Regular.ttf	alone	-->	1435 1435 832
+VictorMono/VictorMono-Regular.ttf	ctx	-->	1435 1435 832
+VictorMono/VictorMono-Regular.ttf	alone	<!--	1435 1435 1435 1337
+VictorMono/VictorMono-Regular.ttf	ctx	<!--	1435 1435 1435 1337
+VictorMono/VictorMono-Regular.ttf	alone	www	= = =
+VictorMono/VictorMono-Regular.ttf	ctx	www	= = =
+VictorMono/VictorMono-Regular.ttf	alone	0xFF	= = = =
+VictorMono/VictorMono-Regular.ttf	ctx	0xFF	= = = =
+VictorMono/VictorMono-Regular.ttf	alone	0x1	= = =
+VictorMono/VictorMono-Regular.ttf	ctx	0x1	= = =
+VictorMono/VictorMono-Regular.ttf	alone	1x2	= = =
+VictorMono/VictorMono-Regular.ttf	ctx	1x2	= = =
+VictorMono/VictorMono-Regular.ttf	alone	#{	= =
+VictorMono/VictorMono-Regular.ttf	ctx	#{	= =
+VictorMono/VictorMono-Regular.ttf	alone	#[	= =
+VictorMono/VictorMono-Regular.ttf	ctx	#[	= =
+VictorMono/VictorMono-Regular.ttf	alone	#(	= =
+VictorMono/VictorMono-Regular.ttf	ctx	#(	= =
+VictorMono/VictorMono-Regular.ttf	alone	#!	= =
+VictorMono/VictorMono-Regular.ttf	ctx	#!	= =
+VictorMono/VictorMono-Regular.ttf	alone	#=	= =
+VictorMono/VictorMono-Regular.ttf	ctx	#=	= =
+VictorMono/VictorMono-Regular.ttf	alone	..	= =
+VictorMono/VictorMono-Regular.ttf	ctx	..	= =
+VictorMono/VictorMono-Regular.ttf	alone	...	= = =
+VictorMono/VictorMono-Regular.ttf	ctx	...	= = =
+VictorMono/VictorMono-Regular.ttf	alone	..=	= = =
+VictorMono/VictorMono-Regular.ttf	ctx	..=	= = =
+VictorMono/VictorMono-Regular.ttf	alone	..<	= = =
+VictorMono/VictorMono-Regular.ttf	ctx	..<	= = =
+VictorMono/VictorMono-Regular.ttf	alone	?.	= =
+VictorMono/VictorMono-Regular.ttf	ctx	?.	= =
+VictorMono/VictorMono-Regular.ttf	alone	??	= =
+VictorMono/VictorMono-Regular.ttf	ctx	??	= =
+VictorMono/VictorMono-Regular.ttf	alone	>>=	1435 1435 1330
+VictorMono/VictorMono-Regular.ttf	ctx	>>=	1435 1435 1330
+VictorMono/VictorMono-Regular.ttf	alone	<<=	1435 1435 1350
+VictorMono/VictorMono-Regular.ttf	ctx	<<=	1435 1435 1350
+VictorMono/VictorMono-Regular.ttf	alone	=/=	1435 1435 1322
+VictorMono/VictorMono-Regular.ttf	ctx	=/=	1435 1435 1322
+VictorMono/VictorMono-Regular.ttf	alone	~>	1435 1358
+VictorMono/VictorMono-Regular.ttf	ctx	~>	1435 1358
+VictorMono/VictorMono-Regular.ttf	alone	<~	1435 1351
+VictorMono/VictorMono-Regular.ttf	ctx	<~	1435 1351
+VictorMono/VictorMono-Regular.ttf	alone	~~	1435 1359
+VictorMono/VictorMono-Regular.ttf	ctx	~~	1435 1359
+VictorMono/VictorMono-Regular.ttf	alone	-<<	1435 1435 837
+VictorMono/VictorMono-Regular.ttf	ctx	-<<	1435 1435 837
+VictorMono/VictorMono-Regular.ttf	alone	>>-	1435 1435 1329
+VictorMono/VictorMono-Regular.ttf	ctx	>>-	1435 1435 1329
+VictorMono/VictorMono-Regular.ttf	alone	|||>	= = = =
+VictorMono/VictorMono-Regular.ttf	ctx	|||>	= = = =
+VictorMono/VictorMono-Regular.ttf	alone	<|||	= = = =
+VictorMono/VictorMono-Regular.ttf	ctx	<|||	= = = =
+VictorMono/VictorMono-Regular.ttf	alone	__	1435 859
+VictorMono/VictorMono-Regular.ttf	ctx	__	1435 859
+VictorMono/VictorMono-Regular.ttf	alone	fi	= =
+VictorMono/VictorMono-Regular.ttf	ctx	fi	= =
+VictorMono/VictorMono-Regular.ttf	alone	fl	= =
+VictorMono/VictorMono-Regular.ttf	ctx	fl	= =
+VictorMono/VictorMono-Regular.ttf	alone	if(a!=b)	= = = = 1435 847 = =
+VictorMono/VictorMono-Regular.ttf	ctx	if(a!=b)	= = = = 1435 847 = =
+VictorMono/VictorMono-Regular.ttf	alone	x->y	= 1435 834 =
+VictorMono/VictorMono-Regular.ttf	ctx	x->y	= 1435 834 =
+VictorMono/VictorMono-Regular.ttf	alone	a==b	= 1435 1313 =
+VictorMono/VictorMono-Regular.ttf	ctx	a==b	= 1435 1313 =
+VictorMono/VictorMono-Regular.ttf	alone	foo	= = =
+VictorMono/VictorMono-Regular.ttf	ctx	foo	= = =
+VictorMono/VictorMono-Regular.ttf	alone	hello	= = = = =
+VictorMono/VictorMono-Regular.ttf	ctx	hello	= = = = =
+VictorMono/VictorMono-Regular.ttf	alone	www.example.com	= = = = = = = = = = = = = = =
+VictorMono/VictorMono-Regular.ttf	ctx	www.example.com	= = = = = = = = = = = = = = =
+VictorMono/VictorMono-Regular.ttf	alone	========	= = = = = = = =
+VictorMono/VictorMono-Regular.ttf	ctx	========	= = = = = = = =
+VictorMono/VictorMono-Regular.ttf	alone	--------	= = = = = = = =
+VictorMono/VictorMono-Regular.ttf	ctx	--------	= = = = = = = =
+VictorMono/VictorMono-Regular.ttf	alone	<!---->	= = = = = = =
+VictorMono/VictorMono-Regular.ttf	ctx	<!---->	= = = = = = =
+VictorMono/VictorMono-Regular.ttf	alone	<>	1435 1348
+VictorMono/VictorMono-Regular.ttf	ctx	<>	1435 1348
+VictorMono/VictorMono-Regular.ttf	alone	</	1435 1354
+VictorMono/VictorMono-Regular.ttf	ctx	</	1435 1354
+VictorMono/VictorMono-Regular.ttf	alone	/>	1435 856
+VictorMono/VictorMono-Regular.ttf	ctx	/>	1435 856
+VictorMono/VictorMono-Regular.ttf	alone	</>	1435 1435 1355
+VictorMono/VictorMono-Regular.ttf	ctx	</>	1435 1435 1355
+VictorMono/VictorMono-Regular.ttf	alone	[|	= =
+VictorMono/VictorMono-Regular.ttf	ctx	[|	= =
+VictorMono/VictorMono-Regular.ttf	alone	|]	= =
+VictorMono/VictorMono-Regular.ttf	ctx	|]	= =
+VictorMono/VictorMono-Regular.ttf	alone	{|	= =
+VictorMono/VictorMono-Regular.ttf	ctx	{|	= =
+VictorMono/VictorMono-Regular.ttf	alone	|}	= =
+VictorMono/VictorMono-Regular.ttf	ctx	|}	= =
+VictorMono/VictorMono-Regular.ttf	alone	%%	= =
+VictorMono/VictorMono-Regular.ttf	ctx	%%	= =
+VictorMono/VictorMono-Regular.ttf	alone	**	= =
+VictorMono/VictorMono-Regular.ttf	ctx	**	= =
+VictorMono/VictorMono-Regular.ttf	alone	***	= = =
+VictorMono/VictorMono-Regular.ttf	ctx	***	= = =
+VictorMono/VictorMono-Regular.ttf	alone	;;	1435 846
+VictorMono/VictorMono-Regular.ttf	ctx	;;	1435 846
+VictorMono/VictorMono-Regular.ttf	alone	;;;	= = =
+VictorMono/VictorMono-Regular.ttf	ctx	;;;	= = =
+VictorMono/VictorMono-Regular.ttf	alone	!!	= =
+VictorMono/VictorMono-Regular.ttf	ctx	!!	= =
+VictorMono/VictorMono-Regular.ttf	alone	@_	= =
+VictorMono/VictorMono-Regular.ttf	ctx	@_	= =
+VictorMono/VictorMono-Regular.ttf	alone	=<<	1435 1435 1320
+VictorMono/VictorMono-Regular.ttf	ctx	=<<	1435 1435 1320
+VictorMono/VictorMono-Regular.ttf	alone	>=>	1435 1435 1328
+VictorMono/VictorMono-Regular.ttf	ctx	>=>	1435 1435 1328
+VictorMono/VictorMono-Regular.ttf	alone	<=<	1435 1435 1347
+VictorMono/VictorMono-Regular.ttf	ctx	<=<	1435 1435 1347
+VictorMono/VictorMono-Regular.ttf	alone	=>>	1435 1435 1318
+VictorMono/VictorMono-Regular.ttf	ctx	=>>	1435 1435 1318
+VictorMono/VictorMono-Regular.ttf	alone	<<-	1435 1435 1349
+VictorMono/VictorMono-Regular.ttf	ctx	<<-	1435 1435 1349
+VictorMono/VictorMono-Regular.ttf	alone	->>	1435 1435 835
+VictorMono/VictorMono-Regular.ttf	ctx	->>	1435 1435 835
+VictorMono/VictorMono-Regular.ttf	alone	:=	1435 843
+VictorMono/VictorMono-Regular.ttf	ctx	:=	1435 843
+VictorMono/VictorMono-Regular.ttf	alone	=:	= =
+VictorMono/VictorMono-Regular.ttf	ctx	=:	= =
+VictorMono/VictorMono-Regular.ttf	alone	::=	1435 841 =
+VictorMono/VictorMono-Regular.ttf	ctx	::=	1435 841 =
+VictorMono/VictorMono-Regular.ttf	alone	<:<	1435 1336 =
+VictorMono/VictorMono-Regular.ttf	ctx	<:<	1435 1336 =
+VictorMono/VictorMono-Regular.ttf	alone	>:>	1435 1326 =
+VictorMono/VictorMono-Regular.ttf	ctx	>:>	1435 1326 =
+VictorMono/VictorMono-Regular.ttf	alone	|=	1435 1304
+VictorMono/VictorMono-Regular.ttf	ctx	|=	1435 1304
+VictorMono/VictorMono-Regular.ttf	alone	=|	= =
+VictorMono/VictorMono-Regular.ttf	ctx	=|	= =
+VictorMono/VictorMono-Regular.ttf	alone	||=	= = =
+VictorMono/VictorMono-Regular.ttf	ctx	||=	= = =
+VictorMono/VictorMono-Regular.ttf	alone	|->	1435 1435 1302
+VictorMono/VictorMono-Regular.ttf	ctx	|->	1435 1435 1302
+VictorMono/VictorMono-Regular.ttf	alone	<-|	1435 1435 1333
+VictorMono/VictorMono-Regular.ttf	ctx	<-|	1435 1435 1333
+VictorMono/VictorMono-Regular.ttf	alone	-|-	= 1435 1301
+VictorMono/VictorMono-Regular.ttf	ctx	-|-	= 1435 1301
+VictorMono/VictorMono-Regular.ttf	alone	==>	1435 1435 1315
+VictorMono/VictorMono-Regular.ttf	ctx	==>	1435 1435 1315
+VictorMono/VictorMono-Regular.ttf	alone	<==	1435 1435 1345
+VictorMono/VictorMono-Regular.ttf	ctx	<==	1435 1435 1345
+VictorMono/VictorMono-Regular.ttf	alone	<=|	1435 1344 =
+VictorMono/VictorMono-Regular.ttf	ctx	<=|	1435 1344 =
+VictorMono/VictorMono-Regular.ttf	alone	|=>	1435 1435 1305
+VictorMono/VictorMono-Regular.ttf	ctx	|=>	1435 1435 1305
+VictorMono/VictorMono-Regular.ttf	alone	>>>	= = =
+VictorMono/VictorMono-Regular.ttf	ctx	>>>	= = =
+VictorMono/VictorMono-Regular.ttf	alone	<<<	= = =
+VictorMono/VictorMono-Regular.ttf	ctx	<<<	= = =
+VictorMono/VictorMono-Regular.ttf	alone	###	1435 1435 852
+VictorMono/VictorMono-Regular.ttf	ctx	###	1435 1435 852
+VictorMono/VictorMono-Regular.ttf	alone	####	1435 1435 1435 853
+VictorMono/VictorMono-Regular.ttf	ctx	####	1435 1435 1435 853
+VictorMono/VictorMono-Regular.ttf	alone	#####	= = = = =
+VictorMono/VictorMono-Regular.ttf	ctx	#####	= = = = =
+VictorMono/VictorMono-Regular.ttf	alone	a::b	= 1435 841 =
+VictorMono/VictorMono-Regular.ttf	ctx	a::b	= 1435 841 =
+VictorMono/VictorMono-Regular.ttf	alone	println!("{}",x)	= = = = = = = = = = = = = = = =
+VictorMono/VictorMono-Regular.ttf	ctx	println!("{}",x)	= = = = = = = = = = = = = = = =
+VictorMono/VictorMono-Regular.ttf	alone	&&=	1435 1300 =
+VictorMono/VictorMono-Regular.ttf	ctx	&&=	1435 1300 =
+VictorMono/VictorMono-Regular.ttf	alone	//=	= = =
+VictorMono/VictorMono-Regular.ttf	ctx	//=	= = =
+VictorMono/VictorMono-Regular.ttf	alone	/**	= = =
+VictorMono/VictorMono-Regular.ttf	ctx	/**	= = =
+VictorMono/VictorMono-Regular.ttf	alone	**/	= = =
+VictorMono/VictorMono-Regular.ttf	ctx	**/	= = =
+VictorMono/VictorMono-Regular.ttf	alone	i++	= 1435 1308
+VictorMono/VictorMono-Regular.ttf	ctx	i++	= 1435 1308
+VictorMono/VictorMono-Regular.ttf	alone	--i	= = =
+VictorMono/VictorMono-Regular.ttf	ctx	--i	= = =
+VictorMono/VictorMono-Regular.ttf	alone	0b1010	= = = = = =
+VictorMono/VictorMono-Regular.ttf	ctx	0b1010	= = = = = =
+VictorMono/VictorMono-Regular.ttf	alone	1_000	= = = = =
+VictorMono/VictorMono-Regular.ttf	ctx	1_000	= = = = =
+VictorMono/VictorMono-Regular.ttf	alone	Fl	= =
+VictorMono/VictorMono-Regular.ttf	ctx	Fl	= =
+VictorMono/VictorMono-Regular.ttf	alone	Tl	= =
+VictorMono/VictorMono-Regular.ttf	ctx	Tl	= =
+VictorMono/VictorMono-Regular.ttf	alone	fj	= =
+VictorMono/VictorMono-Regular.ttf	ctx	fj	= =
+VictorMono/VictorMono-Regular.ttf	alone	ff	= =
+VictorMono/VictorMono-Regular.ttf	ctx	ff	= =
+VictorMono/VictorMono-Regular.ttf	alone	ffi	= = =
+VictorMono/VictorMono-Regular.ttf	ctx	ffi	= = =
+VictorMono/VictorMono-Regular.ttf	alone	www/ft	= = = = = =
+VictorMono/VictorMono-Regular.ttf	ctx	www/ft	= = = = = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	->	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	->	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	=>	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	=>	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	==	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	==	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	===	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	===	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	!=	3599 1718
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	!=	3599 1718
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	!==	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	!==	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	<=	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	<=	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	>=	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	>=	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	<->	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	<->	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	<=>	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	<=>	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	|>	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	|>	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	<|	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	<|	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	::	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	::	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	:::	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	:::	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	//	3599 1714
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	//	3599 1714
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	///	3599 3599 1715
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	///	3599 3599 1715
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	/*	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	/*	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	*/	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	*/	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	&&	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	&&	2414 2432
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	||	3599 1907
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	||	3599 1907
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	++	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	++	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	--	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	--	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	-->	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	-->	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	<!--	= = = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	<!--	= = = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	www	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	www	814 = 894
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	0xFF	= = = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	0xFF	= = = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	0x1	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	0x1	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	1x2	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	1x2	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	#{	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	#{	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	#[	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	#[	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	#(	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	#(	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	#!	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	#!	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	#=	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	#=	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	..	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	..	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	...	3599 3599 1698
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	...	3599 3599 1698
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	..=	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	..=	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	..<	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	..<	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	?.	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	?.	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	??	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	??	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	>>=	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	>>=	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	<<=	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	<<=	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	=/=	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	=/=	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	~>	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	~>	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	<~	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	<~	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	~~	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	~~	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	-<<	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	-<<	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	>>-	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	>>-	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	|||>	= = = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	|||>	= = = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	<|||	= = = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	<|||	= = = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	__	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	__	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	fi	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	fi	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	fl	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	fl	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	if(a!=b)	= = = = 3599 1718 = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	if(a!=b)	= = = = 3599 1718 = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	x->y	= = = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	x->y	= = = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	a==b	= = = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	a==b	= = = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	foo	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	foo	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	hello	= = = = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	hello	= = = = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	www.example.com	= = 894 = = = = = = = = = = = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	www.example.com	814 = 894 = = = = = = = = = = = 868
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	========	= = = = = = = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	========	= = = = = = = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	--------	= = = = = = = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	--------	= = = = = = = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	<!---->	= = = = = = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	<!---->	= = = = = = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	<>	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	<>	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	</	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	</	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	/>	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	/>	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	</>	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	</>	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	[|	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	[|	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	|]	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	|]	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	{|	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	{|	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	|}	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	|}	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	%%	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	%%	3010 3044
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	**	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	**	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	***	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	***	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	;;	3599 1701
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	;;	3599 1701
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	;;;	3599 3599 1702
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	;;;	3599 3599 1702
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	!!	3599 1703
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	!!	3599 1703
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	@_	2431 1805
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	@_	2394 1805
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	=<<	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	=<<	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	>=>	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	>=>	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	<=<	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	<=<	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	=>>	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	=>>	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	<<-	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	<<-	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	->>	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	->>	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	:=	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	:=	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	=:	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	=:	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	::=	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	::=	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	<:<	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	<:<	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	>:>	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	>:>	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	|=	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	|=	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	=|	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	=|	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	||=	3599 1907 =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	||=	3599 1907 =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	|->	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	|->	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	<-|	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	<-|	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	-|-	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	-|-	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	==>	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	==>	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	<==	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	<==	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	<=|	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	<=|	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	|=>	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	|=>	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	>>>	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	>>>	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	<<<	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	<<<	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	###	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	###	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	####	= = = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	####	= = = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	#####	= = = = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	#####	= = = = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	a::b	= = = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	a::b	= = = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	println!("{}",x)	= = = = = = = = = = = = = = = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	println!("{}",x)	= = = = = = = = = = = = = = = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	&&=	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	&&=	2414 = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	//=	3599 1714 =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	//=	3599 1714 =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	/**	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	/**	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	**/	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	**/	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	i++	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	i++	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	--i	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	--i	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	0b1010	= = = = = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	0b1010	= = = = = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	1_000	= = = = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	1_000	= = = = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	Fl	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	Fl	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	Tl	340 858
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	Tl	228 858
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	fj	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	fj	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	ff	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	ff	= =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	ffi	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	ffi	= = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	alone	www/ft	= = 894 = = =
+MonaspaceNeon/MonaspaceNeon-Regular.otf	ctx	www/ft	814 = 894 = = =
+Hack/Hack-Regular.ttf	alone	->	= =
+Hack/Hack-Regular.ttf	ctx	->	= =
+Hack/Hack-Regular.ttf	alone	=>	= =
+Hack/Hack-Regular.ttf	ctx	=>	= =
+Hack/Hack-Regular.ttf	alone	==	= =
+Hack/Hack-Regular.ttf	ctx	==	= =
+Hack/Hack-Regular.ttf	alone	===	= = =
+Hack/Hack-Regular.ttf	ctx	===	= = =
+Hack/Hack-Regular.ttf	alone	!=	= =
+Hack/Hack-Regular.ttf	ctx	!=	= =
+Hack/Hack-Regular.ttf	alone	!==	= = =
+Hack/Hack-Regular.ttf	ctx	!==	= = =
+Hack/Hack-Regular.ttf	alone	<=	= =
+Hack/Hack-Regular.ttf	ctx	<=	= =
+Hack/Hack-Regular.ttf	alone	>=	= =
+Hack/Hack-Regular.ttf	ctx	>=	= =
+Hack/Hack-Regular.ttf	alone	<->	= = =
+Hack/Hack-Regular.ttf	ctx	<->	= = =
+Hack/Hack-Regular.ttf	alone	<=>	= = =
+Hack/Hack-Regular.ttf	ctx	<=>	= = =
+Hack/Hack-Regular.ttf	alone	|>	= =
+Hack/Hack-Regular.ttf	ctx	|>	= =
+Hack/Hack-Regular.ttf	alone	<|	= =
+Hack/Hack-Regular.ttf	ctx	<|	= =
+Hack/Hack-Regular.ttf	alone	::	= =
+Hack/Hack-Regular.ttf	ctx	::	= =
+Hack/Hack-Regular.ttf	alone	:::	= = =
+Hack/Hack-Regular.ttf	ctx	:::	= = =
+Hack/Hack-Regular.ttf	alone	//	= =
+Hack/Hack-Regular.ttf	ctx	//	= =
+Hack/Hack-Regular.ttf	alone	///	= = =
+Hack/Hack-Regular.ttf	ctx	///	= = =
+Hack/Hack-Regular.ttf	alone	/*	= =
+Hack/Hack-Regular.ttf	ctx	/*	= =
+Hack/Hack-Regular.ttf	alone	*/	= =
+Hack/Hack-Regular.ttf	ctx	*/	= =
+Hack/Hack-Regular.ttf	alone	&&	= =
+Hack/Hack-Regular.ttf	ctx	&&	= =
+Hack/Hack-Regular.ttf	alone	||	= =
+Hack/Hack-Regular.ttf	ctx	||	= =
+Hack/Hack-Regular.ttf	alone	++	= =
+Hack/Hack-Regular.ttf	ctx	++	= =
+Hack/Hack-Regular.ttf	alone	--	= =
+Hack/Hack-Regular.ttf	ctx	--	= =
+Hack/Hack-Regular.ttf	alone	-->	= = =
+Hack/Hack-Regular.ttf	ctx	-->	= = =
+Hack/Hack-Regular.ttf	alone	<!--	= = = =
+Hack/Hack-Regular.ttf	ctx	<!--	= = = =
+Hack/Hack-Regular.ttf	alone	www	= = =
+Hack/Hack-Regular.ttf	ctx	www	= = =
+Hack/Hack-Regular.ttf	alone	0xFF	= = = =
+Hack/Hack-Regular.ttf	ctx	0xFF	= = = =
+Hack/Hack-Regular.ttf	alone	0x1	= = =
+Hack/Hack-Regular.ttf	ctx	0x1	= = =
+Hack/Hack-Regular.ttf	alone	1x2	= = =
+Hack/Hack-Regular.ttf	ctx	1x2	= = =
+Hack/Hack-Regular.ttf	alone	#{	= =
+Hack/Hack-Regular.ttf	ctx	#{	= =
+Hack/Hack-Regular.ttf	alone	#[	= =
+Hack/Hack-Regular.ttf	ctx	#[	= =
+Hack/Hack-Regular.ttf	alone	#(	= =
+Hack/Hack-Regular.ttf	ctx	#(	= =
+Hack/Hack-Regular.ttf	alone	#!	= =
+Hack/Hack-Regular.ttf	ctx	#!	= =
+Hack/Hack-Regular.ttf	alone	#=	= =
+Hack/Hack-Regular.ttf	ctx	#=	= =
+Hack/Hack-Regular.ttf	alone	..	= =
+Hack/Hack-Regular.ttf	ctx	..	= =
+Hack/Hack-Regular.ttf	alone	...	= = =
+Hack/Hack-Regular.ttf	ctx	...	= = =
+Hack/Hack-Regular.ttf	alone	..=	= = =
+Hack/Hack-Regular.ttf	ctx	..=	= = =
+Hack/Hack-Regular.ttf	alone	..<	= = =
+Hack/Hack-Regular.ttf	ctx	..<	= = =
+Hack/Hack-Regular.ttf	alone	?.	= =
+Hack/Hack-Regular.ttf	ctx	?.	= =
+Hack/Hack-Regular.ttf	alone	??	= =
+Hack/Hack-Regular.ttf	ctx	??	= =
+Hack/Hack-Regular.ttf	alone	>>=	= = =
+Hack/Hack-Regular.ttf	ctx	>>=	= = =
+Hack/Hack-Regular.ttf	alone	<<=	= = =
+Hack/Hack-Regular.ttf	ctx	<<=	= = =
+Hack/Hack-Regular.ttf	alone	=/=	= = =
+Hack/Hack-Regular.ttf	ctx	=/=	= = =
+Hack/Hack-Regular.ttf	alone	~>	= =
+Hack/Hack-Regular.ttf	ctx	~>	= =
+Hack/Hack-Regular.ttf	alone	<~	= =
+Hack/Hack-Regular.ttf	ctx	<~	= =
+Hack/Hack-Regular.ttf	alone	~~	= =
+Hack/Hack-Regular.ttf	ctx	~~	= =
+Hack/Hack-Regular.ttf	alone	-<<	= = =
+Hack/Hack-Regular.ttf	ctx	-<<	= = =
+Hack/Hack-Regular.ttf	alone	>>-	= = =
+Hack/Hack-Regular.ttf	ctx	>>-	= = =
+Hack/Hack-Regular.ttf	alone	|||>	= = = =
+Hack/Hack-Regular.ttf	ctx	|||>	= = = =
+Hack/Hack-Regular.ttf	alone	<|||	= = = =
+Hack/Hack-Regular.ttf	ctx	<|||	= = = =
+Hack/Hack-Regular.ttf	alone	__	= =
+Hack/Hack-Regular.ttf	ctx	__	= =
+Hack/Hack-Regular.ttf	alone	fi	= =
+Hack/Hack-Regular.ttf	ctx	fi	= =
+Hack/Hack-Regular.ttf	alone	fl	= =
+Hack/Hack-Regular.ttf	ctx	fl	= =
+Hack/Hack-Regular.ttf	alone	if(a!=b)	= = = = = = = =
+Hack/Hack-Regular.ttf	ctx	if(a!=b)	= = = = = = = =
+Hack/Hack-Regular.ttf	alone	x->y	= = = =
+Hack/Hack-Regular.ttf	ctx	x->y	= = = =
+Hack/Hack-Regular.ttf	alone	a==b	= = = =
+Hack/Hack-Regular.ttf	ctx	a==b	= = = =
+Hack/Hack-Regular.ttf	alone	foo	= = =
+Hack/Hack-Regular.ttf	ctx	foo	= = =
+Hack/Hack-Regular.ttf	alone	hello	= = = = =
+Hack/Hack-Regular.ttf	ctx	hello	= = = = =
+Hack/Hack-Regular.ttf	alone	www.example.com	= = = = = = = = = = = = = = =
+Hack/Hack-Regular.ttf	ctx	www.example.com	= = = = = = = = = = = = = = =
+Hack/Hack-Regular.ttf	alone	========	= = = = = = = =
+Hack/Hack-Regular.ttf	ctx	========	= = = = = = = =
+Hack/Hack-Regular.ttf	alone	--------	= = = = = = = =
+Hack/Hack-Regular.ttf	ctx	--------	= = = = = = = =
+Hack/Hack-Regular.ttf	alone	<!---->	= = = = = = =
+Hack/Hack-Regular.ttf	ctx	<!---->	= = = = = = =
+Hack/Hack-Regular.ttf	alone	<>	= =
+Hack/Hack-Regular.ttf	ctx	<>	= =
+Hack/Hack-Regular.ttf	alone	</	= =
+Hack/Hack-Regular.ttf	ctx	</	= =
+Hack/Hack-Regular.ttf	alone	/>	= =
+Hack/Hack-Regular.ttf	ctx	/>	= =
+Hack/Hack-Regular.ttf	alone	</>	= = =
+Hack/Hack-Regular.ttf	ctx	</>	= = =
+Hack/Hack-Regular.ttf	alone	[|	= =
+Hack/Hack-Regular.ttf	ctx	[|	= =
+Hack/Hack-Regular.ttf	alone	|]	= =
+Hack/Hack-Regular.ttf	ctx	|]	= =
+Hack/Hack-Regular.ttf	alone	{|	= =
+Hack/Hack-Regular.ttf	ctx	{|	= =
+Hack/Hack-Regular.ttf	alone	|}	= =
+Hack/Hack-Regular.ttf	ctx	|}	= =
+Hack/Hack-Regular.ttf	alone	%%	= =
+Hack/Hack-Regular.ttf	ctx	%%	= =
+Hack/Hack-Regular.ttf	alone	**	= =
+Hack/Hack-Regular.ttf	ctx	**	= =
+Hack/Hack-Regular.ttf	alone	***	= = =
+Hack/Hack-Regular.ttf	ctx	***	= = =
+Hack/Hack-Regular.ttf	alone	;;	= =
+Hack/Hack-Regular.ttf	ctx	;;	= =
+Hack/Hack-Regular.ttf	alone	;;;	= = =
+Hack/Hack-Regular.ttf	ctx	;;;	= = =
+Hack/Hack-Regular.ttf	alone	!!	= =
+Hack/Hack-Regular.ttf	ctx	!!	= =
+Hack/Hack-Regular.ttf	alone	@_	= =
+Hack/Hack-Regular.ttf	ctx	@_	= =
+Hack/Hack-Regular.ttf	alone	=<<	= = =
+Hack/Hack-Regular.ttf	ctx	=<<	= = =
+Hack/Hack-Regular.ttf	alone	>=>	= = =
+Hack/Hack-Regular.ttf	ctx	>=>	= = =
+Hack/Hack-Regular.ttf	alone	<=<	= = =
+Hack/Hack-Regular.ttf	ctx	<=<	= = =
+Hack/Hack-Regular.ttf	alone	=>>	= = =
+Hack/Hack-Regular.ttf	ctx	=>>	= = =
+Hack/Hack-Regular.ttf	alone	<<-	= = =
+Hack/Hack-Regular.ttf	ctx	<<-	= = =
+Hack/Hack-Regular.ttf	alone	->>	= = =
+Hack/Hack-Regular.ttf	ctx	->>	= = =
+Hack/Hack-Regular.ttf	alone	:=	= =
+Hack/Hack-Regular.ttf	ctx	:=	= =
+Hack/Hack-Regular.ttf	alone	=:	= =
+Hack/Hack-Regular.ttf	ctx	=:	= =
+Hack/Hack-Regular.ttf	alone	::=	= = =
+Hack/Hack-Regular.ttf	ctx	::=	= = =
+Hack/Hack-Regular.ttf	alone	<:<	= = =
+Hack/Hack-Regular.ttf	ctx	<:<	= = =
+Hack/Hack-Regular.ttf	alone	>:>	= = =
+Hack/Hack-Regular.ttf	ctx	>:>	= = =
+Hack/Hack-Regular.ttf	alone	|=	= =
+Hack/Hack-Regular.ttf	ctx	|=	= =
+Hack/Hack-Regular.ttf	alone	=|	= =
+Hack/Hack-Regular.ttf	ctx	=|	= =
+Hack/Hack-Regular.ttf	alone	||=	= = =
+Hack/Hack-Regular.ttf	ctx	||=	= = =
+Hack/Hack-Regular.ttf	alone	|->	= = =
+Hack/Hack-Regular.ttf	ctx	|->	= = =
+Hack/Hack-Regular.ttf	alone	<-|	= = =
+Hack/Hack-Regular.ttf	ctx	<-|	= = =
+Hack/Hack-Regular.ttf	alone	-|-	= = =
+Hack/Hack-Regular.ttf	ctx	-|-	= = =
+Hack/Hack-Regular.ttf	alone	==>	= = =
+Hack/Hack-Regular.ttf	ctx	==>	= = =
+Hack/Hack-Regular.ttf	alone	<==	= = =
+Hack/Hack-Regular.ttf	ctx	<==	= = =
+Hack/Hack-Regular.ttf	alone	<=|	= = =
+Hack/Hack-Regular.ttf	ctx	<=|	= = =
+Hack/Hack-Regular.ttf	alone	|=>	= = =
+Hack/Hack-Regular.ttf	ctx	|=>	= = =
+Hack/Hack-Regular.ttf	alone	>>>	= = =
+Hack/Hack-Regular.ttf	ctx	>>>	= = =
+Hack/Hack-Regular.ttf	alone	<<<	= = =
+Hack/Hack-Regular.ttf	ctx	<<<	= = =
+Hack/Hack-Regular.ttf	alone	###	= = =
+Hack/Hack-Regular.ttf	ctx	###	= = =
+Hack/Hack-Regular.ttf	alone	####	= = = =
+Hack/Hack-Regular.ttf	ctx	####	= = = =
+Hack/Hack-Regular.ttf	alone	#####	= = = = =
+Hack/Hack-Regular.ttf	ctx	#####	= = = = =
+Hack/Hack-Regular.ttf	alone	a::b	= = = =
+Hack/Hack-Regular.ttf	ctx	a::b	= = = =
+Hack/Hack-Regular.ttf	alone	println!("{}",x)	= = = = = = = = = = = = = = = =
+Hack/Hack-Regular.ttf	ctx	println!("{}",x)	= = = = = = = = = = = = = = = =
+Hack/Hack-Regular.ttf	alone	&&=	= = =
+Hack/Hack-Regular.ttf	ctx	&&=	= = =
+Hack/Hack-Regular.ttf	alone	//=	= = =
+Hack/Hack-Regular.ttf	ctx	//=	= = =
+Hack/Hack-Regular.ttf	alone	/**	= = =
+Hack/Hack-Regular.ttf	ctx	/**	= = =
+Hack/Hack-Regular.ttf	alone	**/	= = =
+Hack/Hack-Regular.ttf	ctx	**/	= = =
+Hack/Hack-Regular.ttf	alone	i++	= = =
+Hack/Hack-Regular.ttf	ctx	i++	= = =
+Hack/Hack-Regular.ttf	alone	--i	= = =
+Hack/Hack-Regular.ttf	ctx	--i	= = =
+Hack/Hack-Regular.ttf	alone	0b1010	= = = = = =
+Hack/Hack-Regular.ttf	ctx	0b1010	= = = = = =
+Hack/Hack-Regular.ttf	alone	1_000	= = = = =
+Hack/Hack-Regular.ttf	ctx	1_000	= = = = =
+Hack/Hack-Regular.ttf	alone	Fl	= =
+Hack/Hack-Regular.ttf	ctx	Fl	= =
+Hack/Hack-Regular.ttf	alone	Tl	= =
+Hack/Hack-Regular.ttf	ctx	Tl	= =
+Hack/Hack-Regular.ttf	alone	fj	= =
+Hack/Hack-Regular.ttf	ctx	fj	= =
+Hack/Hack-Regular.ttf	alone	ff	= =
+Hack/Hack-Regular.ttf	ctx	ff	= =
+Hack/Hack-Regular.ttf	alone	ffi	= = =
+Hack/Hack-Regular.ttf	ctx	ffi	= = =
+Hack/Hack-Regular.ttf	alone	www/ft	= = = = = =
+Hack/Hack-Regular.ttf	ctx	www/ft	= = = = = =

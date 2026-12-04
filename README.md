@@ -64,6 +64,7 @@ details. Every key:
 | `font`, `bold_font`, `italic_font`, `bold_italic_font` | Family names or files (styles found in the family, else synthesized) |
 | `fallback_fonts` | Fonts tried for characters the font lacks, before the built-in list |
 | `font_size`, `font_gamma`, `line_height`, `cell_width_adjust`, `padding` | Size in points, text weight, spacing |
+| `font_ligatures` | The font's ligatures for code (`->`, `!=`), off unless set |
 | `bold_is_bright` | Bold text in colours 0–7 uses 8–15 |
 | `cursor_shape`, `cursor_blink` | Block, underline or bar; blinking when asked for |
 | `scrollback_lines` | Lines kept above the screen |

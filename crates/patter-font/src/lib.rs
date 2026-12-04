@@ -37,6 +37,8 @@ mod color;
 #[cfg(feature = "std")]
 pub mod discovery;
 mod seq;
+mod shape;
+pub use shape::Shaped;
 
 use alloc::collections::BTreeMap;
 use alloc::string::String;
@@ -446,7 +448,13 @@ struct FaceRef {
 enum GlyphKey {
     Char(char, u8, u8),
     Cluster(String, u8, u8),
+    /// A glyph of a style's face by its id (a ligature's piece), style.
+    Id(u16, u8),
 }
+
+/// Characters a word may have for its ligatures to be looked up (a run of
+/// a row is about as long as the row).
+const MAX_WORD: usize = 512;
 
 /// How far the atlas may grow when one screen needs more than it holds
 /// (pages of the configured size: 16 MiB at the default 1024²).
@@ -484,6 +492,16 @@ pub struct Fonts {
     /// A full atlas is emptied to make room (else the glyph is not drawn).
     evict: bool,
     id: u32,
+    /// Each style face's ligature lookups, read when first needed.
+    shapers: Vec<Option<Option<shape::Shaper>>>,
+    /// Ligatures by word (the key's first character says the style and the
+    /// spaces beside it): what each character's cell draws, `None` if
+    /// nothing changes.
+    words: BTreeMap<String, Option<alloc::boxed::Box<[Shaped]>>>,
+    /// The key being looked up (a lookup allocates nothing).
+    word_key: String,
+    /// Whether an ASCII character takes part in ligatures, by style.
+    ligature_ascii: [[Option<bool>; 128]; 4],
 }
 
 /// Source of [`Fonts::id`].
@@ -549,6 +567,10 @@ impl Fonts {
             evictions: 0,
             evict: true,
             id: NEXT_ID.fetch_add(1, core::sync::atomic::Ordering::Relaxed),
+            shapers: Vec::new(),
+            words: BTreeMap::new(),
+            word_key: String::new(),
+            ligature_ascii: [[None; 128]; 4],
         }
     }
 
@@ -676,6 +698,122 @@ impl Fonts {
                 slot
             }
         }
+    }
+
+    /// Whether `c` in `style` may take part in the font's ligatures: a
+    /// character the style's own face draws from its outlines (not a
+    /// blank, not box drawing, not an emoji, not a fallback's).
+    pub fn ligature_char(&mut self, c: char, style: Style) -> bool {
+        if (c as u32) < 128
+            && let Some(b) = self.ligature_ascii[style as usize][c as usize]
+        {
+            return b;
+        }
+        let b = !c.is_whitespace()
+            && !c.is_control()
+            && !boxdraw::is_procedural(c)
+            && !color::wants_emoji(c.encode_utf8(&mut [0; 4]))
+            && self
+                .resolve(c, style, false)
+                .is_some_and(|(r, _)| r.face == self.styles[style as usize].face && !r.color);
+        if (c as u32) < 128 {
+            self.ligature_ascii[style as usize][c as usize] = Some(b);
+        }
+        b
+    }
+
+    /// What the style face's ligatures (`calt`, `liga`, `clig`) make of
+    /// `word`, characters for which [`ligature_char`](Self::ligature_char)
+    /// holds: `out` gets one [`Shaped`] per character and the result says
+    /// whether any changed. `space_before` and `space_after` say whether a
+    /// space is next to the word (rules may look at it). Cached by word.
+    pub fn ligatures(
+        &mut self,
+        word: &[char],
+        style: Style,
+        space_before: bool,
+        space_after: bool,
+        out: &mut Vec<Shaped>,
+    ) -> bool {
+        out.clear();
+        if word.is_empty() || word.len() > MAX_WORD {
+            return false;
+        }
+        self.word_key.clear();
+        self.word_key.push(char::from(b'a' + (style as u8 | (space_before as u8) << 2 | (space_after as u8) << 3)));
+        self.word_key.extend(word);
+        if let Some(found) = self.words.get(self.word_key.as_str()) {
+            return match found {
+                Some(cells) => {
+                    out.extend_from_slice(cells);
+                    true
+                }
+                None => false,
+            };
+        }
+        let found = self.shape_word(word, style, space_before, space_after);
+        if self.words.len() >= CACHE_CAP {
+            self.words.clear();
+        }
+        let changed = found.is_some();
+        if let Some(cells) = &found {
+            out.extend_from_slice(cells);
+        }
+        self.words.insert(self.word_key.clone(), found);
+        changed
+    }
+
+    fn shape_word(
+        &mut self,
+        word: &[char],
+        style: Style,
+        space_before: bool,
+        space_after: bool,
+    ) -> Option<alloc::boxed::Box<[Shaped]>> {
+        let face = self.styles[style as usize].face as usize;
+        if self.shapers.len() < self.style_faces {
+            self.shapers.resize(self.style_faces, None);
+        }
+        let f = &self.faces[face];
+        let gsub = seq::table(f.file_bytes(), f.index(), b"GSUB")?;
+        let shaper = self.shapers[face].get_or_insert_with(|| shape::Shaper::new(gsub)).as_ref()?;
+        let gdef = seq::table(f.file_bytes(), f.index(), b"GDEF");
+        // The word's glyphs, with a space on either side if there is one.
+        let space = f.glyph(' ');
+        let before = usize::from(space_before && space.is_some());
+        let after = usize::from(space_after && space.is_some());
+        let mut original = Vec::with_capacity(word.len() + 2);
+        if before == 1 {
+            original.push(space?);
+        }
+        for &c in word {
+            original.push(f.glyph(c)?);
+        }
+        if after == 1 {
+            original.push(space?);
+        }
+        let mut run: Vec<shape::Glyph> =
+            original.iter().enumerate().map(|(i, &id)| shape::Glyph { id, cell: i as u16, span: 1 }).collect();
+        shape::shape(shaper, gsub, gdef, &mut run)?;
+        let mut cells = Vec::new();
+        shape::per_cell(&run, &original, &mut cells)?;
+        // The spaces only look on: a rule that changed them is not applied.
+        let n = cells.len();
+        if cells[..before].iter().chain(&cells[n - after..]).any(|c| *c != Shaped::Same) {
+            return None;
+        }
+        let cells = &cells[before..n - after];
+        cells.iter().any(|c| *c != Shaped::Same).then(|| cells.into())
+    }
+
+    /// Glyph `glyph` of the style's face (a ligature's piece), in one cell,
+    /// rasterized on first use.
+    pub fn glyph_id(&mut self, glyph: u16, style: Style) -> Option<GlyphSlot> {
+        let key = GlyphKey::Id(glyph, style as u8);
+        if let Some(s) = self.cache.get(&key) {
+            return *s;
+        }
+        self.glyph_uncached(key)
     }
 
     fn glyph_uncached(&mut self, key: GlyphKey) -> Option<GlyphSlot> {
@@ -818,6 +956,11 @@ impl Fonts {
         let (text_first, style, span) = match key {
             GlyphKey::Char(c, s, span) => (*c, *s, *span),
             GlyphKey::Cluster(t, s, span) => (t.chars().next()?, *s, *span),
+            GlyphKey::Id(g, s) => {
+                // The style's own face, in one cell, as its characters are.
+                let r = self.styles[*s as usize & 3];
+                return self.rasterize_outlines(&[(r, *g, 'x')], 1);
+            }
         };
         let style = [Style::Regular, Style::Bold, Style::Italic, Style::BoldItalic][style as usize & 3];
         let m = self.metrics;
@@ -827,10 +970,12 @@ impl Fonts {
         let emoji = match key {
             GlyphKey::Char(c, _, _) => color::wants_emoji(c.encode_utf8(&mut [0; 4])),
             GlyphKey::Cluster(t, _, _) => color::wants_emoji(t),
+            GlyphKey::Id(..) => false,
         };
         let text: String = match key {
             GlyphKey::Char(c, _, _) => String::from(*c),
             GlyphKey::Cluster(t, _, _) => t.clone(),
+            GlyphKey::Id(..) => return None,
         };
         let mut parts = self.parts(&text, style, Some(emoji));
         let (base_ref, base_glyph, _) = *parts.first()?;
@@ -843,7 +988,7 @@ impl Fonts {
                     let f = &self.faces[base_ref.face as usize];
                     seq::ligature(&f.font, f.index, t).unwrap_or(base_glyph)
                 }
-                GlyphKey::Char(..) => base_glyph,
+                _ => base_glyph,
             };
             match self.rasterize_color(base_ref.face, glyph, span) {
                 Color::Drawn(slot) => return Some(slot),
@@ -855,6 +1000,12 @@ impl Fonts {
                 Color::NoImage => parts = self.parts(&text, style, None),
             }
         }
+        self.rasterize_outlines(&parts, span)
+    }
+
+    /// Draws the outlines of a cluster's parts into `span` cells.
+    fn rasterize_outlines(&mut self, parts: &[(FaceRef, u16, char)], span: u8) -> Option<GlyphSlot> {
+        let m = self.metrics;
         let (base_ref, _, _) = *parts.first()?;
         let room = (m.width * span.max(1) as u32) as f32;
         // Where each part's origin goes (pixels, before fitting), and the

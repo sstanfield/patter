@@ -172,6 +172,11 @@ fn cursor_shapes() {
 }
 
 #[test]
+fn ligatures() {
+    check("ligatures");
+}
+
+#[test]
 fn ui_layer() {
     check("ui_quads");
 }

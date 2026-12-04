@@ -1133,6 +1133,7 @@ fn frame_options(cfg: &Config, scale: f32) -> FrameOptions {
         selection_bg: cfg.colors.selection,
         bold_is_bright: cfg.bold_is_bright,
         font_gamma: cfg.font_gamma,
+        ligatures: cfg.font_ligatures,
         focused: true,
         cursor_on: true,
         ..FrameOptions::default()
@@ -1425,6 +1426,23 @@ mod tests {
         assert!(p.is_empty() && c.wheel_lines == 7.5, "{p:?}");
         let (c, p) = crate::config::Config::from_text("wheel_lines = 0\n");
         assert_eq!((p.len(), c.wheel_lines), (1, 3.0));
+    }
+
+    /// `font_ligatures` (D-149): off unless set, read from the file, and
+    /// a reload turns it on and off (`reload_fonts` takes the frame options
+    /// from the configuration again).
+    #[test]
+    fn ligatures_follow_the_file_and_its_reload() {
+        assert!(!frame_options(&Config::default(), 1.0).ligatures, "off by default");
+        let (on, p) = Config::from_text("font_ligatures = true\n");
+        assert!(p.is_empty() && frame_options(&on, 1.0).ligatures, "{p:?}");
+        let (off, p) = Config::reloaded("font_ligatures = false\n", Some(&on));
+        assert!(p.is_empty() && !frame_options(&off, 2.0).ligatures);
+        let (again, _) = Config::reloaded("font_ligatures = true\n", Some(&off));
+        assert!(frame_options(&again, 2.0).ligatures);
+        // A mistake keeps the value in use.
+        let (kept, p) = Config::reloaded("font_ligatures = 3\n", Some(&again));
+        assert!(!p.is_empty() && kept.font_ligatures);
     }
 
     /// A reload that changes `font_size` moves Cmd/Ctrl+0's size too, and
