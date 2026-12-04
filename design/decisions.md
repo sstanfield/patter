@@ -6,7 +6,7 @@ four reviews done, miniquad taken into the tree and reviewed, rows kept in
 chunks, one thread a pane, pitter's menu, the I/O thread on kqueue and
 epoll, pitter building on the BSDs and illumos, the Later lists cleared;
 the newest section is "The Later lists cleared (2026-12-04)", D-132 to
-D-137).*
+D-138).*
 
 ## Status
 
@@ -33,7 +33,8 @@ D-137).*
 | One thread a pane (D-128) | Done 2026-12-04 | Reading, writing and exit watching shared by every terminal; a pane keeps its parser thread. pitter with 50 panes: 57 threads instead of 205, a third less memory, throughput and key delay level. Its section below |
 | Keys written at once, a wait for what is ready (D-130) | Done 2026-12-04 | `Poller` (kqueue, epoll) in the I/O thread, a turn only for what is ready or marked, keys written by the sender's thread: a flood beside fifty idle panes 121 to 150 MB/s on the Mac, Linux 10% faster, pitter's key delay p90 lower. Its section below |
 | Other Unixes, Windows kept ready (D-131) | Done 2026-12-04 | pitter and every crate it uses build on FreeBSD, NetBSD and illumos; patter and every shared crate on Windows; CI checks both (seconds). Not run there. Its section below |
-| The Later lists cleared (D-132 to D-137) | Done 2026-12-04, awaiting Steve's checks (`try-me.md` section 17) | Every "Later" and "Not done" item Steve picked: pitter's held input, copy mode and find, the cursor style, links cached, the hello deadline, reloads keeping values, stricter files, patter's popups after a reload, the search bar's count and focus, windows fitted, search in one pass, CI's actions by commit. Two pushed back (a child ignoring SIGHUP, submenus) with reasons. Its section below |
+| The Later lists cleared (D-132 to D-137) | Done 2026-12-04, awaiting Steve's checks (`try-me.md` section 17) | Every "Later" and "Not done" item Steve picked: pitter's held input, copy mode and find, the cursor style, links cached, the hello deadline, reloads keeping values, stricter files, patter's popups after a reload, the search bar's count and focus, windows fitted, search in one pass, CI's actions by commit. Two closed by design, off the lists (a child ignoring SIGHUP, submenus). Its section below |
+| A λ prompt for the icon (D-138) | Done 2026-12-04, awaiting Steve's look (`try-me.md` section 17) | macOS's `.icns`, Linux's desktop icons and `install.sh`, X11's window icon (checked under Xvfb); made once and checked in, no generator |
 | pitter's menu, Help and About (D-129) | Built 2026-12-04, awaiting Steve's use | Drawn with characters over the panes, in any terminal: a right click or leader `m`, leader `?`, About from the menu. Its section below; `try-me.md` section 16 |
 
 ### M0 acceptance
@@ -1355,7 +1356,8 @@ the screenshot shows the new color.
 `Info.plist` (identifier `io.github.sstanfield.patter`, minimum macOS 11)
 and `make-app.sh`, which builds `target/release/Patter.app` with the
 stripped binary and an icon drawn by `make-icon.py` (a dark rounded
-square with a prompt; no image checked in), signed ad hoc. An app started
+square with a prompt; no image checked in; since D-138 a λ prompt, the
+icons made once and checked in, the script gone), signed ad hoc. An app started
 from the Dock or the Finder gets `/` as its directory: the shell then
 starts in `$HOME` (`main::start_dir`). `packaging/linux/patter.desktop`
 (category TerminalEmulator, class `patter`). `docs/patter.1` in mdoc,
@@ -2707,7 +2709,8 @@ The application, packaging, CI:
   be started would end the server at a new pane (since D-128 the pane's
   I/O reports it instead: `io::start` returns the error, and the new pane
   fails); a child that ignores
-  SIGHUP is never killed harder (not done, on purpose); the find prompt
+  SIGHUP is never killed harder (closed: by design, off the list; see
+  "Closed by design" in "The Later lists cleared"); the find prompt
   stays open when its pane's window stops being current (done since); a
   paste and the wheel on the alternate screen go to the program in copy
   mode (done since, D-133); a leader equal to a direct chord silently
@@ -2915,7 +2918,7 @@ asked to "look for any other areas to trim". Gone, 2,700 lines of 13,400:
   logo (900 lines of pixels), which patter's window showed. The default
   is `None`, which sets no icon; `Icon` stays, so patter can pass its own
   (the macOS one is drawn by `packaging/macos/make-icon.py`): offered,
-  not done.
+  not done. Done since: D-138.
 - **Kept though unused:** drag and drop, touch, fullscreen, the window's
   position, the IME calls, EGL on X11, libdecor and the fallback
   decorations, every texture format and render pass.
@@ -3783,6 +3786,8 @@ Shift taking it, the status row). Looked at in patter
 
 - The menu has no submenus (patter's has none either) and no entries for
   windows by name; leader `1` to `9` and the status row choose those.
+  Closed: by design, off the list (Steve, 2026-12-04; "Closed by design"
+  in "The Later lists cleared").
 - A terminal narrower than the box cuts its labels; a terminal shorter
   than the menu scrolls it (▲ ▼). Neither was tried by hand. Tried in a
   test since ("The Later lists cleared").
@@ -4041,8 +4046,8 @@ client says hello first thing; one that does not is closed, which ends
 its thread. Test: `protocol.rs`'s
 `a_connection_that_never_says_hello_is_closed`.
 
-**Not done: a child that ignores SIGHUP is not killed harder** (same
-list). Pushed back: closing a pane hangs up its terminal as tmux does,
+**Closed by design: a child that ignores SIGHUP is not killed harder**
+(same list; off every list, Steve agreeing). Closing a pane hangs up its terminal as tmux does,
 and a program that ignores the hang-up (`nohup`, a daemon started from
 the pane) has asked to outlive it. Killing it would be a surprise, and
 tmux does not either.
@@ -4071,8 +4076,9 @@ thing found: keys were cut when only the two blanks before them did not
 fit ("Ctrl+A…" where "Ctrl+A %" fits after one); one blank is enough
 there now. Test: `menu.rs`'s `the_menu_in_a_small_terminal`.
 
-**Not done: submenus and windows by name in the menu** (D-129's list).
-Pushed back: the status row and leader 1 to 9 choose windows; a list of
+**Closed by design: no submenus or windows by name in the menu**
+(D-129's list; off every list, Steve agreeing). The status row and
+leader 1 to 9 choose windows; a list of
 them would make the everyday menu long and change as windows come and
 go.
 
@@ -4145,6 +4151,38 @@ of the line, the same matches (leftmost, none overlapping). Tests in
 line up to 11 over two letters) and
 `a_long_needle_with_a_long_repeated_prefix_is_linear` (fails with the
 naive matcher: its count of comparisons).
+
+**D-138 A λ prompt for the icon, on Linux too** (Steve: "replace the >
+with lambda λ. This is a subtle tie to my shell project"; D-107's offer of
+an X11 window icon taken: "generate the X/wayland icon and knock that
+out"; "pregenerate and get rid of the python"). The icon: on a 1024 grid,
+a rounded square (`#1d222b`, margin 88, corner radius 185); a λ in
+`#e8ecf1`, strokes 64 wide with round ends, its long leg from (322, 376)
+to (470, 656), its short one from (384, 496) to (286, 656); a cursor block
+in `#6cc68c` from (540, 600) to (690, 664). Edges are anti-aliased (each
+pixel takes the share of it the shape covers): the small Linux sizes
+were jagged without. Linux's icons are the same drawing zoomed by
+472/424 about the centre (margin 40), as Linux icons fill more of their
+square. Made once and checked in (the generator, `make-icon.py`, is
+gone: Steve's word; the measures above redraw it):
+- `packaging/macos/patter.icns`, which `make-app.sh` copies (no more
+  Python or `iconutil` in the build).
+- `packaging/linux/icons/hicolor/NxN/apps/patter.png`, 16 to 512, which
+  `packaging/linux/install.sh` installs with the desktop entry, for the
+  user (`$XDG_DATA_HOME`) or into a directory given (`/usr/local/share`).
+  The entry names `Icon=patter` (it named the theme's terminal). Wayland
+  has no request for a window's icon: the compositor takes the entry's,
+  found by the window's app id, `patter`.
+- `crates/patter/icon/patter-{16,32,64}.rgba`, the X11 window's
+  `_NET_WM_ICON` (`WindowConfig::icon`, passed to the copy's
+  `Conf::icon`, whose X11 code was there unused since D-107). Linux only;
+  macOS takes the bundle's.
+Tests: `mq.rs`'s `the_window_icon_is_passed_on`; the copy's `title.rs`
+reads the icon back from the X server with `xprop` (three sizes, every
+pixel); `packaging_and_stamp.rs`'s `the_icons_are_patters_at_every_size`
+and `the_window_icon_is_the_lambda_prompt`. Checked on the Linux machine:
+patter under Xvfb has a 16, 32 and 64 pixel `_NET_WM_ICON` and the class
+`patter`. Not tried: a real desktop showing it (try-me).
 
 **CI's actions by commit** (the third review's list: "actions are pinned
 by tag, not by commit"). A tag or a branch can be moved to other code by

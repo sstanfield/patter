@@ -8,7 +8,9 @@
 //!
 //! While the window is open it also checks what the X11 backend loaded:
 //! not libXi. Upstream needed it to open a window at all, for raw mouse
-//! motion, which this copy does not have (D-107).
+//! motion, which this copy does not have (D-107). And the window's icon
+//! (D-138): `_NET_WM_ICON` holds the three sizes given, read with `xprop`
+//! (skipped without it).
 #![cfg(target_os = "linux")]
 
 use std::process::Command;
@@ -27,6 +29,8 @@ static FOUND_FIRST: AtomicBool = AtomicBool::new(false);
 static FOUND_SECOND: AtomicBool = AtomicBool::new(false);
 static FIRST_GONE: AtomicBool = AtomicBool::new(false);
 static XI_LOADED: AtomicBool = AtomicBool::new(true);
+/// `None`: no `xprop` to read it with.
+static ICON: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 struct Nothing;
 
@@ -67,6 +71,13 @@ fn the_title_changes_while_the_window_is_open() {
         // The window is up, so every library the backend loads is mapped.
         let maps = std::fs::read_to_string("/proc/self/maps").unwrap_or_default();
         XI_LOADED.store(maps.is_empty() || maps.contains("libXi.so"), Ordering::SeqCst);
+        if let Ok(o) = Command::new("xprop")
+            // Numbers, not the picture xprop draws of an icon by default.
+            .args(["-name", FIRST, "-f", "_NET_WM_ICON", "32c", " = $0+\\n", "_NET_WM_ICON"])
+            .output()
+        {
+            *ICON.lock().unwrap() = Some(String::from_utf8_lossy(&o.stdout).into_owned());
+        }
         // From another thread, with the loop waiting: the request wakes it.
         window::set_window_title(SENT);
         FOUND_SECOND.store(wait_named(SECOND, true), Ordering::SeqCst);
@@ -77,6 +88,11 @@ fn the_title_changes_while_the_window_is_open() {
         window_title: String::from(FIRST),
         window_width: 200,
         window_height: 100,
+        icon: Some(miniquad::conf::Icon {
+            small: [0x11; 16 * 16 * 4],
+            medium: [0x22; 32 * 32 * 4],
+            big: [0x33; 64 * 64 * 4],
+        }),
         platform: Platform { blocking_event_loop: true, linux_backend: LinuxBackend::X11Only, ..Default::default() },
         ..Default::default()
     };
@@ -86,4 +102,15 @@ fn the_title_changes_while_the_window_is_open() {
     assert!(FOUND_SECOND.load(Ordering::SeqCst), "the new title is the window's, cleaned of controls");
     assert!(FIRST_GONE.load(Ordering::SeqCst), "no window has the old title");
     assert!(!XI_LOADED.load(Ordering::SeqCst), "the X11 backend loads no libXi");
+    match ICON.lock().unwrap().take() {
+        None => eprintln!("icon not checked: no xprop"),
+        Some(icon) => {
+            // Width, height, then ARGB pixels, for each size in turn.
+            let words: Vec<&str> = icon.split(['=', ',']).skip(1).map(str::trim).collect();
+            assert_eq!(words.len(), 3 * 2 + 16 * 16 + 32 * 32 + 64 * 64, "{}", &icon[..icon.len().min(200)]);
+            assert_eq!(words[..3], ["16", "16", &(0x11111111u32).to_string()]);
+            let big = 2 + 16 * 16 + 2 + 32 * 32;
+            assert_eq!(words[big..big + 3], ["64", "64", &(0x33333333u32).to_string()]);
+        }
+    }
 }

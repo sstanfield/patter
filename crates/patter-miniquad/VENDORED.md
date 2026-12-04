@@ -52,7 +52,8 @@ Kept short; the commits and `design/decisions.md` have the detail.
   motion (X11 no longer loads libXi; Wayland binds neither pointer
   constraints nor relative pointers).
 - miniquad's logo is gone: `Conf::icon` defaults to `None`, which sets no
-  icon (`Icon` stays, for a window that passes its own).
+  icon (`Icon` stays, for a window that passes its own: patter does,
+  D-138).
 - `EventHandler::window_focus_event` in place of the "minimized" and
   "restored" events, which were focus; a keyboard grab is no change of
   focus (D-108).

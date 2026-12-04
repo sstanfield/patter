@@ -51,10 +51,16 @@ camera, the microphone, controlling other applications (`osascript`), your
 contacts and calendars, the Desktop, Documents and Downloads folders. The
 question macOS shows names patter, since the program asks through it.
 
-**Linux desktop entry.** Copy `packaging/linux/patter.desktop` to
-`~/.local/share/applications/` (with `patter` on your `PATH`) to start
-patter from the desktop's launcher. Its menu also has **New pitter
-Session** (`patter -e pitter`; pitter must be on your `PATH`).
+**Linux desktop entry and icon.** `packaging/linux/install.sh` installs
+the desktop entry and patter's icon (16 to 512 pixels) for you, in
+`~/.local/share` (`$XDG_DATA_HOME`); `sudo packaging/linux/install.sh
+/usr/local/share` installs them for everyone. With `patter` on your
+`PATH`, the launcher then starts patter and shows its icon for its
+windows (on Wayland it finds it through the entry: the window's app id is
+`patter`; on X11 the window carries the icon too). With `-c` the class
+or app id changes and the desktop no longer matches the window to the
+entry. The entry's menu also has **New pitter Session** (`patter -e
+pitter`; pitter must be on your `PATH`).
 
 **pitter**, the multiplexer (section 11): `cargo build --release -p
 pitter`, then copy `target/release/pitter` onto your `PATH`. `Patter.app`

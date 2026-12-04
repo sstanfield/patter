@@ -998,6 +998,14 @@ In patter:
 - [ ] Open About, then make the window small and big again: the window
       stays inside, its title says "(scroll for more)" only while small.
 
+The icon (D-138):
+
+- [ ] `packaging/macos/make-app.sh`, then the new Patter.app in the
+      Finder and the Dock: a λ and the green cursor, not `>`.
+- [ ] Linux: `packaging/linux/install.sh`, then patter in the launcher
+      (X11 and Wayland, e.g. sway or GNOME): the λ icon in the launcher,
+      and on the window in the task bar or switcher (Alt+Tab).
+
 ## What to send back
 
 For each problem: the item, what happened, and the output of

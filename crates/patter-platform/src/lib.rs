@@ -61,6 +61,21 @@ pub struct WindowConfig {
     /// X11: the window class (instance and class name); Wayland: the app
     /// id. Desktop entries match windows by it (`StartupWMClass`).
     pub class: String,
+    /// X11: the window's icon (`_NET_WM_ICON`). Wayland has no request for
+    /// one: the compositor takes the icon of the desktop entry whose name
+    /// is the app id (`class`). macOS: the bundle's.
+    pub icon: Option<WindowIcon>,
+}
+
+/// A window icon in three sizes, rows of RGBA pixels.
+#[derive(Clone, Copy, Debug)]
+pub struct WindowIcon {
+    /// 16 by 16 pixels.
+    pub small: &'static [u8],
+    /// 32 by 32.
+    pub medium: &'static [u8],
+    /// 64 by 64.
+    pub big: &'static [u8],
 }
 
 impl Default for WindowConfig {
@@ -72,6 +87,7 @@ impl Default for WindowConfig {
             wayland: false,
             blocking: None,
             class: String::from("patter"),
+            icon: None,
         }
     }
 }

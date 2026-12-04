@@ -21,15 +21,8 @@ for bin in patter pitter; do
 done
 cp docs/patter.1 docs/pitter.1 "$app/Contents/Resources/man/man1/"
 sed "s/@VERSION@/$version/g" packaging/macos/Info.plist > "$app/Contents/Info.plist"
-# The icon: drawn by make-icon.py at every size an .icns wants.
-set_dir=$(mktemp -d)/patter.iconset
-mkdir -p "$set_dir"
-for n in 16 32 128 256 512; do
-    python3 packaging/macos/make-icon.py "$n" "$set_dir/icon_${n}x${n}.png"
-    python3 packaging/macos/make-icon.py "$((n * 2))" "$set_dir/icon_${n}x${n}@2x.png"
-done
-iconutil -c icns "$set_dir" -o "$app/Contents/Resources/patter.icns"
-rm -rf "$(dirname "$set_dir")"
+# The icon (made once; how it is drawn: decisions, D-138).
+cp packaging/macos/patter.icns "$app/Contents/Resources/patter.icns"
 # Signs "$1" ad hoc; what codesign says is shown only if it fails (it
 # reports every signature it replaces).
 sign() {

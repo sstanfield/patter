@@ -209,3 +209,48 @@ fn a_failed_signing_is_not_silent() {
         assert!(!line.contains("/dev/null"), "what codesign says is thrown away: {line}");
     }
 }
+
+/// D-138: the icons are there at every size the desktop entry and the
+/// bundle use, the entry names patter's own (it named the theme's
+/// terminal), and the bundle copies its `.icns`. A PNG's width and height
+/// are bytes 16 to 24.
+#[test]
+fn the_icons_are_patters_at_every_size() {
+    let root = workspace();
+    let entry = std::fs::read_to_string(root.join("packaging/linux/patter.desktop")).unwrap();
+    assert!(entry.lines().any(|l| l == "Icon=patter"), "the entry names patter's icon");
+    for n in [16u32, 24, 32, 48, 64, 128, 256, 512] {
+        let path = root.join(format!("packaging/linux/icons/hicolor/{n}x{n}/apps/patter.png"));
+        let png = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n", "{}", path.display());
+        let size = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());
+        assert_eq!((size(16), size(20)), (n, n), "{}", path.display());
+    }
+    let icns = std::fs::read(root.join("packaging/macos/patter.icns")).unwrap();
+    assert_eq!(&icns[..4], b"icns");
+    let script = std::fs::read_to_string(root.join("packaging/macos/make-app.sh")).unwrap();
+    assert!(script.contains("cp packaging/macos/patter.icns \"$app/Contents/Resources/patter.icns\""));
+    let install = std::fs::read_to_string(root.join("packaging/linux/install.sh")).unwrap();
+    assert!(install.contains("icons/hicolor") && install.contains("patter.desktop"));
+}
+
+/// D-138: X11's window icon, rows of RGBA at 16, 32 and 64 pixels: clear
+/// outside the rounded square, the dark square inside, the λ light and the
+/// cursor green where they are drawn.
+#[test]
+fn the_window_icon_is_the_lambda_prompt() {
+    for n in [16usize, 32, 64] {
+        let px = std::fs::read(workspace().join(format!("crates/patter/icon/patter-{n}.rgba"))).unwrap();
+        assert_eq!(px.len(), n * n * 4, "{n}");
+        let at = |x: f32, y: f32| {
+            let (x, y) = ((x * n as f32) as usize, (y * n as f32) as usize);
+            let i = (y * n + x) * 4;
+            [px[i], px[i + 1], px[i + 2], px[i + 3]]
+        };
+        assert_eq!(at(0.0, 0.0)[3], 0, "{n}: a corner is clear");
+        assert_eq!(at(0.5, 0.15), [0x1d, 0x22, 0x2b, 255], "{n}: the square");
+        assert!(at(0.33, 0.56)[..3].iter().all(|&c| c > 0xb0), "{n}: the λ's long leg: {:?}", at(0.33, 0.56));
+        let cursor = at(0.6, 0.63);
+        assert!(cursor[1] > cursor[0] + 30 && cursor[1] > cursor[2], "{n}: the cursor: {cursor:?}");
+    }
+}

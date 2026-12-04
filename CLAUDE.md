@@ -44,7 +44,11 @@ what he has not pushed yet.
   pane, section 16 pitter's menu, section 17 the Later lists cleared). His reports come back as bug fixes; record each in
   `design/decisions.md` next to the decision it touches. He uses patter
   and pitter daily on the Mac.
-- **Versions:** patter 0.5.20, pitter 0.7.7 (each has its own; see "Rules").
+- **Versions:** patter 0.5.21, pitter 0.7.7 (each has its own; see "Rules").
+- **A λ prompt for the icon** (2026-12-04, D-138): macOS's `.icns`,
+  Linux's desktop icons with `packaging/linux/install.sh`, and X11's
+  window icon (Wayland finds it by the app id), all made once and
+  checked in.
 - **The Later lists cleared** (2026-12-04, D-132 to D-137, "The Later
   lists cleared" in `design/decisions.md`): Steve chose from every
   "Later" and "Not done" list. pitter: held input given up after a
@@ -56,8 +60,8 @@ what he has not pushed yet.
   follow a reload, the search bar's count and a click on the terminal
   giving the keys back, windows as wide as their text and fitted on a
   resize. The core's search in one pass (KMP); CI's actions by commit.
-  Pushed back: killing a child that ignores SIGHUP (tmux does not
-  either), submenus in pitter's menu. What nobody chose stays on its
+  Closed by design and off the lists: killing a child that ignores
+  SIGHUP (tmux does not either), submenus in pitter's menu. What nobody chose stays on its
   list.
 - **Other systems** (2026-12-04, D-131, "Other Unixes, and Windows kept
   ready" in `design/decisions.md`): pitter and its crates build on
@@ -210,7 +214,7 @@ what he has not pushed yet.
 | `docs/manual.md` | The user manual: building, options, configuration, keyboard, mouse and clipboard, fonts, platforms; section 11 is pitter |
 | `docs/patter.1`, `docs/pitter.1` | The man pages (`mandoc -T lint` clean) |
 | `docs/pitter-themes` | Color themes for `pitter.conf`'s `include` (in the source tree, not in the bundle) |
-| `packaging` | `macos/make-app.sh` (`Patter.app` with pitter and the man pages), `macos/Info.plist`, `linux/patter.desktop` |
+| `packaging` | `macos/make-app.sh` (`Patter.app` with pitter and the man pages), `macos/Info.plist`, `macos/patter.icns`, `linux/patter.desktop`, `linux/icons` (hicolor PNGs) and `linux/install.sh` (both installed for a user or everyone). The icons are made once and checked in; D-138 has the drawing's measures. X11's window icon is `crates/patter/icon/*.rgba` |
 | `try-me.md` | What Steve checks by hand, by milestone |
 | `tf-updates.md` | What patter needs from Turbo Ferret (T-n) and miniquad (M-n) |
 | `PLAN.md` | The brief |

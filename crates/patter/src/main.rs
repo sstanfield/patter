@@ -26,6 +26,23 @@ fn fail(msg: impl std::fmt::Display) -> ! {
     std::process::exit(1);
 }
 
+/// The window's icon on X11 (D-138): the λ prompt at 16, 32 and 64 pixels,
+/// as the Linux desktop icons draw it (`packaging/linux/icons`). macOS
+/// takes the bundle's; Wayland the desktop entry's.
+#[cfg(target_os = "linux")]
+fn window_icon() -> Option<patter_platform::WindowIcon> {
+    Some(patter_platform::WindowIcon {
+        small: include_bytes!("../icon/patter-16.rgba"),
+        medium: include_bytes!("../icon/patter-32.rgba"),
+        big: include_bytes!("../icon/patter-64.rgba"),
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn window_icon() -> Option<patter_platform::WindowIcon> {
+    None
+}
+
 fn main() {
     let cli = cli::parse(std::env::args_os().skip(1)).unwrap_or_else(|e| fail(e));
     if cli.help {
@@ -106,7 +123,15 @@ fn main() {
         _ => cfg.backend == config::Backend::Wayland,
     };
     let class = cli.class.clone().unwrap_or_else(|| String::from("patter"));
-    let window = WindowConfig { title: title.clone(), width: win_w, height: win_h, wayland, blocking, class };
+    let window = WindowConfig {
+        title: title.clone(),
+        width: win_w,
+        height: win_h,
+        wayland,
+        blocking,
+        class,
+        icon: window_icon(),
+    };
     let about = about::Fixed { miniquad: cfg!(target_os = "linux"), term: term_name, program: pc.program.clone() };
     let setup = app::Setup {
         cfg,

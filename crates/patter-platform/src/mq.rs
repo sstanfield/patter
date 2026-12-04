@@ -6,7 +6,7 @@ use miniquad::{EventHandler, KeyCode as MqKey, KeyMods};
 
 use crate::{
     App, Clipboard, ClipboardKind, CursorIcon, Gpu, KeyCode, MemoryClipboard, Mods, MouseButton, Platform,
-    PlatformEvent, Waker, WindowConfig,
+    PlatformEvent, Waker, WindowConfig, WindowIcon,
 };
 
 /// Whether the event loop waits for events and wakes, unless told
@@ -42,9 +42,20 @@ fn mq_conf(cfg: &WindowConfig) -> Conf {
         window_height: cfg.height as i32,
         high_dpi: true,
         window_resizable: true,
+        icon: cfg.icon.as_ref().and_then(mq_icon),
         platform,
         ..Default::default()
     }
+}
+
+/// miniquad's icon for `icon`; `None` if a size has the wrong number of
+/// bytes (no icon rather than a panic).
+fn mq_icon(icon: &WindowIcon) -> Option<miniquad::conf::Icon> {
+    Some(miniquad::conf::Icon {
+        small: icon.small.try_into().ok()?,
+        medium: icon.medium.try_into().ok()?,
+        big: icon.big.try_into().ok()?,
+    })
 }
 
 /// Opens the window and runs until it closes. `make` builds the application
@@ -493,6 +504,22 @@ mod tests {
         assert_eq!(mq_conf(&cfg).platform.linux_wm_class, "patter");
         let cfg = WindowConfig { class: "work".into(), ..WindowConfig::default() };
         assert_eq!(mq_conf(&cfg).platform.linux_wm_class, "work");
+    }
+
+    /// The window's icon reaches miniquad (it set none: D-107); one of the
+    /// wrong size is no icon, not a panic.
+    #[test]
+    fn the_window_icon_is_passed_on() {
+        static SMALL: [u8; 16 * 16 * 4] = [1; 16 * 16 * 4];
+        static MEDIUM: [u8; 32 * 32 * 4] = [2; 32 * 32 * 4];
+        static BIG: [u8; 64 * 64 * 4] = [3; 64 * 64 * 4];
+        assert!(mq_conf(&WindowConfig::default()).icon.is_none());
+        let icon = WindowIcon { small: &SMALL, medium: &MEDIUM, big: &BIG };
+        let conf = mq_conf(&WindowConfig { icon: Some(icon), ..WindowConfig::default() });
+        let got = conf.icon.expect("an icon");
+        assert_eq!((got.small[0], got.medium[0], got.big[0]), (1, 2, 3));
+        let short = WindowIcon { big: &MEDIUM, ..icon };
+        assert!(mq_conf(&WindowConfig { icon: Some(short), ..WindowConfig::default() }).icon.is_none());
     }
 
     /// Records events; uses keypad keys (as the terminal does in keypad
