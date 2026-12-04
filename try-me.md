@@ -608,6 +608,17 @@ After the review of the copy (2026-12-03, D-111 to D-122), on X11:
       plain '; with a Compose key (`setxkbmap -option compose:ralt`),
       Compose o c types ©. Shells, vim and fish all get the composed
       character.
+- [ ] (new, D-126) Copy something big in patter (`seq 3000000`, 23 MB, select
+      all, Ctrl+Shift+C) and paste it in a browser's text box or
+      another terminal: all of it arrives (it was refused over about
+      16 MB, sent in pieces now). Select a very large text in a browser
+      and middle-click in patter: it is pasted (it was nothing).
+- [ ] (new, D-126) With patter open, change the desktop's scale (or
+      `echo 'Xft.dpi: 192' | xrdb -merge`, then `xrdb -merge` back with
+      your old value): patter's text grows or shrinks with it, the grid
+      recomputed, without restarting.
+- [ ] (new, D-126) About (right click, About) says X11 on X11, and
+      Wayland under `PATTER_BACKEND=wayland` on a Wayland desktop.
 
 ## 12. pitter, the multiplexer (P3 to P7, new)
 

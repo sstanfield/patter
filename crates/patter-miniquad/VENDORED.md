@@ -78,4 +78,9 @@ Kept short; the commits and `design/decisions.md` have the detail.
   comment and the crate denies blocks without one; an `unsafe fn`'s body
   works under the function's contract (`unsafe_op_in_unsafe_fn` is
   allowed, D-122). The Wayland protocol tables are plain statics, not
-  `static mut`.
+  `static mut`. Upstream's allowed lints are gone.
+- The review's Later list (D-123 to D-126): draws, textures and render
+  passes checked in the GL layer, with `try_new_render_pass`; on
+  Wayland `set_window_size` and the wheel in notches (seat at 8); on X11
+  big selections sent in pieces, refused windows and contexts as
+  errors, and the scale following `Xft.dpi`.

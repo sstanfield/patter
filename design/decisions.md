@@ -3094,8 +3094,8 @@ hostile, and the read ran on the event thread:
 - As owner: `TARGETS` is answered (ICCCM 2.6.2; programs that ask it
   first saw an empty clipboard after a copy in patter), with
   `UTF8_STRING`, `text/plain;charset=utf-8`, `TEXT` and `STRING`. A
-  text too big for one request is refused; it was "given" in a property
-  that was not there. patter's own clipboard is read without the server.
+  text too big for one request was refused; it had been "given" in a
+  property that was not there. Since D-126 it is sent in pieces. patter's own clipboard is read without the server.
 - The clipboard has its own lock (it shared the display's, which every
   `window::*` call takes), and is dropped before the connection closes.
 - In patter: when the clipboard gives no text, a paste gives nothing. Its
@@ -3298,6 +3298,42 @@ border. A touch now belongs to the window it went down on, by its id.
 Touch is tested against the played compositor only: headless sway has
 no touch device.
 
+**D-126 X11: big selections in pieces, refusals as errors, the scale
+followed, the window system as the window says** (2026-12-03, the
+review's Later list).
+- **A clipboard too big for one request is sent by INCR** (ICCCM
+  2.7.2), from the event loop and never blocking it: pieces of at most
+  1 MiB, each written when the asker deletes the property; an asker
+  that takes no piece for 5 s is dropped with what it held, and at most
+  8 transfers run at once. The text is shared between them (`Arc<str>`).
+  A property change no longer draws a frame.
+- **A PRIMARY sent by INCR is read** (`x11_primary.rs`): 300 ms for the
+  answer and for each piece, 5 s and 64 MiB in all; one property may
+  now be up to 64 MiB as well (it was about 3 MiB).
+- **A window or GLX context the server refuses is an error**, not a
+  panic: X errors are watched around those requests
+  (`watch_errors`/`watched_error`, for that display only, with an
+  `XSync`), the window is destroyed, and EGL is tried after GLX as at
+  start-up (D-113); an EGL surface or make-current that fails is an
+  error with what was made cleaned up. libGL and libEGL stay loaded
+  while the display is open: Xlib runs GLX's close hook from libGL at
+  `XCloseDisplay`, and unloading it first was a crash.
+- **The scale follows `Xft.dpi`** while the window is open: the window
+  listens to the root window's `RESOURCE_MANAGER`, reads `Xft.dpi` from
+  the property as it is now (Xlib's copy is from when the display was
+  opened), and with `high_dpi` sends a resize at the new scale, from
+  which patter recomputes the font.
+- **About names the window system the window is on**
+  (`Platform::window_system`), not the environment's guess (which said
+  Wayland when `WAYLAND_DISPLAY` named no compositor and the window had
+  fallen back to X11). `--version` never named one.
+
+Tests (each failed on Linux before its fix): the copy's
+`clipboard_big.rs` (20 MiB read piece by piece beside an asker that
+stops), `window_refused.rs`, `glx_context_refused.rs` (Mesa's
+`MESA_GL_VERSION_OVERRIDE=2.0`), `xft_dpi.rs`; patter-platform's
+`primary_sent_in_pieces_is_read_whole` and `tests/window_system.rs`.
+
 ### Fixed besides, by area
 
 **The OpenGL layer.** A clear obeyed the last pipeline's color and depth
@@ -3374,26 +3410,27 @@ there was one.
   data is not its width by its height still panics (the software
   renderer panics too; patter's own sizes are right); applying or
   deleting a deleted pipeline, and deleting a shader twice, panic.
-- X11: no input method (XIM; compose and dead keys work, D-121);
-  sending a big clipboard in pieces; a PRIMARY sent by INCR is refused
-  after its owner was told to start (the owner waits for its timeout);
-  `create_window`'s check cannot fire; a GLX context that cannot be
-  made after the window exists is still a panic; `--version` and About
-  name the window system from the environment, before a window says.
+- X11 (the first list's items done, D-126): no input method (XIM;
+  compose and dead keys work, D-121). PRIMARY's owner side still
+  refuses a selection over 192 KiB (patter keeps it for its own
+  pastes), and a PRIMARY read given up part way leaves its owner to its
+  own timeout (INCR has no way to say stop). An EGL surface that cannot
+  be made has no test: nothing found makes Mesa refuse one. One run of
+  the whole suite hung in `clipboard_silent_owner` once, beside two
+  crashing tests that are fixed; it has not come back since.
 - Wayland (the size asked for and the wheel done, D-124, D-125): no
   input method (text-input v3). Touch has not met a real compositor
   (headless sway has no touch device), and the wheel has not met one
   either (no tool scrolls on it): both rest on the played compositor.
   The wheel over a decoration still goes to the application. The seat
   is not bound at 9 (`axis_relative_direction`).
-- X11 follows no change of `Xft.dpi` while the window is open (one scale
-  for its life).
-- The copy: upstream's own five allowed lints remain, chiefly
-  `missing_safety_doc` on seventeen public `unsafe fn`s of the GL layer
-  and the Xlib helpers, and `identity_op` and `collapsible_if`.
+- The copy passes patter's lints with none allowed but
+  `unsafe_op_in_unsafe_fn` (D-122): upstream's five are gone, its
+  public `unsafe fn`s have their Safety sections.
 - M-4 (a scale event) is closed as not needed: patter's `Resize` comes
   with every change of scale (the Wayland backend always sends one; the
-  F10 test checks it), and X11 has one scale for a window's life.
+  F10 test checks it), and X11 sends one when `Xft.dpi` changes
+  (D-126).
 
 ### Wayland: the findings and what became of them
 
@@ -3626,7 +3663,8 @@ Looked at and left (with reasons):
 - If `$DISPLAY` is set but X11 fails and miniquad falls back to Wayland,
   the backend still assumes X11's key/text order. Rare; noted.
 - Reading an INCR (very large) PRIMARY selection from another program is
-  not done; patter gets nothing rather than part of it.
+  not done; patter gets nothing rather than part of it. (Done since
+  D-126.)
 - The child closes inherited descriptors up to 65536 when no faster way
   exists (musl, macOS); a raised limit beyond that is not covered.
 - A HiDPI Linux start resizes the PTY twice; harmless.

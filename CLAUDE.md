@@ -26,8 +26,8 @@ test, are in `design/escape-sequences.md`.
 ## Where things stand (picking up after a break)
 
 Last updated 2026-12-03 (the review of the copy of miniquad, finished:
-Wayland on a real compositor; before that miniquad taken into the tree,
-and the fourth review). Steve pushes; commit locally, never push (give
+Wayland on a real compositor, then its Later list; before that miniquad
+taken into the tree, and the fourth review). Steve pushes; commit locally, never push (give
 him the command if asked). Run `git log --oneline origin/main..` to see
 what he has not pushed yet.
 
@@ -37,7 +37,7 @@ what he has not pushed yet.
   changed). His reports come back as bug fixes; record each in
   `design/decisions.md` next to the decision it touches. He uses patter
   and pitter daily on the Mac.
-- **Versions:** patter 0.5.6, pitter 0.6.2 (each has its own; see "Rules").
+- **Versions:** patter 0.5.11, pitter 0.6.2 (each has its own; see "Rules").
 - **miniquad is patter's own now, and reviewed** (2026-12-03). Taken into
   the tree as `crates/patter-miniquad` (D-102 to D-110, "miniquad in the
   tree" in `design/decisions.md`): miniquad 0.4.11 cut down to X11 and
@@ -51,10 +51,15 @@ what he has not pushed yet.
   Dead keys and Compose work on both (D-121). Both loops wait by default
   (idle CPU 0, D-105, D-120). Every `unsafe` block has its comment
   (denied otherwise), and the crate is on edition 2024 (D-122). The
-  tf-updates M-n items are all closed. Its "Later" list has what was
-  seen and not done: Wayland's `set_window_size` and wheel unit, input
-  methods, upstream's five allowed lints. Steve has not used X11's
-  changes by hand yet (try-me section 11).
+  tf-updates M-n items are all closed. Its "Later" list was then taken
+  up the same day (D-123 to D-126): the GL layer checks what it was
+  trusted with, Wayland takes a size asked for and counts wheel notches,
+  X11 sends and reads big selections in pieces, follows `Xft.dpi`, and
+  makes refused windows and contexts errors; no lint is allowed in the
+  copy but `unsafe_op_in_unsafe_fn`. Left on it: input methods (XIM,
+  text-input v3; Steve was told what each takes, not asked for yet),
+  and small items. Steve has not used X11's changes by hand yet
+  (try-me section 11).
 - **Wayland is tested under a real compositor** now (sway and weston are on
   the Linux machine): `tests/wayland.rs` starts a headless sway itself and
   runs in CI. To drive patter there by hand, the Linux machine has

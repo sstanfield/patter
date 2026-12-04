@@ -531,9 +531,9 @@ the licences (MIT OR Apache-2.0) are beside it. The only dependency is
 
 What differs from the rest of the workspace:
 
-- **Lints:** `lib.rs` allows the five that upstream allowed itself
-  (chiefly `missing_safety_doc` on public `unsafe fn`s). The review's
-  list of debts is paid; do not start another.
+- **Lints:** none allowed but `unsafe_op_in_unsafe_fn` (below):
+  upstream's own are gone, and a public `unsafe fn` has a `# Safety`
+  section. Do not start a list of allowed lints again.
 - **`unsafe`:** every block has its `// SAFETY:` comment, and
   `clippy::undocumented_unsafe_blocks` is denied, as in the other crates
   with `unsafe`. Unlike them, `unsafe_op_in_unsafe_fn` is allowed: an
