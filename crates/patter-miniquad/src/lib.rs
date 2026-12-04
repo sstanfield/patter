@@ -57,9 +57,10 @@ impl<T> ResourceManager<T> {
         self.resources.get(&id)
     }
 
-    pub fn remove(&mut self, id: usize) -> T {
-        // Let it crash if the resource is not found
-        self.resources.remove(&id).unwrap()
+    /// The resource `id`, taken out; `None` if it was removed already
+    /// (upstream panicked).
+    pub fn remove(&mut self, id: usize) -> Option<T> {
+        self.resources.remove(&id)
     }
 }
 

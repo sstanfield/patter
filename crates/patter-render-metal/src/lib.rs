@@ -621,14 +621,16 @@ fn draw(enc: &Encoder, instances: usize) {
 /// Copies tightly packed `data` into a region of `texture`.
 fn replace(texture: &Texture, x: u32, y: u32, w: u32, h: u32, bytes_per_pixel: usize, data: &[u8]) {
     let row = w as usize * bytes_per_pixel;
-    if w == 0 || h == 0 || data.len() < row * h as usize {
+    // Data that is not the region's size is not written, as in the soft
+    // renderer.
+    if w == 0 || h == 0 || data.len() != row * h as usize {
         return;
     }
     let region = MTLRegion {
         origin: MTLOrigin { x: x as usize, y: y as usize, z: 0 },
         size: MTLSize { width: w as usize, height: h as usize, depth: 1 },
     };
-    // SAFETY: `data` holds `h` rows of `row` bytes (checked above); callers
+    // SAFETY: `data` is `h` rows of `row` bytes (checked above); callers
     // check the region lies inside the texture, whose format has
     // `bytes_per_pixel` bytes per pixel. (What the GPU sees of a texel a
     // frame in flight also reads: dirty regions rewrite such texels with the

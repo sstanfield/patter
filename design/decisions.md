@@ -3448,6 +3448,7 @@ there was one.
   data is not its width by its height still panics (the software
   renderer panics too; patter's own sizes are right); applying or
   deleting a deleted pipeline, and deleting a shader twice, panic.
+  Done since: D-151.
 - X11 (the first list's items done, D-126): no input method (XIM;
   compose and dead keys work, D-121). PRIMARY's owner side still
   refuses a selection over 192 KiB (patter keeps it for its own
@@ -4860,3 +4861,32 @@ Second run: one failure left, on both runners.
     `Step::Quiet` (`--quiet MS`: process output until none arrives for that
     long) and the test waits for vim to stop drawing. Local vim draws in
     the other order, so this one cannot be made to fail here; CI is the test.
+
+## The last of the lists (2026-12-04, at Steve's word)
+
+Steve on what was left: input methods on Linux, Wayland's if it is not a
+heavy lift and adds nothing ("if someone needs it their agents can add
+it or they can open an issue"); the launcher's allow-list ("I don't
+really use the term links much and would prefer them not to be an
+attack vector"); atlas pages drawn apart documented and left; a packed
+form for old rows if it is not a huge lift and costs no speed; the copy's
+OpenGL misuse fixed "just for completeness"; Wayland's notes fixed where
+they are bugs.
+
+**D-151 Misuse of the OpenGL layer does nothing.** What patter never does
+but a caller could panicked in the copy: an update whose data is not the
+part's size, or whose part is outside the texture; applying, drawing with
+or deleting a deleted pipeline, and drawing or binding with none;
+deleting a shader, a buffer or a render pass twice; writing, measuring
+or binding a deleted buffer, an index buffer written with indices of
+another size or past its end; beginning or ending a deleted pass. Each
+now does nothing (a line on stderr in debug builds), as D-123's checks
+do: `ResourceManager::remove` gives an `Option`. A texture's id is
+still not generational: deleting a texture twice after its place was
+given to another deletes that one (patter deletes each once).
+The software renderer skipped nothing either: an atlas update whose data
+is not its region's size sliced past it; it is not written now, and
+Metal, which skipped short data, skips any other size too. Tests:
+`patter-miniquad/tests/misuse.rs` (under Xvfb),
+`patter-render-soft`'s `an_atlas_update_of_the_wrong_size_is_not_written`.
+

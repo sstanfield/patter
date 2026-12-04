@@ -487,15 +487,18 @@ impl Texture {
         let inside = |offset: i32, length: i32, whole: u32| {
             offset >= 0 && length >= 0 && i64::from(offset) + i64::from(length) <= i64::from(whole)
         };
-        assert!(
-            inside(x_offset, width, self.params.width) && inside(y_offset, height, self.params.height),
-            "texture_update_part: the part is not inside the texture"
-        );
-        assert_eq!(
-            self.size(width as u32, height as u32),
-            Some(source.len()),
-            "texture_update_part: the data is not the part's size"
-        );
+        // Neither is done (a line on stderr in debug builds); upstream
+        // panicked.
+        if !(inside(x_offset, width, self.params.width) && inside(y_offset, height, self.params.height)) {
+            #[cfg(debug_assertions)]
+            eprintln!("miniquad: a texture update outside the texture is not done");
+            return;
+        }
+        if self.size(width as u32, height as u32) != Some(source.len()) {
+            #[cfg(debug_assertions)]
+            eprintln!("miniquad: a texture update whose data is not the part's size is not done");
+            return;
+        }
         let raw = self
             .raw
             .texture()
@@ -855,6 +858,11 @@ pub fn load_shader(shader_type: GLenum, source: &str) -> Result<GLuint, ShaderEr
 impl GlContext {
     /// Whether `pipeline`'s shader was deleted: such a pipeline does
     /// nothing (`delete_shader`).
+    /// The pipeline applied last, if there is one and it was not deleted.
+    fn current_pipeline(&self) -> Option<&PipelineInternal> {
+        self.pipelines.get(self.cache.cur_pipeline?.0)
+    }
+
     fn orphaned(&self, pipeline: &PipelineInternal) -> bool {
         self.shaders.get(pipeline.shader.0).is_none()
     }
@@ -1112,14 +1120,16 @@ impl RenderingBackend for GlContext {
     /// with one of them current return at once: `orphaned`); they are
     /// deleted as any pipeline is. Upstream left them too, and applying one
     /// panicked.
+    /// A shader deleted already is left alone (upstream panicked).
     fn delete_shader(&mut self, program: ShaderId) {
+        let Some(shader) = self.shaders.remove(program.0) else { return };
         // SAFETY: the context's contract (top of the file); a name only.
         // (A program in use is deleted when it no longer is; no draw uses
         // it meanwhile, as above.)
-        unsafe { glDeleteProgram(self.shaders[program.0].program) };
-        self.shaders.remove(program.0);
+        unsafe { glDeleteProgram(shader.program) };
     }
 
+    /// A pipeline deleted already is left alone (upstream panicked).
     fn delete_pipeline(&mut self, pipeline: Pipeline) {
         if self.cache.cur_pipeline == Some(pipeline) {
             self.cache.cur_pipeline = None;
@@ -1334,7 +1344,7 @@ impl RenderingBackend for GlContext {
             // Back to what was bound: a pass made while another is being
             // drawn must not send the rest of that one to the window.
             let bound = match self.cache.cur_pass {
-                Some(pass) => self.passes[pass.0].gl_fb,
+                Some(pass) => self.passes.get(pass.0).map_or(self.default_framebuffer, |p| p.gl_fb),
                 None => self.default_framebuffer,
             };
             glBindFramebuffer(GL_FRAMEBUFFER, bound);
@@ -1359,7 +1369,8 @@ impl RenderingBackend for GlContext {
     fn delete_render_pass(&mut self, render_pass: RenderPass) {
         let pass_id = render_pass.0;
 
-        let render_pass = self.passes.remove(pass_id);
+        // Deleted already: left alone (upstream panicked).
+        let Some(render_pass) = self.passes.remove(pass_id) else { return };
         if self.cache.cur_pass.is_some_and(|p| p.0 == pass_id) {
             self.cache.cur_pass = None;
         }
@@ -1477,8 +1488,16 @@ impl RenderingBackend for GlContext {
     }
 
     fn apply_pipeline(&mut self, pipeline: &Pipeline) {
+        // A deleted pipeline: none is current, and what needs one does
+        // nothing (upstream panicked).
+        let Some(internal) = self.pipelines.get(pipeline.0) else {
+            #[cfg(debug_assertions)]
+            eprintln!("miniquad: a deleted pipeline is not applied");
+            self.cache.cur_pipeline = None;
+            return;
+        };
         self.cache.cur_pipeline = Some(*pipeline);
-        if self.orphaned(&self.pipelines[pipeline.0]) {
+        if self.orphaned(internal) {
             // Nothing to apply; the draws that follow do nothing
             // (`delete_shader`).
             return;
@@ -1588,16 +1607,22 @@ impl RenderingBackend for GlContext {
             _ => panic!("buffer_update expects BufferSource::slice"),
         };
         debug_assert!(data.is_slice);
-        let buffer = &self.buffers[id.0];
-
-        if matches!(buffer.buffer_type, BufferType::IndexBuffer) {
-            assert!(buffer.index_type.is_some());
-            assert!(data.element_size as u32 == buffer.index_type.unwrap());
+        // A deleted buffer, indices of another size than the buffer's, or
+        // more than it holds: not written (a line on stderr in debug
+        // builds; upstream panicked).
+        let Some(buffer) = self.buffers.get(id.0) else {
+            #[cfg(debug_assertions)]
+            eprintln!("miniquad: a deleted buffer is not written");
+            return;
         };
-
         let size = data.size;
-
-        assert!(size <= buffer.size);
+        let index_fits = !matches!(buffer.buffer_type, BufferType::IndexBuffer)
+            || buffer.index_type == Some(data.element_size as u32);
+        if !index_fits || size > buffer.size {
+            #[cfg(debug_assertions)]
+            eprintln!("miniquad: a buffer update of the wrong kind or size is not done");
+            return;
+        }
 
         let gl_target = gl_buffer_target(&buffer.buffer_type);
         self.cache.store_buffer_binding(gl_target);
@@ -1621,7 +1646,8 @@ impl RenderingBackend for GlContext {
 
     /// Size of buffer in bytes
     fn buffer_size(&mut self, buffer: BufferId) -> usize {
-        self.buffers[buffer.0].size
+        // A deleted buffer holds nothing.
+        self.buffers.get(buffer.0).map_or(0, |b| b.size)
     }
 
     /// Delete GPU buffer, leaving handle unmodified.
@@ -1632,11 +1658,12 @@ impl RenderingBackend for GlContext {
     /// There is no protection against using deleted textures later. However its not an UB in OpenGl and thats why
     /// this function is not marked as unsafe
     fn delete_buffer(&mut self, buffer: BufferId) {
+        // Deleted already: left alone (upstream panicked).
+        let Some(deleted) = self.buffers.remove(buffer.0) else { return };
         // SAFETY: the context's contract (top of the file); one name is read.
-        unsafe { glDeleteBuffers(1, &self.buffers[buffer.0].gl_buf as *const _) }
+        unsafe { glDeleteBuffers(1, &deleted.gl_buf as *const _) }
         self.cache.clear_buffer_bindings();
         self.cache.clear_vertex_attributes();
-        self.buffers.remove(buffer.0);
     }
 
     /// Set a new viewport rectangle.
@@ -1665,9 +1692,24 @@ impl RenderingBackend for GlContext {
         index_buffer: BufferId,
         textures: &[TextureId],
     ) {
-        let pip = &self.pipelines[self.cache.cur_pipeline.unwrap().0];
+        // Without a pipeline, nothing (upstream panicked).
+        let Some(pip) = self.current_pipeline() else { return };
         // A pipeline whose shader was deleted does nothing (`delete_shader`).
         let Some(shader) = self.shaders.get(pip.shader.0) else { return };
+        // Buffers deleted, or fewer than the pipeline's attributes read:
+        // nothing is bound, and the draw after finds no index buffer
+        // (upstream panicked).
+        let attributes_fit = pip
+            .layout
+            .iter()
+            .flatten()
+            .all(|a| vertex_buffers.get(a.buffer_index).is_some_and(|vb| self.buffers.get(vb.0).is_some()));
+        if self.buffers.get(index_buffer.0).is_none() || !attributes_fit {
+            #[cfg(debug_assertions)]
+            eprintln!("miniquad: bindings with a deleted or missing buffer are not applied");
+            self.bound_index = None;
+            return;
+        }
 
         for (n, shader_image) in shader.images.iter().enumerate() {
             let bindings_image =
@@ -1763,7 +1805,8 @@ impl RenderingBackend for GlContext {
     }
 
     fn apply_uniforms_from_bytes(&mut self, uniform_ptr: *const u8, size: usize) {
-        let pip = &self.pipelines[self.cache.cur_pipeline.unwrap().0];
+        // Without a pipeline, nothing (upstream panicked).
+        let Some(pip) = self.current_pipeline() else { return };
         // A pipeline whose shader was deleted does nothing (`delete_shader`).
         let Some(shader) = self.shaders.get(pip.shader.0) else { return };
 
@@ -1884,7 +1927,13 @@ impl RenderingBackend for GlContext {
                 (self.default_framebuffer, screen_width as i32, screen_height as i32)
             }
             Some(pass) => {
-                let pass = &self.passes[pass.0];
+                // A deleted pass: none is begun (upstream panicked).
+                let Some(pass) = self.passes.get(pass.0) else {
+                    #[cfg(debug_assertions)]
+                    eprintln!("miniquad: a deleted render pass is not begun");
+                    self.cache.cur_pass = None;
+                    return;
+                };
                 // A pass is made with a color or a depth image (`NoAttachments`),
                 // so unwrap is safe here
                 let texture = pass.color_textures.first().copied().or(pass.depth_texture).unwrap();
@@ -1914,18 +1963,17 @@ impl RenderingBackend for GlContext {
         // SAFETY: OpenGL state calls with values only, no pointers; the
         // context's contract (top of the file).
         unsafe {
-            if let Some(pass) = self.cache.cur_pass.take() {
-                let pass = &self.passes[pass.0];
-                if let Some(resolves) = &pass.resolves {
-                    glBindFramebuffer(GL_READ_FRAMEBUFFER, pass.gl_fb);
-                    for (i, (resolve_fb, resolve_img)) in resolves.iter().enumerate() {
-                        let texture = self.textures.get(*resolve_img);
-                        let w = texture.params.width;
-                        let h = texture.params.height;
-                        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, *resolve_fb);
-                        glReadBuffer(GL_COLOR_ATTACHMENT0 + i as u32);
-                        glBlitFramebuffer(0, 0, w as _, h as _, 0, 0, w as _, h as _, GL_COLOR_BUFFER_BIT, GL_NEAREST);
-                    }
+            if let Some(pass) = self.cache.cur_pass.take().and_then(|p| self.passes.get(p.0))
+                && let Some(resolves) = &pass.resolves
+            {
+                glBindFramebuffer(GL_READ_FRAMEBUFFER, pass.gl_fb);
+                for (i, (resolve_fb, resolve_img)) in resolves.iter().enumerate() {
+                    let texture = self.textures.get(*resolve_img);
+                    let w = texture.params.width;
+                    let h = texture.params.height;
+                    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, *resolve_fb);
+                    glReadBuffer(GL_COLOR_ATTACHMENT0 + i as u32);
+                    glBlitFramebuffer(0, 0, w as _, h as _, 0, 0, w as _, h as _, GL_COLOR_BUFFER_BIT, GL_NEAREST);
                 }
             }
             glBindFramebuffer(GL_FRAMEBUFFER, self.default_framebuffer);
@@ -1945,7 +1993,12 @@ impl RenderingBackend for GlContext {
     }
 
     fn draw(&self, base_element: i32, num_elements: i32, num_instances: i32) {
-        assert!(self.cache.cur_pipeline.is_some(), "Drawing without any binded pipeline");
+        // Without a pipeline, nothing (upstream panicked).
+        let Some(pip) = self.current_pipeline() else {
+            #[cfg(debug_assertions)]
+            eprintln!("miniquad: a draw with no pipeline applied is not drawn");
+            return;
+        };
 
         if !self.info.features.instancing && num_instances != 1 {
             eprintln!("Instanced rendering is not supported by the GPU");
@@ -1953,7 +2006,6 @@ impl RenderingBackend for GlContext {
             return;
         }
 
-        let pip = &self.pipelines[self.cache.cur_pipeline.unwrap().0];
         if self.orphaned(pip) {
             // Its shader was deleted: it draws nothing (`delete_shader`).
             return;

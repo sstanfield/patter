@@ -161,6 +161,11 @@ impl Renderer for SoftRenderer {
         let bpp = page.format.bytes();
         let size = page.size as usize;
         let row = u.w as usize * bpp;
+        // Data that is not the region's size is not written (it panicked);
+        // the GPU renderers do the same.
+        if u.data.len() != row * u.h as usize {
+            return;
+        }
         for r in 0..u.h as usize {
             let y = u.y as usize + r;
             if y >= size || u.x as usize + u.w as usize > size {
@@ -304,6 +309,23 @@ impl SoftRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An update whose data is not its region's size is not written, and
+    /// does not panic (it sliced past the data); the rest of the page keeps
+    /// what it had.
+    #[test]
+    fn an_atlas_update_of_the_wrong_size_is_not_written() {
+        let mut r = SoftRenderer::new();
+        r.create_atlas_page(0, AtlasFormat::R8, 8);
+        let update = |data: Vec<u8>| AtlasUpdate { page: 0, x: 1, y: 1, w: 2, h: 2, data };
+        r.update_atlas(&update(vec![9; 4]));
+        r.update_atlas(&update(vec![7; 3]));
+        r.update_atlas(&update(vec![7; 5]));
+        let page = r.pages[0].as_ref().unwrap();
+        let written: Vec<u8> = [9, 10, 17, 18].iter().map(|&i| page.data[i]).collect();
+        assert_eq!(written, [9; 4]);
+        assert_eq!(page.data.iter().filter(|&&b| b != 0).count(), 4);
+    }
 
     #[test]
     fn gamma_curve() {
