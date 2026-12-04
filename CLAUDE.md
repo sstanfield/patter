@@ -25,7 +25,8 @@ test, are in `design/escape-sequences.md`.
 
 ## Where things stand (picking up after a break)
 
-Last updated 2026-12-04 (pitter builds on FreeBSD, NetBSD and illumos,
+Last updated 2026-12-04 (the Later lists cleared, D-132 to D-137: what
+the reviews left, at Steve's choosing; before that pitter builds on FreeBSD, NetBSD and illumos,
 patter on Windows, both checked in CI, D-131; the I/O thread on kqueue and epoll, keys
 written at once, D-130: a flood beside fifty idle panes a quarter
 faster on the Mac; pitter's menu, Help and About drawn in the
@@ -40,10 +41,24 @@ what he has not pushed yet.
   macOS first, then X11; section 11 is Linux, with what the copy's review
   changed; section 12 is pitter, section 13 is what the fourth review
   changed, section 14 the rows in chunks, section 15 one thread a
-  pane, section 16 pitter's menu). His reports come back as bug fixes; record each in
+  pane, section 16 pitter's menu, section 17 the Later lists cleared). His reports come back as bug fixes; record each in
   `design/decisions.md` next to the decision it touches. He uses patter
   and pitter daily on the Mac.
-- **Versions:** patter 0.5.18, pitter 0.7.6 (each has its own; see "Rules").
+- **Versions:** patter 0.5.20, pitter 0.7.7 (each has its own; see "Rules").
+- **The Later lists cleared** (2026-12-04, D-132 to D-137, "The Later
+  lists cleared" in `design/decisions.md`): Steve chose from every
+  "Later" and "Not done" list. pitter: held input given up after a
+  silence and Alt+] at once (trap 17), copy mode's wheel, find closing
+  with its pane, the cursor style only as the program chose, text links
+  cached per row, a hello deadline, reloads keep a value whose line is
+  wrong (patter too), the menu in a small terminal, stricter
+  configuration files and absolute directories only. patter: popups
+  follow a reload, the search bar's count and a click on the terminal
+  giving the keys back, windows as wide as their text and fitted on a
+  resize. The core's search in one pass (KMP); CI's actions by commit.
+  Pushed back: killing a child that ignores SIGHUP (tmux does not
+  either), submenus in pitter's menu. What nobody chose stays on its
+  list.
 - **Other systems** (2026-12-04, D-131, "Other Unixes, and Windows kept
   ready" in `design/decisions.md`): pitter and its crates build on
   FreeBSD, NetBSD and illumos, patter and every crate it shares on

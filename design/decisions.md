@@ -4,8 +4,9 @@
 things stand. Last updated 2026-12-04 (M0 to M9 and the multiplexer built,
 four reviews done, miniquad taken into the tree and reviewed, rows kept in
 chunks, one thread a pane, pitter's menu, the I/O thread on kqueue and
-epoll, pitter building on the BSDs and illumos; the newest entry is
-"Other Unixes, and Windows kept ready (2026-12-04)", D-131).*
+epoll, pitter building on the BSDs and illumos, the Later lists cleared;
+the newest section is "The Later lists cleared (2026-12-04)", D-132 to
+D-137).*
 
 ## Status
 
@@ -32,6 +33,7 @@ epoll, pitter building on the BSDs and illumos; the newest entry is
 | One thread a pane (D-128) | Done 2026-12-04 | Reading, writing and exit watching shared by every terminal; a pane keeps its parser thread. pitter with 50 panes: 57 threads instead of 205, a third less memory, throughput and key delay level. Its section below |
 | Keys written at once, a wait for what is ready (D-130) | Done 2026-12-04 | `Poller` (kqueue, epoll) in the I/O thread, a turn only for what is ready or marked, keys written by the sender's thread: a flood beside fifty idle panes 121 to 150 MB/s on the Mac, Linux 10% faster, pitter's key delay p90 lower. Its section below |
 | Other Unixes, Windows kept ready (D-131) | Done 2026-12-04 | pitter and every crate it uses build on FreeBSD, NetBSD and illumos; patter and every shared crate on Windows; CI checks both (seconds). Not run there. Its section below |
+| The Later lists cleared (D-132 to D-137) | Done 2026-12-04, awaiting Steve's checks (`try-me.md` section 17) | Every "Later" and "Not done" item Steve picked: pitter's held input, copy mode and find, the cursor style, links cached, the hello deadline, reloads keeping values, stricter files, patter's popups after a reload, the search bar's count and focus, windows fitted, search in one pass, CI's actions by commit. Two pushed back (a child ignoring SIGHUP, submenus) with reasons. Its section below |
 | pitter's menu, Help and About (D-129) | Built 2026-12-04, awaiting Steve's use | Drawn with characters over the panes, in any terminal: a right click or leader `m`, leader `?`, About from the menu. Its section below; `try-me.md` section 16 |
 
 ### M0 acceptance
