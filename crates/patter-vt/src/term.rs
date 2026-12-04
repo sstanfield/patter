@@ -1144,9 +1144,34 @@ impl State {
                     todo -= k;
                 }
             } else {
-                for _ in 0..m {
-                    self.print(c);
-                    self.break_cluster();
+                // The first through `print` (the pen, links, charsets), the
+                // rest of the row as copies of its cell: a screenful of
+                // `print` calls per sequence held the lock for a second per
+                // 64 KiB of `CSI 9999 b` at 300x80.
+                let (r, c0) = (self.cur.row, self.cur.col);
+                self.print(c);
+                let placed = self.last == Some((r, c0)) && self.cur.col == c0 + w && !self.cur.wrap_pending;
+                self.break_cluster();
+                let end = c0 + m * w;
+                if m > 1 && placed {
+                    let mut row = self.row_mut(r);
+                    // (In the cell's own row: its cluster and extra stay
+                    // meaningful.)
+                    let cells = row.cells_mut_to(end);
+                    Self::split_wide(cells, c0 + w, end);
+                    if w == 1 {
+                        let cell = cells[c0];
+                        cells[c0 + 1..end].fill(cell);
+                    } else {
+                        let pair = [cells[c0], cells[c0 + 1]];
+                        cells[c0 + 2..end].as_chunks_mut::<2>().0.fill(pair);
+                    }
+                    self.advance_cursor(end);
+                } else {
+                    for _ in 1..m {
+                        self.print(c);
+                        self.break_cluster();
+                    }
                 }
             }
             self.modes.insert = insert;

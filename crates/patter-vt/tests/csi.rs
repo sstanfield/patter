@@ -456,8 +456,14 @@ fn rep_floods_stay_fast_in_insert_mode_and_without_autowrap() {
     let (cols, rows) = (300, 80);
     let insert = time(cols, rows, b"\x1b[4hx");
     let nowrap = time(cols, rows, &extras(cols));
+    // A non-ASCII character, wide or not, printed one by one: a second per
+    // 64 KiB in release (as long again as the limit in debug).
+    let accent = time(cols, rows, "\x1b[41mé".as_bytes());
+    let wide = time(cols, rows, "中".as_bytes());
     assert!(insert < limit, "insert mode: {insert:?}");
     assert!(nowrap < limit, "no autowrap: {nowrap:?}");
+    assert!(accent < limit, "é: {accent:?}");
+    assert!(wide < limit, "中: {wide:?}");
 }
 
 /// REP leaves the screen that printing the character that many times
