@@ -111,3 +111,8 @@ without any additional terms or conditions.
 The Unicode tables in `crates/patter-unicode` are derived from the Unicode
 Character Database under the Unicode License v3
 (`crates/patter-unicode/LICENSE-UNICODE`).
+
+The fonts in `fonts/` (to try patter with, and for the ligature tests)
+are their authors' own, as released, each under the licence beside it
+(SIL Open Font License, and MIT with the Bitstream Vera licence for Hack):
+see `fonts/README.md`.
