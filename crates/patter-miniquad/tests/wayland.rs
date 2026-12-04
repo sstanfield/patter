@@ -9,7 +9,9 @@
 //! key (F9: none on Wayland before); a paste of another program's text and
 //! a copy another program reads (F3, F4, F7); a scale changed under the
 //! window and an odd size at scale 2 (F10: a protocol error that ended the
-//! connection); a size asked for (`window::set_window_size`), not taken
+//! connection); the wheel, turned on a virtual pointer over the window
+//! (`wire`: no tool scrolls on sway); a size asked for
+//! (`window::set_window_size`), not taken
 //! while the window is tiled and taken once it floats; and, last, the
 //! window hidden on another workspace, asked
 //! for a frame and then closed (F12: the loop waited in `eglSwapBuffers`
@@ -36,6 +38,9 @@ use std::time::{Duration, Instant};
 use miniquad::conf::{Conf, LinuxBackend, Platform};
 use miniquad::{EventHandler, KeyMods, window};
 
+mod wire;
+use wire::{Arg, Wire};
+
 const APP_ID: &str = "patter-miniquad-wayland-test";
 /// Set in the child, which opens the window: whether its loop waits.
 const CHILD: &str = "PATTER_MQ_WAYLAND_CHILD";
@@ -46,6 +51,8 @@ static TYPED: Mutex<String> = Mutex::new(String::new());
 /// What a paste gave (`[` asks for one).
 static PASTED: Mutex<Option<Option<String>>> = Mutex::new(None);
 static DRAWS: AtomicUsize = AtomicUsize::new(0);
+/// The wheel's motion told so far.
+static WHEEL: Mutex<(f32, f32)> = Mutex::new((0.0, 0.0));
 static PROBLEM: Mutex<Option<String>> = Mutex::new(None);
 
 /// Counts its frames, keeps what is typed; `[` pastes, `]` copies.
@@ -55,6 +62,10 @@ impl EventHandler for Window {
     fn update(&mut self) {}
     fn draw(&mut self) {
         DRAWS.fetch_add(1, Ordering::SeqCst);
+    }
+    fn mouse_wheel_event(&mut self, x: f32, y: f32) {
+        let mut w = WHEEL.lock().unwrap();
+        *w = (w.0 + x, w.1 + y);
     }
     fn char_event(&mut self, character: char, _: KeyMods, _: bool) {
         match character {
@@ -157,6 +168,8 @@ fn control() -> Result<(), String> {
         }
     }
 
+    wheel()?;
+
     // wl-copy stays to serve its text, until the window's copy replaces it.
     run("wl-copy", &["from wl-copy"])?;
     run("wtype", &["["])?;
@@ -215,6 +228,50 @@ fn control() -> Result<(), String> {
     frame_after("while hidden (the loop stays in EGL)")?;
     // The last: the loop ends when the close is heard.
     swaymsg(&format!("{} kill", me))
+}
+
+/// A virtual pointer moved over the middle of the window (tiled over the
+/// whole output) turns the wheel a notch down, then two to the right: the
+/// window is told each, in notches (`wl_pointer.axis_value120` at seat
+/// version 8, sway's way; the review's played compositor checked each
+/// way, no real one had).
+fn wheel() -> Result<(), String> {
+    let mut w = Wire::connect()?;
+    let seat = w.bind("wl_seat", 1)?;
+    let manager = w.bind("zwlr_virtual_pointer_manager_v1", 1)?;
+    let pointer = w.new_id();
+    w.request(manager, 0, &[Arg::Object(seat), Arg::Object(pointer)])?; // create_virtual_pointer
+    w.roundtrip()?;
+    // The window binds the pointer the seat now has, and then hears it enter.
+    std::thread::sleep(Duration::from_millis(300));
+    let (motion_absolute, frame, axis_source, axis_discrete) = (1, 4, 5, 7);
+    let (wheel_source, vertical, horizontal) = (0, 0, 1);
+    w.request(
+        pointer,
+        motion_absolute,
+        &[Arg::Uint(1), Arg::Uint(640), Arg::Uint(400), Arg::Uint(1280), Arg::Uint(800)],
+    )?;
+    w.request(pointer, frame, &[])?;
+    w.roundtrip()?;
+    std::thread::sleep(Duration::from_millis(100));
+    let notches = |w: &mut Wire, axis: u32, n: i32| -> Result<(), String> {
+        w.request(pointer, axis_source, &[Arg::Uint(wheel_source)])?;
+        let args = [Arg::Uint(2), Arg::Uint(axis), Arg::Fixed(15.0 * f64::from(n)), Arg::Int(n)];
+        w.request(pointer, axis_discrete, &args)?;
+        w.request(pointer, frame, &[])?;
+        w.roundtrip()
+    };
+    notches(&mut w, vertical, 1)?;
+    let second = Duration::from_secs(1);
+    if !until(2 * second, || *WHEEL.lock().unwrap() == (0.0, -1.0)) {
+        return Err(format!("a notch down, the window was told {:?}", *WHEEL.lock().unwrap()));
+    }
+    notches(&mut w, horizontal, 2)?;
+    if !until(2 * second, || *WHEEL.lock().unwrap() == (2.0, -1.0)) {
+        return Err(format!("then two to the right, the window was told {:?}", *WHEEL.lock().unwrap()));
+    }
+    // Out of the way: the pointer goes with the connection.
+    Ok(())
 }
 
 /// The child: the window, and the person beside it.

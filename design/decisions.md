@@ -3463,7 +3463,8 @@ there was one.
   (headless sway has no touch device), and the wheel has not met one
   either (no tool scrolls on it): both rest on the played compositor.
   The wheel over a decoration still goes to the application. The seat
-  is not bound at 9 (`axis_relative_direction`).
+  is not bound at 9 (`axis_relative_direction`). Done or closed since:
+  D-153.
 - The copy passes patter's lints with none allowed but
   `unsafe_op_in_unsafe_fn` (D-122): upstream's five are gone, its
   public `unsafe fn`s have their Safety sections.
@@ -4906,4 +4907,20 @@ not one with an extension: a bundle). The status line says
 stays. Tests: `links.rs` `only_listed_documents_and_folders_are_opened`,
 `every_launcher_the_old_list_named_is_shown`, and a file with no
 extension in `local_files_are_checked_on_disk`.
+
+**D-153 Wayland's wheel: not over a decoration, and met on sway.** The
+wheel over a border the window draws itself scrolled the terminal, where
+a click there moves or resizes the window and motion is not told: a
+frame of the wheel is told only while the pointer is over the window's
+own surface. The wheel had met only the played compositor; sway's test
+(`tests/wayland.rs`) now turns it on a virtual pointer
+(`zwlr_virtual_pointer_v1`, which no installed tool drives: the test
+speaks the wire format itself, `tests/wire/mod.rs`, no dependency), a
+notch down and two to the right, under both loops. Closed, not bugs:
+the seat stays bound at 8 (version 9 adds `axis_relative_direction`,
+whether the user's scrolling is "natural": the compositor has already
+applied it to the values, and only a control that follows the fingers,
+a slider, wants to know); touch stays checked on the played compositor
+only (sway has no virtual touch device). Tests: `linux_wayland.rs`
+`the_wheel_over_a_decoration_is_not_told`, and the sway test.
 

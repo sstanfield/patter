@@ -1302,6 +1302,11 @@ unsafe extern "C" fn pointer_handle_axis_value120(
 unsafe extern "C" fn pointer_handle_frame(data: *mut ::core::ffi::c_void, _wl_pointer: *mut wl_pointer) {
     let display: &mut WaylandPayload = &mut *(data as *mut _);
     let axes = std::mem::take(&mut display.pointer_context.axes);
+    // Only over the window itself, as clicks and motion: over a decoration
+    // the wheel is not the application's (it scrolled the terminal).
+    if display.focused_window != display.surface {
+        return;
+    }
     if let Some((dx, dy)) = wheel(axes) {
         display.events.push(WaylandEvent::PointerAxis(dx, dy));
     }
@@ -3290,6 +3295,43 @@ mod tests {
             comp.event(pointer, POINTER_FRAME, &[]);
             c.turn();
             assert_eq!(c.told(), ["wheel 0 -0.4", "wheel 0.3 -0.2"], "the stop scrolls nothing");
+        });
+    }
+
+    /// The wheel over a decoration (a border the window draws itself) is
+    /// not the application's: it scrolled the terminal, where a click there
+    /// moves or resizes the window and motion is not told.
+    #[test]
+    fn the_wheel_over_a_decoration_is_not_told() {
+        alone("the_wheel_over_a_decoration_is_not_told", || {
+            let (mut c, comp) = connect(&[("wl_compositor", 4), ("wl_seat", 8)]);
+            c.seat(&comp, POINTER);
+            // SAFETY: as `run` makes its surface, on the live compositor.
+            let border: *mut wl_surface = unsafe {
+                wl_request_constructor!(
+                    c.p.client,
+                    c.p.compositor,
+                    WL_COMPOSITOR_CREATE_SURFACE,
+                    c.p.client.wl_surface_interface
+                )
+            };
+            let pointer = c.id(c.p.pointer_context.pointer);
+            let (surface, border) = (c.id(c.p.surface), c.id(border));
+            let notch_down = || {
+                comp.event(pointer, POINTER_AXIS_SOURCE, &[U(SOURCE_WHEEL)]);
+                comp.event(pointer, POINTER_AXIS_VALUE120, &[U(VERTICAL), I(120)]);
+                comp.event(pointer, POINTER_AXIS, &[U(0), U(VERTICAL), Fixed(10.0)]);
+                comp.event(pointer, POINTER_FRAME, &[]);
+            };
+            comp.event(pointer, POINTER_ENTER, &[U(1), U(border), Fixed(1.0), Fixed(1.0)]);
+            notch_down();
+            c.turn();
+            assert_eq!(c.told(), Vec::<String>::new(), "over the border");
+            comp.event(pointer, POINTER_LEAVE, &[U(2), U(border)]);
+            comp.event(pointer, POINTER_ENTER, &[U(3), U(surface), Fixed(10.0), Fixed(10.0)]);
+            notch_down();
+            c.turn();
+            assert_eq!(c.told(), ["wheel 0 -1"], "over the window: one notch, nothing kept from the border");
         });
     }
 
