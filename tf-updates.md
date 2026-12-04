@@ -28,22 +28,27 @@ fallback there (`PATTER_BACKEND=miniquad`) was removed on 2026-12-03
 (D-104). M-8 and the macOS half of M-5 no longer concern
 patter; their text is kept for upstream.
 
-## At a glance (2026-12-03)
+## At a glance (2026-12-04)
 
 Open, most important first:
 
 | Item | What | Blocks |
 |---|---|---|
-| T-7 | Fonts over shared or mapped bytes | memory: 295 MB resident once an Apple emoji is shown (85 MB without); index scans peak at 440 MB |
 | M-8 | macOS activation and the "minimized" events | not patter's any more: the macOS fallback is gone (D-104). Upstream only |
 | M-5, M-6 | PRIMARY / clipboard, IME preedit | nothing in patter now; Turbo Ferret's own use |
-| T-6 | Small font items (UI face in a `.ttc`, name language, copies) | nothing |
 | T-8 | Emoji ligatures (`GSUB`, `morx`) could move into `turbo-ferret-ttf` | nothing (patter has its own, D-67) |
-| U-1 to U-5, U-8, U-9 | Turbo Ferret UI papercuts (U-1 now also: shortcuts in menu items; U-8: a message window to read; U-9: a menu opened low loses its top) | nothing (workarounds in `popups.rs`) |
 
 Done (kept here as one line each; the details are in Turbo Ferret's
 `design/decisions-and-status.md` and patter's D-65 and D-105 to D-110):
 
+- **T-6** the UI's face in a `.ttc`, names in English first, no copies;
+  **T-7** fonts over shared or mapped bytes; **U-1** disabled menu items
+  and shortcuts, **U-2** the menu's keys, **U-3** a message as wide as its
+  text, **U-4** a message's own buttons, **U-5** what a widget listener
+  hears (documented), **U-8** a message's text scrolls by keys (and shows
+  a scroll bar with patter's skin), **U-9** a menu kept in the window:
+  Turbo Ferret's deviations 72 to 77 (2026-12-04). patter uses all of them
+  (D-139: its fonts mapped; D-140: the popups' workarounds gone).
 - **T-2** OS/2, post and name tables, **T-3** faces of a `.ttc`, **T-4** CFF
   outlines, **T-5** color glyphs (sbix, CBDT, COLR v0), **U-7** UI fallback
   fonts: Turbo Ferret `7c44927` (2026-12-01). patter uses all of them (T-5
@@ -122,26 +127,6 @@ window front on the first frame and ignored both events. **Change.** Activate wi
 
 ## turbo-ferret-ttf
 
-### T-7 Fonts over shared or mapped bytes (memory)
-
-**Need.** `Apple Color Emoji.ttc` is 188 MB (eight `sbix` strikes, 20 to
-160 pixels per em, for about 3,700 glyphs). `Font::parse_index` takes a
-`Vec<u8>`, so patter reads the whole file into memory: resident memory goes
-from about 85 MB to 295 MB at the first emoji on screen (measured
-2026-12-01, macOS 15, Metal), although what is read is one strike's PNGs
-for the glyphs shown, a few megabytes. CJK fonts are 7 to 30 MB each and
-pay the same way, less dramatically. Building the font index reads every
-font file whole too: a first scan on macOS peaks at about 440 MB resident
-(it was 870 MB while each face of a collection took its own copy; patter
-now reads the file again per face). **Now.** Fallback fonts are read only
-when first needed (D-65), so a session without emoji does not pay.
-**Change.** A way to build a `Font` over bytes it does not own, e.g.
-`Font::parse_shared(data: Arc<dyn AsRef<[u8]> + Send + Sync>, index)` (or
-`Font` generic over `D: AsRef<[u8]>`). patter would then map the file
-(`mmap` in `patter-platform`, which may use `unsafe`), and the system
-would page in only what is read. It also removes T-6's copies (one shared
-buffer for every face of a collection, and for the UI's copy).
-
 ### T-8 Emoji ligatures (optional)
 
 patter follows a color font's ligatures for one emoji cluster
@@ -155,73 +140,10 @@ table directory reader. If Turbo Ferret wants emoji sequences in UI text
 Tested against fontTools' listing of a Noto subset and Apple's own glyph
 names (D-67).
 
-### T-6 Small font items found while using T-2 to T-4 (not blocking)
-
-- **The UI's face in a collection.** `TtfBackend::open` parses the first
-  face of a file, so UI text uses face 0 of a `.ttc` even when the
-  terminal's regular face is another one (a family whose Regular is not
-  first). A face index in the path (`file.ttc#2`) or a way to register a
-  parsed `Font` would let the UI use the same face. patter shows the first
-  face until then.
-- **Name language.** `Font::name` prefers any Windows Unicode record over a
-  Mac Roman English one, so a few Apple fonts (Al Tarikh, Al Nile) report
-  their family in Arabic and cannot be named in a configuration in English.
-  Preferring English on any platform before other languages would fix it.
-  (patter's old `sfnt.rs` made the same choice.)
-- **Copies.** `TtfBackend` copies the file it opens, and `Font::parse_index`
-  takes the bytes by value: reading the faces of a collection copies it once
-  per face, and a UI fallback font is held twice (patter's and the UI's).
-  The UI also gets a fresh copy of every added fallback for each new window
-  scale (the loader hands the bytes over again and `TtfBackend::open`
-  compares and copies them): one emoji typed in the search bar on macOS
-  copies Apple Color Emoji (188 MB) once per scale. An `Arc<[u8]>` (or
-  `Rc`) way in would share one copy (found in the post-M8 review).
-
 ## Turbo Ferret UI (found while building M6's popups)
 
-None blocks patter; each has a workaround in `crates/patter/src/popups.rs`.
+All done (see "At a glance"); one settled:
 
-- **U-1 Disabled menu items and shortcuts.** `StringItemSource` cannot
-  mark an item disabled, and an item is one text: no place for the key
-  that does the same. patter left unavailable items out at first (Copy
-  without a selection); since D-83 it has its own `SelectItemSource` and
-  row widget (`MenuSource`, `MenuRow`: a copy of `SelectItemWidget` with a
-  second, right-aligned text, and `set_disabled` on the row). A `disabled`
-  flag and a `shortcut` text on `StringItem`, drawn by the default item
-  widget, would replace both.
-- **U-2 Menu keyboard.** A menu's `SelectList` never has the focus, so the
-  host forwards Up/Down/Enter/Esc itself (as `turbo-ferret-miniquad` does).
-  Giving the list the focus when a menu opens would remove that.
-- **U-3 Message window width.** `show_message` sizes the window from the
-  text field's default preferred width, so any line wraps at about 180
-  logical pixels. patter widens the field afterwards (`widen_message`,
-  an estimate from the character count). Measuring the longest line, up to
-  a fraction of the root, would do it properly.
-- **U-4 Button labels.** `MessageButtons` has fixed sets whose labels come
-  from language strings shared by every window; patter rewrites
-  `TBMessageWindow.ok`/`.cancel` before each `show_message`. Per-window
-  labels in `MessageSettings` would be cleaner.
-- **U-5 Listeners and bubbling.** Per-widget listeners hear only events
-  whose original target is their widget, not events bubbling through it
-  (menus and message windows answer through their target by bubbling).
-  patter uses a global listener. Worth a sentence in the docs, or calling
-  per-widget listeners while bubbling.
-- **U-8 A message to read.** `show_message`'s text field scrolls when the
-  window is smaller than the text, but nothing shows it (no scroll bar)
-  and no key reaches it (the focus is on the button). patter says so in
-  the title and scrolls the field itself (`Popups::scroll_text`). A scroll
-  bar when the text overflows, and the arrow and page keys scrolling the
-  text of a message window, would do it there. Also: a third button (or
-  per-window button ids) for About's Copy, which patter makes out of
-  "cancel" (U-4).
-- **U-9 A menu at a position can lose its top.** `PopupAlignment::at(p,
-  Align::Bottom)` puts a menu that does not fit below `p` at `p.y - h`,
-  also when that is above the root (a context menu opened in the lower
-  two thirds of an 80×24 terminal: its first entries were cut off).
-  patter sets the menu's rectangle itself after `show_menu`
-  (`menu_origin`: below, else above, else moved up just enough). In
-  `aligned_rect`, clamping `y` to `0..=root.h - h` after choosing the side
-  would do it (the horizontal direction is clamped already).
 - **U-6 Without `std`/`png`.** Settled: `png` is on since D-65 (through
   `turbo-ferret-ttf`'s default feature), so skins could use images; patter
   keeps its flat skin generated from the terminal's colors by choice.

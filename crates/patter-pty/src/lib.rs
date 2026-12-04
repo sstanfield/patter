@@ -27,6 +27,8 @@ use std::io;
 use std::path::PathBuf;
 use std::process::ExitStatus;
 
+mod map;
+pub use map::MappedFile;
 #[cfg(unix)]
 mod exits;
 #[cfg(unix)]

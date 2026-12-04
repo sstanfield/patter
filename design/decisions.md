@@ -5,8 +5,8 @@ things stand. Last updated 2026-12-04 (M0 to M9 and the multiplexer built,
 four reviews done, miniquad taken into the tree and reviewed, rows kept in
 chunks, one thread a pane, pitter's menu, the I/O thread on kqueue and
 epoll, pitter building on the BSDs and illumos, the Later lists cleared;
-the newest section is "The Later lists cleared (2026-12-04)", D-132 to
-D-138).*
+the newest section is "Turbo Ferret's fixes taken in, fonts mapped
+(2026-12-04)", D-139 and D-140).*
 
 ## Status
 
@@ -35,6 +35,7 @@ D-138).*
 | Other Unixes, Windows kept ready (D-131) | Done 2026-12-04 | pitter and every crate it uses build on FreeBSD, NetBSD and illumos; patter and every shared crate on Windows; CI checks both (seconds). Not run there. Its section below |
 | The Later lists cleared (D-132 to D-137) | Done 2026-12-04, awaiting Steve's checks (`try-me.md` section 17) | Every "Later" and "Not done" item Steve picked: pitter's held input, copy mode and find, the cursor style, links cached, the hello deadline, reloads keeping values, stricter files, patter's popups after a reload, the search bar's count and focus, windows fitted, search in one pass, CI's actions by commit. Two closed by design, off the lists (a child ignoring SIGHUP, submenus). Its section below |
 | A λ prompt for the icon (D-138) | Done 2026-12-04, awaiting Steve's look (`try-me.md` section 17) | macOS's `.icns`, Linux's desktop icons and `install.sh`, X11's window icon (checked under Xvfb); made once and checked in, no generator |
+| Turbo Ferret's fixes taken in, fonts mapped (D-139, D-140) | Done 2026-12-04, Turbo Ferret pinned at `8445c8f` (Steve pushes Turbo Ferret first). Awaiting Steve's checks (`try-me.md` section 18) | Font files mapped: an emoji on screen 288 to 93 MB, the font scan's peak 429 to 4 MB. The popups' workarounds gone: Turbo Ferret's menu items, keys, placement and message windows |
 | pitter's menu, Help and About (D-129) | Built 2026-12-04, awaiting Steve's use | Drawn with characters over the panes, in any terminal: a right click or leader `m`, leader `?`, About from the menu. Its section below; `try-me.md` section 16 |
 
 ### M0 acceptance
@@ -902,7 +903,7 @@ returns (`app/ui.rs`). Input goes to an open popup first; the context menu
 and message windows are modal (nothing reaches the terminal), the search
 bar keeps the keys while it has the focus (Esc closes it). The menu's list
 never has the focus in Turbo Ferret, so arrows, Enter and Esc are forwarded
-to it. Answers from menus and message windows bubble from the window, which
+to it (since D-140 the menu has the focus and the keys itself). Answers from menus and message windows bubble from the window, which
 per-widget listeners do not hear: a global listener catches them.
 
 - Context menu: right click (Shift+right click when the program has the
@@ -1858,7 +1859,8 @@ it. Now:
   terminal's, which may lack them.
 - The entries are patter's own item source and row widget (`MenuSource`,
   `MenuRow` in `popups.rs`: a label and a shortcut in a layout that takes
-  no input, after Turbo Ferret's `SelectItemWidget`). What the menu offers
+  no input, after Turbo Ferret's `SelectItemWidget`). Since D-140 they are
+  Turbo Ferret's string items, which have both now. What the menu offers
   is `menu_items` in `app/ui.rs`, pure and tested; a golden image has the
   whole menu in a window of 80×24.
 - **Help** opens a window with the keys as they are bound now (up to three
@@ -1889,7 +1891,8 @@ where that cut its top off: with 17 entries, in most of an 80×24 window
 (Turbo Ferret's `aligned_rect`: tf-updates.md U-9). `menu_origin` places
 it now: below and right of the pointer if it fits; else above, ending at
 the pointer, if it fits there; else moved up just as far as it must, so
-it ends at the window's bottom. Only a window smaller than the menu cuts
+it ends at the window's bottom. (Since D-140 Turbo Ferret places it so,
+its deviation 72; `menu_origin` is gone.) Only a window smaller than the menu cuts
 it: it starts at the top and its list scrolls. Tests:
 `the_menu_fits_wherever_it_is_opened` (the whole menu down an 80×24
 window, a tall one and one too small; golden `ui_context_menu_low`),
@@ -4192,6 +4195,102 @@ were taken from in a comment (`# v5`, `# 1.96`). To move one on: `git
 ls-remote https://github.com/actions/checkout refs/tags/v5` (for the
 toolchain action the branch, `refs/heads/1.96`, named after the MSRV),
 and the hash goes in its place. No program changes, no version.
+
+## Turbo Ferret's fixes taken in, fonts mapped (2026-12-04, at Steve's request)
+
+Steve: "lets get the TF related fixes in and I can push and we can update
+to the latest version". Turbo Ferret took what patter's `tf-updates.md`
+asked of it (its deviations 72 to 77: U-1 to U-5, U-8, U-9, T-6, T-7; T-8
+left, patter's own code works), and patter dropped its workarounds.
+Turbo Ferret is pinned at `8445c8f` (its three commits of the day: the
+UI, the fonts, its review of both); patter was built against it from the
+local checkout before it was pushed.
+
+**D-139 Font files are mapped, not read** (tf-updates.md T-7). A font was
+read into memory whole: Apple Color Emoji is 188 MB, of which a terminal
+reads one strike's PNGs for the glyphs shown, and the UI took a copy of
+each font it drew with. Now:
+- `patter_pty::MappedFile` maps a file private and read-only (`mmap`),
+  reading it instead where the system will not (an empty file, other
+  systems; Windows reads). It is `Send` and `Sync` and unmaps on drop.
+  Its one risk, written down there: another process making a mapped
+  file shorter makes a read past the new end raise SIGBUS. Font files are
+  replaced by a rename, which leaves the mapped one whole (a test), and
+  CoreText and FreeType map fonts the same way.
+- `FontData::load_index` maps (`FontData::map`, then `parse_shared` over
+  Turbo Ferret's `SharedBytes`); `patter-font`'s `std` feature takes
+  `patter-pty` for it (the `no_std` build has neither).
+- The font scan maps each file once and parses every face of a
+  collection from the one mapping (it read the file again per face).
+- The popups give Turbo Ferret the terminal's parsed fonts
+  (`TtfBackend::add_font` on an `Rc<TtfBackend>` the `Popups` keep, which
+  Turbo Ferret's manager takes as a backend too): the UI loads no font file and holds no copy, and draws with
+  the very face the terminal uses, a later one of a `.ttc` too (T-6).
+- Measured on the M2 (release, macOS 15, peak resident memory of a
+  window that shows a line and ends; the old build is the last commit):
+
+  | Shown | Before | After |
+  |---|---|---|
+  | Latin (`ls`) | 90 MB | 79 MB |
+  | An emoji | 288 MB | 93 MB |
+  | CJK | 118 MB | 79 MB |
+  | `--list-fonts`, no index (1,530 faces) | 429 MB, 0.56 s | 4 MB, 0.06 s |
+
+- Turbo Ferret's names in English first (T-6) changed the index's
+  families (Al Tarikh, Damascus, Geeza Pro and twenty-odd more were in
+  Arabic or Hindi): the index file's format is 5, so an index of 4 is
+  scanned again.
+Tests: `patter-pty`'s `map.rs` (the bytes, threads, a rename under the
+mapping, an empty and a missing file); `popups.rs`'s
+`the_ui_shares_the_terminals_font_bytes` (the main font and a fallback
+held by the UI are the terminal's buffers); `fonts.rs`'s
+`an_index_of_an_older_format_is_scanned_again` (fails with format 4).
+
+**D-140 The popups on Turbo Ferret's own ways** (tf-updates.md U-1 to
+U-5, U-8, U-9). What `popups.rs` did around Turbo Ferret, gone:
+- `MenuSource` and `MenuRow`: the menu's entries are `StringItem`s with
+  `shortcut` and `disabled` (Turbo Ferret's 75). The gap between a label
+  and its key is two lines high (it was two of the UI's font sizes): the
+  menu is four pixels wider at 13 points.
+- `menu_origin`: Turbo Ferret keeps a menu in the window as patter did
+  (72).
+- The keys forwarded to the menu: it has the focus (76), and Home, End
+  and a sub menu's keys come with it. A search bar that had the keys gets
+  them back when the menu closes: Turbo Ferret's menu gives back the focus
+  it took (its review, below: patter had a `refocus_search` until then;
+  test `the_search_bar_has_the_keys_again_after_a_menu`, which failed
+  with the first version of 76).
+- The language strings rewritten before each question, and About's
+  "cancel" as Copy: `show_message_with` takes the buttons (73); patter's
+  are `p.first` and `p.second`, Escape answers as the close button.
+- `widen_message`: Turbo Ferret's `fit_message` (73), with one
+  character's width to spare (patter left two). Only "(scroll for more)"
+  stays patter's.
+- The arrows, Page Up and Down, Home and End in About and Help: Turbo
+  Ferret's message window scrolls by them (74). Space stays patter's (a
+  pager's key; on the focused button it would press it).
+- The global listener for answers stays: a widget listener hears only its
+  own widget's events, now Turbo Ferret's documented rule (U-5).
+- patter's skin has scroll bars now (U-8's other half): a thumb, no
+  track (a multi line field always has a bar; one that does not scroll
+  shows nothing).
+Goldens rewritten and looked at: the menu (four pixels wider), the
+message windows (a few narrower), About and Help (the same text; Help in
+a small window with its thumb).
+
+**Turbo Ferret's review of 72 to 77** (at Steve's request: "give the
+latest TF changes an extra sanity review before I push"). An independent
+reviewer in its own worktree found nine faults, each with a failing test,
+all fixed in Turbo Ferret (its "Review (2026-12-04, of 72 to 77)"): a
+menu lost the focus it took (patter's search bar with it) and a sub
+menu's Escape closed its parent; Enter in a sub menu answered under the
+wrong id; keys and clicks the menu did not use reached the terminal
+behind it; a refit scrolled a message back up; a message was measured in
+the default font, not its own; language-tag ids counted as English; a
+cached copy outlived `add_font`. Found here with Help: a message's scroll
+bar ate the end of its widest line. Left on purpose: the TrueType crate
+needs atomic pointers now (no thumbv6m), popups are kept in the root
+vertically only, an overlong word overflows sideways.
 
 ## Review (2026-12-01, after M8)
 

@@ -203,7 +203,7 @@ dependencies = [
 
 [[package]]
 name = "patter"
-version = "0.5.21"
+version = "0.5.22"
 dependencies = [
  "patter-font",
  "patter-keys",
@@ -225,6 +225,7 @@ dependencies = [
 name = "patter-font"
 version = "0.1.0"
 dependencies = [
+ "patter-pty",
  "patter-unicode",
  "turbo-ferret",
  "turbo-ferret-ttf",
@@ -372,7 +373,7 @@ dependencies = [
 
 [[package]]
 name = "pitter"
-version = "0.7.7"
+version = "0.7.8"
 dependencies = [
  "patter-mux",
  "patter-pty",
@@ -402,12 +403,12 @@ checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
 [[package]]
 name = "turbo-ferret"
 version = "0.1.0"
-source = "git+https://github.com/sstanfield/turbo-ferret?rev=7c4492726e4589dbb542817a21f8cd13cd6f1661#7c4492726e4589dbb542817a21f8cd13cd6f1661"
+source = "git+https://github.com/sstanfield/turbo-ferret?rev=8445c8f8ab39b436e7d587535ddaaa09ecab5918#8445c8f8ab39b436e7d587535ddaaa09ecab5918"
 
 [[package]]
 name = "turbo-ferret-ttf"
 version = "0.1.0"
-source = "git+https://github.com/sstanfield/turbo-ferret?rev=7c4492726e4589dbb542817a21f8cd13cd6f1661#7c4492726e4589dbb542817a21f8cd13cd6f1661"
+source = "git+https://github.com/sstanfield/turbo-ferret?rev=8445c8f8ab39b436e7d587535ddaaa09ecab5918#8445c8f8ab39b436e7d587535ddaaa09ecab5918"
 dependencies = [
  "turbo-ferret",
 ]

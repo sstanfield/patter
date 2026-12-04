@@ -95,7 +95,10 @@ pub struct FontIndex {
 }
 
 const MAX_DEPTH: usize = 6;
-const MAGIC: &str = "patter-fonts 4";
+/// The index file's first line. A new number makes every saved index stale
+/// (5: names in English before other languages, Turbo Ferret's deviation
+/// 77: an index of 4 has Al Tarikh and others under their Arabic names).
+const MAGIC: &str = "patter-fonts 5";
 
 fn mtime(p: &Path) -> u64 {
     fs::metadata(p)
@@ -278,17 +281,15 @@ pub fn read_file(path: &Path) -> Vec<Entry> {
     if !fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= MAX_FONT_FILE) {
         return Vec::new();
     }
-    let Ok(data) = fs::read(path) else { return Vec::new() };
-    // Each face is parsed from its own read of the file (from the page
-    // cache), one at a time: copying the file for each face held several
-    // copies of a 188 MB emoji collection at once (tf-updates.md T-7 would
-    // let faces share one buffer). At most 256 faces.
-    let n = FontData::collection_len(&data).min(256);
-    let mut data = Some(data);
+    // Mapped, not read (D-139): parsing a face reads its tables' pages, not
+    // the file (a scan read every file whole, 440 MB at its peak on
+    // macOS), and every face of a collection shares the one mapping. At
+    // most 256 faces.
+    let Ok(data) = FontData::map(path) else { return Vec::new() };
+    let n = FontData::collection_len((*data).as_ref()).min(256);
     let mut entries = Vec::new();
     for i in 0..n {
-        let Some(bytes) = data.take().or_else(|| fs::read(path).ok()) else { break };
-        let Ok(f) = FontData::parse_index(bytes, i as u32) else { continue };
+        let Ok(f) = FontData::parse_shared(data.clone(), i as u32) else { continue };
         entries.push(Entry {
             path: path.to_path_buf(),
             index: i as u32,

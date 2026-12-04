@@ -99,10 +99,10 @@ compiles the shaders (cached after that). Nothing to report there.
       Emoji installed: this is the Linux half of M7's acceptance.
 - [ ] With a Nerd Font's symbols installed (Symbols Nerd Font, or a patched
       font), the Nerd line shows a branch, a lock and round separators.
-- [ ] Memory: Activity Monitor shows patter around 85 MB with Latin text,
-      more only after CJK has been on screen (fallback fonts load when
-      first needed). After an emoji, about 295 MB: the whole emoji font is
-      read (tf-updates.md T-7).
+- [ ] Memory: Activity Monitor shows patter around 80 MB with Latin text,
+      a little more only after CJK has been on screen (fallback fonts load
+      when first needed). After an emoji, about 95 MB: font files are
+      mapped, not read (D-139; it was 295 MB).
 
 ### Configuration reload (M9, D-74, new)
 
@@ -1005,6 +1005,36 @@ The icon (D-138):
 - [ ] Linux: `packaging/linux/install.sh`, then patter in the launcher
       (X11 and Wayland, e.g. sway or GNOME): the λ icon in the launcher,
       and on the window in the task bar or switcher (Alt+Tab).
+
+## 18. Turbo Ferret's fixes, fonts mapped (2026-12-04, new)
+
+Turbo Ferret's new version (D-139, D-140; patter 0.5.22). The popups
+look as before (the menu four pixels wider); what they do is Turbo
+Ferret's now:
+
+- [ ] The menu: right click, then the arrow keys, Home and End move
+      (Copy dimmed without a selection is passed), Enter chooses, Escape
+      closes. A click on Copy dimmed does nothing.
+- [ ] Right click near the bottom of the window: the whole menu shows,
+      above the pointer or as low as fits.
+- [ ] With the search bar open (Cmd+F, a word), right click, Escape:
+      typing goes on into the search bar. The same after choosing an
+      entry (Select All).
+- [ ] A question (paste three lines into `cat`): its buttons say Paste
+      and Cancel, Escape cancels. About: Close and Copy; Copy puts the
+      text on the clipboard.
+- [ ] Help in a small window: a thin scroll bar at the right of the
+      text, its thumb moving with the arrows, Page Up and Down, Home,
+      End, Space and the wheel.
+- [ ] Memory: an emoji on screen (`echo 😀`), then Activity Monitor:
+      about 95 MB (it was about 295). The first start after this version
+      scans the fonts again (a new index format): about a tenth of a
+      second.
+- [ ] `patter --list-fonts`: Al Tarikh, Damascus, Geeza Pro and the
+      others are listed by their English names.
+- [ ] A font that is a later face of a `.ttc` (`font = "Menlo"` with
+      `font_style`, or a family whose Regular is not first): the menu and
+      About use the same face as the terminal.
 
 ## What to send back
 

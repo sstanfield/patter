@@ -25,8 +25,10 @@ test, are in `design/escape-sequences.md`.
 
 ## Where things stand (picking up after a break)
 
-Last updated 2026-12-04 (the Later lists cleared, D-132 to D-137: what
-the reviews left, at Steve's choosing; before that pitter builds on FreeBSD, NetBSD and illumos,
+Last updated 2026-12-04 (Turbo Ferret's fixes taken in and font files
+mapped, D-139 and D-140: an emoji on screen 288 to 93 MB; before that the
+Later lists cleared, D-132 to D-137: what the reviews left, at Steve's
+choosing; before that pitter builds on FreeBSD, NetBSD and illumos,
 patter on Windows, both checked in CI, D-131; the I/O thread on kqueue and epoll, keys
 written at once, D-130: a flood beside fifty idle panes a quarter
 faster on the Mac; pitter's menu, Help and About drawn in the
@@ -41,10 +43,20 @@ what he has not pushed yet.
   macOS first, then X11; section 11 is Linux, with what the copy's review
   changed; section 12 is pitter, section 13 is what the fourth review
   changed, section 14 the rows in chunks, section 15 one thread a
-  pane, section 16 pitter's menu, section 17 the Later lists cleared). His reports come back as bug fixes; record each in
+  pane, section 16 pitter's menu, section 17 the Later lists cleared, section 18
+Turbo Ferret's fixes and the mapped fonts). His reports come back as bug fixes; record each in
   `design/decisions.md` next to the decision it touches. He uses patter
   and pitter daily on the Mac.
-- **Versions:** patter 0.5.21, pitter 0.7.7 (each has its own; see "Rules").
+- **Versions:** patter 0.5.22, pitter 0.7.8 (each has its own; see "Rules").
+- **Turbo Ferret's fixes taken in, fonts mapped** (2026-12-04, D-139 and
+  D-140, "Turbo Ferret's fixes taken in, fonts mapped" in
+  `design/decisions.md`): Turbo Ferret took patter's U-1 to U-5, U-8,
+  U-9, T-6 and T-7 (its deviations 72 to 77). patter maps font files
+  (`patter_pty::MappedFile`; an emoji on screen 288 to 93 MB, the font
+  scan's peak 429 to 4 MB), the UI draws with the terminal's own parsed
+  faces, and `popups.rs` lost its workarounds (menu items, placement and
+  keys, message buttons and width). Only T-8 is left in `tf-updates.md`
+  (optional).
 - **A λ prompt for the icon** (2026-12-04, D-138): macOS's `.icns`,
   Linux's desktop icons with `packaging/linux/install.sh`, and X11's
   window icon (Wayland finds it by the app id), all made once and
@@ -153,10 +165,10 @@ what he has not pushed yet.
   Build into one shared directory (`CARGO_TARGET_DIR=~/claude-patter/target`):
   its disk was full on 2026-12-03, and most of it is Steve's. Still by
   hand for Steve: `try-me.md` section 11.
-- **Turbo Ferret's font work is in** (D-65, pinned at `7c44927`): every
-  face of a `.ttc`, CFF `.otf` fonts, CJK fallbacks, lazy fallback loading,
-  fallback fonts in the popups, color glyphs (T-5). Open: memory of big
-  fonts (tf-updates.md T-7).
+- **Turbo Ferret's font work is in** (D-65): every face of a `.ttc`, CFF
+  `.otf` fonts, CJK fallbacks, lazy fallback loading, fallback fonts in
+  the popups, color glyphs (T-5); and since D-139 fonts over mapped bytes
+  (T-7) and the UI on the terminal's own faces (T-6).
 - **Earlier reviews** (all in `design/decisions.md`): after M8 (14 bugs),
   after M9 (16, one a security fix: XTGETTCAP echoed input), the third
   (security and a cross-check against other terminals: what a link opens,
@@ -187,7 +199,7 @@ what he has not pushed yet.
 | `crates/patter-vt` | The terminal core: parser, grid, scrollback, the rows' cells in chunks (`store.rs`, D-127), modes, damage, reflow (`reflow.rs`), selection, search (`search.rs`), plain-text links (`links.rs`), input encoding and its inverse for a program that is itself a terminal (`input/decode.rs`). `no_std` + `alloc`, depends only on `patter-unicode` |
 | `crates/patter-vt/fuzz` | cargo-fuzz target (not a workspace member) |
 | `crates/patter-vt/examples/shim` | `shim`: runs a program headless and prints the screen (runner in `run.rs`, shared with `tests/shim.rs`) |
-| `crates/patter-pty` | Pseudo-terminal and child process (Unix: macOS and Linux run, FreeBSD, NetBSD, illumos build; other targets return `Unsupported`), and the other system calls its users need: raw mode and the size of standard input, signals as callbacks (`on_sigwinch`, `on_sigusr1`, `on_end`), a new session, the peer of a socket, the descriptor limit, closing inherited descriptors (pitter's client and server); one thread watching every child's exit (`exits.rs`, D-128), and a non-blocking handle with a safe `poll` for serving many terminals from one thread (`Pty::port`, `PollFd`), and `Poller` (`poller.rs`, D-130: kqueue, epoll, descriptors registered once). `unsafe` allowed (syscalls). Example `cat-pty` |
+| `crates/patter-pty` | Pseudo-terminal and child process (Unix: macOS and Linux run, FreeBSD, NetBSD, illumos build; other targets return `Unsupported`), and the other system calls its users need: raw mode and the size of standard input, signals as callbacks (`on_sigwinch`, `on_sigusr1`, `on_end`), a new session, the peer of a socket, the descriptor limit, closing inherited descriptors (pitter's client and server), a file mapped read-only (`MappedFile`, `map.rs`: font files, D-139); one thread watching every child's exit (`exits.rs`, D-128), and a non-blocking handle with a safe `poll` for serving many terminals from one thread (`Pty::port`, `PollFd`), and `Poller` (`poller.rs`, D-130: kqueue, epoll, descriptors registered once). `unsafe` allowed (syscalls). Example `cat-pty` |
 | `crates/patter-font` | Faces, fallback, cell metrics, glyph rasterization (via `turbo-ferret-ttf`), the atlases (R8 coverage pages and RGBA pages for color glyphs, `color.rs`), emoji sequences through `GSUB`/`morx` (`seq.rs`), procedural box drawing, font discovery (`std` feature). `no_std` + `alloc` without `std` |
 | `crates/patter-font/fuzz` | cargo-fuzz target for damaged fonts (not a workspace member) |
 | `crates/patter-render` | Frame builder (row cache, overlays), instance types, the `Renderer` trait. `no_std`. Example `bench_frame` |

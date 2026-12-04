@@ -44,7 +44,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use turbo_ferret::math::{ceil, floor, round};
-use turbo_ferret_ttf::{Font, Os2, OutlineSink, Post, Raster};
+use turbo_ferret_ttf::{Font, Os2, OutlineSink, Post, Raster, SharedBytes};
 
 pub use atlas::{Atlas, AtlasFormat, AtlasUpdate};
 pub use color::wants_emoji;
@@ -91,7 +91,14 @@ impl FontData {
     /// Parses face `index` of a font file (0 for a single font; see
     /// [`collection_len`](Self::collection_len)).
     pub fn parse_index(bytes: Vec<u8>, index: u32) -> Result<FontData, FontError> {
-        let font = Font::parse_index(bytes, index as usize).ok_or(FontError::Invalid)?;
+        FontData::parse_shared(Arc::new(bytes), index)
+    }
+
+    /// Parses face `index` of a font file whose bytes are shared, not
+    /// copied: a mapping of the file, or one buffer for every face of a
+    /// collection.
+    pub fn parse_shared(bytes: SharedBytes, index: u32) -> Result<FontData, FontError> {
+        let font = Font::parse_shared(bytes, index as usize).ok_or(FontError::Invalid)?;
         Ok(FontData {
             os2: font.os2(),
             post: font.post(),
@@ -114,11 +121,26 @@ impl FontData {
         FontData::load_index(path, 0)
     }
 
-    /// Reads a font file and parses its face `index`.
+    /// Maps a font file and parses its face `index`. The file is not read
+    /// into memory: its pages are read as glyphs need them (D-139; Apple
+    /// Color Emoji is 188 MB).
     #[cfg(feature = "std")]
     pub fn load_index(path: impl AsRef<std::path::Path>, index: u32) -> Result<FontData, FontError> {
-        let bytes = std::fs::read(path).map_err(|e| FontError::Io(alloc::format!("{e}")))?;
-        FontData::parse_index(bytes, index)
+        FontData::parse_shared(FontData::map(path)?, index)
+    }
+
+    /// A font file's bytes, mapped (see [`load_index`](Self::load_index)),
+    /// to parse several of its faces from.
+    #[cfg(feature = "std")]
+    pub fn map(path: impl AsRef<std::path::Path>) -> Result<SharedBytes, FontError> {
+        let file = patter_pty::MappedFile::open(path).map_err(|e| FontError::Io(alloc::format!("{e}")))?;
+        Ok(Arc::new(file))
+    }
+
+    /// The parsed font, for a toolkit that draws with it too (the popups:
+    /// Turbo Ferret's backend takes it, sharing its bytes).
+    pub fn ttf(&self) -> &Font {
+        &self.font
     }
 
     /// Which face of its file this is (0 unless the file is a collection).

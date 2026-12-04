@@ -136,6 +136,32 @@ fn discovery_index_is_cached_and_rebuilt_when_a_directory_changes() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// An index written by an older patter is scanned again, not read: index
+/// 4's names could be in another language than English (Al Tarikh in
+/// Arabic, before Turbo Ferret's deviation 77).
+#[test]
+fn an_index_of_an_older_format_is_scanned_again() {
+    let dir = temp_dir("format");
+    let cache = dir.join("fonts.idx");
+    let fonts = dir.join("fonts");
+    std::fs::create_dir_all(&fonts).unwrap();
+    std::fs::write(fonts.join("Mono.ttf"), MONO).unwrap();
+    FontIndex::load_or_scan(std::slice::from_ref(&fonts), Some(&cache));
+    // Scanned again once the directory's second has passed: an index that
+    // is read back from now on.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    FontIndex::load_or_scan(std::slice::from_ref(&fonts), Some(&cache));
+    let text = std::fs::read_to_string(&cache).unwrap();
+    let (first, rest) = text.split_once('\n').unwrap();
+    assert!(first.starts_with("patter-fonts "), "{first}");
+    // The same index as format 4 would have it, with a name scanning never gives.
+    std::fs::write(&cache, format!("patter-fonts 4\n{}", rest.replace("DejaVu Sans Mono", "Old Name"))).unwrap();
+    let idx = FontIndex::load_or_scan(std::slice::from_ref(&fonts), Some(&cache));
+    assert!(idx.find("DejaVu Sans Mono", false, false).is_some(), "{:#?}", idx.entries);
+    assert!(idx.find("Old Name", false, false).is_none());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// A font directory that did not exist at the first scan is noticed once it
 /// is created (`~/.local/share/fonts` made later; the index once stayed
 /// "fresh" for ever).

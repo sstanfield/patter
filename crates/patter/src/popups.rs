@@ -11,9 +11,10 @@
 //! handlers).
 //!
 //! UI text uses the terminal's font, with the terminal's fallback fonts
-//! added to the UI as its text needs them ([`Popups::cover`]): a CJK font is
-//! tens of megabytes, copied into the UI only once a search or a message
-//! has a character the main font lacks.
+//! added to the UI as its text needs them ([`Popups::cover`]): a lazy
+//! fallback is loaded only once a search or a message has a character the
+//! main font lacks. The UI is given the terminal's parsed fonts, over the
+//! same (mapped) bytes: it holds no copy of its own.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -24,20 +25,17 @@ use patter_font::{Fallback, FontData};
 use patter_platform::{KeyCode, Mods};
 use patter_render::{UiFrame, UiLayer};
 use patter_vt::Rgb;
-use turbo_ferret::layout::size::Gravity;
-use turbo_ferret::layout::stack::LayoutDistribution;
 use turbo_ferret::render::Renderer as TfRenderer;
-use turbo_ferret::services::{Clipboard as TfClipboard, LoadError, MemLoader, ResourceLoader, Services};
-use turbo_ferret::ui::Ctx;
-use turbo_ferret::widget::Widget;
-use turbo_ferret::widgets::select_item::{SelectItemSource, SourceChanges, create_default_item_widget};
+use turbo_ferret::services::{Clipboard as TfClipboard, MemLoader, Services};
 use turbo_ferret::widgets::{
-    EditField, Layout, MenuWindow, MessageButtons, MessageSettings, PopupAlignment, SelectList, TextAlign, TextField,
+    EditField, MessageButton, MessageSettings, MessageWindow, PopupAlignment, StringItem, StringItemSource, TextAlign,
+    TextField,
 };
 use turbo_ferret::{
     Align, Config, EventKind, FontDesc, Modifiers, Point, Rect, Size, SizeConstraints, SpecialKey, TbId, Ui,
     UiListener, WidgetId, tbid,
 };
+use turbo_ferret_ttf::TtfBackend;
 
 /// A context-menu entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -139,110 +137,6 @@ pub struct MenuEntry {
 impl From<MenuItem> for MenuEntry {
     fn from(item: MenuItem) -> MenuEntry {
         MenuEntry { item, shortcut: None, disabled: false }
-    }
-}
-
-/// The context menu's entries for Turbo Ferret's list: a [`MenuRow`] each
-/// (the default item widget is one text).
-struct MenuSource {
-    entries: Vec<MenuEntry>,
-    /// The least space between a label and its shortcut, in pixels.
-    gap: i32,
-    changes: SourceChanges,
-}
-
-impl SelectItemSource for MenuSource {
-    fn num_items(&self) -> usize {
-        self.entries.len()
-    }
-
-    fn item_string(&self, index: usize) -> &str {
-        self.entries.get(index).map_or("", |e| e.item.label())
-    }
-
-    fn item_id(&self, index: usize) -> TbId {
-        self.entries.get(index).map_or(TbId::NONE, |e| e.item.id())
-    }
-
-    fn create_item_widget(&self, ui: &mut Ui, index: usize, _viewer: WidgetId) -> Option<WidgetId> {
-        let e = self.entries.get(index)?;
-        if e.item == MenuItem::Separator {
-            return Some(create_default_item_widget(ui, "-", TbId::NONE, None));
-        }
-        let row = MenuRow {
-            label: e.item.label().to_string(),
-            shortcut: e.shortcut.clone().unwrap_or_default(),
-            gap: self.gap,
-            layout: None,
-        };
-        let w = ui.create(row);
-        ui.set_id(w, e.item.id());
-        // Dimmed, not hovered, skipped by the arrow keys, and a click on
-        // it does nothing.
-        ui.set_disabled(w, e.disabled);
-        Some(w)
-    }
-
-    fn changes(&self) -> &SourceChanges {
-        &self.changes
-    }
-}
-
-/// A menu entry: its label at the left, its shortcut (dimmer) at the
-/// right. After Turbo Ferret's `SelectItemWidget`: a layout inside that
-/// takes no input, so the row itself is hovered and clicked.
-struct MenuRow {
-    label: String,
-    shortcut: String,
-    gap: i32,
-    layout: Option<WidgetId>,
-}
-
-impl MenuRow {
-    fn place(&self, cx: &mut Ctx) {
-        if let Some(l) = self.layout {
-            let inside = cx.padding_rect(cx.this());
-            cx.set_rect(l, inside);
-        }
-    }
-}
-
-impl Widget for MenuRow {
-    fn type_name(&self) -> &'static str {
-        "MenuRow"
-    }
-
-    fn on_create(&mut self, cx: &mut Ctx) {
-        let me = cx.this();
-        cx.set_skin_quiet(me, tbid!("TBSelectItem"));
-        let mut layout = Layout::default();
-        // Both texts may grow: the label's stays at the left of its part,
-        // the shortcut's at the right of its own.
-        layout.distribution = LayoutDistribution::Available;
-        layout.paint_overflow_fadeout = false;
-        layout.spacing = Some(self.gap);
-        let layout = cx.add(me, layout);
-        cx.set_gravity(layout, Gravity::ALL);
-        cx.set_ignore_input(layout, true);
-        cx.add(layout, TextField { text: self.label.clone(), align: TextAlign::Left, squeezable: false });
-        if !self.shortcut.is_empty() {
-            let key =
-                cx.add(layout, TextField { text: self.shortcut.clone(), align: TextAlign::Right, squeezable: false });
-            cx.set_opacity(key, 0.6);
-        }
-        self.layout = Some(layout);
-    }
-
-    fn arrange(&mut self, cx: &mut Ctx, _old: Size, _new: Size) {
-        self.place(cx);
-    }
-
-    fn on_skin_changed(&mut self, cx: &mut Ctx) {
-        self.place(cx);
-    }
-
-    fn text(&self) -> Option<&str> {
-        Some(&self.label)
     }
 }
 
@@ -365,38 +259,25 @@ impl UiListener for Answers {
             return false; // the menu closes itself on its Click
         }
         if let Some(d) = Dialog::ALL.into_iter().find(|d| d.id() == owner) {
-            let yes = ev.ref_id == TbId::new("TBMessageWindow.ok") || ev.ref_id == TbId::new("TBMessageWindow.yes");
+            let yes = ev.ref_id == FIRST_BUTTON;
             // About's second button is Copy (Escape still only closes).
-            let copy = d == Dialog::About && ev.ref_id == TbId::new("TBMessageWindow.cancel");
+            let copy = d == Dialog::About && ev.ref_id == SECOND_BUTTON;
             self.0.borrow_mut().push_back(if copy { UiEvent::CopyAbout } else { UiEvent::Answer(d, yes) });
         }
         false
     }
 }
 
+/// A message window's buttons: the first answers yes, the second no (About:
+/// Copy); Escape answers as the window's close button.
+const FIRST_BUTTON: TbId = tbid!("p.first");
+const SECOND_BUTTON: TbId = tbid!("p.second");
+
 const SKIN_PATH: &str = "patter-skin.tb.txt";
 const FONT_PATH: &str = "patter-ui.ttf";
-/// Fallback font `n` is loaded from this path followed by `n`.
+/// Fallback font `n` is known to the UI by this path followed by `n`.
 const FALLBACK_PATH: &str = "patter-fallback-";
 
-/// The UI's resources: the skin from memory, fonts from the terminal's
-/// [`FontData`] (copied when the UI loads them, not kept twice here).
-struct Loader {
-    mem: MemLoader,
-    main: FontData,
-    fallback: Rc<Vec<Fallback>>,
-}
-
-impl ResourceLoader for Loader {
-    fn load(&mut self, path: &str) -> Result<std::borrow::Cow<'static, [u8]>, LoadError> {
-        let font = match path.strip_prefix(FALLBACK_PATH) {
-            Some(n) => n.parse::<usize>().ok().and_then(|n| self.fallback.get(n)).and_then(Fallback::get),
-            None if path == FONT_PATH => Some(self.main.clone()),
-            None => return self.mem.load(path),
-        };
-        font.map(|f| f.file_bytes().to_vec().into()).ok_or_else(|| LoadError::NotFound(path.to_string()))
-    }
-}
 /// UI text size in logical pixels.
 const UI_FONT_PX: f32 = 13.0;
 
@@ -413,6 +294,8 @@ struct Question {
 /// The popups (see the module docs).
 pub struct Popups {
     ui: Ui,
+    /// The UI's font backend, to give it the fallbacks text needs.
+    backend: Rc<TtfBackend>,
     layer: UiLayer,
     events: Rc<RefCell<VecDeque<UiEvent>>>,
     clip: Rc<RefCell<ClipBridge>>,
@@ -473,35 +356,7 @@ fn too_soon(d: Dialog, shown_ms: u64, now_ms: u64) -> bool {
 
 /// The text field of message window `id`.
 fn message_text(ui: &Ui, id: WidgetId) -> Option<WidgetId> {
-    let node = ui.node(id)?;
-    for &c in node.children() {
-        if ui.node(c).is_some_and(|n| n.is::<EditField>()) {
-            return Some(c);
-        }
-        if let Some(t) = message_text(ui, c) {
-            return Some(t);
-        }
-    }
-    None
-}
-
-/// Where a menu of `size` opened at `at` goes in a `window` (all in
-/// pixels; the result is its top left corner): below and right of the
-/// pointer if it fits there; else above it, ending at the pointer, if it
-/// fits there; else moved up just as far as it must (it ends at the
-/// window's bottom). Moved left to fit likewise. Only a menu bigger than
-/// the window is cut: it starts at the top (and at the left).
-fn menu_origin(at: (i32, i32), size: (i32, i32), window: (i32, i32)) -> (i32, i32) {
-    let x = at.0.clamp(0, (window.0 - size.0).max(0));
-    let y = at.1.clamp(0, window.1.max(0));
-    let y = if y + size.1 <= window.1 {
-        y
-    } else if y - size.1 >= 0 {
-        y - size.1
-    } else {
-        (window.1 - size.1).max(0)
-    };
-    (x, y)
+    ui.get::<MessageWindow>(id)?.text_field()
 }
 
 fn hex(c: Rgb, a: u8) -> String {
@@ -515,6 +370,9 @@ fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
 
 /// A flat dark skin from the terminal's colors (no images: Turbo Ferret is
 /// built without its image decoder).
+/// The skin, from the terminal's colors. Scroll bars have no track: a text
+/// that does not scroll shows none (a multi line field always has one), one
+/// that does shows its thumb.
 fn skin(t: Theme) -> String {
     let panel = mix(t.background, t.foreground, 0.10);
     let field = mix(t.background, t.foreground, 0.04);
@@ -541,7 +399,11 @@ elements\n\
 \tTBSelectItem.selected\n\t\tbackground-color {accent}\n\
 \tTBSeparator\n\t\tbackground-color {line}\n\t\tmin-height 1\n\t\tmax-height 1\n\
 \tTBSelectItem.separator\n\t\tbackground-color {line}\n\t\tmin-height 1\n\t\tmax-height 1\n\
-\tTBDimmer\n\t\tbackground-color #00000070\n",
+\tTBDimmer\n\t\tbackground-color #00000070\n\
+\tTBScrollBarBgY\n\t\twidth 8\n\
+\tTBScrollBarFgY\n\t\tbackground-color {pressed}\n\t\twidth 8\n\t\tmin-height 16\n\
+\tTBScrollBarBgX\n\t\theight 8\n\
+\tTBScrollBarFgX\n\t\tbackground-color {pressed}\n\t\theight 8\n\t\tmin-width 16\n",
         fg = hex(t.foreground, 0xff),
         button = hex(button, 0xff),
         pressed = hex(pressed, 0xff),
@@ -597,24 +459,22 @@ impl Popups {
         let fallback = Rc::new(fallback);
         let mut mem = MemLoader::new();
         mem.add_owned(SKIN_PATH, skin(theme).into_bytes());
-        let loader = Loader { mem, main: font.clone(), fallback: fallback.clone() };
         let clip = Rc::new(RefCell::new(ClipBridge::default()));
-        let mut services = Services::with_loader(loader);
+        let mut services = Services::with_loader(mem);
         services.clipboard = Box::new(ClipService(clip.clone()));
         let mut ui = Ui::new(Config::for_dpi((96.0 * scale).round() as i32), services);
-        ui.fonts_mut().add_backend(Box::new(turbo_ferret_ttf::TtfBackend::new()));
+        let backend = Rc::new(TtfBackend::new());
+        backend.add_font(FONT_PATH, font.ttf().clone());
+        // Kept here too: the terminal's fonts are given to it as they are
+        // needed, parsed already and over the terminal's own bytes. The UI
+        // loads no font file and holds no copy (it copied each, a 188 MB
+        // emoji font included: tf-updates.md T-7), and draws with the very
+        // face the terminal uses, a later one of a `.ttc` too (T-6).
+        ui.fonts_mut().add_backend(Box::new(backend.clone()));
         ui.add_font("UI", FONT_PATH);
-        for (k, v) in [
-            ("TBMessageWindow.ok", "OK"),
-            ("TBMessageWindow.cancel", "Cancel"),
-            ("TBMessageWindow.yes", "Yes"),
-            ("TBMessageWindow.no", "No"),
-            ("cut", "Cut"),
-            ("copy", "Copy"),
-            ("paste", "Paste"),
-            ("delete", "Delete"),
-            ("selectall", "Select All"),
-        ] {
+        for (k, v) in
+            [("cut", "Cut"), ("copy", "Copy"), ("paste", "Paste"), ("delete", "Delete"), ("selectall", "Select All")]
+        {
             ui.lang_mut().set(k, v);
         }
         let events: Rc<RefCell<VecDeque<UiEvent>>> = Rc::default();
@@ -624,6 +484,7 @@ impl Popups {
         ui.add_listener(Box::new(Answers(events.clone())));
         let mut p = Popups {
             ui,
+            backend,
             layer: UiLayer::new(),
             events,
             clip,
@@ -704,9 +565,8 @@ impl Popups {
         if let Some((w, d)) = self.dialog
             && self.ui.exists(w)
         {
-            let (title, message) = std::mem::take(&mut self.shown);
-            self.widen_message(w, d, &title, &message);
-            self.shown = (title, message);
+            let title = self.shown.0.clone();
+            self.fit_message(w, d, &title);
         }
     }
 
@@ -748,20 +608,23 @@ impl Popups {
             self.cover(e.item.label());
             self.cover(e.shortcut.as_deref().unwrap_or_default());
         }
-        let gap = (UI_FONT_PX * 2.0 * self.scale).round() as i32;
-        let src =
-            Rc::new(RefCell::new(MenuSource { entries: entries.to_vec(), gap, changes: SourceChanges::default() }));
+        // Dimmed entries are skipped by the arrow keys and a click on one
+        // chooses nothing; a shortcut shows dimmer at the right.
+        let src = StringItemSource::shared();
+        for e in entries {
+            let item = match e.item {
+                MenuItem::Separator => StringItem::new("-"),
+                item => StringItem::with_id(item.label(), item.id())
+                    .shortcut(e.shortcut.as_deref().unwrap_or_default())
+                    .disabled(e.disabled),
+            };
+            src.borrow_mut().add(item);
+        }
         let root = self.ui.root();
         let p = Point::new(at.0 as i32, at.1 as i32);
+        // Below the pointer, else above it, else as low as it fits: all of
+        // it shows whenever the window has room. The menu has the keys.
         self.menu = self.open(|ui| ui.show_menu(root, tbid!("ctx"), src, &PopupAlignment::at(p, Align::Bottom), -1));
-        // Turbo Ferret puts a menu that does not fit below the pointer
-        // above it, also where that cuts its top off (tf-updates.md U-9):
-        // place it so that all of it shows whenever the window has room.
-        if let Some(menu) = self.menu {
-            let (r, window) = (self.ui.rect(menu), self.ui.viewport());
-            let (x, y) = menu_origin((p.x, p.y), (r.w, r.h), (window.w, window.h));
-            self.ui.set_rect(menu, Rect::new(x, y, r.w, r.h));
-        }
     }
 
     fn close_menu(&mut self) {
@@ -881,16 +744,20 @@ impl Popups {
             self.ui.close_window(w);
         }
         self.close_menu();
-        self.ui.lang_mut().set("TBMessageWindow.ok", ok);
-        self.ui.lang_mut().set("TBMessageWindow.cancel", cancel.unwrap_or("Cancel"));
-        let buttons = if cancel.is_some() { MessageButtons::OkCancel } else { MessageButtons::Ok };
-        let settings = MessageSettings { dimmer: true, ..MessageSettings::new(buttons, TbId::NONE) };
+        let mut buttons = vec![MessageButton { id: FIRST_BUTTON, label: ok }];
+        if let Some(cancel) = cancel {
+            buttons.push(MessageButton { id: SECOND_BUTTON, label: cancel });
+        }
+        let settings = MessageSettings { dimmer: true, ..MessageSettings::default() };
         self.cover(title);
+        for b in &buttons {
+            self.cover(b.label);
+        }
         self.cover(message);
         let root = self.ui.root();
-        let w = self.open(|ui| ui.show_message(root, d.id(), title, message, &settings));
+        let w = self.open(|ui| ui.show_message_with(root, d.id(), title, message, &settings, &buttons));
         if let Some(w) = w {
-            self.widen_message(w, d, title, message);
+            self.fit_message(w, d, title);
         }
         self.dialog = w.map(|w| (w, d));
         self.shown = (title.to_string(), message.to_string());
@@ -899,35 +766,19 @@ impl Popups {
         self.press_ignored = d == Dialog::ClipboardRead;
     }
 
-    /// Turbo Ferret sizes a message window from its text field's default
-    /// width (narrow: every line wrapped). Make the text as wide as its
-    /// longest line (up to most of the window), then fit as it does. A
-    /// text to read (`d`) that is taller than the window says in its title
-    /// that it scrolls.
-    fn widen_message(&mut self, win: WidgetId, d: Dialog, title: &str, message: &str) {
-        let Some(text) = message_text(&self.ui, win) else { return };
+    /// Fits message window `win` to its text and the window (Turbo Ferret:
+    /// as wide as its longest line, up to most of the window). A text to
+    /// read (`d`) that is taller than the window says in its title that it
+    /// scrolls.
+    fn fit_message(&mut self, win: WidgetId, d: Dialog, title: &str) {
         // Fitted with its own title (a resize may find "scroll for more").
         self.ui.set_text(win, title);
-        // The longest line as the UI's font draws it (with its fallbacks:
-        // CJK is two cells), and two widths of a character to spare. It was
-        // an estimate from the number of characters, too narrow for wide
-        // ones and too wide for a narrow font.
-        let font = self.ui.default_font();
-        let measured = message.lines().chain([title]).map(|l| self.ui.text_width(font, l)).max().unwrap_or(0);
-        let spare = 2 * self.ui.text_width(font, "M");
-        let vp = self.ui.viewport();
-        let width = measured + spare;
-        let width = width.min(vp.w * 9 / 10);
-        let lp = turbo_ferret::LayoutParams { pref_w: Some(width), min_w: Some(width), ..Default::default() };
-        self.ui.set_layout_params(text, Some(lp));
-        self.ui.resize_to_fit_content(win, turbo_ferret::widgets::ResizeFit::Preferred);
-        let mut r = self.ui.rect(win);
-        r.h += self.ui.get::<EditField>(text).map_or(0, |e| e.overflow_y());
-        let bounds = Rect::from_size(vp);
-        if d.is_text() && r.h > bounds.h {
+        self.ui.fit_message(win);
+        let Some(text) = message_text(&self.ui, win) else { return };
+        let overflow = self.ui.get::<EditField>(text).map_or(0, |e| e.overflow_y());
+        if d.is_text() && self.ui.rect(win).h + overflow > self.ui.viewport().h {
             self.ui.set_text(win, &format!("{title} (scroll for more)"));
         }
-        self.ui.set_rect(win, r.center_in(&bounds).move_in(&bounds).clip(&bounds));
     }
 
     /// Adds to the UI the fallback fonts `text` needs (U-7): for each
@@ -944,9 +795,12 @@ impl Popups {
                 continue;
             }
             let Some(i) = (0..fallback.len()).find(|&i| has(i)) else { continue };
+            let Some(font) = fallback[i].get() else { continue };
             self.added[i] = true;
             let name = format!("UI fallback {i}");
-            let id = self.ui.add_font(&name, &format!("{FALLBACK_PATH}{i}"));
+            let path = format!("{FALLBACK_PATH}{i}");
+            self.backend.add_font(&path, font.ttf().clone());
+            let id = self.ui.add_font(&name, &path);
             self.ui.add_font_fallback(tbid!("UI"), id);
         }
     }
@@ -1000,40 +854,19 @@ impl Popups {
         if self.dialog() == Some(Dialog::ClipboardRead) && key != KeyCode::Escape {
             return Some(true);
         }
-        // A window to read scrolls by the keys that scroll.
-        if self.dialog().is_some_and(Dialog::is_text) {
-            let lines = match key {
-                KeyCode::Up => Some(-1.0),
-                KeyCode::Down => Some(1.0),
-                KeyCode::PageUp => Some(-10.0),
-                KeyCode::PageDown | KeyCode::Char(' ') => Some(10.0),
-                KeyCode::Home => Some(-10_000.0),
-                KeyCode::End => Some(10_000.0),
-                _ => None,
-            };
-            if let Some(lines) = lines {
-                self.scroll_text(lines);
-                return Some(true);
-            }
+        // A window to read scrolls by the keys that scroll (Turbo Ferret's
+        // message window: arrows, Page Up and Down, Home, End), and by the
+        // space bar as a pager does (it would press the focused button).
+        if self.dialog().is_some_and(Dialog::is_text) && key == KeyCode::Char(' ') {
+            self.scroll_text(10.0);
+            return Some(true);
         }
         let tm = mods(m);
-        // The menu's list never has the focus: the keys that drive it are
-        // forwarded (Turbo Ferret's own adapter does the same).
-        if let Some(menu) = self.menu {
-            let list = self.ui.get::<MenuWindow>(menu).and_then(|w| w.list());
-            match (key, list) {
-                (KeyCode::Escape, _) => self.close_menu(),
-                (KeyCode::Up | KeyCode::Down, Some(list)) => {
-                    let k = if key == KeyCode::Up { SpecialKey::Up } else { SpecialKey::Down };
-                    self.ui.with_widget::<SelectList, _>(list, |l, cx| l.change_value(cx, k));
-                }
-                (KeyCode::Enter | KeyCode::KpEnter, Some(list)) => {
-                    let item = self.ui.get::<SelectList>(list).and_then(|l| l.item_widget(&self.ui, l.selected()));
-                    if let Some(item) = item {
-                        self.ui.send(item, EventKind::Click);
-                    }
-                }
-                _ => {}
+        // The menu has the keys: arrows, Home, End, Enter, Escape.
+        if self.menu.is_some() {
+            if let Some(sk) = special(key) {
+                self.ui.key(None, sk, tm, true);
+                self.ui.key(None, sk, tm, false);
             }
             self.after_input();
             return Some(true); // modal
@@ -1260,6 +1093,7 @@ impl Popups {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use turbo_ferret::widgets::{MenuWindow, SelectList};
 
     fn test_font(name: &str) -> FontData {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fonts");
@@ -1614,20 +1448,49 @@ mod tests {
         golden_at("ui_context_menu_low", &mut p, (80, 24));
     }
 
+    /// The UI draws with the terminal's fonts over the terminal's bytes
+    /// (tf-updates.md T-7): it holds the very buffer (a mapping of the file),
+    /// not a copy of its own, for the main font and for a fallback once
+    /// its text needs one. It copied each, a 188 MB emoji font included.
     #[test]
-    fn where_a_menu_goes() {
-        let window = (800, 460);
-        assert_eq!(menu_origin((300, 30), (270, 330), window), (300, 30), "below and right of the pointer");
-        assert_eq!(menu_origin((300, 130), (270, 330), window), (300, 130), "it just fits");
-        assert_eq!(menu_origin((300, 131), (270, 330), window), (300, 130), "one pixel too low: moved up by one");
-        assert_eq!(menu_origin((300, 329), (270, 330), window), (300, 130), "no room above either: as low as fits");
-        assert_eq!(menu_origin((300, 330), (270, 330), window), (300, 0), "room above: it ends at the pointer");
-        assert_eq!(menu_origin((300, 420), (270, 100), window), (300, 320));
-        assert_eq!(menu_origin((700, 30), (270, 330), window), (530, 30), "moved left to fit");
-        assert_eq!(menu_origin((300, 200), (270, 460), window), (300, 0), "as tall as the window");
-        assert_eq!(menu_origin((300, 200), (900, 600), window), (0, 0), "bigger than the window");
-        assert_eq!(menu_origin((-5, -5), (270, 330), window), (0, 0));
-        assert_eq!(menu_origin((900, 900), (270, 330), window), (530, 130));
+    fn the_ui_shares_the_terminals_font_bytes() {
+        let holders = |f: &FontData| std::sync::Arc::strong_count(&f.ttf().shared_data());
+        let (main, cjk) = (font(), test_font("PatterTestCJK.ttf"));
+        let (main_alone, cjk_alone) = (holders(&main), holders(&cjk));
+        let mut p = Popups::new(main.clone(), vec![cjk.clone().into()], theme(), 1.0, (400, 300));
+        p.set_animate(false);
+        p.ask(Dialog::LinkElsewhere, "Title", "Text", "OK", None);
+        p.paint_at(0);
+        assert!(holders(&main) > main_alone, "the UI's main font is the terminal's");
+        assert_eq!(holders(&cjk), cjk_alone, "no fallback before its text needs one");
+        p.take_events();
+        p.open_search("日本");
+        p.paint_at(0);
+        assert!(holders(&cjk) > cjk_alone, "the CJK fallback is the terminal's");
+    }
+
+    /// The menu has the keys while it is open (Turbo Ferret gives it the
+    /// focus); a search bar that had them gets them back when it closes,
+    /// whether it was left with Escape or an entry was chosen.
+    #[test]
+    fn the_search_bar_has_the_keys_again_after_a_menu() {
+        let none = Mods::default();
+        let mut p = popups();
+        p.open_search("ab");
+        for close in [KeyCode::Escape, KeyCode::Enter] {
+            p.open_menu((20.0, 20.0), &[MenuItem::Paste.into(), MenuItem::SelectAll.into()]);
+            assert!(p.menu_open());
+            assert_eq!(p.key(KeyCode::Down, none, None), Some(true));
+            assert_eq!(p.key(close, none, None), Some(true));
+            p.take_events();
+            p.paint_at(0);
+            assert!(!p.menu_open(), "{close:?} closes the menu");
+            assert_eq!(p.key(KeyCode::Char('c'), none, None), Some(false), "after {close:?}");
+            assert!(p.text('c', none));
+        }
+        assert_eq!(p.search_text, "abcc");
+        let chosen = p.take_events();
+        assert!(chosen.contains(&UiEvent::SearchText("abcc".into())), "{chosen:?}");
     }
 
     /// An entry that is not available now (Copy with nothing selected) is
@@ -1896,7 +1759,7 @@ mod tests {
             let t0 = p.shown_ms;
             p.paint_at(t0);
             let (win, _) = p.dialog.unwrap();
-            let allow = p.ui.find(win, tbid!("TBMessageWindow.ok")).unwrap();
+            let allow = p.ui.find(win, FIRST_BUTTON).unwrap();
             let (at, size) = (p.ui.to_root(allow, Point::ZERO), p.ui.rect(allow).size());
             (p, t0, ((at.x + size.w / 2) as f32, (at.y + size.h / 2) as f32))
         };
@@ -1936,7 +1799,7 @@ mod tests {
         let t0 = p.shown_ms;
         p.paint_at(t0);
         let (win, _) = p.dialog.unwrap();
-        let close = p.ui.find(win, tbid!("TBMessageWindow.ok")).unwrap();
+        let close = p.ui.find(win, FIRST_BUTTON).unwrap();
         let (at, size) = (p.ui.to_root(close, Point::ZERO), p.ui.rect(close).size());
         let close = ((at.x + size.w / 2) as f32, (at.y + size.h / 2) as f32);
         p.pointer_down_at(close, 1, none, t0);

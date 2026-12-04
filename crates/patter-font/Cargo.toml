@@ -9,12 +9,14 @@ publish = false
 
 [features]
 default = ["std"]
-# Font files from disk and discovery by family name (directory scan).
-std = []
+# Font files from disk (mapped, D-139) and discovery by family name
+# (directory scan).
+std = ["dep:patter-pty"]
 
 [dependencies]
 turbo-ferret.workspace = true
 turbo-ferret-ttf.workspace = true
 patter-unicode.workspace = true
+patter-pty = { path = "../patter-pty", optional = true }
 
 [dev-dependencies]

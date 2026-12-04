@@ -337,7 +337,10 @@ versions). Missing programs skip with a note.
 ## patter-font
 
 `no_std` + `alloc`; the `std` feature (default) adds `FontData::load` and
-`discovery`. Depends on `turbo-ferret` (its `math`, for floats without libm)
+`discovery`, and with them `patter-pty` for `MappedFile`: a font file is
+mapped, never read whole (D-139), and every face of a collection shares
+the one mapping (`FontData::map`, `parse_shared` over Turbo Ferret's
+`SharedBytes`). Depends on `turbo-ferret` (its `math`, for floats without libm)
 and `turbo-ferret-ttf` (parsing TrueType and CFF fonts and any face of a
 `.ttc`, their OS/2, post and name tables, rasterizing outlines), pinned by
 git revision in the root `Cargo.toml`.
@@ -349,7 +352,7 @@ git revision in the root `Cargo.toml`.
 | `color.rs` | Color emoji: `wants_emoji` (which text asks for emoji presentation), `resample` (integer box filter on premultiplied RGBA) |
 | `seq.rs` | Emoji sequences: `ligature(font, face, cluster)` through `GSUB` ligature lookups or `morx` state machines (types 4, 2, 1); raw table access (`table`) |
 | `boxdraw.rs` | U+2500..U+259F, braille, Powerline, drawn to the cell size |
-| `discovery.rs` (`std`) | `FontIndex`: scan font directories, one `Entry` per face (path and face index), cache in `fonts.idx`; `read_file` lists one file's faces, `best_style` picks among them |
+| `discovery.rs` (`std`) | `FontIndex`: scan font directories, one `Entry` per face (path and face index), cache in `fonts.idx` (its first line names the format: a new number makes old indexes stale); `read_file` lists one file's faces from one mapping, `best_style` picks among them |
 
 **Metrics** (`compute_metrics`): cell width = advance of `0` (or the widest
 ASCII advance for a proportional font) rounded, plus `cell_width_adjust`;
@@ -894,15 +897,21 @@ pitter. No pixels, fonts or window system.
   terminal's colors and the terminal's font (D-62; fallback fonts added by
   `cover` when UI text needs them, D-65), the context menu, the
   search bar and message windows; input returns whether the UI used it;
-  results come back as `UiEvent`s (`take_events`). The menu's entries are
-  `MenuEntry`s (the item, its shortcut's label, dimmed or not) shown by
-  patter's own item source and row widget (`MenuSource`, `MenuRow`: Turbo
-  Ferret's string items are one text and cannot be disabled, D-83), and
-  `open_menu` places the menu itself after Turbo Ferret showed it
-  (`menu_origin`: all of it inside the window whenever it fits). About
-  and Help are message windows too (`show_text`; `Dialog::is_text`): the
-  scrolling keys and the wheel scroll their text (`scroll_text`) instead
-  of answering them, and About's second button is `UiEvent::CopyAbout`. `app/ui.rs` is the
+  results come back as `UiEvent`s (`take_events`). The UI draws with the
+  terminal's parsed fonts, given to Turbo Ferret's backend (an
+  `Rc<TtfBackend>` the `Popups` keep to add fallbacks to): no font file is
+  loaded or copied for it (D-139). The menu's entries are `MenuEntry`s
+  (the item, its shortcut's label, dimmed or not) made into Turbo
+  Ferret's `StringItem`s (`shortcut`, `disabled`); Turbo Ferret keeps the
+  menu in the window and gives it the focus, which it gives back when it
+  closes (to the search bar, if it had it; D-140). Questions are
+  `show_message_with` with patter's two buttons (`FIRST_BUTTON`,
+  `SECOND_BUTTON`), fitted by Turbo Ferret's `fit_message`. About and Help
+  are message windows too (`show_text`; `Dialog::is_text`): Turbo
+  Ferret's message window scrolls by the scrolling keys, patter adds the
+  wheel and Space (`scroll_text`) and "(scroll for more)" in the title,
+  and About's second button is `UiEvent::CopyAbout`. The skin
+  (`skin`) is made from the terminal's colors, scroll bars included. `app/ui.rs` is the
   terminal's side (a second `impl Term`): routing input to the popups first,
   building the menu (`menu_items`: what it offers; `menu_entries`: each
   with the key bound to its action now, `Config::shortcut`, and Copy
