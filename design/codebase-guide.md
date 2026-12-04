@@ -228,6 +228,10 @@ block has a `// SAFETY:` comment, enforced by
 review, the one without (D-102). `src/lib.rs` is the public,
 platform-neutral API; `src/unix.rs` the implementation; `src/unsupported.rs`
 compiles on other targets and fails `spawn` with `Unsupported` (ConPTY later).
+`unix.rs` builds on macOS, Linux, FreeBSD, NetBSD and illumos (CI checks
+the last three, D-131): what differs among them is named once for what it
+is (`errno_location`, `IUTF8`, `peer_uid`), not branched where used. Add
+a system's difference the same way.
 
 `Pty::spawn`:
 
@@ -778,7 +782,9 @@ pitter. No pixels, fonts or window system.
 - `io.rs`: `SharedLock` (the terminal and `HostState`, which collects what
   `advance` reports: replies, title, bell, OSC 52, OSC 7); `start(&pty,
   shared, wake)` starts a terminal's I/O and returns its `Writer` (D-128).
-  One thread for the whole process (`Hub`, `patter-io`) waits on every
+  The I/O thread is Unix's and lives in `io/hub.rs`, reached through
+  `hub::port`, `hub::add` and `hub::poke` (D-131); off Unix a stub there
+  fails `port`. One thread for the whole process (`Hub`, `patter-io`) waits on every
   terminal in a `patter_pty::Poller` (kqueue, epoll: registered once, a
   wait costs what is ready; D-130): it reads into each one's `ReadQueue`
   (at most 1 MiB; a full queue is not watched for reading until its
@@ -1252,6 +1258,37 @@ macOS).
   and check them for personal data (paths, host names, user names) before
   adding them. Output captured through a pipe has bare LF: convert it to
   CR LF, as the tty's `onlcr` would.
+
+## Porting
+
+Where patter builds (CI checks it): macOS and Linux, where it runs;
+patter and every crate it shares on Windows (`x86_64-pc-windows-gnu`),
+and pitter with its crates on FreeBSD, NetBSD and illumos (D-131). Built
+is not working: on Windows every terminal fails to start and there is no
+window. What a Windows port fills in (D-103 has the why), each behind an
+interface that exists:
+
+1. **ConPTY** in `patter-pty`: a `src/windows.rs` beside `unix.rs` with
+   what `unsupported.rs` stubs (`Pty::spawn`, reader, writer, resize, the
+   child's exit, the shell). `PtyConfig` and `WinSize` are neutral.
+2. **The I/O thread** in `patter-session`: `io/hub.rs` is Unix's; a
+   Windows one gives the same `port`, `add`, `poke` (overlapped I/O or a
+   thread a terminal; the `Link`, `ReadQueue` and `Writer` it feeds stay).
+   `examples/flood.rs` and `io.rs`'s tests are what to measure it with.
+3. **A `Platform` on Win32** in `patter-platform` (`run`, the window,
+   events, clipboard, `Waker`, opening links), as `macos.rs` is on AppKit;
+   the `App` trait is what the application already implements.
+4. **A Direct3D 11 renderer**, a new crate beside `patter-render-metal`:
+   the `Renderer` trait, checked against `patter-render-soft` on the
+   golden scenes the way Metal's `check` test is (trap 8).
+5. **Fonts:** discovery in `patter-font`'s `std` feature (the Fonts
+   directory, or DirectWrite's list); rasterizing is already portable.
+6. **The application:** `crates/patter`'s `#[cfg(unix)]` places (`cli.rs`,
+   `links.rs`) and the configuration directory.
+
+Each step can land on its own and be checked by the cross-check. pitter
+on Windows is a different question (its socket, signals and client are
+Unix's): decide it separately.
 
 ## Traps
 

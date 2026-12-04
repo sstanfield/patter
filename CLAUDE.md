@@ -25,7 +25,8 @@ test, are in `design/escape-sequences.md`.
 
 ## Where things stand (picking up after a break)
 
-Last updated 2026-12-04 (the I/O thread on kqueue and epoll, keys
+Last updated 2026-12-04 (pitter builds on FreeBSD, NetBSD and illumos,
+patter on Windows, both checked in CI, D-131; the I/O thread on kqueue and epoll, keys
 written at once, D-130: a flood beside fifty idle panes a quarter
 faster on the Mac; pitter's menu, Help and About drawn in the
 terminal, D-129, Ctrl+click opening it; one thread a pane, D-128: pitter's 50 panes on
@@ -42,7 +43,13 @@ what he has not pushed yet.
   pane, section 16 pitter's menu). His reports come back as bug fixes; record each in
   `design/decisions.md` next to the decision it touches. He uses patter
   and pitter daily on the Mac.
-- **Versions:** patter 0.5.14, pitter 0.7.2 (each has its own; see "Rules").
+- **Versions:** patter 0.5.15, pitter 0.7.3 (each has its own; see "Rules").
+- **Other systems** (2026-12-04, D-131, "Other Unixes, and Windows kept
+  ready" in `design/decisions.md`): pitter and its crates build on
+  FreeBSD, NetBSD and illumos, patter and every crate it shares on
+  Windows; CI's Linux job checks both (seconds). Never run there. patter's
+  window stays macOS and Linux (Steve: GPU drawing ties it to tested
+  platforms). A Windows port starts at the codebase guide's "Porting".
 - **The I/O thread waits on what is ready** (2026-12-04, D-130, "Keys
   written at once" in `design/decisions.md`): `patter_pty::Poller`
   (kqueue, epoll) instead of `poll` over every terminal on every wake, a
@@ -161,14 +168,14 @@ what he has not pushed yet.
 | `crates/patter-vt` | The terminal core: parser, grid, scrollback, the rows' cells in chunks (`store.rs`, D-127), modes, damage, reflow (`reflow.rs`), selection, search (`search.rs`), plain-text links (`links.rs`), input encoding and its inverse for a program that is itself a terminal (`input/decode.rs`). `no_std` + `alloc`, depends only on `patter-unicode` |
 | `crates/patter-vt/fuzz` | cargo-fuzz target (not a workspace member) |
 | `crates/patter-vt/examples/shim` | `shim`: runs a program headless and prints the screen (runner in `run.rs`, shared with `tests/shim.rs`) |
-| `crates/patter-pty` | Pseudo-terminal and child process (Unix; other targets return `Unsupported`), and the other system calls its users need: raw mode and the size of standard input, signals as callbacks (`on_sigwinch`, `on_sigusr1`, `on_end`), a new session, the peer of a socket, the descriptor limit, closing inherited descriptors (pitter's client and server); one thread watching every child's exit (`exits.rs`, D-128), and a non-blocking handle with a safe `poll` for serving many terminals from one thread (`Pty::port`, `PollFd`), and `Poller` (`poller.rs`, D-130: kqueue, epoll, descriptors registered once). `unsafe` allowed (syscalls). Example `cat-pty` |
+| `crates/patter-pty` | Pseudo-terminal and child process (Unix: macOS and Linux run, FreeBSD, NetBSD, illumos build; other targets return `Unsupported`), and the other system calls its users need: raw mode and the size of standard input, signals as callbacks (`on_sigwinch`, `on_sigusr1`, `on_end`), a new session, the peer of a socket, the descriptor limit, closing inherited descriptors (pitter's client and server); one thread watching every child's exit (`exits.rs`, D-128), and a non-blocking handle with a safe `poll` for serving many terminals from one thread (`Pty::port`, `PollFd`), and `Poller` (`poller.rs`, D-130: kqueue, epoll, descriptors registered once). `unsafe` allowed (syscalls). Example `cat-pty` |
 | `crates/patter-font` | Faces, fallback, cell metrics, glyph rasterization (via `turbo-ferret-ttf`), the atlases (R8 coverage pages and RGBA pages for color glyphs, `color.rs`), emoji sequences through `GSUB`/`morx` (`seq.rs`), procedural box drawing, font discovery (`std` feature). `no_std` + `alloc` without `std` |
 | `crates/patter-font/fuzz` | cargo-fuzz target for damaged fonts (not a workspace member) |
 | `crates/patter-render` | Frame builder (row cache, overlays), instance types, the `Renderer` trait. `no_std`. Example `bench_frame` |
 | `crates/patter-render-soft` | CPU `Renderer`: the reference for what a frame looks like; golden-image tests |
 | `crates/patter-render-vt` | pitter's renderer: a `Frame` of cells (panes, dividers, status) drawn into another terminal as the difference from what it shows, by its capabilities (`Caps`: colors degraded, links, sync). Tests with `patter-vt` as the outer terminal: `tests/oracle.rs`, `tests/edges.rs` (odd modes, wider characters, link budgets) |
 | `crates/patter-keys` | Keys, modifiers, mouse buttons, chords and binding tables (generic over the action), leader sequences. No dependencies, no window system (pitter uses it) |
-| `crates/patter-session` | What a terminal session needs besides a window, shared with pitter: the I/O (`io.rs`: one thread waiting on every terminal of the process in a `Poller`, looking only at what is ready, a parser thread per terminal, D-128 and D-130; keys written by the sender's thread; `examples/flood.rs` measures it; `tests/threads.rs` counts the threads), the keyboard and mouse-press policy, the mouse as a state machine in cells (`gestures.rs`: selection, drags, reports; patter's and pitter's), the configuration file format (`conf.rs`), the terminfo entry |
+| `crates/patter-session` | What a terminal session needs besides a window, shared with pitter: the I/O (`io.rs`, the thread itself Unix's in `io/hub.rs`, D-131: one thread waiting on every terminal of the process in a `Poller`, looking only at what is ready, a parser thread per terminal, D-128 and D-130; keys written by the sender's thread; `examples/flood.rs` measures it; `tests/threads.rs` counts the threads), the keyboard and mouse-press policy, the mouse as a state machine in cells (`gestures.rs`: selection, drags, reports; patter's and pitter's), the configuration file format (`conf.rs`), the terminfo entry |
 | `crates/patter-mux` | pitter's server: the protocol (`proto.rs`), socket paths and their checks (`paths.rs`), a pane (`pane.rs`), a window's splits (`layout.rs`), sessions and windows (`model.rs`, pure), copy mode with vi's keys (`copy.rs`, pure), the menu and the pager of Help and About (`overlay.rs`, pure) and what they say (`help.rs`, pure; D-129), commands, default bindings and `pitter.conf` (`command.rs`), dividers and the status row (`compose.rs`), keys from the outer terminal (`keys.rs`), the server (`server.rs`). No `unsafe` |
 | `crates/pitter` | The multiplexer's binary (its own version): command line, the client (`client.rs`), the hidden `__server`. End-to-end tests: `tests/session.rs` (P3), `tests/multiplex.rs` (P4), `tests/interface.rs` (P5), `tests/nesting.rs` (P6), `tests/settings.rs` (D-93), `tests/copy_mode.rs` (D-94), `tests/menu.rs` (D-129: the menu, Help, About), and from the fourth review `tests/boundaries.rs` (socket, descriptors, signals, stalled clients), `tests/protocol.rs` (a peer that speaks the protocol itself), `tests/outer.rs` (what reaches the outer terminal), `tests/routing.rs` (mouse, focus, bindings, sizes); `tests/measure.rs` (P7, ignored: measurements), harness in `tests/common/` |
 | `crates/patter-platform` | Window, events, clipboard, wakeups (`Platform`/`App` traits): native AppKit on macOS (`macos.rs`, objc2), patter's miniquad on X11/Wayland (`mq.rs`, Linux only), X11 PRIMARY (`x11_primary.rs`), opening and revealing files, whether a file is a Finder alias (`resolves_elsewhere`). `unsafe` allowed (Objective-C, Xlib) |
@@ -192,7 +199,7 @@ what he has not pushed yet.
 | `try-me.md` | What Steve checks by hand, by milestone |
 | `tf-updates.md` | What patter needs from Turbo Ferret (T-n) and miniquad (M-n) |
 | `PLAN.md` | The brief |
-| `.github/workflows/ci.yml` | CI on Ubuntu and macOS: the commands below, a minute of fuzzing, the PRIMARY test under Xvfb, the man pages, a Windows check of the platform-independent crates, MSRV |
+| `.github/workflows/ci.yml` | CI on Ubuntu and macOS: the commands below, a minute of fuzzing, the PRIMARY test under Xvfb, the man pages, cross-checks (patter and its shared crates for Windows, pitter for FreeBSD, NetBSD, illumos; D-131), MSRV |
 
 ## Commands
 
@@ -240,7 +247,8 @@ FUZZ_SECS=1800 cargo test --profile fuzz -p patter-vt --test fuzz -- --ignored -
 FUZZ_SECS=120 cargo test --profile fuzz -p patter-vt --test fuzz_more -- --ignored   # split feeds, reflow text, readers
 REP_CASES=30000 cargo test --release -p patter-vt --test csi rep_equals   # REP against literal printing
 cargo check --target x86_64-unknown-linux-gnu --workspace --all-targets   # from macOS: the Linux code at least type-checks
-cargo check -p patter-unicode -p patter-vt -p patter-pty -p patter-font -p patter-render --target x86_64-pc-windows-gnu   # CI's Windows check
+RUSTFLAGS="-D warnings" cargo check -p patter -p patter-unicode -p patter-vt -p patter-pty -p patter-font -p patter-render -p patter-render-soft -p patter-keys -p patter-session -p patter-render-vt --target x86_64-pc-windows-gnu   # CI's Windows check
+RUSTFLAGS="-D warnings" cargo check -p pitter --target x86_64-unknown-freebsd --target x86_64-unknown-netbsd --target x86_64-unknown-illumos   # CI's other-Unix check (rustup target add them first)
 xvfb-run -a cargo test -p patter-platform -- --nocapture   # Linux: PRIMARY and CLIPBOARD between two clients (skip without a display)
 xvfb-run -a -s "-screen 0 1600x1200x24" cargo test -p patter-miniquad -p patter-render-miniquad --no-fail-fast   # Linux: every window and OpenGL test of the copy and the renderer (some forty: the clipboard, keys, focus, GL state; one window per test file)
 xvfb-run -a -s "-screen 0 1600x1200x24 -extension GLX" cargo run -p patter-render-miniquad --example check   # Linux: the same check with the window on EGL (an X server without GLX)

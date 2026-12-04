@@ -668,6 +668,9 @@ on. The complete list, each sequence with its test, is
   - The window stops drawing while hidden or minimized, but keeps up with
     the program.
   - Colours are treated as sRGB.
+- **Other Unix systems:** pitter builds on FreeBSD, NetBSD and illumos
+  (checked with every change, not yet run there: reports welcome).
+  patter's window is macOS's and Linux's only.
 - **Linux, X11:** a window drawn with OpenGL 3.3. The window code is
   patter's own copy of miniquad. The window sleeps when idle (0% CPU).
   Clipboard and PRIMARY selection are as in section 5.

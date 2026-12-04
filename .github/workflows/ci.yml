@@ -15,14 +15,17 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       # The toolchain rust-toolchain.toml pins, with its components and
-      # targets, and the Windows target added to that same toolchain. (An
-      # action installing "1.100" by name installed 1.100.0 beside the
-      # 1.100 the file selects, so the Windows target was never where cargo
-      # looked: every run failed.)
-      - name: Toolchain (rust-toolchain.toml) and the Windows target
+      # targets, and on Linux the targets of the cross-checks (Windows, the
+      # BSDs, illumos) added to that same toolchain. (An action installing
+      # "1.100" by name installed 1.100.0 beside the 1.100 the file selects,
+      # so the Windows target was never where cargo looked: every run
+      # failed.)
+      - name: Toolchain (rust-toolchain.toml) and the cross-check targets
         run: |
           rustup toolchain install
-          rustup target add x86_64-pc-windows-gnu
+          if [ "$RUNNER_OS" = Linux ]; then
+            rustup target add x86_64-pc-windows-gnu x86_64-unknown-freebsd x86_64-unknown-netbsd x86_64-unknown-illumos
+          fi
           rustc --version
       # The shim tests run vim and less (they skip with a note if missing);
       # Xvfb is the X server for the PRIMARY selection test and for the
@@ -71,8 +74,21 @@ jobs:
       - name: Man pages
         if: runner.os == 'Linux'
         run: mandoc -T lint -W warning docs/patter.1 docs/pitter.1
-      - name: Windows check (platform-independent crates)
-        run: cargo check -p patter-unicode -p patter-vt -p patter-pty -p patter-font -p patter-render --target x86_64-pc-windows-gnu
+      # Cross-checks: they build, without warnings, where nothing runs them
+      # (once is enough: on Linux). Windows: patter and every crate it
+      # shares, kept ready for a port (it has no window or terminal I/O
+      # there yet; see the codebase guide). The other Unixes: pitter and
+      # its crates (patter's window is Linux's and macOS's only).
+      - name: Windows check (patter and the shared crates)
+        if: runner.os == 'Linux'
+        run: cargo check -p patter -p patter-unicode -p patter-vt -p patter-pty -p patter-font -p patter-render -p patter-render-soft -p patter-keys -p patter-session -p patter-render-vt --target x86_64-pc-windows-gnu
+        env:
+          RUSTFLAGS: -D warnings
+      - name: FreeBSD, NetBSD and illumos check (pitter and its crates)
+        if: runner.os == 'Linux'
+        run: cargo check -p pitter --target x86_64-unknown-freebsd --target x86_64-unknown-netbsd --target x86_64-unknown-illumos
+        env:
+          RUSTFLAGS: -D warnings
   # On both systems: the macOS backend (AppKit, Metal) is compiled only
   # there.
   msrv:

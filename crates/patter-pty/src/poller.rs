@@ -121,12 +121,15 @@ mod imp {
     // may be used from any thread.
     unsafe impl Send for Queue {}
 
-    fn change(fd: RawFd, filter: i16, add: bool, token: u64) -> libc::kevent {
+    /// A change of `fd`'s read filter (`read`) or write filter. Built from
+    /// libc's constants, so each system's field types (they differ among
+    /// the BSDs) need no casts.
+    fn change(fd: RawFd, read: bool, add: bool, token: u64) -> libc::kevent {
         // SAFETY: an all-zero kevent is a valid value; its fields are set below.
         let mut ev: libc::kevent = unsafe { std::mem::zeroed() };
         ev.ident = fd as libc::uintptr_t;
-        ev.filter = filter as _;
-        ev.flags = if add { libc::EV_ADD | libc::EV_RECEIPT } else { libc::EV_DELETE | libc::EV_RECEIPT } as _;
+        ev.filter = if read { libc::EVFILT_READ } else { libc::EVFILT_WRITE };
+        ev.flags = if add { libc::EV_ADD } else { libc::EV_DELETE } | libc::EV_RECEIPT;
         ev.udata = token as usize as _;
         ev
     }
@@ -153,25 +156,33 @@ mod imp {
             let mut changes = Vec::with_capacity(2);
             // A filter added again replaces it (its token too).
             if read && (!was_read || was_token != token) {
-                changes.push(change(fd, libc::EVFILT_READ, true, token));
+                changes.push(change(fd, true, true, token));
             } else if !read && was_read {
-                changes.push(change(fd, libc::EVFILT_READ, false, token));
+                changes.push(change(fd, true, false, token));
             }
             if write && (!was_write || was_token != token) {
-                changes.push(change(fd, libc::EVFILT_WRITE, true, token));
+                changes.push(change(fd, false, true, token));
             } else if !write && was_write {
-                changes.push(change(fd, libc::EVFILT_WRITE, false, token));
+                changes.push(change(fd, false, false, token));
             }
             if changes.is_empty() {
                 return Ok(());
             }
             // SAFETY: an all-zero kevent array is valid to be overwritten.
             let mut receipts: [libc::kevent; 2] = unsafe { std::mem::zeroed() };
-            let n = changes.len() as libc::c_int;
+            // (`as _`: NetBSD counts in `size_t`, the others in `int`.)
+            let n = changes.len();
             // SAFETY: kevent reads `n` changes from `changes` and, with
             // EV_RECEIPT, writes at most `n` receipts into `receipts` (2).
             let r = unsafe {
-                libc::kevent(self.kq.as_raw_fd(), changes.as_ptr(), n, receipts.as_mut_ptr(), n, std::ptr::null())
+                libc::kevent(
+                    self.kq.as_raw_fd(),
+                    changes.as_ptr(),
+                    n as _,
+                    receipts.as_mut_ptr(),
+                    n as _,
+                    std::ptr::null(),
+                )
             };
             crate::unix::cvt(r)?;
             for rc in &receipts[..r as usize] {
@@ -206,7 +217,7 @@ mod imp {
                         std::ptr::null(),
                         0,
                         self.events.as_mut_ptr(),
-                        self.events.len() as libc::c_int,
+                        self.events.len() as _,
                         tsp,
                     )
                 };
@@ -220,7 +231,7 @@ mod imp {
                 let token = ev.udata as usize as u64;
                 // An error on the descriptor is for its read or write to see.
                 let error = ev.flags & libc::EV_ERROR != 0;
-                let read = ev.filter == libc::EVFILT_READ as _;
+                let read = ev.filter == libc::EVFILT_READ;
                 out.push(Ready { token, readable: read || error, writable: !read || error });
             }
             Ok(())

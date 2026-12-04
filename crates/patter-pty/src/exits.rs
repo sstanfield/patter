@@ -16,7 +16,9 @@
 //! thread of the process fail with `EINTR` whenever a child exits.
 
 use std::io;
-use std::os::fd::{AsRawFd, OwnedFd};
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use std::os::fd::AsRawFd;
+use std::os::fd::OwnedFd;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 use std::sync::{Mutex, OnceLock};
 

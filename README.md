@@ -23,7 +23,8 @@ setting: [docs/manual.md](docs/manual.md).** It is built from:
   [design/escape-sequences.md](design/escape-sequences.md).
 - **`patter-unicode`**: character widths and grapheme clusters from generated
   Unicode 17 tables (14.8 KB), passing the official conformance tests.
-- **`patter-pty`**: pseudo-terminals and child processes (Linux, macOS).
+- **`patter-pty`**: pseudo-terminals and child processes (Linux, macOS;
+  it and pitter also build on FreeBSD, NetBSD and illumos, untried).
 - **`shim`** (`cargo run -p patter-vt --example shim -- vim`): runs a program
   in a headless terminal and prints the screen, with scripted input.
 - **`patter-font`, `patter-render`, `patter-render-soft`**: fonts (TrueType

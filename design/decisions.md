@@ -4,8 +4,8 @@
 things stand. Last updated 2026-12-04 (M0 to M9 and the multiplexer built,
 four reviews done, miniquad taken into the tree and reviewed, rows kept in
 chunks, one thread a pane, pitter's menu, the I/O thread on kqueue and
-epoll; the newest entry is "Keys written at once, and a wait for what is
-ready (2026-12-04)", D-130).*
+epoll, pitter building on the BSDs and illumos; the newest entry is
+"Other Unixes, and Windows kept ready (2026-12-04)", D-131).*
 
 ## Status
 
@@ -31,6 +31,7 @@ ready (2026-12-04)", D-130).*
 | Rows in chunks (D-127) | Done 2026-12-04 | Rows hold what was written, in shared chunks: pitter's server a quarter to a half the memory after output, the core level or faster on every recording but one (Linux `git log`, −2%). Its section below |
 | One thread a pane (D-128) | Done 2026-12-04 | Reading, writing and exit watching shared by every terminal; a pane keeps its parser thread. pitter with 50 panes: 57 threads instead of 205, a third less memory, throughput and key delay level. Its section below |
 | Keys written at once, a wait for what is ready (D-130) | Done 2026-12-04 | `Poller` (kqueue, epoll) in the I/O thread, a turn only for what is ready or marked, keys written by the sender's thread: a flood beside fifty idle panes 121 to 150 MB/s on the Mac, Linux 10% faster, pitter's key delay p90 lower. Its section below |
+| Other Unixes, Windows kept ready (D-131) | Done 2026-12-04 | pitter and every crate it uses build on FreeBSD, NetBSD and illumos; patter and every shared crate on Windows; CI checks both (seconds). Not run there. Its section below |
 | pitter's menu, Help and About (D-129) | Built 2026-12-04, awaiting Steve's use | Drawn with characters over the panes, in any terminal: a right click or leader `m`, leader `?`, About from the menu. Its section below; `try-me.md` section 16 |
 
 ### M0 acceptance
@@ -2790,7 +2791,9 @@ What the port needs, none of it from miniquad: ConPTY behind
 `Platform` on Win32 in `patter-platform`, a `patter-render-d3d11`, font
 discovery (the Fonts directory and the registry, or DirectWrite's list),
 the clipboard, opening links. The door is kept open by CI's check that
-the platform-independent crates build for Windows. No placeholder crate:
+the platform-independent crates build for Windows (since D-131 patter
+itself and every crate it shares, without warnings; the codebase guide's
+"Porting" lists what a port fills in). No placeholder crate:
 an empty one proves less than that check. Steve has no Windows machine
 now; speed to a first window is not a goal ("max speed to first window is
 not a concern").
@@ -3872,6 +3875,78 @@ idle terminals.
 - If a future macOS refused a terminal in a kqueue, its pane would end
   at once (reported, not silent); a `poll` fallback for one descriptor
   is not there.
+
+## Other Unixes, and Windows kept ready (2026-12-04, at Steve's request)
+
+Asked whether patter works on the BSDs or Solaris, and told nothing built
+there, Steve: "I would like it to compile and try to work (fighting
+chance anyway) on any reasonably modern Unix variant", "as long it won't
+make the code a cluttered cfg mess or make CI take forever to run"; patter
+itself, being drawn with the GPU, is "locked in to tested platforms and I
+can live with that"; and Windows is "someone else's problem if they want
+it but keeping it 'warm' for that port I think is in scope (imagine you
+get this project cold and are tasked with adding Windows support:
+minimize that workload)".
+
+**D-131 pitter builds on FreeBSD, NetBSD and illumos; patter and every
+crate it shares build on Windows; CI checks both, nothing runs there.**
+
+What failed, all in `patter-pty` (most of it from before D-130):
+
+- `IUTF8`, the terminal driver's flag that makes Backspace in a line it
+  reads erase a whole character: Linux and macOS have it, the others
+  (in the `libc` crate) not. It is a constant that is 0 where there is
+  none, and then not set: a password prompt's Backspace there erases one
+  byte of a character that is more than one.
+- Where errno is: `__error` (macOS, FreeBSD), `__errno` (NetBSD,
+  OpenBSD, Android), `__errno_location` (Linux, DragonFly), `___errno`
+  (illumos, Solaris). One `use ... as errno_location` a system.
+- The peer of a socket: illumos has no `getpeereid`; `getpeerucred`
+  there.
+- `kevent`'s fields and counts have other types on NetBSD (`u32` for the
+  filter and flags, `size_t` for the counts): the changes are built from
+  libc's constants without casts, the counts with `as _`.
+- An import used only on macOS and Linux (a warning elsewhere).
+
+Five small branches, no new module: the "cfg mess" was kept to one place
+for each thing, each named for what it is (`errno_location`, `IUTF8`,
+`peer_uid`). What these systems get otherwise was there already: kqueue
+on the BSDs (`Poller`, and from FreeBSD; exits by a waiting thread a child
+off macOS and Linux), `poll` over what is registered on illumos (event
+ports would be its equal, not worth it untested). patter there starts and
+says it has no window (`patter-platform`); its X11 and Wayland code is
+Linux's only, and stays so.
+
+For Windows, the check grew from five crates to patter and every crate
+it shares (`patter-keys`, `patter-session`, `patter-render-soft`,
+`patter-render-vt` added), with warnings as errors. `patter-session`
+did not build: its I/O thread (D-128, D-130) is Unix's. It moved to
+`io/hub.rs`, behind three functions (`port`, `add`, `poke`); `io.rs`
+keeps the queues, the parser thread and the `Writer`, the same on every
+system, and on other systems a stub `hub` whose `port` returns
+`Unsupported`. A port writes that module and nothing else in the crate.
+pitter itself is not checked on Windows: its socket, signals and client
+are Unix's, and a Windows pitter is its own decision. The guide's new
+"Porting" section lists, for someone coming to it cold, what a Windows
+port fills in, where, and what to check it against.
+
+CI runs the cross-checks on the Linux runner only (once is enough):
+`cargo check`, no code generation; from an empty target directory both
+took under two seconds of compilation here. They are not tests: nothing
+of this has been run on a BSD or illumos. A report from one is welcome
+and is the next step.
+
+Tests: the cross-checks are the test (each of the errors above fails
+them before; OpenBSD is not checked, Rust has no prebuilt standard
+library for it). Everything else as before, on macOS and Linux.
+
+### Later (seen, not done)
+
+- `IUTF8` on a system whose kernel has it but whose `libc` crate does
+  not export it (newer FreeBSD may): a value of our own would do, once
+  someone runs it there and can check it.
+- illumos's event ports for `Poller` if anyone serves many panes there.
+- OpenBSD: no check; `libc` has what the code uses.
 
 ## Review (2026-12-01, after M8)
 

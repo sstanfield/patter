@@ -30,6 +30,13 @@ const MAX_SIGNAL: libc::c_int = 64;
 #[cfg(not(target_os = "linux"))]
 const MAX_SIGNAL: libc::c_int = 31;
 
+/// The terminal driver's flag for UTF-8 input (Backspace erases a whole
+/// character), where the system has one; elsewhere 0, and not set.
+#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+const IUTF8: libc::tcflag_t = libc::IUTF8;
+#[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
+const IUTF8: libc::tcflag_t = 0;
+
 pub(crate) fn cvt(r: libc::c_int) -> io::Result<libc::c_int> {
     if r == -1 { Err(io::Error::last_os_error()) } else { Ok(r) }
 }
@@ -383,13 +390,15 @@ fn open_pair(size: WinSize) -> io::Result<(OwnedFd, OwnedFd)> {
     // The terminal's input is UTF-8: Backspace in a line read by the
     // terminal driver (cat, a password prompt) must erase a whole
     // character, not one byte of it.
-    // SAFETY: an all-zero termios is a valid value to be overwritten;
-    // tcgetattr and tcsetattr read and write it for a descriptor we own.
-    unsafe {
-        let mut t: libc::termios = std::mem::zeroed();
-        cvt(libc::tcgetattr(slave.as_raw_fd(), &mut t))?;
-        t.c_iflag |= libc::IUTF8;
-        cvt(libc::tcsetattr(slave.as_raw_fd(), libc::TCSANOW, &t))?;
+    if IUTF8 != 0 {
+        // SAFETY: an all-zero termios is a valid value to be overwritten;
+        // tcgetattr and tcsetattr read and write it for a descriptor we own.
+        unsafe {
+            let mut t: libc::termios = std::mem::zeroed();
+            cvt(libc::tcgetattr(slave.as_raw_fd(), &mut t))?;
+            t.c_iflag |= IUTF8;
+            cvt(libc::tcsetattr(slave.as_raw_fd(), libc::TCSANOW, &t))?;
+        }
     }
     let ws = winsize(size);
     // SAFETY: TIOCSWINSZ reads a `winsize` that lives for the call.
@@ -853,17 +862,15 @@ extern "C" fn signal_to_pipe(sig: libc::c_int) {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "android"))]
-unsafe fn errno_location() -> *mut libc::c_int {
-    // SAFETY: the thread's errno, always valid.
-    unsafe { libc::__errno_location() }
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "android")))]
-unsafe fn errno_location() -> *mut libc::c_int {
-    // SAFETY: the thread's errno, always valid.
-    unsafe { libc::__error() }
-}
+// Where the thread's errno is: each C library names it its own way.
+#[cfg(any(target_os = "illumos", target_os = "solaris"))]
+use libc::___errno as errno_location;
+#[cfg(any(target_os = "android", target_os = "netbsd", target_os = "openbsd"))]
+use libc::__errno as errno_location;
+#[cfg(any(target_os = "linux", target_os = "dragonfly"))]
+use libc::__errno_location as errno_location;
+#[cfg(any(target_vendor = "apple", target_os = "freebsd"))]
+use libc::__error as errno_location;
 
 /// Calls `f` on a thread named `name` each time `sig` arrives (the
 /// handler only writes to a pipe). Once per signal.
@@ -1030,11 +1037,24 @@ pub(crate) fn peer_uid(fd: RawFd) -> io::Result<u32> {
     Ok(cred.uid)
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "android")))]
+#[cfg(not(any(target_os = "linux", target_os = "android", target_os = "illumos", target_os = "solaris")))]
 pub(crate) fn peer_uid(fd: RawFd) -> io::Result<u32> {
     let (mut uid, mut gid) = (0, 0);
     // SAFETY: getpeereid fills two ids for a connected Unix socket.
     cvt(unsafe { libc::getpeereid(fd, &mut uid, &mut gid) })?;
+    Ok(uid)
+}
+
+#[cfg(any(target_os = "illumos", target_os = "solaris"))]
+pub(crate) fn peer_uid(fd: RawFd) -> io::Result<u32> {
+    let mut cred: *mut libc::ucred_t = std::ptr::null_mut();
+    // SAFETY: getpeerucred allocates a ucred for a connected socket and
+    // stores its address in `cred`.
+    cvt(unsafe { libc::getpeerucred(fd, &mut cred) })?;
+    // SAFETY: `cred` is the ucred just returned, read then freed once.
+    let uid = unsafe { libc::ucred_geteuid(cred) };
+    // SAFETY: as above; not used after.
+    unsafe { libc::ucred_free(cred) };
     Ok(uid)
 }
 
