@@ -102,7 +102,13 @@ and `csi_dispatch` / `esc_dispatch` / `osc_dispatch` / `dcs_dispatch` /
   screenfuls at least) is given back when no row holds cells in it;
   visible rows left in old chunks are moved on when a chunk starts
   (`Screen::unpin`), so a status line does not keep the scrollback's
-  oldest chunk. Cells past where a chunk is written are made empty about
+  oldest chunk. A chunk also counts its dead cells (freed away from the
+  head; growth at the head leaves the count alone), and while the chunks
+  hold more than twice what their rows need, the rows of old chunks less
+  than half used move to the head too, the scrollback's included
+  (`Cells::sparse`, D-156: one row kept a whole chunk of dead cells
+  alive); `Terminal::advance` ends with that check, for a screen that
+  never scrolls. Cells past where a chunk is written are made empty about
   a row ahead of the writing (`AHEAD`: a bigger block at a time stalled
   the processor on stores to memory not in its caches).
 - **Recycling:** when scrollback is full, the evicted oldest line gives its
@@ -344,7 +350,9 @@ versions). Missing programs skip with a note.
 
 `no_std` + `alloc`; the `std` feature (default) adds `FontData::load` and
 `discovery`, and with them `patter-pty` for `MappedFile`: a font file is
-mapped, never read whole (D-139), and every face of a collection shares
+mapped, never read whole (D-139; on Linux only one this process cannot
+write, D-157: a mapping there shows a file rewritten in place, and SIGBUS
+past a new end), and every face of a collection shares
 the one mapping (`FontData::map`, `parse_shared` over Turbo Ferret's
 `SharedBytes`). Depends on `turbo-ferret` (its `math`, for floats without libm)
 and `turbo-ferret-ttf` (parsing TrueType and CFF fonts and any face of a
@@ -654,7 +662,11 @@ after it is gone. The loops take the display's lock with `lock()`
 loop draws when its turn handled events, when an update was asked for, and
 for the first frame (`turn` in `linux_x11.rs`; upstream drew only when
 asked); a turn with nothing to do waits and draws nothing. Requests to the
-loop (`request` in `lib.rs`) and the quit flags wake it too.
+loop (`request` in `lib.rs`) and the quit flags wake it too. The pipe is
+emptied first in a turn (`wake::drain`), before the quit flags, the
+requests and the update flag are read, and never later: emptied after
+them, it took the byte of a request that came in between, and the loop
+slept on it (the fifth review).
 `window::set_window_title` changes the title while the window is open
 (D-106; upstream had no such call), cleaned by `title_text` (no control
 characters, 1024 characters at most); `tests/title.rs` looks for the

@@ -25,7 +25,11 @@ test, are in `design/escape-sequences.md`.
 
 ## Where things stand (picking up after a break)
 
-Last updated 2026-12-04 (the last of the lists, D-151 to D-154: the
+Last updated 2026-12-04 (the fifth review, of everything since the
+fourth, D-156 to D-160: some thirty fixes, chunks kept alive by one row,
+hostile ligature tables, fonts on Linux not mapped if writable, links
+checked for an "Open with" or by content, lost wakes; before that the
+last of the lists, D-151 to D-154: the
 copy's GL misuse does nothing, links open only listed types, Wayland's
 wheel and input methods, the bar cursor a touch wider (D-155); before that ligatures for code, off unless set, and fonts
 to try in `fonts/`, D-149 and D-150; before that the leftovers, D-141 to D-148: output's memory
@@ -50,10 +54,26 @@ what he has not pushed yet.
   changed; section 12 is pitter, section 13 is what the fourth review
   changed, section 14 the rows in chunks, section 15 one thread a
   pane, section 16 pitter's menu, section 17 the Later lists cleared, section 18
-Turbo Ferret's fixes and the mapped fonts, section 19 the leftovers and nvim's cursor, section 20 ligatures, section 21 the last of the lists). His reports come back as bug fixes; record each in
+Turbo Ferret's fixes and the mapped fonts, section 19 the leftovers and nvim's cursor, section 20 ligatures, section 21 the last of the lists, section 22 the fifth review). His reports come back as bug fixes; record each in
   `design/decisions.md` next to the decision it touches. He uses patter
   and pitter daily on the Mac.
 - **Versions:** patter 0.8.6, pitter 0.8.3 (each has its own; see "Rules").
+- **The fifth review** (2026-12-04, D-156 to D-160, "Review
+  (2026-12-04, fifth: everything since the fourth)" in
+  `design/decisions.md`): four reviewers (pitter; system calls and I/O;
+  the core and fonts; the application and the copy of miniquad), every
+  finding with a failing test, X11's run under Xvfb. A chunk mostly dead
+  gives up its rows (D-156, speed level); fonts mapped on Linux only if
+  not writable (D-157: `cp` over one was SIGBUS); a file's own "Open
+  with" (macOS) or content (Linux, `xdg-mime` at a click) keeps it from
+  opening (D-158); configuration files regular, 1 MiB, 64 includes
+  (D-159); the ligature shaper's work and cache bounded, a word cut by an
+  overlay plain (D-160). Also pitter's menu (u16 overflow, a closed
+  pane's entry, shrinking), pastes ending copy mode, the I/O thread's
+  failed start, the decoder after ESC, the wheel's fractions, PRIMARY's
+  copies, X11 event masks, lost wakes (trap 10), `Xft.dpi`. Its "Later"
+  list: ligatures' frame time on new words (20 ms at 300×80, Steve's
+  call), small shaper and I/O items, links on hung mounts.
 - **The last of the lists** (2026-12-04, D-151 to D-154, "The last of
   the lists" in `design/decisions.md`): Steve's word on what was left.
   The copy's OpenGL layer does nothing on misuse (D-151); a link opens
@@ -446,7 +466,9 @@ tests that name them), `KEY_GAP_MS` (pitter's `measure`).
    (D-105, D-120), so whatever changes the picture without an event (a
    timer, an animation, output) must wake it (`Waker`), or the window
    shows the old frame until the pointer moves. A wake is a byte on a pipe
-   the loop waits on (`patter-miniquad`'s `native/wake.rs`). On Wayland a
+   the loop waits on (`patter-miniquad`'s `native/wake.rs`), emptied
+   first in a turn (`wake::drain`) and never later, or a wake that came
+   while the turn ran is lost. On Wayland a
    frame is shown only when the compositor asks for one (D-119): never
    let EGL wait (swap interval 0), or a hidden window hears nothing.
    macOS wakes through a run-loop source.

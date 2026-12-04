@@ -38,6 +38,7 @@ the newest section is "Turbo Ferret's fixes taken in, fonts mapped
 | Turbo Ferret's fixes taken in, fonts mapped (D-139, D-140) | Done 2026-12-04, Turbo Ferret pinned at `8445c8f` (Steve pushes Turbo Ferret first). Awaiting Steve's checks (`try-me.md` section 18) | Font files mapped: an emoji on screen 288 to 93 MB, the font scan's peak 429 to 4 MB. The popups' workarounds gone: Turbo Ferret's menu items, keys, placement and message windows |
 | The leftovers, and nvim's cursor (D-141 to D-148) | Done 2026-12-04. Awaiting Steve's checks (`try-me.md` section 19) | Memory a program can make the core hold bounded (links, reflow); PRIMARY's late answers and big selections; REP of non-ASCII as fast as ASCII; OSC 52's terminator; the keypad's middle key; `wheel_lines`; a bar cursor that stands out (nvim with solarized); images not supported, by design |
 | The last of the lists (D-151 to D-154) | Done 2026-12-04, Turbo Ferret pinned at `4ea94b0`. Awaiting Steve's checks (`try-me.md` section 21) | The copy's OpenGL layer does nothing on misuse; links open only listed document types; Wayland's wheel not over a decoration; input methods on Wayland (text-input v3). Left: XIM, atlas pages drawn apart, packed old rows |
+| Fifth review: everything since the fourth (D-156 to D-160) | Done 2026-12-04. Awaiting Steve's checks (`try-me.md` section 22) | Four reviewers: pitter, system calls and I/O, the core and fonts, the application and the copy. Some thirty fixes, each with a failing test: chunks kept alive by one row, hostile ligature tables, fonts on Linux, links by an "Open with" or by content, lost wakes. Its section below, with its "Later" list |
 | Ligatures, and fonts to try (D-149, D-150) | Done 2026-12-04. Awaiting Steve's checks (`try-me.md` section 20) | `font_ligatures` (off unless set, follows a reload): the font's `calt`, `liga`, `clig` through our own `GSUB` shaper, checked cell by cell against HarfBuzz; the word under the cursor plain. `fonts/`: nine open-licensed terminal fonts, Regular and Bold, 5.0 MB |
 | pitter's menu, Help and About (D-129) | Built 2026-12-04, awaiting Steve's use | Drawn with characters over the panes, in any terminal: a right click or leader `m`, leader `?`, About from the menu. Its section below; `try-me.md` section 16 |
 
@@ -5008,4 +5009,213 @@ where it is 3. The underline cursor is unchanged. Tests: `patter-render`'s
 was the underline's width); goldens `cursor_bar`, `cursor_bar_on_dim`
 and `ligatures` rewritten (looked at: one pixel wider, still thinner
 than a letter's stem beside it; Metal matches).
+
+## Review (2026-12-04, fifth: everything since the fourth)
+
+Steve: "do a full review of all the code that has gone in since the last
+full review. Look for anything, bugs, security whatever and fix it."
+Since the fourth review (2026-12-02): everything from D-102 on, the copy
+of miniquad since its own review. Four reviewers in their own worktrees
+wrote failing tests and fixed nothing: pitter (the menu, Help, includes,
+the server's deadlines); system calls and I/O (`patter-pty`, the I/O
+thread, mapped fonts, the configuration format); the core and fonts
+(the rows in chunks, the input decoder, the ligature shaper, the
+renderers); the application, the platform layer and the copy of
+miniquad (links, the wheel, X11's selections and wakes, `Xft.dpi`; the
+copy by a sub-reviewer of its own). Every finding was checked against
+the code before it was fixed; X11's were run under Xvfb on the Linux
+machine, the mapping's there too. Four commits: patter 0.8.3 to 0.8.6,
+pitter 0.8.1 to 0.8.3.
+
+### Decisions
+
+**D-156 A chunk mostly dead gives up its rows.** D-127 freed a chunk
+when no row was left in it, and moved only visible rows out of old
+chunks (`Screen::unpin`). One row could so keep a whole chunk (16,384
+cells, 256 KiB) alive: output that moved rows to the head and cut them
+back filled chunks with dead cells, and a row of each in the scrollback
+kept every one (the reviewer: 2.6 GB for a terminal's scrollback from
+26 MB of output; on a screen that does not scroll, a chunk per row). Now
+a chunk counts its dead cells (freed away from the head; growth at the
+head leaves the count alone, so it costs nothing per character), and
+when a chunk starts, while the chunks in use hold more than twice what
+their rows need and four chunks more, the rows of every old chunk less
+than half used move to the head (the scrollback's oldest chunk aside:
+it is being dropped row by row). `Terminal::advance` ends with the same
+check, for a screen that never scrolls. Output as it comes never meets
+the condition: parsing speed level within noise on every recording
+(vtreplay, four rounds against the commit before; an earlier form that
+compacted at every chunk was 0.5 to 1% slower on vim and SGR and was
+dropped). `check_rows` checks the dead count against the rows. Tests:
+`review_core.rs`'s `a_scrollback_row_does_not_keep_a_whole_chunk_alive`
+and `rows_on_a_screen_that_does_not_scroll_do_not_each_keep_a_chunk`.
+
+**D-157 Fonts are mapped on Linux only when this process cannot write
+them** (amends D-139). On Linux a private mapping shows a file rewritten
+in place, and a read past a new, shorter end raises SIGBUS: `cp` of
+another version over a font in `~/.local/share/fonts` (cp opens the old
+file with `O_TRUNC`) killed patter, or changed a font under its parsed
+tables. macOS keeps a private mapping's pages as they were (checked:
+the same tests pass there), so it maps as before. On Linux a file is
+mapped only if `access(W_OK)` fails, a system's font, which package
+managers replace by rename; a user's own fonts are read into memory
+(Linux's fonts are small: Noto Color Emoji is 10 MB). Tests:
+`patter-pty/tests/map.rs` (both fail on Linux without this: SIGBUS,
+signal 7, and changed bytes) and `a_file_that_may_be_rewritten_is_read_on_linux`.
+
+**D-158 What opens a file is checked, not only its name** (amends
+D-152). Two ways around the allow-list:
+
+- macOS: a file's own "Open with" (Get Info; the extended attribute
+  `com.apple.LaunchServices.OpenWith`, kept by tar and zip) makes `open`
+  use that application, Terminal say, for a plain `notes.txt`. A file
+  with the attribute is only shown (`getxattr`; `libc` added to the
+  platform layer's macOS dependencies, a crate it already used on
+  Linux), and the status line says why.
+- Linux: `xdg-open` outside GNOME and KDE decides by `xdg-mime query
+  filetype`, which is the content (`file --mime-type`): a `notes.txt`
+  holding a page went to the browser, an SVG named `.png` too. At a
+  click (not at a hover: it runs a program) patter asks `xdg-mime` the
+  same way, in the same environment, and opens only if the type is the
+  name's kind: text that is not a page, markup or a script, or a data
+  type (JSON, YAML, TOML, SQL, empty); an image that is not SVG; a PDF;
+  sound or video. Otherwise its folder is opened.
+
+Tests: `links.rs`'s `a_file_with_its_own_open_with_application_is_shown_not_opened`
+(macOS), `a_listed_name_over_other_content_is_not_opened_on_linux`, and
+`a_files_system_type_must_be_its_names_kind` (with what `xdg-mime`
+answered on the Linux machine).
+
+**D-159 Configuration files are regular files of at most 1 MiB, and a
+load reads 64 at most.** pitter's `include` read a FIFO or a device to
+its end, on the server's one thread, and includes that included each
+other twice fanned out without limit. `conf::read` (patter's and
+pitter's) takes a regular file of at most 1 MiB; pitter reads 64 files
+a load; on a reload, an include that cannot be read keeps the values it
+gave, and the message says so (D-136's rule for a line, for a file).
+The format refuses three more things TOML refuses: a key and a section
+of one name, an integer past 64 bits (it was read as a float), a
+control character in a comment. Tests: `command.rs`'s
+`an_include_that_never_ends_does_not_hold_the_server`,
+`includes_that_fan_out_stay_cheap`,
+`a_reload_keeps_what_an_unreadable_include_gave`; `conf_toml.rs`.
+
+**D-160 The ligature shaper's work is bounded by what a frame can
+afford** (amends D-149). `Shaper::new` read every subtable's coverage
+of every lookup with no budget (a hostile `GSUB`: some 10¹⁰ steps,
+minutes on the thread that draws): it reads 2²⁰ coverage entries at
+most (the fonts in `fonts/` read 600 to 1,300), and a lookup read after
+takes every glyph as one it may start at. A word's budget (400,000)
+now counts every glyph `next` and `prev` look at (a `GDEF` calling most
+glyphs marks made each step walk the word). The word cache is bounded
+by its bytes (4 MiB) as well as its entries: words as long as a row,
+which output chooses, held 25 to 42 MB. And a word that the status line
+or composed text cuts is drawn plain (a ligature is one glyph over all
+its cells: it covered the overlay or vanished with it); the overlays'
+places are worked out before the rows, and the row cache's key holds
+the cut. Tests: `ligature_tables.rs` (both), `builder.rs`'s
+`a_ligature_cut_by_the_status_line_neither_covers_it_nor_vanishes` and
+`a_ligature_cut_by_composed_text_keeps_its_cells_outside`,
+`memory_bounds.rs`'s `the_ligature_word_cache_holds_a_bounded_amount`.
+
+### Fixed (each with its failing test)
+
+pitter (patter 0.8.3, pitter 0.8.1):
+
+- A mouse report at column 65535 with the menu open overflowed a `u16`:
+  a debug server panicked, a release one ran the wrong entry
+  (`a_mouse_report_at_the_last_column_with_the_menu_open`,
+  `a_press_at_the_last_column_closes_the_menu`).
+- A menu open when the terminal shrank stayed below it, unseen, taking
+  every key (`the_menu_stays_on_screen_when_the_terminal_shrinks`,
+  `a_menu_open_low_stays_inside_a_terminal_made_shorter`).
+- A menu whose pane had closed ran its entry on the active pane: Close
+  Pane closed another (`close_pane_from_the_menu_never_closes_another_pane`).
+  The menu now closes with its pane.
+- The release of a press made before the menu opened never reached the
+  program (`a_release_under_the_menu_still_reaches_the_program_that_had_the_press`);
+  a leader pending as the menu opened stayed pending
+  (`a_leader_pending_when_the_menu_opens_is_over_when_it_closes`).
+- Pasting the selection and the middle button left copy mode on: every
+  paste ends it (`pasting_the_selection_ends_copy_mode`).
+- A command connection that never sent its command was kept for good
+  (`a_command_connection_that_never_sends_its_command_is_closed`).
+- Help and About wrote `~` for a home that was empty or `/`
+  (`a_home_that_is_empty_or_the_root_is_not_written_as_tilde`); the
+  Help's wheel ignored `wheel_lines` (`the_pagers_wheel_follows_wheel_lines`);
+  finding a command's keys was quadratic in the bindings: 36 s for
+  17,576 (`keys_are_found_in_linear_time`).
+
+System calls and I/O (patter 0.8.4, pitter 0.8.2): D-157; D-159's
+format; a first start of the I/O thread that failed (no descriptor at
+that moment) was kept, and every later terminal failed
+(`a_moment_without_descriptors_does_not_stop_every_later_terminal`);
+`poll` rounded a wait under a millisecond down to none, a busy loop
+(`poll_waits_for_a_timeout_under_a_millisecond`).
+
+The core and fonts (patter 0.8.5, pitter 0.8.3): D-156, D-160; the
+input decoder typed the tail of an over-long sequence after an ESC
+(Alt and a sequence) cut by a read: the inner decoder's `skipping` was
+lost (`an_over_long_sequence_after_esc_is_dropped_whole_across_reads`;
+trap 17); the software renderer wrote part of an atlas update past its
+page where Metal and OpenGL write none: it refuses it whole
+(`an_update_past_the_page_edge_is_drawn_alike`).
+
+The application and the copy (patter 0.8.6): D-158; and
+
+- A program with the mouse got a wheel event for every turn of a
+  trackpad's fractions (eight for two notches): events are counted from
+  whole notches (`a_program_gets_one_wheel_event_a_notch_from_fractions_too`).
+- Every reader of a big PRIMARY held a copy of it (64 readers of 2 MiB,
+  128 MiB): the text is shared (`many_readers_of_a_big_primary_do_not_each_get_a_copy`).
+  A reader naming the PRIMARY connection's own window no longer takes
+  its property events when it is done.
+- Sending CLIPBOARD in pieces set the asker's window's events to
+  `PropertyChangeMask` alone: an asker naming patter's window took its
+  keys, pointer and focus for good, one naming the root its `Xft.dpi`
+  changes. The events chosen before are kept and put back
+  (`a_transfer_in_pieces_leaves_the_windows_own_event_masks_alone`).
+- A wake from another thread during a turn was lost (a quit, a new
+  title: the loop slept until an unrelated event): the wake pipe is
+  emptied first in a turn, before the quit flags and requests are read,
+  never later (`a_request_from_another_thread_is_not_lost_while_the_window_is_busy`;
+  Wayland's loop the same). Trap 10.
+- `Xft.dpi` of 0, -96, `nan` or `1e40` became a scale of 0, -1, NaN or
+  infinity: a value that is not 24 to 960 is ignored, and patter's start
+  takes a scale it cannot draw at as 1
+  (`a_scale_that_is_not_one_is_not_taken_from_xft_dpi`).
+
+### Later
+
+- A full 300×80 screen of words never seen, with ligatures on (minified
+  code), takes some 20 ms to build, shaping each row's word anew
+  (`a_full_frame_of_new_text_with_ligatures_builds_within_budget`,
+  ignored: a measurement). Ligatures are off unless set, and Steve does
+  not use them: his call.
+- The shaper: `Lookup::get` reads the first 256 subtables of a lookup;
+  `DFLT` is chosen before `latn` when both exist; `width_adjust` can
+  offset a ligature by a pixel; one `FrameBuilder` shared by two
+  terminals would mix their caches (none is).
+- I/O: an exit watched by pid can, in a tiny window, be a reused pid's;
+  `write_out` has no cap a turn; `close_inherited_fds` is a safe
+  function that closes descriptors others may hold (only the client and
+  server call it, at their start); a failed start of the exit watcher is
+  kept, and children fall back to a thread each.
+- Links: the status line looks at a file (its metadata) on the main
+  thread at every hover with the modifier: a link into a hung network
+  mount could stall the window. `mailto:` links go to the mail program
+  unchanged (some once honoured `?attach=`). The Linux check of D-158 is
+  made at a click only, so the status line may say a file opens that is
+  then only shown. Launch Services ignored an old `usro` resource's
+  "Open with" here, so it is not checked.
+- The search bar's count is not refreshed when output changes the
+  matches.
+- The copy: `Texture::resize`'s `// SAFETY:` comment does not say it
+  relies on an unpack alignment of 1; X11 and Wayland give horizontal
+  wheel motion opposite signs (patter ignores it); Wayland's fallback
+  decorations are counted in the size asked for, not in the EGL surface
+  (older than this review).
+- `a_late_answer_is_not_the_next_reads` (PRIMARY, Linux) failed once in
+  a run that took 0.07 s instead of 0.6, and passed five times after: a
+  timing test, watched.
 

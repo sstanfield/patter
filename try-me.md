@@ -1098,6 +1098,34 @@ font_ligatures = true
       the text chosen reaches the shell. (Checked on a headless sway by
       the tests; no one has used it with a real method yet.)
 
+## 22. The fifth review (2026-12-04, new)
+
+`design/decisions.md`, "Review (2026-12-04, fifth: everything since the
+fourth)" (D-156 on). Mostly checked by tests; what a person sees:
+
+- [ ] pitter: right click a pane, then make the outer terminal much
+      shorter: the menu stays on screen and Escape closes it. Open the
+      menu on a pane, close that pane from another (leader `x`): the
+      menu goes with it.
+- [ ] pitter: in copy mode (leader `[`), paste with Cmd+V (the outer
+      terminal's paste) or, on Linux, the middle button: copy mode ends
+      and the text reaches the program.
+- [ ] Links (D-158, macOS): `echo hi > /tmp/n.txt`, then in the Finder
+      Get Info on it, "Open with" another application (say TextEdit to
+      Terminal, without "Change All"). `ls --hyperlink /tmp/n.txt`,
+      point at it with Cmd held: the status line says `(opens with its
+      own application: shown, not opened)`, and a click shows it in the
+      Finder.
+- [ ] Linux, if you use it: `printf '<html><body>x</body></html>' >
+      /tmp/p.txt`, `ls --hyperlink /tmp/p.txt`, Ctrl+click: its folder
+      opens, not the browser. A real `.txt` still opens in the editor.
+- [ ] With a trackpad and vim's mouse on (`:set mouse=a`): a slow
+      two-finger scroll moves vim as a wheel does, not three times as
+      far.
+- [ ] Nothing else should look different. Parsing speed is level
+      (measured); fonts on Linux in `~/.local/share/fonts` are read into
+      memory now, so patter may take a few MB more there.
+
 ## What to send back
 
 For each problem: the item, what happened, and the output of

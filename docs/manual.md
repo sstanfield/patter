@@ -155,11 +155,14 @@ patter reads the first of these that exists:
 The format is a subset of TOML: `key = value` lines, `[colors]` and
 `[keybindings]` sections, and `#` comments. Strings are in double quotes
 and understand `\"`, `\\`, `\n`, `\t` and `\uXXXX`; a control character
-other than a tab is written as an escape (`\u001b`), never as itself.
-Numbers are written as TOML writes them (`13`, `1.5`, `1_000`); `1.`, `.5`
-and `01` are mistakes. A section appears once in a file (a second
-`[colors]` is reported; its keys still apply). `XDG_CONFIG_HOME` is used
-only if it is an absolute path, as the XDG specification says.
+other than a tab is written as an escape (`\u001b`), never as itself, in a
+string or in a comment. Numbers are written as TOML writes them (`13`,
+`1.5`, `1_000`); `1.`, `.5`, `01` and an integer past 64 bits are
+mistakes. A section appears once in a file (a second `[colors]` is
+reported; its keys still apply), and no key above the sections has a
+section's name. The file is a regular file of at most 1 MiB (a pipe or a
+device is not read). `XDG_CONFIG_HOME` is used only if it is an absolute
+path, as the XDG specification says.
 
 Start from the full default file:
 
@@ -484,6 +487,18 @@ File links are opened with care:
   says: `notes.txt` may be an alias of a script. It is shown in the
   Finder, not opened, and the status line says `(an alias: shown, not
   opened)`.
+- A file with an "Open with" of its own (macOS: set in the Finder's Get
+  Info, and kept by tar and zip) opens in that application, whatever its
+  name: it is shown, not opened (`(opens with its own application:
+  shown, not opened)`).
+- On Linux, `xdg-open` may decide by a file's content rather than its
+  name (outside GNOME and KDE it always does): a `notes.txt` that holds a
+  web page would go to the browser. So when you click, patter asks the
+  system for the file's type as `xdg-open` will (`xdg-mime query
+  filetype`) and opens it only if that is the kind its name says (text
+  that is not a page, markup or a script; an image that is not SVG; a
+  PDF; sound or video); otherwise its folder is opened. The status line
+  does not ask (it would run a program at every hover).
 - A link to a file on another computer (`ls --hyperlink` over ssh) is not
   opened: patter says which computer and path it names.
 
@@ -954,7 +969,7 @@ read changes nothing.
 | `term` | `""` | `TERM` for programs in panes (`""`: `patter` if its entry is installed, else `xterm-256color`) |
 | `terminal_colors` | `"auto"` | What your terminal can show: `"auto"` (from `TERM`, `COLORTERM` and what the terminal says it is when pitter asks: patter, a pitter around this one, kitty, WezTerm, foot, ghostty, contour, iTerm2 and xterm get 24-bit colours even over ssh), `"truecolor"`, `"256"` or `"16"` |
 | `renumber_windows` | `false` | After a window closes, the others are numbered again from 1 |
-| `include` | | Another file's settings, read at that point (a theme): a name relative to this file's directory, `~/...`, or a list. `leader` must be in the main file |
+| `include` | | Another file's settings, read at that point (a theme): a name relative to this file's directory, `~/...`, or a list. `leader` must be in the main file. Each file is a regular file of at most 1 MiB, and a load reads 64 files at most; on a reload, a file that cannot be read keeps the values it gave |
 
 `[keybindings]` binds keys to commands: `"leader v" = "split_right"`,
 `"ctrl+shift+d" = "none"`, `"leader m" = "select_window 3"`,
