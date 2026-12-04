@@ -2695,7 +2695,9 @@ The application, packaging, CI:
 
 - pitter: a peer that connects and never says hello keeps its thread (it
   is the same user's); `patter-session`'s `expect`s when a thread cannot
-  be started would end the server at a new pane; a child that ignores
+  be started would end the server at a new pane (since D-128 the pane's
+  I/O reports it instead: `io::start` returns the error, and the new pane
+  fails); a child that ignores
   SIGHUP is never killed harder; the find prompt stays open when its
   pane's window stops being current; a paste and the wheel on the
   alternate screen go to the program in copy mode; a leader equal to a
