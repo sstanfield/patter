@@ -814,6 +814,8 @@ another key; the status row shows the leader while it waits.
 | leader `[` | Copy mode: select and copy with the keyboard, vi's keys (11.6) |
 | leader `y` | Copy the pane's selection to the clipboard |
 | leader `i` | Keys to the pitter inside this pane, or to this one (11.8) |
+| leader `m` | The menu (11.10) |
+| leader `?` | The Help: every key as bound now, the mouse, copy mode (11.10) |
 | leader leader, or leader `a` | Send the leader key itself to the program |
 | leader then any other key | Nothing (both are dropped) |
 
@@ -853,7 +855,9 @@ system, so patter on a Mac reaches a pitter over ssh on Linux.
 `reload_config`, `scroll_page_up`, `scroll_page_down`, `scroll_line_up`,
 `scroll_line_down`, `scroll_top`, `scroll_bottom`, `previous_prompt`,
 `next_prompt`, `clear_scrollback`, `reset`, `copy`, `select_all`,
-`find`, `copy_mode`, `toggle_inner`, and `none` (in a binding:
+`find`, `copy_mode`, `toggle_inner`, `paste_selection` (pitter's last
+selection, what a middle click pastes, into the pane), `menu`, `help`,
+`about` (11.10), and `none` (in a binding:
 removes a default: a single key bound to `none` goes to the program
 again; a leader sequence bound to `none` is still taken, and does
 nothing). On the command line `-` and `_` are the same.
@@ -914,6 +918,9 @@ pitter draws the nearest.
 | `find`, `find_current` | Matches of the find prompt; the current one | `0` on `3`; `15` on `1` |
 | (none: `foreground`, `background`) | The panes' default colours, and what a program that asks is told (OSC 10, 11: vim picks `background=dark` by it) | the terminal's |
 | `inactive` | The same for the panes but the active one | the panes' |
+| `menu` | The menu, Help and About | the panes' |
+| `menu_selected` | The menu's selected entry | the status row's |
+| `menu_border` | Their edges | the active divider's colour on the menu's |
 
 Themes go well in a file of their own, with `include`: two are in
 pitter's source tree, `docs/pitter-themes/solarized-dark.conf` and
@@ -947,6 +954,9 @@ With `mouse = true`, pitter asks your terminal for presses and drags:
   `copy_on_select`) through OSC 52, so your terminal
   must allow programs to set the clipboard (patter does by default; in
   xterm `allowWindowOps`, in kitty `clipboard_control`).
+- **The right button** opens the menu where it was pressed (11.10), on
+  a pane or on the status row; when the pane's program asked for the
+  mouse, it gets the right button and Shift+right click opens the menu.
 - **The middle button** pastes pitter's last selection into the pane
   (pitter cannot read your terminal's clipboard; paste that with your
   terminal's own paste key).
@@ -1143,4 +1153,50 @@ equivalent. An example, setting by setting:
 | `setw -g mode-keys vi` | copy mode (leader `[`) always has vi's keys (11.6); `v` selects (tmux's `space`, which works too), `y` copies |
 | `set -g status-keys vi` | no equivalent: pitter has no command prompt (its find prompt edits as patter's) |
 | `display-panes-colour`, `clock-mode-colour` | no equivalent: pitter has neither |
+| `bind ? list-keys`, `display-menu` (the right click) | the default: leader `?` is the Help, the right click and leader `m` the menu (11.10) |
+
+### 11.10 The menu, Help and About
+
+pitter draws them with characters over the panes, so they work in any
+terminal, over ssh too.
+
+**The menu**: a right click (on a pane or on the status row), or leader
+`m` (in the middle of the terminal). It holds the everyday commands,
+each with its keys as they are bound now (your own bindings included),
+and the leader in its bottom edge:
+
+- Copy, Paste Selection (pitter's last selection), Select All, Find,
+  Copy Mode;
+- Split Right, Split Down, Zoom Pane, Close Pane;
+- New Window, Next Window, Previous Window;
+- Clear Scrollback, Reset Terminal, Reload Configuration, Detach;
+- Help, About pitter.
+
+What cannot be done now is dim and passed over (Copy without a
+selection, Zoom with one pane, the next window with one window). The
+arrows, `j` `k`, Tab, Home, End and the pages move; Enter or Space runs
+the entry; Escape or `q` closes the menu. With the mouse: point at an
+entry and click it, or press the right button, move onto the entry and
+let it go; a press outside closes the menu; the wheel moves over the
+entries. An entry acts on the pane the menu was opened on. A terminal
+shorter than the menu scrolls it.
+
+**The Help** (leader `?`, or the menu): the whole terminal, every
+command with its keys as bound now (those without a key are left out),
+the find prompt's keys, copy mode's, the mouse, and the commands to run
+from a shell. It scrolls with the arrows, `j` `k`, PageUp and PageDown
+(also Space, `b`, `f`, Ctrl+U, Ctrl+D), Home and End (`g`, `G`), and the
+wheel; `q` or Escape closes it. Long lines go on below.
+
+**About pitter** (the menu; bind `about` for a key): the version, the
+server (its process, how long it has run, its socket, the sessions,
+windows and panes it holds), the configuration file in use, the leader,
+`TERM` in panes, and this terminal: its size, the colours pitter draws
+it in, whether it shows links, and what it said it is (its answer to
+XTVERSION). Any key or click closes it.
+
+From a shell, `pitter menu`, `pitter help` and `pitter about` open them
+in the terminal that shows the session. Their colours are `menu`,
+`menu_selected` and `menu_border` in `[colors]` (11.4). With
+`mouse = false` the right button is the program's: use leader `m`.
 

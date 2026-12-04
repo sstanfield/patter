@@ -924,6 +924,29 @@ several panes:
 - [ ] The server's threads in Activity Monitor (`pitter __server`): about
       seven, plus one a pane (four a pane before).
 
+## 16. pitter's menu, Help and About (2026-12-04, new)
+
+Drawn with characters, so they should look the same in patter, Terminal,
+iTerm, kitty, and over ssh (D-129; manual 11.10).
+
+- [ ] A right click in a pane: the menu opens at the pointer, with the
+      keys as you have them bound and "leader Ctrl+A" (or yours) in its
+      bottom edge. Copy is dim with nothing selected, Zoom with one pane.
+- [ ] Choose an entry by clicking, and by holding the right button,
+      moving onto it and letting go; Escape and a click outside close it.
+- [ ] Leader `m`: the menu in the middle; the arrows, Enter, Escape.
+- [ ] In vim with `set mouse=a` (or htop): the right click is vim's;
+      Shift+right click opens the menu.
+- [ ] A right click on the status row opens the menu above it.
+- [ ] Leader `?`: the Help fills the terminal; PgDn, PgUp, the wheel,
+      Home, End; `q` closes it and the panes are as they were.
+- [ ] About (the last entry of the menu): the version, the socket, your
+      terminal's name and size; any key closes it.
+- [ ] With a theme (`include = "solarized-dark.conf"`) the menu takes
+      its colors; `menu_*` in `[colors]` changes them.
+- [ ] Two terminals on one session: the menu opened in one is not drawn
+      in the other.
+
 ## What to send back
 
 For each problem: the item, what happened, and the output of

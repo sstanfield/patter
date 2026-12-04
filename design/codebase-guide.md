@@ -1024,6 +1024,32 @@ copy mode). `#![forbid(unsafe_code)]`; the syscalls are `patter-pty`'s.
   half the row at least), the find prompt (`draw_prompt`; the matches are drawn by
   the server in `Colors::find` and `Colors::find_current`), dots where a
   bigger client's rows are outside the session (`draw_outside`).
+- `overlay.rs` (D-129), pure: what a client shows over its panes,
+  `Overlay::Menu(Menu, pane)` or `Overlay::Pager(Pager)`. `Menu`: items
+  (`Item::Entry` with its label, keys, `Command`, `enabled`;
+  `Item::Separator`), placed at the pointer (below it if it fits, else
+  above, moved in from the right edge) or centred, scrolled in a short
+  terminal; `key` and `mouse` return an `Outcome` (`Nothing`, `Redraw`,
+  `Close`, `Run(cmd)`): keys move over enabled entries round the ends, a
+  click or the right button let go on an entry runs it (not the release
+  of the press that opened the menu: `opened_at`), a press outside
+  closes. `Pager`: lines (`Line`, headings bold) wrapped at blanks to the
+  box (`wrap`: a table row goes on under its second column, never right
+  after its label), the whole terminal (Help) or a centred box as big as
+  its text (About: any key closes it when it all fits); `less`'s keys and
+  the wheel. Both draw with box characters in `Colors::menu`,
+  `menu_selected`, `menu_border`; a capital arrives as Shift and the
+  letter (`typed` makes it `G` again).
+- `help.rs` (D-129), pure: what they say, from the `Config` in effect.
+  `keys_of(cfg, cmd)`: the sequences that run `cmd` now (a later binding
+  of the same keys wins; the leader's first, Cmd last);
+  `sequence_label` (`Ctrl+A x`: a key after the leader as typed, Cmd for
+  the logo key); `menu_items(cfg, MenuState)` (dims what cannot be done);
+  `help_lines` (sections of commands with up to three keys each, groups
+  written short by `group_keys`: `Ctrl+A arrows`, `Ctrl+A 1 to 9`; then
+  the find prompt, copy mode, the mouse, the shell); `about_lines`
+  (`About`: version, server, socket, counts, configuration, leader,
+  `TERM`, this terminal and its XTVERSION answer).
 - `keys.rs`: `chord_of` (a decoded key as a `patter-keys` chord; a symbol
   with Shift alone is its shifted character, so `%` matches however it
   came; a capital letter is the letter with Shift, `patter_keys::capital`), `key_input` (a chord as a key, to send the leader on),
@@ -1083,6 +1109,19 @@ copy mode). `#![forbid(unsafe_code)]`; the syscalls are `patter-pty`'s.
     its edge when the pointer left it).
   - The find prompt is the client's (`Find`: the pane and a `Search`);
     while it is open every key goes to `find_key`.
+  - The menu, the Help or About is the client's (`Client::overlay`,
+    D-129): while one is open it takes every key, paste and mouse event
+    (before the find prompt and the bindings) and acts on the `Outcome`
+    in `overlay_outcome` (`Run` closes it, then `run_command` on the pane
+    the menu was opened on, if still there, else the active one). A right
+    press opens the menu (`open_menu`) on the status row, and on a pane
+    unless its program has the mouse (`reports_press`: the press policy,
+    Shift taking it back); `menu`, `help`, `about` from a binding or the
+    command line open them on the client that asked, else the session's
+    active client. Drawn last in `render`, the cursor hidden; while the
+    menu is open the outer mouse mode is 1003 (it follows the pointer),
+    while a pager is, at least 1002 (the wheel), whatever `mouse` says.
+    The XTVERSION answer is kept in `Client::said` for About.
   - Drawing (`render`): panes copied in (`put_pane`) with `overlays`
     (plain-text URLs as OSC 8 links when the client's terminal takes
     them, the pane's selection in reverse video, the find prompt's
@@ -1154,7 +1193,9 @@ clipboard stores, reverse video, colours and links read from its cells);
 `nesting.rs` P6's (keys as patter sends them under 7288; a program in a
 pane shows what it got through `od -c`; a real pitter inside a pitter);
 `settings.rs` D-93's (colors, `include`, the settings from tmux);
-`copy_mode.rs` D-94's; from the fourth review `boundaries.rs` (the socket
+`copy_mode.rs` D-94's; `menu.rs` D-129's (the menu drawn as written by
+hand, right clicks, keys, the Help scrolling, About, a program that has
+the mouse); from the fourth review `boundaries.rs` (the socket
 and its lock, descriptors, signals, a stalled client, names as targets),
 `protocol.rs` (a peer speaking the protocol itself: made-up sizes),
 `outer.rs` (what reaches the outer terminal: names, wrapping) and

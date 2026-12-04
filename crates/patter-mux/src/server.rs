@@ -9,7 +9,8 @@
 //! Threads: one owns everything here and takes every event from one queue
 //! (`Server::run`); one accepts connections; per client one reads frames
 //! and one writes them (so a slow terminal never holds up the server);
-//! per pane patter's reader, parser and writer.
+//! per pane its parser thread, the panes' reading, writing and exit
+//! watching on threads every pane shares (`patter_session::io`, D-128).
 
 use std::collections::BTreeMap;
 use std::io::{self, Write};
@@ -38,9 +39,11 @@ use patter_vt::{
 use crate::command::{Command, Config, TerminalColors, clean_session_name};
 use crate::compose::{Colors, Status, WindowLabel, draw_dividers, draw_outside, draw_prompt, draw_status, pane_colors};
 use crate::copy::{CopyMode, Outcome as CopyOutcome};
+use crate::help::{MenuState, about_lines, help_lines, menu_items};
 use crate::keys::{chord_of, encode_for_pane, key_input};
 use crate::layout::{Divider, Placed, Rect, Split};
 use crate::model::{Model, Removed, SessionId, Window};
+use crate::overlay::{Menu, Outcome as OverlayOutcome, Overlay, Pager};
 use crate::pane::{Pane, PaneId};
 use crate::proto::{Create, Hello, Kind, MAJOR, Msg, read_msg};
 
@@ -324,6 +327,11 @@ struct Client {
     /// A drag selecting beyond a pane's edge: the pane, where the pointer
     /// is, when the view scrolls next.
     autoscroll: Option<(PaneId, Pointer, Instant)>,
+    /// The menu, the Help or About, while one is open: it takes the keys
+    /// and the mouse (D-129).
+    overlay: Option<Overlay>,
+    /// What the terminal said it is (its answer to XTVERSION), for About.
+    said: Option<String>,
 }
 
 impl Client {
@@ -414,6 +422,8 @@ struct Server {
     commands: Vec<Command>,
     /// The last selection made (what a middle click pastes).
     primary: String,
+    /// The configuration file read last, if one was found (Help, About).
+    config_path: Option<PathBuf>,
     next_client: ClientId,
     next_pane: PaneId,
     started: Instant,
@@ -423,7 +433,7 @@ struct Server {
 
 impl Server {
     fn new(opts: ServerOptions, tx: mpsc::Sender<Event>) -> Server {
-        let (cfg, _, problems) = crate::command::load(opts.config.as_deref());
+        let (cfg, config_path, problems) = crate::command::load(opts.config.as_deref());
         let mut s = Server {
             opts,
             tx,
@@ -437,6 +447,7 @@ impl Server {
             bindings: Vec::new(),
             commands: Vec::new(),
             primary: String::new(),
+            config_path,
             next_client: 1,
             next_pane: 0,
             started: Instant::now(),
@@ -626,6 +637,8 @@ impl Server {
             message: None,
             find: None,
             autoscroll: None,
+            overlay: None,
+            said: None,
         };
         self.clients.insert(id, client);
     }
@@ -923,6 +936,31 @@ impl Server {
             c.taken.swap_remove(i);
             return;
         }
+        // The menu, the Help or About takes the keys and the mouse.
+        if c.overlay.is_some() {
+            match &ev {
+                Input::Key(k) if k.action != KeyAction::Release => {
+                    c.took(k.key);
+                    let (code, mods) = chord_of(k);
+                    let out = match c.overlay.as_mut() {
+                        Some(Overlay::Menu(m, _)) => m.key(code, mods),
+                        Some(Overlay::Pager(p)) => p.key(code, mods),
+                        None => OverlayOutcome::Nothing,
+                    };
+                    return self.overlay_outcome(id, out);
+                }
+                Input::Key(_) | Input::Paste(_) => return,
+                Input::Mouse(m) => {
+                    let out = match c.overlay.as_mut() {
+                        Some(Overlay::Menu(menu, _)) => menu.mouse(m),
+                        Some(Overlay::Pager(p)) => p.mouse(m),
+                        None => OverlayOutcome::Nothing,
+                    };
+                    return self.overlay_outcome(id, out);
+                }
+                _ => {}
+            }
+        }
         if c.find.is_some() {
             match &ev {
                 Input::Key(k) if k.action != KeyAction::Release => {
@@ -986,12 +1024,16 @@ impl Server {
             Input::Focus(f) => self.to_pane(pid, |m, out| encode_focus(f, m, out)),
             Input::Reply(r) => {
                 // XTVERSION's answer: what the terminal is.
-                if self.cfg.terminal_colors == TerminalColors::Auto
-                    && let Some(text) = r.strip_prefix(b"\x1bP>|")
+                if let Some(text) = r.strip_prefix(b"\x1bP>|")
                     && let Some(c) = self.clients.get_mut(&id)
                 {
                     let text = String::from_utf8_lossy(text);
                     let text = text.trim_end_matches(['\x1b', '\\', '\x07', '\u{9c}']);
+                    // Shown in About: no control, and short.
+                    c.said = Some(text.chars().filter(|c| !c.is_control()).take(64).collect());
+                    if self.cfg.terminal_colors != TerminalColors::Auto {
+                        return;
+                    }
                     let caps = c.renderer.caps().refine(text);
                     if caps != c.renderer.caps() {
                         c.renderer.set_caps(caps);
@@ -1076,6 +1118,14 @@ impl Server {
         if self.model.status_row(c.rows) == Some(m.row) && (m.kind == MouseEventKind::Press || !held) {
             // Not while the find prompt covers the row: the windows' places
             // are not shown.
+            if m.kind == MouseEventKind::Press
+                && m.button == MouseButton::Right
+                && c.find.is_none()
+                && let Some(pane) = self.model.active(sid)
+            {
+                self.open_menu(id, pane, Some((m.col, m.row)));
+                return;
+            }
             if m.kind == MouseEventKind::Press && m.button == MouseButton::Left && c.find.is_none() {
                 let hit = c.status_spans.iter().find(|(a, b, _)| (*a..*b).contains(&m.col)).map(|s| s.2);
                 let before = self.model.active(sid);
@@ -1128,6 +1178,15 @@ impl Server {
                 if self.model.focus_pane(p) {
                     self.changed(sid, before);
                 }
+                // The right button is the menu's, unless the pane's program
+                // has the mouse (then Shift takes it back, as patter does).
+                if m.button == MouseButton::Right && !self.reports_press(p, m.mods) {
+                    if let Some(c) = self.clients.get_mut(&id) {
+                        c.mouse_pane = None;
+                    }
+                    self.open_menu(id, p, Some((m.col, m.row)));
+                    return;
+                }
                 self.pane_mouse(id, &placed, p, m);
             }
             MouseEventKind::Motion => {
@@ -1165,6 +1224,98 @@ impl Server {
                     }
                 }
             }
+        }
+    }
+
+    /// Whether a press with `mods` in pane `p` is its program's (it asked
+    /// for the mouse, and Shift is not taking it back: the press policy of
+    /// `patter_session::mouse`).
+    fn reports_press(&self, p: PaneId, mods: VtMods) -> bool {
+        let Some(e) = self.panes.get(&p) else { return false };
+        let g = e.pane.shared.lock_main();
+        let modes = g.term.modes();
+        let reporting = modes.mouse != MouseTracking::None;
+        reporting && !(mods.has(VtMods::SHIFT) && !modes.shift_escape)
+    }
+
+    /// Opens the menu for client `id`, acting on pane `pane`: at the
+    /// pointer, or centred.
+    fn open_menu(&mut self, id: ClientId, pane: PaneId, at: Option<(u16, u16)>) {
+        let Some((sid, wid)) = self.model.find_pane(pane) else { return };
+        let Some(s) = self.model.sessions.get(&sid) else { return };
+        let w = s.windows.iter().find(|w| w.id == wid);
+        let st = MenuState {
+            selection: self.panes.get(&pane).is_some_and(|e| e.gestures.selection().is_some()),
+            primary: !self.primary.is_empty(),
+            zoomed: w.is_some_and(|w| w.zoomed),
+            panes: w.map_or(1, |w| w.layout.panes().len()),
+            windows: s.windows.len(),
+        };
+        let footer = format!("leader {}", crate::help::leader(&self.cfg));
+        let menu = Menu::new("pitter", &footer, menu_items(&self.cfg, st), at);
+        if let Some(c) = self.clients.get_mut(&id) {
+            c.overlay = Some(Overlay::Menu(menu, pane));
+            c.drag = None;
+            c.autoscroll = None;
+            c.dirty = true;
+        }
+    }
+
+    /// Acts on what the menu, the Help or About asked for.
+    fn overlay_outcome(&mut self, id: ClientId, out: OverlayOutcome) {
+        let Some(c) = self.clients.get_mut(&id) else { return };
+        match out {
+            OverlayOutcome::Nothing => {}
+            OverlayOutcome::Redraw => c.dirty = true,
+            OverlayOutcome::Close => {
+                c.overlay = None;
+                c.dirty = true;
+            }
+            OverlayOutcome::Run(cmd) => {
+                let pane = match c.overlay.take() {
+                    Some(Overlay::Menu(_, p)) => Some(p),
+                    _ => None,
+                };
+                c.dirty = true;
+                let State::Attached(sid) = c.state else { return };
+                // The pane it was opened on, if it is still in the session.
+                let pane = pane
+                    .filter(|p| self.model.find_pane(*p).is_some_and(|(s, _)| s == sid))
+                    .or_else(|| self.model.active(sid));
+                if let Some(pane) = pane
+                    && let Err(e) = self.run_command(Some(id), Target { sid, pane }, &cmd)
+                    && let Some(c) = self.clients.get_mut(&id)
+                {
+                    c.message = Some((e, Instant::now() + MESSAGE_TIME));
+                    c.dirty = true;
+                }
+            }
+        }
+    }
+
+    /// What About says for client `id`.
+    fn about(&self, id: ClientId) -> crate::help::About {
+        let c = self.clients.get(&id);
+        let caps = c.map(|c| c.renderer.caps());
+        let windows: usize = self.model.sessions.values().map(|s| s.windows.len()).sum();
+        crate::help::About {
+            version: self.opts.version.clone(),
+            pid: std::process::id(),
+            up: self.started.elapsed(),
+            socket: self.opts.socket.clone(),
+            counts: (self.model.sessions.len(), windows, self.panes.len()),
+            config: self.config_path.clone(),
+            home: std::env::var_os("HOME").map(PathBuf::from),
+            leader: crate::help::leader(&self.cfg),
+            term: self.pane_term(),
+            size: c.map_or((0, 0), |c| (c.cols, c.rows)),
+            colors: match caps.map(|c| c.depth) {
+                Some(patter_render_vt::Depth::True) => String::from("24-bit"),
+                Some(patter_render_vt::Depth::C256) => String::from("256"),
+                _ => String::from("16"),
+            },
+            links: caps.is_some_and(|c| c.hyperlinks),
+            name: c.and_then(|c| c.said.clone()).filter(|s| !s.is_empty()),
         }
     }
 
@@ -1660,6 +1811,37 @@ impl Server {
                     e.copy = CopyMode::new(&e.pane.shared.lock_main().term);
                 }
             }
+            Command::PasteSelection => {
+                if self.primary.is_empty() {
+                    return Err(String::from("nothing selected to paste"));
+                }
+                let text = self.primary.clone();
+                self.to_pane(pane, |m, o| encode_paste(&text, m, true, o));
+            }
+            Command::Menu | Command::Help | Command::About => {
+                // On the terminal that asked, else the one the session is
+                // sized for.
+                let to = client.or_else(|| self.meta.get(&sid).and_then(|m| m.active));
+                let Some(id) = to.filter(|id| self.clients.contains_key(id)) else {
+                    return Err(String::from("no terminal shows the session"));
+                };
+                if *cmd == Command::Menu {
+                    self.open_menu(id, pane, None);
+                    return Ok(String::new());
+                }
+                let pager = if *cmd == Command::Help {
+                    let home = std::env::var_os("HOME").map(PathBuf::from);
+                    let lines = help_lines(&self.cfg, self.config_path.as_deref(), home.as_deref());
+                    Pager::new(&format!("pitter {} help", self.opts.version), lines, true)
+                } else {
+                    Pager::new("About pitter", about_lines(&self.about(id)), false)
+                };
+                if let Some(c) = self.clients.get_mut(&id) {
+                    c.overlay = Some(Overlay::Pager(pager));
+                    c.dirty = true;
+                }
+                return Ok(String::new());
+            }
             Command::None => {}
         }
         self.changed(sid, before);
@@ -1750,6 +1932,7 @@ impl Server {
     /// Reads the configuration again; what to tell the user.
     fn reload(&mut self) -> String {
         let (cfg, path, problems) = crate::command::load(self.opts.config.as_deref());
+        self.config_path = path.clone();
         let status_moved = cfg.status != self.cfg.status;
         self.cfg = cfg;
         self.problems = problems;
@@ -1928,6 +2111,20 @@ impl Server {
             };
             c.status_spans = draw_status(&mut c.frame, row as usize, st, &self.cfg.colors);
         }
+        // The menu, the Help or About over everything, without the cursor.
+        let overlay = match c.overlay.as_mut() {
+            Some(Overlay::Menu(m, _)) => {
+                m.draw(&mut c.frame, &self.cfg.colors);
+                cursor = None;
+                Some(MouseTracking::AnyMotion)
+            }
+            Some(Overlay::Pager(p)) => {
+                p.draw(&mut c.frame, &self.cfg.colors);
+                cursor = None;
+                Some(MouseTracking::ButtonMotion)
+            }
+            None => None,
+        };
         let mut out = std::mem::take(&mut c.pending);
         if std::mem::take(&mut c.bell) {
             out.push(0x07);
@@ -1938,10 +2135,12 @@ impl Server {
         // The outer terminal reports the mouse as pitter needs it (presses
         // and drags; all motion while a program shown wants it), or as the
         // active pane wants it when pitter leaves the mouse alone.
-        let mouse = match (self.cfg.mouse, any_motion) {
-            (true, true) => MouseTracking::AnyMotion,
-            (true, false) => MouseTracking::ButtonMotion,
-            (false, _) => active_mouse,
+        // The menu follows the pointer; the Help scrolls with the wheel.
+        let mouse = match (overlay, self.cfg.mouse, any_motion) {
+            (Some(m), ..) => m,
+            (None, true, true) => MouseTracking::AnyMotion,
+            (None, true, false) => MouseTracking::ButtonMotion,
+            (None, false, _) => active_mouse,
         };
         if c.outer.mouse != mouse {
             out.extend_from_slice(b"\x1b[?1003l\x1b[?1002l\x1b[?1000l");

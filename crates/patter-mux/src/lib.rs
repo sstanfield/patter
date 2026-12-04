@@ -11,6 +11,8 @@
 //! - [`command`]: commands, the default bindings, `pitter.conf`.
 //! - [`compose`]: what pitter draws itself (dividers, the status row).
 //! - [`copy`]: copy mode, with vi's keys (pure).
+//! - [`overlay`]: the menu, and the pager of the Help and About (pure).
+//! - [`help`]: what the menu, the Help and About say (pure).
 //! - [`keys`]: keys from the outer terminal, as chords and as a pane's bytes.
 //! - [`server`]: the server.
 //!
@@ -23,9 +25,11 @@
 pub mod command;
 pub mod compose;
 pub mod copy;
+pub mod help;
 pub mod keys;
 pub mod layout;
 pub mod model;
+pub mod overlay;
 pub mod pane;
 pub mod paths;
 pub mod proto;

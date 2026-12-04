@@ -9,8 +9,9 @@ menu, scrollback search, confirmations), color emoji with flags, skin
 tones and ZWJ sequences, reflow on resize, the kitty keyboard protocol,
 prompt marks and links (`cargo run --release -p patter`); and **pitter**,
 a terminal multiplexer built on the same core, which works in any
-terminal and in patter seamlessly (`cargo run --release -p pitter`;
-manual section 11). **How to use it, every option and
+terminal and in patter seamlessly, with a menu, Help and About drawn in
+the terminal (a right click, leader `m`, leader `?`; `cargo run
+--release -p pitter`; manual section 11). **How to use it, every option and
 setting: [docs/manual.md](docs/manual.md).** It is built from:
 
 - **`patter-vt`**, the terminal emulation core: a `no_std` library with no

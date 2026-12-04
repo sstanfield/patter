@@ -372,7 +372,7 @@ dependencies = [
 
 [[package]]
 name = "pitter"
-version = "0.6.4"
+version = "0.7.0"
 dependencies = [
  "patter-mux",
  "patter-pty",

@@ -3,8 +3,8 @@
 *The record of what was decided, what departs from `PLAN.md` and why, and where
 things stand. Last updated 2026-12-04 (M0 to M9 and the multiplexer built,
 four reviews done, miniquad taken into the tree and reviewed, rows kept in
-chunks, one thread a pane; the newest entry is "One thread a pane
-(2026-12-04)", D-128).*
+chunks, one thread a pane, pitter's menu; the newest entry is "pitter's
+menu, Help and About (2026-12-04)", D-129).*
 
 ## Status
 
@@ -29,6 +29,7 @@ chunks, one thread a pane; the newest entry is "One thread a pane
 | miniquad taken into the tree (D-102 to D-110) and reviewed (D-111 to D-122) | Done 2026-12-03 | The OpenGL layer, X11 and Wayland, the last also on a real compositor (sway, weston); CI runs a headless sway. Steve's X11 checks by hand: `try-me.md` section 11 |
 | Rows in chunks (D-127) | Done 2026-12-04 | Rows hold what was written, in shared chunks: pitter's server a quarter to a half the memory after output, the core level or faster on every recording but one (Linux `git log`, −2%). Its section below |
 | One thread a pane (D-128) | Done 2026-12-04 | Reading, writing and exit watching shared by every terminal; a pane keeps its parser thread. pitter with 50 panes: 57 threads instead of 205, a third less memory, throughput and key delay level. Its section below |
+| pitter's menu, Help and About (D-129) | Built 2026-12-04, awaiting Steve's use | Drawn with characters over the panes, in any terminal: a right click or leader `m`, leader `?`, About from the menu. Its section below; `try-me.md` section 16 |
 
 ### M0 acceptance
 
@@ -3691,6 +3692,86 @@ the child's exit, input from many threads, a full queue after the exit.
   reads its input slowly costs nothing (the write waits in `poll`), but a
   terminal whose master blocks despite `O_NONBLOCK` would stop every pane.
   None does on macOS or Linux.
+
+## pitter's menu, Help and About (2026-12-04, at Steve's request)
+
+Steve asked for a context menu in pitter "like the menu in patter except
+it will have to be built as a TUI": the basic commands with their keys,
+the leader shown, a Help with more (scrollable, taking the screen) and an
+About.
+
+**D-129 pitter draws a menu, a Help and an About with characters over
+its panes, per client** (2026-12-04; the multiplexer plan had "a context
+menu drawn in cells" under Later). Nothing new is asked of the outer
+terminal: box characters, colors as the frame already degrades them, the
+mouse modes pitter already uses.
+
+- **What a client shows** (`Client::overlay`: `Overlay::Menu(Menu, pane)`
+  or `Overlay::Pager(Pager)`, in `patter-mux/src/overlay.rs`, pure) is
+  drawn last into its frame, over panes, dividers and the status row,
+  with the cursor hidden; it is the client's, as the find prompt is, so
+  another terminal on the session sees its panes. While it is open it
+  takes every key, paste and mouse event, before the find prompt and the
+  bindings, and the outer terminal reports every motion (1003) for the
+  menu, presses and drags (1002) for a pager, whatever `mouse` says.
+- **The menu**: a right press opens it at the pointer (below it if it
+  fits, else above; moved in from the right edge), on a pane or on the
+  status row; leader `m` (`menu`) in the middle. On a pane whose program
+  asked for the mouse the press is the program's and Shift takes it back,
+  the rule for every press (`Server::reports_press`; `shift_escape`). Its entries
+  (`help::menu_items`) are the everyday commands as in patter's menu,
+  pitter's added: Copy, Paste Selection (a new command,
+  `paste_selection`: pitter's last selection, as the middle button),
+  Select All, Find, Copy Mode; Split Right and Down, Zoom, Close Pane;
+  New, Next and Previous Window; Clear Scrollback, Reset Terminal, Reload
+  Configuration, Detach; Help, About. Each shows its keys as bound now
+  (`keys_of`: a later binding of the same keys wins, a key after the
+  leader first, then a direct chord, Cmd last); the leader is in the
+  bottom edge. What cannot be done is dim and passed over (nothing
+  selected; one pane; one window). Keys as in patter's and a list's:
+  arrows, `j` `k`, Tab, Home, End, Enter or Space, Escape or `q`. The
+  mouse: a click runs an entry; the right button may be held, moved and
+  let go on an entry (the release where it was pressed is not a choice:
+  `opened_at`); a press outside closes. An entry acts on the pane the
+  menu was opened on, if it is still there.
+- **The Help** (leader `?`, `help`) takes the whole terminal and scrolls
+  as `less` does; **About** (`about`, from the menu) is a box as big as
+  its text, any key closing it. Both are a `Pager` of lines that wrap at
+  blanks to the box (a table's row goes on under its second column). The
+  Help is written from the configuration in effect (`help::help_lines`):
+  every command with up to three of its keys, sections for panes,
+  windows, scrolling, selection, the session, the find prompt, copy
+  mode, the mouse and the commands from a shell; commands without a key
+  are left out. About: the version, the server's process, uptime,
+  socket, sessions, windows and panes, the configuration file, the
+  leader, `TERM` in panes, Unicode's version, and this terminal: its
+  size, colors, links, and what it said it is (its XTVERSION answer, now
+  kept, cleaned, for every client).
+- From a shell, `pitter menu`, `help` and `about` open them on the
+  terminal that shows the session (its active client).
+- Colors: `menu`, `menu_selected` and `menu_border` in `[colors]`
+  (`_foreground` and `_background`); by default the panes' colors, the
+  status row's for the selection, the active divider's color for the
+  edges, so a theme colors them with nothing more.
+
+Tests: `overlay.rs` (placement at the pointer and centred, keys over
+separators and dimmed entries, the mouse, the pager's scrolling, a box
+that fits, wrapping), `help.rs` (keys as bound, a rebinding, every Help
+line within 76 columns, About's rows), and end to end `pitter/tests/menu.rs`
+(the menu drawn as written by hand at the pointer, a click splitting, the
+keyboard and the selected entry's colors, Escape, the Help scrolling a
+page, About's rows, a program with the mouse keeping the right button,
+Shift taking it, the status row). Looked at in patter
+(`PATTER_SCREENSHOT`): the menu, the Help, About.
+
+### Later (seen, not done)
+
+- The menu has no submenus (patter's has none either) and no entries for
+  windows by name; leader `1` to `9` and the status row choose those.
+- A terminal narrower than the box cuts its labels; a terminal shorter
+  than the menu scrolls it (▲ ▼). Neither was tried by hand.
+- The Help lists keys, not what each command takes as an argument (the
+  manual and `pitter --commands` do).
 
 ## Review (2026-12-01, after M8)
 

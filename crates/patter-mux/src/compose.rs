@@ -38,6 +38,12 @@ pub struct Colors {
     pub pane: Pair,
     /// The same for panes other than the active one (else `pane`).
     pub inactive_pane: (Option<Color>, Option<Color>),
+    /// The menu, Help and About (else the panes' own).
+    pub menu: (Option<Color>, Option<Color>),
+    /// The menu's selected entry (else the status row's).
+    pub menu_selected: (Option<Color>, Option<Color>),
+    /// Their edges (else the active divider's).
+    pub menu_border: (Option<Color>, Option<Color>),
 }
 
 impl Default for Colors {
@@ -54,6 +60,9 @@ impl Default for Colors {
             find_current: (Color::indexed(15), Color::indexed(1)),
             pane: (Color::DEFAULT, Color::DEFAULT),
             inactive_pane: (None, None),
+            menu: (None, None),
+            menu_selected: (None, None),
+            menu_border: (None, None),
         }
     }
 }
@@ -74,6 +83,20 @@ impl Colors {
     /// Messages and the find prompt.
     pub fn message(&self) -> Pair {
         or(self.message, self.status)
+    }
+    /// The menu, Help and About.
+    pub fn menu(&self) -> Pair {
+        or(self.menu, self.pane)
+    }
+    /// The menu's selected entry.
+    pub fn menu_selected(&self) -> Pair {
+        or(self.menu_selected, self.status)
+    }
+    /// The edges of the menu, Help and About (on the menu's background
+    /// unless set).
+    pub fn menu_border(&self) -> Pair {
+        let (fg, _) = self.active_divider;
+        or(self.menu_border, (fg, self.menu().1))
     }
     /// A pane's default colors: `active` or not.
     pub fn pane(&self, active: bool) -> Pair {

@@ -8,7 +8,8 @@ draft's native client, where patter mirrored the server's terminals, is
 dropped; section 1 says why. P0 to P7 are implemented (2026-12-02; what
 changed on the way: D-87 to D-92; the measurements are "P7
 measurements" in the decisions), and then came D-93 (colors, themes,
-Steve's tmux settings) and D-94 (copy mode with vi's keys). Where the
+Steve's tmux settings), D-94 (copy mode with vi's keys), D-128 (one thread
+a pane) and D-129 (the menu, Help and About, drawn in cells). Where the
 build departed from this text, a note in parentheses says so. Section 3 is the
 check of the current code; section 14 lists the decisions, all made (D-86). "pitter" is the working name; milestones are P0 to
 P7 so they are not confused with patter's M0 to M9.*
@@ -642,7 +643,8 @@ and no poll loop: D-92.)
 ### Later (not scheduled)
 
 Restarting the server without losing programs; keyboard copy mode (built
-for pitter: D-94); a context menu drawn in cells; a chord handed back by an inner pitter
+for pitter: D-94); a context menu drawn in cells (built: D-129, with a
+Help and About; `overlay.rs`, `help.rs`); a chord handed back by an inner pitter
 (9.3); saving and restoring sessions; sending input to several panes;
 scroll-region optimisation in the VT renderer.
 

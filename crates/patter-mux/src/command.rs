@@ -95,6 +95,15 @@ pub enum Command {
     /// The active pane's program asked for pitter's keys (it is a pitter
     /// too): give them to it, or keep them here (D-91).
     ToggleInner,
+    /// Paste pitter's last selection (what a middle click pastes) into the
+    /// active pane.
+    PasteSelection,
+    /// The menu, in the middle of the terminal (D-129).
+    Menu,
+    /// The Help: every key as bound now, the mouse, copy mode.
+    Help,
+    /// About pitter: its version, the server, this terminal.
+    About,
     /// Nothing: removes a default binding (the key goes to the program).
     None,
 }
@@ -138,6 +147,10 @@ const SIMPLE: &[(&str, Command)] = &[
     ("find", Command::Find),
     ("copy_mode", Command::CopyMode),
     ("toggle_inner", Command::ToggleInner),
+    ("paste_selection", Command::PasteSelection),
+    ("menu", Command::Menu),
+    ("help", Command::Help),
+    ("about", Command::About),
     ("none", Command::None),
 ];
 
@@ -273,6 +286,8 @@ pub const DEFAULT_BINDINGS: &[(&str, &str)] = &[
     ("leader [", "copy_mode"),
     ("leader y", "copy"),
     ("leader i", "toggle_inner"),
+    ("leader m", "menu"),
+    ("leader ?", "help"),
     ("ctrl+shift+d", "split_right"),
     ("ctrl+shift+e", "split_down"),
     ("ctrl+shift+w", "close_pane"),
@@ -564,6 +579,12 @@ impl Config {
                             "selection_background" => &mut o.selection.1,
                             "inactive_foreground" => &mut o.inactive_pane.0,
                             "inactive_background" => &mut o.inactive_pane.1,
+                            "menu_foreground" => &mut o.menu.0,
+                            "menu_background" => &mut o.menu.1,
+                            "menu_selected_foreground" => &mut o.menu_selected.0,
+                            "menu_selected_background" => &mut o.menu_selected.1,
+                            "menu_border_foreground" => &mut o.menu_border.0,
+                            "menu_border_background" => &mut o.menu_border.1,
                             _ => return Err(format!("unknown color `{k}`")),
                         };
                         *opt = Some(c);
@@ -702,7 +723,9 @@ pub const DEFAULT_CONFIG: &str = r##"# pitter configuration. Location: $XDG_CONF
 # (else reverse video), find and find_current (matches). foreground and
 # background are the panes' own default colors (and what programs asking
 # are told); inactive_foreground and inactive_background the same for the
-# panes but the active one.
+# panes but the active one. menu (the menu, Help and About; else the
+# panes'), menu_selected (its selected entry; else the status row's) and
+# menu_border (their edges; else the active divider's).
 # [colors]
 # status_foreground = 0
 # status_background = 2
@@ -896,6 +919,9 @@ mod tests {
             "find",
             "find_current",
             "inactive",
+            "menu",
+            "menu_selected",
+            "menu_border",
         ] {
             assert!(manual.contains(&format!("`{k}`")), "[colors] {k} is missing from the manual");
             let (_, p) = Config::from_text(&format!("[colors]\n{k}_foreground = 1\n{k}_background = 2\n"));

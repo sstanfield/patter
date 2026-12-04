@@ -1,4 +1,4 @@
-.Dd December 2, 2026
+.Dd December 4, 2026
 .Dt PITTER 1
 .Os
 .Sh NAME
@@ -168,7 +168,11 @@ leave with
 .Cm y
 copies,
 .Cm r
-reads the configuration again; the leader twice sends it to the program.
+reads the configuration again,
+.Cm m
+opens the menu,
+.Cm \&?
+the help (every key as bound); the leader twice sends it to the program.
 .Pp
 In terminals that report them (patter, kitty, ghostty, foot, WezTerm)
 there are direct chords:
@@ -196,6 +200,9 @@ here.
 A click focuses a pane, a drag on a divider moves it, the wheel scrolls a
 pane's history; dragging selects in a pane as in patter, and the
 selection goes to the terminal's primary selection.
+A right click opens the menu: the everyday commands with their keys, the
+help and About; the arrows and Enter, or the mouse, choose, Escape
+closes.
 A program that asks for the mouse gets it; Shift takes it back.
 .Sh ENVIRONMENT
 .Bl -tag -width Ds
