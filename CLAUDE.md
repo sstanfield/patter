@@ -25,19 +25,28 @@ test, are in `design/escape-sequences.md`.
 
 ## Where things stand (picking up after a break)
 
-Last updated 2026-12-04 (rows in chunks, D-127: pitter's memory a quarter
-to a half after output, the core as fast or faster; before that the review
-of the copy of miniquad, and the fourth review). Steve pushes; commit locally, never push (give
+Last updated 2026-12-04 (one thread a pane, D-128: pitter's 50 panes on
+57 threads instead of 205; before that rows in chunks, D-127: pitter's
+memory a quarter to a half after output, the core as fast or faster; the
+review of the copy of miniquad, and the fourth review). Steve pushes; commit locally, never push (give
 him the command if asked). Run `git log --oneline origin/main..` to see
 what he has not pushed yet.
 
 - **Waiting on Steve:** working through `try-me.md` (M4 to M9 by hand,
   macOS first, then X11; section 11 is Linux, with what the copy's review
   changed; section 12 is pitter, section 13 is what the fourth review
-  changed, section 14 the rows in chunks). His reports come back as bug fixes; record each in
+  changed, section 14 the rows in chunks, section 15 one thread a
+  pane). His reports come back as bug fixes; record each in
   `design/decisions.md` next to the decision it touches. He uses patter
   and pitter daily on the Mac.
-- **Versions:** patter 0.5.12, pitter 0.6.3 (each has its own; see "Rules").
+- **Versions:** patter 0.5.13, pitter 0.6.4 (each has its own; see "Rules").
+- **One thread a pane** (2026-12-04, D-128, "One thread a pane" in
+  `design/decisions.md`): one thread polls every terminal's PTY
+  (`patter-session/src/io.rs`, the `Hub`), one watches every child's exit
+  (`patter-pty/src/exits.rs`: kqueue, pidfds), each terminal keeps its
+  parser thread. Throughput and key delay level on both machines, a
+  third less memory. Its Later list: the worst key delay on the Mac, a
+  terminal that would block despite `O_NONBLOCK`.
 - **Rows in chunks** (2026-12-04, D-127, "Rows in chunks" in
   `design/decisions.md`): a screen's cells live in shared chunks
   (`patter-vt/src/store.rs`), each row holding what was written to it.
@@ -132,14 +141,14 @@ what he has not pushed yet.
 | `crates/patter-vt` | The terminal core: parser, grid, scrollback, the rows' cells in chunks (`store.rs`, D-127), modes, damage, reflow (`reflow.rs`), selection, search (`search.rs`), plain-text links (`links.rs`), input encoding and its inverse for a program that is itself a terminal (`input/decode.rs`). `no_std` + `alloc`, depends only on `patter-unicode` |
 | `crates/patter-vt/fuzz` | cargo-fuzz target (not a workspace member) |
 | `crates/patter-vt/examples/shim` | `shim`: runs a program headless and prints the screen (runner in `run.rs`, shared with `tests/shim.rs`) |
-| `crates/patter-pty` | Pseudo-terminal and child process (Unix; other targets return `Unsupported`), and the other system calls its users need: raw mode and the size of standard input, signals as callbacks (`on_sigwinch`, `on_sigusr1`, `on_end`), a new session, the peer of a socket, the descriptor limit, closing inherited descriptors (pitter's client and server). `unsafe` allowed (syscalls). Example `cat-pty` |
+| `crates/patter-pty` | Pseudo-terminal and child process (Unix; other targets return `Unsupported`), and the other system calls its users need: raw mode and the size of standard input, signals as callbacks (`on_sigwinch`, `on_sigusr1`, `on_end`), a new session, the peer of a socket, the descriptor limit, closing inherited descriptors (pitter's client and server); one thread watching every child's exit (`exits.rs`, D-128), and a non-blocking handle with a safe `poll` for serving many terminals from one thread (`Pty::port`, `PollFd`). `unsafe` allowed (syscalls). Example `cat-pty` |
 | `crates/patter-font` | Faces, fallback, cell metrics, glyph rasterization (via `turbo-ferret-ttf`), the atlases (R8 coverage pages and RGBA pages for color glyphs, `color.rs`), emoji sequences through `GSUB`/`morx` (`seq.rs`), procedural box drawing, font discovery (`std` feature). `no_std` + `alloc` without `std` |
 | `crates/patter-font/fuzz` | cargo-fuzz target for damaged fonts (not a workspace member) |
 | `crates/patter-render` | Frame builder (row cache, overlays), instance types, the `Renderer` trait. `no_std`. Example `bench_frame` |
 | `crates/patter-render-soft` | CPU `Renderer`: the reference for what a frame looks like; golden-image tests |
 | `crates/patter-render-vt` | pitter's renderer: a `Frame` of cells (panes, dividers, status) drawn into another terminal as the difference from what it shows, by its capabilities (`Caps`: colors degraded, links, sync). Tests with `patter-vt` as the outer terminal: `tests/oracle.rs`, `tests/edges.rs` (odd modes, wider characters, link budgets) |
 | `crates/patter-keys` | Keys, modifiers, mouse buttons, chords and binding tables (generic over the action), leader sequences. No dependencies, no window system (pitter uses it) |
-| `crates/patter-session` | What a terminal session needs besides a window, shared with pitter: the I/O threads (`io.rs`), the keyboard and mouse-press policy, the mouse as a state machine in cells (`gestures.rs`: selection, drags, reports; patter's and pitter's), the configuration file format (`conf.rs`), the terminfo entry |
+| `crates/patter-session` | What a terminal session needs besides a window, shared with pitter: the I/O (`io.rs`: one thread polling every terminal of the process, a parser thread per terminal, D-128; `examples/flood.rs` measures it; `tests/threads.rs` counts the threads), the keyboard and mouse-press policy, the mouse as a state machine in cells (`gestures.rs`: selection, drags, reports; patter's and pitter's), the configuration file format (`conf.rs`), the terminfo entry |
 | `crates/patter-mux` | pitter's server: the protocol (`proto.rs`), socket paths and their checks (`paths.rs`), a pane (`pane.rs`), a window's splits (`layout.rs`), sessions and windows (`model.rs`, pure), copy mode with vi's keys (`copy.rs`, pure), commands, default bindings and `pitter.conf` (`command.rs`), dividers and the status row (`compose.rs`), keys from the outer terminal (`keys.rs`), the server (`server.rs`). No `unsafe` |
 | `crates/pitter` | The multiplexer's binary (its own version): command line, the client (`client.rs`), the hidden `__server`. End-to-end tests: `tests/session.rs` (P3), `tests/multiplex.rs` (P4), `tests/interface.rs` (P5), `tests/nesting.rs` (P6), `tests/settings.rs` (D-93), `tests/copy_mode.rs` (D-94), and from the fourth review `tests/boundaries.rs` (socket, descriptors, signals, stalled clients), `tests/protocol.rs` (a peer that speaks the protocol itself), `tests/outer.rs` (what reaches the outer terminal), `tests/routing.rs` (mouse, focus, bindings, sizes); `tests/measure.rs` (P7, ignored: measurements), harness in `tests/common/` |
 | `crates/patter-platform` | Window, events, clipboard, wakeups (`Platform`/`App` traits): native AppKit on macOS (`macos.rs`, objc2), patter's miniquad on X11/Wayland (`mq.rs`, Linux only), X11 PRIMARY (`x11_primary.rs`), opening and revealing files, whether a file is a Finder alias (`resolves_elsewhere`). `unsafe` allowed (Objective-C, Xlib) |
@@ -198,6 +207,7 @@ mandoc -T lint -W warning docs/patter.1 docs/pitter.1        # the man pages sta
 xvfb-run -a -s "-screen 0 1600x1200x24" cargo run -p patter-render-miniquad --example check   # Linux: OpenGL vs soft renderer, every golden scene (a virtual display: no window on screen)
 cargo clippy --target x86_64-unknown-linux-gnu -p patter-miniquad -p patter-platform -p patter-render-miniquad -p patter --all-targets -- -D warnings   # from macOS: lint the Linux-only code (the copy of miniquad, mq.rs, the GL renderer)
 cargo run --release -p patter -- --stats                     # the terminal, with frame timings on stderr
+cargo run --release -p patter-session --example flood -- /tmp/flood.txt   # MB/s from a PTY into a parsed terminal (a big file: see the example)
 PATTER_SCREENSHOT=/tmp/s.ppm cargo run -p patter -- -e sh -c 'ls --color'   # final screen as an image, no need to look at the window
 PATTER_SHOW=about PATTER_SCREENSHOT=/tmp/a.ppm cargo run -p patter -- -e sh -c 'sleep 0.7'   # the About window (or `help`) in that image
 cargo run -p patter -- --version                              # the version and the build stamp

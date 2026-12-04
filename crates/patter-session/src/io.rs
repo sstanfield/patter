@@ -1,15 +1,17 @@
-//! The threads besides the main one (`PLAN.md` 5.1): the PTY reader queues
-//! what the child writes and the parser parses it into the shared terminal,
-//! a writer sends everything to the child (so a
-//! child that stops reading never blocks the window), and a timer thread
-//! wakes the main thread at deadlines.
+//! The threads besides the main one (`PLAN.md` 5.1, D-128): the process's
+//! I/O thread reads every terminal's output into a queue and writes what is
+//! sent to it (so a child that stops reading never blocks the window), a
+//! parser thread per terminal parses its output into the shared terminal,
+//! and a timer thread wakes the main thread at deadlines.
 
+use std::collections::VecDeque;
 use std::io::{Read, Write};
+use std::os::fd::{AsRawFd, RawFd};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
+use patter_pty::{PollFd, Pty, PtyPort};
 use patter_vt::{ClipboardKind, Host, Terminal};
 
 /// Wakes the thread that shows the terminal (patter's main thread, the
@@ -19,7 +21,7 @@ pub type Wake = Arc<dyn Fn() + Send + Sync>;
 /// What `advance` reported, for the main thread.
 #[derive(Default)]
 pub struct HostState {
-    /// Replies for the child (flushed by the reader after each parse).
+    /// Replies for the child (flushed by the parser thread after each parse).
     pub replies: Vec<u8>,
     /// The title changed.
     pub title: Option<String>,
@@ -84,7 +86,7 @@ pub struct Shared {
     pub eof: bool,
 }
 
-/// The lock, with a flag that makes the reader step aside when the main
+/// The lock, with a flag that makes the parser step aside when the main
 /// thread wants to draw (std's mutex is not fair).
 pub struct SharedLock {
     inner: Mutex<Shared>,
@@ -107,7 +109,7 @@ impl SharedLock {
         g
     }
 
-    fn lock_reader(&self) -> MutexGuard<'_, Shared> {
+    fn lock_parser(&self) -> MutexGuard<'_, Shared> {
         // Let a waiting main thread go first (bounded: it holds the lock briefly).
         let start = Instant::now();
         while self.main_waiting.load(Ordering::Relaxed) && start.elapsed() < Duration::from_millis(5) {
@@ -119,7 +121,7 @@ impl SharedLock {
 
 /// Wakes the main thread at most once per frame, and not sooner than one
 /// frame interval after the last frame started: a wake that comes too soon
-/// is deferred to the timer thread, and the reader keeps parsing meanwhile
+/// is deferred to the timer thread, and the parser keeps parsing meanwhile
 /// (`PLAN.md` 5.2: at most one frame per display refresh, even where the
 /// swap does not wait for vsync, e.g. an occluded window on macOS).
 #[derive(Clone)]
@@ -182,13 +184,12 @@ impl FrameWaker {
     }
 }
 
-/// Sends bytes to the child from a thread of its own, in order.
+/// Sends bytes to the child, in order: the process's I/O thread writes
+/// them as the terminal takes them (so a child that stops reading never
+/// blocks the window or the server). From [`start`].
 #[derive(Clone)]
 pub struct Writer {
-    /// What to write, and whether it is a reply.
-    tx: mpsc::Sender<(Vec<u8>, bool)>,
-    /// Bytes of replies queued and not yet written.
-    replies: Arc<AtomicU64>,
+    link: Arc<Link>,
 }
 
 /// Replies are dropped while this much of them is waiting for a child that
@@ -198,144 +199,167 @@ pub struct Writer {
 pub const REPLY_LIMIT: u64 = 1 << 20;
 
 impl Writer {
-    /// Starts the writer thread.
-    pub fn spawn(mut out: impl Write + Send + 'static) -> Writer {
-        let (tx, rx) = mpsc::channel::<(Vec<u8>, bool)>();
-        let replies = Arc::new(AtomicU64::new(0));
-        let q = replies.clone();
-        std::thread::Builder::new()
-            .name("patter-writer".into())
-            .spawn(move || {
-                for (data, reply) in rx {
-                    let ok = out.write_all(&data).is_ok();
-                    if reply {
-                        q.fetch_sub(data.len() as u64, Ordering::AcqRel);
-                    }
-                    if !ok {
-                        break; // the child is gone; the reader reports it
-                    }
-                }
-            })
-            .expect("spawning the writer thread");
-        Writer { tx, replies }
-    }
-
-    /// Queues input for the child (keys, pastes: never dropped).
+    /// Queues input for the child (keys, pastes: never dropped while the
+    /// terminal lives).
     pub fn send(&self, data: Vec<u8>) {
-        if !data.is_empty() {
-            // If the writer thread ended (the child is gone) the data is dropped.
-            let _ = self.tx.send((data, false));
-        }
+        self.queue(data, false);
     }
 
     /// Queues a reply to the child's queries (device reports, colors, the
     /// clipboard for OSC 52); dropped (returns false) while more than
     /// [`REPLY_LIMIT`] bytes of replies wait to be written.
     pub fn send_reply(&self, data: Vec<u8>) -> bool {
-        if self.replies.load(Ordering::Acquire) > REPLY_LIMIT {
+        if self.link.replies.load(Ordering::Acquire) > REPLY_LIMIT {
             return false;
         }
-        if !data.is_empty() {
-            self.replies.fetch_add(data.len() as u64, Ordering::AcqRel);
-            // As in `send`; nothing drains the count then, which is harmless.
-            let _ = self.tx.send((data, true));
-        }
+        self.queue(data, true);
         true
+    }
+
+    fn queue(&self, data: Vec<u8>, reply: bool) {
+        if data.is_empty() {
+            return;
+        }
+        {
+            let mut out = self.link.out.lock().unwrap_or_else(|e| e.into_inner());
+            if out.closed {
+                return; // the terminal is gone
+            }
+            if reply {
+                self.link.replies.fetch_add(data.len() as u64, Ordering::AcqRel);
+            }
+            out.chunks.push_back((data, reply));
+        }
+        if let Ok(hub) = hub() {
+            hub.poke();
+        }
     }
 }
 
-/// Bytes read from the PTY and not yet parsed, at most: past it the reader
-/// stops reading and the child waits (flow control, so Ctrl+C still acts
-/// soon: this much parses in a few milliseconds).
+/// Bytes read from the PTY and not yet parsed, at most: past it the I/O
+/// thread stops reading that terminal and the child waits (flow control,
+/// so Ctrl+C still acts soon: this much parses in a few milliseconds).
 const READ_AHEAD: usize = 1 << 20;
 
-/// Starts the reader: one thread reads the PTY into a bounded queue, a second
-/// parses from it under the lock, flushes replies and wakes the main thread.
-/// Two threads because a macOS terminal buffers about 1 KiB: a thread that
-/// parsed between reads left the child waiting on a full buffer for every
-/// kilobyte parsed (CJK text, at 130 MB/s in the core, came through at 75).
-/// `wake` is called after each parse and at the end (a [`FrameWaker`]'s
-/// `wake` in a window).
-pub fn spawn_reader(
-    pty: impl Read + Send + 'static,
-    shared: Arc<SharedLock>,
-    writer: Writer,
-    wake: impl Fn() + Send + 'static,
-) {
-    let queue = Arc::new(ReadQueue::default());
-    let q = queue.clone();
-    std::thread::Builder::new()
-        .name("patter-reader".into())
-        .spawn(move || q.fill(pty))
-        .expect("spawning the reader thread");
-    std::thread::Builder::new()
-        .name("patter-parser".into())
-        .spawn(move || {
-            // A panic in the core must not leave a window that silently stops
-            // updating: it ends the session like the end of output does.
-            let run = std::panic::AssertUnwindSafe(|| {
-                let mut buf = Vec::with_capacity(64 * 1024);
-                while queue.take(&mut buf, 64 * 1024) {
-                    let replies = {
-                        let mut g = shared.lock_reader();
-                        let Shared { term, host, .. } = &mut *g;
-                        // 64 KiB parses in well under the 2 ms budget (PLAN.md 5.1).
-                        term.advance(&buf, host);
-                        std::mem::take(&mut host.replies)
-                    };
-                    shared.parsed.fetch_add(buf.len() as u64, Ordering::Relaxed);
-                    writer.send_reply(replies);
-                    wake();
-                }
-            });
-            if std::panic::catch_unwind(run).is_err() {
-                eprintln!("patter: the terminal core failed; closing (please report the output above)");
-            }
-            queue.close();
-            shared.lock_reader().eof = true;
-            wake();
-        })
-        .expect("spawning the parser thread");
+/// Read from one terminal at a time before the I/O thread turns to the
+/// next (a child refilling the terminal as fast as it is read would
+/// otherwise keep it there).
+const READ_TURN: usize = 64 * 1024;
+
+/// After the child exited, how long output still on its way is waited for
+/// before the end of output (as `patter-pty`'s reader).
+const EXIT_GRACE: Duration = Duration::from_millis(30);
+
+/// Starts a terminal's I/O (D-128): the process's one I/O thread reads
+/// `pty`'s output into a bounded queue and writes what the returned
+/// [`Writer`] is given; a thread of the terminal's own parses the output
+/// into `shared` under the lock, flushes replies and calls `wake` after
+/// each parse and at the end (a [`FrameWaker`]'s `wake` in a window).
+///
+/// Parsing has a thread per terminal so that a flood in one pane never
+/// holds up another, or the keys (and panes parse in parallel); reading
+/// is apart from parsing because a macOS terminal buffers about 1 KiB: a
+/// thread that parsed between reads left the child waiting on a full
+/// buffer for every kilobyte parsed (CJK text, at 130 MB/s in the core,
+/// came through at 75).
+pub fn start(pty: &Pty, shared: Arc<SharedLock>, wake: impl Fn() + Send + 'static) -> std::io::Result<Writer> {
+    let hub = hub()?;
+    let port = pty.port()?;
+    let link = Arc::new(Link::default());
+    let writer = Writer { link: link.clone() };
+    let (l, w) = (link.clone(), writer.clone());
+    std::thread::Builder::new().name("patter-parser".into()).spawn(move || parse(&l, &shared, &w, wake))?;
+    hub.add(port, link);
+    Ok(writer)
 }
 
-/// The bytes between the reader and the parser thread.
+/// The parser thread: parses what the I/O thread read until the end.
+fn parse(link: &Link, shared: &SharedLock, writer: &Writer, wake: impl Fn()) {
+    // A panic in the core must not leave a window that silently stops
+    // updating: it ends the session like the end of output does.
+    let run = std::panic::AssertUnwindSafe(|| {
+        let mut buf = Vec::with_capacity(READ_TURN);
+        while link.queue.take(&mut buf, READ_TURN) {
+            let replies = {
+                let mut g = shared.lock_parser();
+                let Shared { term, host, .. } = &mut *g;
+                // 64 KiB parses in well under the 2 ms budget (PLAN.md 5.1).
+                term.advance(&buf, host);
+                std::mem::take(&mut host.replies)
+            };
+            shared.parsed.fetch_add(buf.len() as u64, Ordering::Relaxed);
+            writer.send_reply(replies);
+            wake();
+        }
+    });
+    if std::panic::catch_unwind(run).is_err() {
+        eprintln!("patter: the terminal core failed; closing (please report the output above)");
+    }
+    link.queue.close();
+    if let Ok(hub) = hub() {
+        hub.poke(); // it stops serving the terminal
+    }
+    shared.lock_parser().eof = true;
+    wake();
+}
+
+/// What a terminal's threads share: the output read, the input to write.
+#[derive(Default)]
+struct Link {
+    queue: ReadQueue,
+    out: Mutex<Out>,
+    /// Bytes of replies queued and not yet written.
+    replies: AtomicU64,
+    /// The I/O thread's turns at this terminal (tests: it does not spin).
+    #[cfg(test)]
+    turns: AtomicU64,
+}
+
+#[derive(Default)]
+struct Out {
+    /// What to write, and whether it is a reply.
+    chunks: VecDeque<(Vec<u8>, bool)>,
+    /// Bytes of the first chunk already written.
+    at: usize,
+    /// The terminal is gone: nothing more is queued.
+    closed: bool,
+}
+
+/// The bytes between the I/O thread and the parser thread.
 #[derive(Default)]
 struct ReadQueue {
     state: Mutex<QueueState>,
-    /// Signalled when bytes arrive, space frees up, or either side ends.
+    /// Signalled when bytes arrive or either side ends.
     changed: Condvar,
 }
 
 #[derive(Default)]
 struct QueueState {
-    bytes: std::collections::VecDeque<u8>,
+    bytes: VecDeque<u8>,
     /// The output ended (or the parser stopped).
     done: bool,
+    /// The I/O thread stopped reading this terminal on a full queue: the
+    /// parser wakes it once there is room.
+    stalled: bool,
 }
 
 impl ReadQueue {
-    /// The reader thread: reads until the end of output, waiting while the
-    /// queue is full.
-    fn fill(&self, mut pty: impl Read) {
-        let mut buf = vec![0u8; 64 * 1024];
-        loop {
-            let n = match pty.read(&mut buf) {
-                Ok(0) => break,
-                Ok(n) => n,
-                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(_) => break, // EIO: the child closed the terminal
-            };
-            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            while st.bytes.len() >= READ_AHEAD && !st.done {
-                st = self.changed.wait(st).unwrap_or_else(|e| e.into_inner());
-            }
-            if st.done {
-                return; // the parser stopped
-            }
-            st.bytes.extend(&buf[..n]);
-            self.changed.notify_all();
+    /// The I/O thread: true if there is room for more (else it is marked
+    /// stalled, to be woken), false also once either side ended.
+    fn room(&self) -> bool {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if st.done {
+            return false;
         }
-        self.close();
+        st.stalled = st.bytes.len() >= READ_AHEAD;
+        !st.stalled
+    }
+
+    /// The I/O thread: bytes read.
+    fn push(&self, bytes: &[u8]) {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.bytes.extend(bytes);
+        self.changed.notify_all();
     }
 
     /// The parser thread: waits for bytes and moves up to `max` of them into
@@ -352,7 +376,14 @@ impl ReadQueue {
         out.extend_from_slice(&front[..f]);
         out.extend_from_slice(&back[..n - f]);
         st.bytes.drain(..n);
-        self.changed.notify_all();
+        let unstall = st.stalled && st.bytes.len() < READ_AHEAD;
+        if unstall {
+            st.stalled = false;
+        }
+        drop(st);
+        if unstall && let Ok(hub) = hub() {
+            hub.poke();
+        }
         n > 0
     }
 
@@ -360,6 +391,218 @@ impl ReadQueue {
     fn close(&self) {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).done = true;
         self.changed.notify_all();
+    }
+
+    fn is_done(&self) -> bool {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).done
+    }
+}
+
+/// The process's I/O thread: reads and writes every terminal's PTY, waiting
+/// on all of them in one `poll` (D-128; it was a reader and a writer thread
+/// per terminal: pitter's fifty panes had a hundred).
+struct Hub {
+    /// Terminals to start serving.
+    new: Mutex<Vec<(PtyPort, Arc<Link>)>>,
+    /// Wakes the thread from its `poll`: one byte while `poked`.
+    poke_w: std::io::PipeWriter,
+    poked: AtomicBool,
+}
+
+impl Hub {
+    /// Has the thread look at every terminal again (input queued, room in
+    /// a queue, a terminal added or ended).
+    fn poke(&self) {
+        if !self.poked.swap(true, Ordering::AcqRel) {
+            let _ = (&self.poke_w).write(&[0]);
+        }
+    }
+
+    fn add(&self, port: PtyPort, link: Arc<Link>) {
+        self.new.lock().unwrap_or_else(|e| e.into_inner()).push((port, link));
+        self.poke();
+    }
+}
+
+/// The I/O thread, started on first use.
+fn hub() -> std::io::Result<&'static Hub> {
+    static HUB: OnceLock<Option<Hub>> = OnceLock::new();
+    HUB.get_or_init(|| {
+        let (poke_r, poke_w) = std::io::pipe().ok()?;
+        std::thread::Builder::new()
+            .name("patter-io".into())
+            .spawn(move || serve(hub().expect("set before its thread runs"), poke_r))
+            .ok()?;
+        Some(Hub { new: Mutex::new(Vec::new()), poke_w, poked: AtomicBool::new(false) })
+    })
+    .as_ref()
+    .ok_or_else(|| std::io::Error::other("cannot start the I/O thread"))
+}
+
+/// A terminal the I/O thread serves.
+struct Served {
+    port: PtyPort,
+    link: Arc<Link>,
+    fds: [RawFd; 3],
+    /// It reads this turn (the queue has room).
+    reading: bool,
+    /// Since when no output came after the child exited.
+    quiet_since: Option<Instant>,
+}
+
+fn serve(hub: &Hub, mut poke_r: std::io::PipeReader) {
+    let mut served: Vec<Served> = Vec::new();
+    let mut fds: Vec<PollFd> = Vec::new();
+    let mut buf = vec![0u8; READ_TURN];
+    loop {
+        for (port, link) in hub.new.lock().unwrap_or_else(|e| e.into_inner()).drain(..) {
+            let fds = port.fds();
+            served.push(Served { port, link, fds, reading: false, quiet_since: None });
+        }
+        fds.clear();
+        fds.push(PollFd::new(poke_r.as_raw_fd(), true, false));
+        let now = Instant::now();
+        let mut timeout: Option<Duration> = None;
+        for s in &mut served {
+            s.reading = s.link.queue.room();
+            let writing = !s.link.out.lock().unwrap_or_else(|e| e.into_inner()).chunks.is_empty();
+            // Neither: left out (a hung-up terminal would report it again
+            // and again while its queue is full).
+            let tty = if s.reading || writing { s.fds[0] } else { -1 };
+            fds.push(PollFd::new(tty, s.reading, writing));
+            fds.push(PollFd::new(s.fds[1], true, false));
+            // Exited: readable for good, so no longer waited on.
+            fds.push(PollFd::new(if s.quiet_since.is_none() { s.fds[2] } else { -1 }, true, false));
+            // The grace only ends while reading (with a full queue a timeout
+            // past it would spin until the parser makes room, which pokes).
+            if let Some(q) = s.quiet_since
+                && s.reading
+            {
+                let left = (q + EXIT_GRACE).saturating_duration_since(now);
+                timeout = Some(timeout.map_or(left, |t| t.min(left)));
+            }
+        }
+        if patter_pty::poll(&mut fds, timeout).is_err() {
+            // Out of resources: try again in a moment.
+            std::thread::sleep(Duration::from_millis(1));
+            continue;
+        }
+        if fds[0].ready() {
+            // Read, then cleared: a poke from then on writes a byte that
+            // wakes the next `poll`. (Cleared first, a byte written in
+            // between was read with the old one, and the flag stayed set
+            // with nothing in the pipe: no poke woke the thread again, and
+            // keys waited for the pane's next output.) Every terminal is
+            // looked at after this, so what a poke announced is seen.
+            let _ = poke_r.read(&mut [0u8; 64]);
+            hub.poked.store(false, Ordering::Release);
+        }
+        let now = Instant::now();
+        let mut k = 0;
+        served.retain_mut(|s| {
+            let f = &fds[1 + 3 * k..4 + 3 * k];
+            k += 1;
+            let ended = turn(s, f, &mut buf, now);
+            if ended {
+                s.link.queue.close();
+                let mut out = s.link.out.lock().unwrap_or_else(|e| e.into_inner());
+                out.closed = true;
+                out.chunks.clear();
+            }
+            !ended
+        });
+    }
+}
+
+/// One terminal's turn after a `poll` (`f`: the terminal, the `Pty`
+/// dropped, the child exited); true if its output ended.
+fn turn(s: &mut Served, f: &[PollFd], buf: &mut [u8], now: Instant) -> bool {
+    #[cfg(test)]
+    s.link.turns.fetch_add(1, Ordering::Relaxed);
+    if f[1].ready() || s.link.queue.is_done() {
+        return true; // the Pty was dropped, or the parser stopped
+    }
+    if f[2].ready() && s.quiet_since.is_none() {
+        s.quiet_since = Some(now);
+    }
+    if s.reading && f[0].readable() {
+        let mut n = 0;
+        let mut end = false;
+        while n < buf.len() {
+            match s.port.read(&mut buf[n..]) {
+                Ok(0) => {
+                    end = true;
+                    break;
+                }
+                Ok(k) => {
+                    n += k;
+                    if !readable_now(s.fds[0]) {
+                        break;
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(_) => {
+                    end = true;
+                    break;
+                }
+            }
+        }
+        if n > 0 {
+            s.link.queue.push(&buf[..n]);
+            if s.quiet_since.is_some() {
+                s.quiet_since = Some(now);
+            }
+        }
+        if end {
+            return true;
+        }
+    }
+    if f[0].writable() {
+        write_out(s);
+    }
+    // The child exited and nothing came for a moment: the end, even if
+    // something it started keeps the terminal open (on Linux a background
+    // job does; the window would never close).
+    s.reading && s.quiet_since.is_some_and(|q| now >= q + EXIT_GRACE)
+}
+
+/// True if the terminal has more to read now. Asked after each read
+/// rather than reading until it would block: a macOS terminal holds about
+/// 1 KiB, and the moment this takes is about what the child needs to fill
+/// it again, so a flood is read in runs of a dozen reads per wait. (Reading
+/// on at once found it empty every time, and each kilobyte cost a wait in
+/// `poll`: 130 MB/s instead of 190.)
+fn readable_now(fd: RawFd) -> bool {
+    let mut f = [PollFd::new(fd, true, false)];
+    patter_pty::poll(&mut f, Some(Duration::ZERO)).is_ok_and(|n| n > 0) && f[0].readable()
+}
+
+/// Writes what is queued for the child until the terminal takes no more.
+fn write_out(s: &mut Served) {
+    let mut out = s.link.out.lock().unwrap_or_else(|e| e.into_inner());
+    while let Some((data, reply)) = out.chunks.front() {
+        let (len, reply) = (data.len(), *reply);
+        match s.port.write(&data[out.at..]) {
+            Ok(k) => {
+                out.at += k;
+                if out.at == len {
+                    out.at = 0;
+                    out.chunks.pop_front();
+                    if reply {
+                        s.link.replies.fetch_sub(len as u64, Ordering::AcqRel);
+                    }
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+            Err(_) => {
+                // The child is gone; the end of output says so.
+                out.chunks.clear();
+                out.closed = true;
+                break;
+            }
+        }
     }
 }
 
@@ -412,6 +655,7 @@ impl Timers {
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
+    use std::sync::mpsc;
 
     #[test]
     fn frame_waker_coalesces() {
@@ -429,57 +673,6 @@ mod tests {
         w.frame_started();
         w.wake();
         assert_eq!(n.load(Ordering::SeqCst), 2);
-    }
-
-    /// Output in many small reads (a macOS terminal's 1 KiB) reaches the
-    /// terminal whole and in order, and the end of output is reported.
-    #[test]
-    fn the_reader_queues_everything_in_order() {
-        struct Chunks(std::vec::IntoIter<Vec<u8>>);
-        impl Read for Chunks {
-            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-                let Some(c) = self.0.next() else { return Ok(0) };
-                buf[..c.len()].copy_from_slice(&c);
-                Ok(c.len())
-            }
-        }
-        let mut chunks = Vec::new();
-        for i in 0..3000 {
-            chunks.push(format!("\r\nline {i} 中文").into_bytes());
-        }
-        let term = Terminal::new(patter_vt::GridSize::new(40, 5), patter_vt::TermOptions::default());
-        let shared = Arc::new(SharedLock::new(Shared { term, host: HostState::default(), eof: false }));
-        let waker = FrameWaker::new(Arc::new(|| {}), Duration::ZERO);
-        spawn_reader(Chunks(chunks.into_iter()), shared.clone(), Writer::spawn(std::io::sink()), move || waker.wake());
-        let start = Instant::now();
-        while !shared.lock_main().eof {
-            assert!(start.elapsed() < Duration::from_secs(10), "no end of output");
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        let g = shared.lock_main();
-        let n = g.term.line_count();
-        assert_eq!(g.term.line(n - 1).unwrap().to_text().trim_end(), "line 2999 中文");
-        assert_eq!(g.term.line(n - 2).unwrap().to_text().trim_end(), "line 2998 中文");
-        assert_eq!(
-            shared.parsed.load(Ordering::Relaxed),
-            (0..3000).map(|i| format!("\r\nline {i} 中文").len() as u64).sum()
-        );
-    }
-
-    /// The reader stops reading once `READ_AHEAD` bytes wait for the parser.
-    #[test]
-    fn the_read_ahead_is_bounded() {
-        let q = Arc::new(ReadQueue::default());
-        let q2 = q.clone();
-        let filler = std::thread::spawn(move || q2.fill(std::io::repeat(b'x').take(4 * READ_AHEAD as u64)));
-        std::thread::sleep(Duration::from_millis(100));
-        assert!(q.state.lock().unwrap().bytes.len() <= READ_AHEAD + 64 * 1024);
-        let (mut buf, mut total) = (Vec::new(), 0);
-        while q.take(&mut buf, 64 * 1024) {
-            total += buf.len();
-        }
-        filler.join().unwrap();
-        assert_eq!(total, 4 * READ_AHEAD);
     }
 
     /// A wake right after a frame waits for the interval (through the timer
@@ -531,23 +724,130 @@ mod tests {
         assert!(third >= later, "woke too early");
     }
 
+    /// A terminal on `sh -c script`, its output parsed; its writer.
+    fn run(script: &str, cols: u16, rows: u16) -> (patter_pty::Pty, Arc<SharedLock>, Writer) {
+        let cfg = patter_pty::PtyConfig::command("sh", ["-c", script], patter_pty::WinSize::new(cols, rows));
+        let pty = patter_pty::Pty::spawn(&cfg).unwrap();
+        let term = Terminal::new(patter_vt::GridSize::new(cols, rows), patter_vt::TermOptions::default());
+        let shared = Arc::new(SharedLock::new(Shared { term, host: HostState::default(), eof: false }));
+        let w = start(&pty, shared.clone(), || {}).unwrap();
+        (pty, shared, w)
+    }
+
+    /// Waits for the child's `ready` (its terminal is raw: input from now
+    /// on is not cut at a line's limit).
+    fn ready(shared: &SharedLock) {
+        until("ready", || shared.lock_main().term.screen().rows().any(|r| r.to_text().contains("ready")));
+    }
+
+    fn until(what: &str, mut done: impl FnMut() -> bool) {
+        let start = Instant::now();
+        while !done() {
+            assert!(start.elapsed() < Duration::from_secs(20), "timed out: {what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Output reaches the terminal whole and in order (a macOS terminal
+    /// hands it over a kilobyte at a time), and the end of output is
+    /// reported.
+    #[test]
+    fn the_output_reaches_the_terminal_in_order() {
+        let (_pty, shared, _w) =
+            run("i=0; while [ $i -lt 3000 ]; do printf '\\r\\nline %d 中文' $i; i=$((i+1)); done", 40, 5);
+        until("the end of output", || shared.lock_main().eof);
+        let g = shared.lock_main();
+        let n = g.term.line_count();
+        assert_eq!(g.term.line(n - 1).unwrap().to_text().trim_end(), "line 2999 中文");
+        assert_eq!(g.term.line(n - 2).unwrap().to_text().trim_end(), "line 2998 中文");
+        let bytes: u64 = (0..3000).map(|i| format!("\r\nline {i} 中文").len() as u64).sum();
+        // The terminal sends `\r\n` as it was written (no ONLCR doubling of a `\n` after `\r`).
+        assert!(shared.parsed.load(Ordering::Relaxed) >= bytes);
+    }
+
+    /// The I/O thread stops reading a terminal once `READ_AHEAD` bytes wait
+    /// for its parser, and reads on once the parser takes them.
+    #[test]
+    fn the_read_ahead_is_bounded() {
+        let (_pty, shared, w) = run("stty raw -echo; head -c 8000000 /dev/zero | tr '\\000' x; sleep 1", 80, 24);
+        let held = shared.lock_main(); // the parser waits for the lock
+        std::thread::sleep(Duration::from_millis(500));
+        let queued = w.link.queue.state.lock().unwrap().bytes.len();
+        assert!(queued >= READ_AHEAD / 2, "only {queued} bytes read ahead");
+        assert!(queued <= READ_AHEAD + READ_TURN, "{queued} bytes read ahead");
+        drop(held);
+        until("every byte parsed", || shared.parsed.load(Ordering::Relaxed) >= 8_000_000);
+    }
+
+    /// A child that exited with its output waiting in a full queue does not
+    /// make the I/O thread spin while the parser is held up (the grace
+    /// after the exit once gave `poll` no timeout to wait for).
+    #[test]
+    fn a_full_queue_after_the_exit_is_waited_on() {
+        // `abc` the parser takes before it waits for the lock, then exactly
+        // the read-ahead: the queue is full, nothing waits in the terminal
+        // (on macOS a child cannot exit before), and the child exits.
+        let (_pty, shared, w) =
+            run("echo ready; sleep 0.3; printf abc; sleep 0.3; head -c 1048576 /dev/zero | tr '\\000' x", 80, 24);
+        ready(&shared);
+        let held = shared.lock_main();
+        std::thread::sleep(Duration::from_millis(1000)); // the child exits meanwhile
+        let before = w.link.turns.load(Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(300));
+        let turns = w.link.turns.load(Ordering::Relaxed) - before;
+        assert!(turns < 100, "{turns} turns with the parser held up");
+        drop(held);
+        until("the end of output", || shared.lock_main().eof);
+        assert!(shared.parsed.load(Ordering::Relaxed) >= 1_048_576);
+    }
+
+    /// Input is written as the child reads it: more than the terminal holds,
+    /// in order.
+    #[test]
+    fn input_reaches_the_child_in_order() {
+        let (_pty, shared, w) = run("stty raw -echo; echo ready; head -c 300000 | tail -c 20", 40, 5);
+        ready(&shared);
+        let mut input = vec![b'a'; 299_990];
+        input.extend_from_slice(b"0123456789");
+        for piece in input.chunks(7000) {
+            w.send(piece.to_vec());
+        }
+        until("the end of output", || shared.lock_main().eof);
+        let g = shared.lock_main();
+        let text: Vec<String> = g.term.screen().rows().map(|r| r.to_text()).collect();
+        assert!(text.iter().any(|t| t.contains("aaaaaaaaaa0123456789")), "{text:?}");
+    }
+
+    /// Input sent from several threads at once is all written, to a child
+    /// that prints nothing (so only a poke wakes the I/O thread). A poke
+    /// lost in a race once left it waiting with keys queued.
+    #[test]
+    fn input_from_many_threads_is_all_written() {
+        let (_pty, shared, w) = run("stty raw -echo; echo ready; exec cat > /dev/null", 40, 5);
+        ready(&shared);
+        let senders: Vec<_> = (0..4)
+            .map(|_| {
+                let w = w.clone();
+                std::thread::spawn(move || {
+                    for _ in 0..20_000 {
+                        w.send(vec![b'k']);
+                    }
+                })
+            })
+            .collect();
+        for s in senders {
+            s.join().unwrap();
+        }
+        until("the input written", || w.link.out.lock().unwrap().chunks.is_empty());
+    }
+
     /// A large paste waiting to be written does not make the program's
     /// queries go unanswered (replies were dropped while more than the
     /// limit was queued in all, the user's input included).
     #[test]
     fn a_paste_on_its_way_does_not_drop_replies() {
-        struct Stuck(mpsc::Receiver<()>);
-        impl Write for Stuck {
-            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
-                let _ = self.0.recv(); // until the test ends
-                Ok(b.len())
-            }
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
-        let (_hold, rx) = mpsc::channel();
-        let w = Writer::spawn(Stuck(rx));
+        let (_pty, _shared, w) = run("stty raw -echo; echo ready; sleep 30", 40, 5);
+        ready(&_shared);
         w.send(vec![b'p'; 2 * REPLY_LIMIT as usize]);
         assert!(w.send_reply(b"\x1b[?62;22c".to_vec()), "a reply behind a 2 MiB paste");
     }
@@ -556,24 +856,8 @@ mod tests {
     /// input does not, and everything flows again once it reads.
     #[test]
     fn replies_are_bounded_while_the_child_does_not_read() {
-        struct Gate(Arc<(Mutex<bool>, Condvar)>, Arc<Mutex<u64>>);
-        impl Write for Gate {
-            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
-                let (open, cv) = &*self.0;
-                let mut o = open.lock().unwrap();
-                while !*o {
-                    o = cv.wait(o).unwrap();
-                }
-                *self.1.lock().unwrap() += b.len() as u64;
-                Ok(b.len())
-            }
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
-        let gate = Arc::new((Mutex::new(false), Condvar::new()));
-        let written = Arc::new(Mutex::new(0u64));
-        let w = Writer::spawn(Gate(gate.clone(), written.clone()));
+        let (_pty, _shared, w) = run("stty raw -echo; echo ready; sleep 2; cat > /dev/null", 40, 5);
+        ready(&_shared);
         let reply = vec![b'r'; 4096];
         let mut sent = 0u64;
         for _ in 0..10_000 {
@@ -581,17 +865,28 @@ mod tests {
                 sent += 4096;
             }
         }
-        assert!(sent <= REPLY_LIMIT + 2 * 4096, "queued {sent} bytes of replies");
-        assert!(sent >= REPLY_LIMIT, "replies below the limit are kept");
+        // What waits in the queue is bounded; the terminal's own buffer took
+        // some before the child stopped reading (16 KiB on Linux).
+        let waiting = w.link.replies.load(Ordering::Acquire);
+        assert!(waiting <= REPLY_LIMIT + 4096, "{waiting} bytes of replies waiting");
+        assert!(sent <= REPLY_LIMIT + 256 * 1024, "sent {sent} bytes of replies");
+        assert!(sent >= REPLY_LIMIT / 2, "replies below the limit are kept");
         w.send(vec![b'k'; 10]);
-        *gate.0.lock().unwrap() = true;
-        gate.1.notify_all();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while *written.lock().unwrap() < sent + 10 {
-            assert!(Instant::now() < deadline, "not drained");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        until("the replies written", || w.link.replies.load(Ordering::Acquire) == 0);
+        until("the input written", || w.link.out.lock().unwrap().chunks.is_empty());
         assert!(w.send_reply(reply), "below the limit again");
+    }
+
+    /// The end of output comes when the child exits even if something it
+    /// started keeps the terminal open, and input for it is then dropped.
+    #[test]
+    fn the_child_exiting_ends_the_output() {
+        let (_pty, shared, w) = run("sleep 30 & echo started", 40, 5);
+        until("the end of output", || shared.lock_main().eof);
+        assert!(shared.lock_main().term.screen().row(0).to_text().contains("started"));
+        until("the terminal let go", || w.link.out.lock().unwrap().closed);
+        w.send(b"ignored".to_vec());
+        assert!(w.link.out.lock().unwrap().chunks.is_empty());
     }
 
     #[test]

@@ -42,7 +42,7 @@ builds on and which are only patter's own, should it ever want panes.*
 
 1. **Pane versus window in the app.** `crates/patter/src/app.rs`'s `Term`
    mixes the window (platform, renderer, fonts, popups, frame pacing) with
-   one session (terminal, PTY, reader thread, selection, search, links,
+   one session (terminal, PTY, parser thread, selection, search, links,
    prompt jumps). Splitting it into a `Pane` (everything per terminal) and
    a window owning panes would let patter itself grow splits or tabs, and
    is the same interface a multiplexer client needs. Worth doing before
@@ -100,18 +100,20 @@ builds on and which are only patter's own, should it ever want panes.*
    got (kitty releases). The policy in `Keyboard::kitty` (which keys type
    through text, Option as Alt) could move into `patter-vt` as a pure
    function, so a multiplexer re-encoding keys per pane uses the same.
-9. **Threads per pane.** Each terminal has its reader (PTY to a bounded
+9. **Threads per pane.** Each terminal had its reader (PTY to a bounded
    queue), parser and writer threads (`crates/patter-session/src/io.rs`);
    a multiplexer with many
    panes may want one poll loop for all PTYs instead (the queue and parser
-   stay the same). The reload signal wakes one window (`RELOAD_WAKER`);
+   stay the same). *Done in D-128: one I/O thread polls every PTY, one
+   thread watches every child's exit, a pane keeps its parser thread.* The reload signal wakes one window (`RELOAD_WAKER`);
    several windows or panes in one process need a list. Reload decisions
    (fonts changed, size, terminal options) could be one pure function in
    `config.rs` that both use.
    *Measured with P7 (D-92): four threads a pane (205 with 50 panes), no
    CPU while idle, about 0.4 MB a pane; the poll loop is not needed.
    Since D-127 a pane's rows hold only what was written: a pane after
-   20,000 lines of output takes 4 MB instead of 18.*
+   20,000 lines of output takes 4 MB instead of 18. Since D-128 a pane
+   costs one thread: 57 with 50 panes, and a third less memory.*
 10. **Replies through one gate.** Every reply to the program goes to
     `Host::write_to_pty`; building them through one function that refuses
     control bytes from the program's own input would make echo bugs like

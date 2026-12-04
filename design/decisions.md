@@ -3,7 +3,8 @@
 *The record of what was decided, what departs from `PLAN.md` and why, and where
 things stand. Last updated 2026-12-04 (M0 to M9 and the multiplexer built,
 four reviews done, miniquad taken into the tree and reviewed, rows kept in
-chunks; the newest entry is "Rows in chunks (2026-12-04)", D-127).*
+chunks, one thread a pane; the newest entry is "One thread a pane
+(2026-12-04)", D-128).*
 
 ## Status
 
@@ -27,6 +28,7 @@ chunks; the newest entry is "Rows in chunks (2026-12-04)", D-127).*
 | Fourth review: all of patter and pitter, security, CI | Done 2026-12-02 | pitter reviewed for the first time; D-95 on. Its section below, with its "Later" list |
 | miniquad taken into the tree (D-102 to D-110) and reviewed (D-111 to D-122) | Done 2026-12-03 | The OpenGL layer, X11 and Wayland, the last also on a real compositor (sway, weston); CI runs a headless sway. Steve's X11 checks by hand: `try-me.md` section 11 |
 | Rows in chunks (D-127) | Done 2026-12-04 | Rows hold what was written, in shared chunks: pitter's server a quarter to a half the memory after output, the core level or faster on every recording but one (Linux `git log`, −2%). Its section below |
+| One thread a pane (D-128) | Done 2026-12-04 | Reading, writing and exit watching shared by every terminal; a pane keeps its parser thread. pitter with 50 panes: 57 threads instead of 205, a third less memory, throughput and key delay level. Its section below |
 
 ### M0 acceptance
 
@@ -2408,6 +2410,8 @@ pitter everywhere, at most 0.10 % for tmux):
 
 (Since D-127 rows hold only what was written: on the Mac 50 panes take
 17.3 MB, and 50 with one of 20,000 lines 20.0 MB.)
+(Since D-128 a pane has one thread of its own, its parser: 50 panes run
+57 threads, and take 11.1 MB on the Mac, 6.5 MB on Linux.)
 
 ## Review (2026-12-02, fourth: all of patter and pitter, security, CI)
 
@@ -3585,6 +3589,106 @@ fails with the piece it guards broken (checked by breaking it).
   packed form for old scrollback rows (no colours: 4 bytes a cell) would
   roughly quarter it again, at a cost on reading them (selection, search,
   scrolling back).
+
+## One thread a pane (2026-12-04, at Steve's request)
+
+Steve asked for one or two threads a pane instead of four, with no loss of
+speed ("I think one thread per pane is perfectly fine so we probably don't
+need the thread pool").
+
+**D-128 Every terminal's reading, writing and exit watching share two
+threads of the process; a terminal keeps its parser thread** (2026-12-04;
+`PLAN.md` 5.1 had a reader per terminal, and D-92 kept four threads a pane
+since P7 did not ask for fewer). A terminal had a reader, a parser, a
+writer and a thread waiting for its child's exit; pitter with 50 panes ran
+205 threads.
+
+- **Exit watching** (`patter-pty/src/exits.rs`): one thread for every
+  child. On macOS a `kqueue` with an `EVFILT_PROC`/`NOTE_EXIT` event per
+  child (a child that exited before it was added is found with `waitid`,
+  `WNOHANG|WNOWAIT`); on Linux a `pidfd` per child, all in one `poll`, a
+  pipe telling the thread of new ones. Elsewhere, or if those cannot
+  start (a kernel before 5.3), a thread per child as before. Still only
+  watched, never reaped; still the exit pipe closed, so `Reader` works as
+  it did. No `SIGCHLD` handler: it would make system calls on every
+  thread fail with `EINTR`.
+- **I/O** (`patter-session/src/io.rs`, the `Hub`): one thread, `patter-io`,
+  polls every terminal (its master non-blocking: `Pty::port`, with
+  `patter_pty::poll` and `PollFd` as safe wrappers). For each it reads
+  into the terminal's queue (1 MiB at most, as before; a terminal whose
+  queue is full is left out of the `poll` until its parser makes room),
+  at most 64 KiB a turn so a flood in one pane does not hold the others,
+  and writes what `Writer` queued as the terminal takes it, in order. The
+  ends are as before: the `Pty` dropped, the parser stopped, the end of
+  output, or the child exited and 30 ms passed without output.
+  `Writer::send` and the parser's wake it through a pipe, one byte while
+  a flag is set.
+- **Parsing** stays a thread per terminal (`patter-parser`): a flood in
+  one pane parses beside the others and never delays keys to another.
+- The API: `patter_session::io::start(&pty, shared, wake)` returns the
+  `Writer` (it replaces `spawn_reader` and `Writer::spawn`).
+
+Two things were found by measuring and testing, each with its test:
+
+- After each read the thread asks whether there is more (a `poll` that
+  does not wait) instead of reading until the read would block. A macOS
+  terminal holds about 1 KiB; reading again at once found it empty every
+  time, and every kilobyte cost a wait in `poll`: 130 MB/s through a PTY
+  instead of 190 (`examples/flood.rs`). Asking takes about as long as the
+  child needs to fill it again, and runs of a dozen reads go by per wait,
+  as the old reader's did.
+- The wake flag is cleared after the pipe is read, not before. Before, a
+  byte written between the two was read with the old one and the flag
+  stayed set with the pipe empty: no wake came again, and keys waited for
+  the pane's next output (pitter's `the_find_prompt` failed one run in
+  four; `input_from_many_threads_is_all_written` fails every time with
+  the order swapped). And a child that exited while its queue was full
+  made the 30 ms grace a zero timeout: the thread spun until the parser
+  made room (`a_full_queue_after_the_exit_is_waited_on`: 38,000 turns in
+  300 ms before, none after).
+
+Measured: pitter's `measure` test, the commit before against this, run
+alternately:
+
+| | Mac before | Mac after | Linux before | Linux after |
+|---|---|---|---|---|
+| 50 panes: threads | 205 | 57 | 205 | 57 |
+| 50 panes: memory | 16.6 MB | 11.1 MB | 9.3 MB | 6.5 MB |
+| 50, one with 20,000 lines | 19.1 MB | 13.8 MB | 11.2 MB | 8.4 MB |
+| ASCII, MB/s | 146 | 150 | 172 (mean of five) | 163 |
+| SGR, MB/s | 125 | 122 | 158 (mean of five) | 168 |
+| key to screen, median | 0.95 ms | 0.97 ms | 1.45 ms | 1.52 ms |
+
+(Throughput on Linux varies from 148 to 194 MB/s from run to run on both
+builds; the sums of the means are level. The worst key delay of 200 is
+noisy on both: 1.6 to 10.7 ms before, 3 to 11.5 after on the Mac.) The
+PTY path alone (`cargo run --release -p patter-session --example flood`,
+30 MB of base64 through `cat`): Mac 189 MB/s before, 184 after; Linux 171
+before, 189 after. Idle CPU is still 0.
+
+A pane now costs its parser thread, and a third less memory (each
+thread's stack and buffers). patter runs its main thread, the timers, its
+terminal's parser and the shared two (before: a reader, a writer and an
+exit watcher instead of the shared two).
+
+Tests: `patter-pty/tests/exits.rs` (thirty children add no thread; an exit
+ends the reader while a job keeps the terminal open: fails with a thread
+per child, "5 threads, then 33"), `patter-session/tests/threads.rs` (a
+terminal costs one thread), and in `io.rs` output in order, the bounded
+read-ahead, input in order and past what the terminal holds, replies
+under a paste, replies bounded while the child does not read, the end at
+the child's exit, input from many threads, a full queue after the exit.
+
+### Later (seen, not done)
+
+- The worst key delay on the Mac was higher in some runs (up to 11.5 ms
+  of 200 keys; before up to 10.7). The median is level; if Steve feels a
+  stutter, the place to look is a turn reading 64 KiB from a flooding
+  pane before the key's pane is served.
+- Writing and reading the same terminal share one thread: a child that
+  reads its input slowly costs nothing (the write waits in `poll`), but a
+  terminal whose master blocks despite `O_NONBLOCK` would stop every pane.
+  None does on macOS or Linux.
 
 ## Review (2026-12-01, after M8)
 

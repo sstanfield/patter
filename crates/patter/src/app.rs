@@ -17,7 +17,7 @@ use crate::fonts::{FontSet, pixel_size};
 use crate::popups::{Popups, Theme};
 use patter_session::gestures::{AUTOSCROLL, Gestures, Outcome as GestureOutcome, Pointer};
 use patter_session::io::Shared;
-use patter_session::io::{FrameWaker, SharedLock, Timers, Writer, spawn_reader};
+use patter_session::io::{FrameWaker, SharedLock, Timers, Writer};
 use patter_session::keys::{Keyboard, Outcome};
 
 pub(crate) mod ui;
@@ -66,7 +66,7 @@ pub struct Setup {
     pub fontset: FontSet,
     /// The font size in points.
     pub points: f32,
-    /// The terminal, shared with the reader thread.
+    /// The terminal, shared with its parser thread.
     pub shared: Arc<SharedLock>,
     /// The child.
     pub pty: Pty,
@@ -237,9 +237,9 @@ impl Term {
         let waker = FrameWaker::new(std::sync::Arc::new(move || raw.wake()), FRAME_INTERVAL);
         let timers = Timers::spawn(waker.raw());
         waker.set_timers(timers.clone());
-        let writer = Writer::spawn(s.pty.writer().expect("PTY writer"));
         let wake = waker.clone();
-        spawn_reader(s.pty.reader().expect("PTY reader"), s.shared.clone(), writer.clone(), move || wake.wake());
+        let writer: Writer = patter_session::io::start(&s.pty, s.shared.clone(), move || wake.wake())
+            .expect("the terminal's I/O threads");
         platform.set_title(&s.title);
         platform.set_cursor_icon(CursorIcon::Text);
         if s.stats {
@@ -837,7 +837,7 @@ impl Term {
         self.writer.send(out);
     }
 
-    /// Host side effects collected by the reader thread.
+    /// Host side effects collected by the parser thread.
     fn host_effects(&mut self, platform: &mut dyn Platform, now: Instant) {
         let (title, bell, clips, queries, eof) = {
             let mut g = self.shared.lock_main();

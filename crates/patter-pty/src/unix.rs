@@ -30,7 +30,7 @@ const MAX_SIGNAL: libc::c_int = 64;
 #[cfg(not(target_os = "linux"))]
 const MAX_SIGNAL: libc::c_int = 31;
 
-fn cvt(r: libc::c_int) -> io::Result<libc::c_int> {
+pub(crate) fn cvt(r: libc::c_int) -> io::Result<libc::c_int> {
     if r == -1 { Err(io::Error::last_os_error()) } else { Ok(r) }
 }
 
@@ -46,8 +46,8 @@ pub(crate) struct Pty {
     /// something it started) keeps the terminal open.
     wake_r: Arc<OwnedFd>,
     _wake_w: OwnedFd,
-    /// Readers also poll this pipe: its write end is closed by the thread
-    /// watching the child when the child exits (`watch_exit`).
+    /// Readers also poll this pipe: its write end is closed when the child
+    /// exits (`exits::watch`: one thread watches every child).
     exit_r: Arc<OwnedFd>,
 }
 
@@ -64,6 +64,49 @@ const EXIT_GRACE_MS: libc::c_int = 30;
 
 #[derive(Debug)]
 pub(crate) struct Writer(File);
+
+/// The terminal for one thread serving many (`Pty::port`): non-blocking.
+#[derive(Debug)]
+pub(crate) struct Port {
+    file: File,
+    wake: Arc<OwnedFd>,
+    exit: Arc<OwnedFd>,
+}
+
+impl Port {
+    pub(crate) fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self.file.read(buf) {
+            // Linux reports the closed slave side as EIO: that is the end.
+            Err(e) if e.raw_os_error() == Some(libc::EIO) => Ok(0),
+            r => r,
+        }
+    }
+
+    pub(crate) fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.file.write(buf)
+    }
+
+    pub(crate) fn fds(&self) -> [RawFd; 3] {
+        [self.file.as_raw_fd(), self.wake.as_raw_fd(), self.exit.as_raw_fd()]
+    }
+}
+
+/// `poll` on descriptors given by number: a closed or reused one is no
+/// danger to memory (it reports `POLLNVAL`, or another file's readiness).
+pub(crate) fn poll(fds: &mut [libc::pollfd], timeout: Option<std::time::Duration>) -> io::Result<usize> {
+    let ms = timeout.map_or(-1, |t| t.as_millis().min(i32::MAX as u128) as libc::c_int);
+    loop {
+        // SAFETY: poll reads and writes `fds`, `fds.len()` valid pollfd entries.
+        let r = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, ms) };
+        if r >= 0 {
+            return Ok(r as usize);
+        }
+        let e = io::Error::last_os_error();
+        if e.kind() != io::ErrorKind::Interrupted {
+            return Err(e);
+        }
+    }
+}
 
 impl Read for Reader {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
@@ -282,7 +325,7 @@ fn above_stdio(fd: OwnedFd) -> io::Result<OwnedFd> {
 }
 
 /// A close-on-exec pipe (read end, write end), both above 2.
-fn cloexec_pipe() -> io::Result<(OwnedFd, OwnedFd)> {
+pub(crate) fn cloexec_pipe() -> io::Result<(OwnedFd, OwnedFd)> {
     let mut fds = [0 as libc::c_int; 2];
     #[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd"))]
     // SAFETY: pipe2 writes two descriptors into `fds`.
@@ -298,7 +341,7 @@ fn cloexec_pipe() -> io::Result<(OwnedFd, OwnedFd)> {
     Ok((above_stdio(r)?, above_stdio(w)?))
 }
 
-fn set_cloexec(fd: RawFd) -> io::Result<()> {
+pub(crate) fn set_cloexec(fd: RawFd) -> io::Result<()> {
     // SAFETY: fcntl on a descriptor we own; no memory is passed.
     unsafe {
         let flags = cvt(libc::fcntl(fd, libc::F_GETFD))?;
@@ -478,7 +521,7 @@ impl Pty {
             _wake_w: wake_w,
             exit_r: Arc::new(exit_r),
         };
-        watch_exit(pid, exit_w);
+        crate::exits::watch(pid, exit_w);
         let mut err = [0u8; 4];
         let mut got = 0;
         let mut reader = File::from(err_r);
@@ -515,6 +558,16 @@ impl Pty {
 
     pub(crate) fn writer(&self) -> io::Result<Writer> {
         Ok(Writer(File::from(self.master.try_clone()?)))
+    }
+
+    pub(crate) fn port(&self) -> io::Result<Port> {
+        let port = Port {
+            file: File::from(self.master.try_clone()?),
+            wake: Arc::clone(&self.wake_r),
+            exit: Arc::clone(&self.exit_r),
+        };
+        Writer(port.file.try_clone()?).set_nonblocking(true)?;
+        Ok(port)
     }
 
     pub(crate) fn resize(&self, size: WinSize) -> io::Result<()> {
@@ -637,27 +690,6 @@ impl Drop for Pty {
             {}
         });
     }
-}
-
-/// Closes `exit_w` when child `pid` exits, which tells the readers (they
-/// poll the pipe's other end). The child is only watched (`WNOWAIT`), not
-/// reaped: `wait`, `child_exited` and `Drop` do that, as before. If the
-/// thread cannot start, the pipe closes at once and readers end when the
-/// terminal has no output for a moment, so nothing waits forever.
-fn watch_exit(pid: libc::pid_t, exit_w: OwnedFd) {
-    let _ = std::thread::Builder::new().name("patter-pty-exit".into()).spawn(move || {
-        loop {
-            // SAFETY: an all-zero siginfo_t is a valid value to be overwritten.
-            let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-            // SAFETY: waitid writes `info`; WNOWAIT leaves the child to be reaped.
-            let r = unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOWAIT) };
-            // 0: it exited. ECHILD: already reaped. Anything but EINTR ends the watch.
-            if r == 0 || io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
-                break;
-            }
-        }
-        drop(exit_w);
-    });
 }
 
 /// The child side of `fork`.

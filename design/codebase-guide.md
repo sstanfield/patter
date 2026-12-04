@@ -262,14 +262,20 @@ Readers and writers are `try_clone`s of the master (`File`s). A reader waits
 with `poll` on the master and on two pipes. The wake pipe's write end the
 `Pty` owns: dropping the `Pty` closes it and every reader returns
 end-of-output, even if the child ignores SIGHUP and keeps the terminal
-open. The exit pipe's write end is closed by a thread that watches the
-child (`watch_exit`: `waitid` with `WNOWAIT`, so it never reaps): once the
+open. The exit pipe's write end is closed when the child exits, by one
+thread watching every child of the process (`exits.rs`, D-128: a `kqueue`
+on macOS, `pidfd`s in one `poll` on Linux, a thread per child elsewhere;
+never reaping, and no `SIGCHLD` handler): once the
 child has exited and nothing is left to read (30 ms of grace), readers
 return end-of-output too (D-80: on Linux a job the shell left behind keeps
 the terminal open, and the window would stay). The reader also turns
 Linux's `EIO` at the end into EOF and tolerates a non-blocking master
 (`PtyWriter::set_nonblocking`, for queued pastes; the flag is shared by all
-handles). `child_exited` uses `waitpid(WNOHANG)`; `wait` blocks in `waitpid`
+handles). For a program that serves many terminals from one thread
+(`patter-session`'s I/O thread), `Pty::port` gives a non-blocking handle
+(`PtyPort`: `read`, `write`, and its three descriptors: the master, the
+wake pipe, the exit pipe), and `patter_pty::poll` with `PollFd` waits on
+any of them safely. `child_exited` uses `waitpid(WNOHANG)`; `wait` blocks in `waitpid`
 without holding the status lock (so `child_exited` on the UI thread never
 waits for it) and a condvar hands the status to the other side if they race. `has_foreground_process` compares the terminal's foreground
 process group (`tcgetpgrp`) with the child's pid (the child is a session and
@@ -757,16 +763,27 @@ What a terminal session needs besides a window, used by patter and by
 pitter. No pixels, fonts or window system.
 
 - `io.rs`: `SharedLock` (the terminal and `HostState`, which collects what
-  `advance` reports: replies, title, bell, OSC 52, OSC 7); the reader thread
-  (only reads, into a `ReadQueue` of at most 1 MiB) and the parser thread
-  (takes up to 64 KiB, lock, parse, unlock, hand replies to the writer,
-  wake). Two threads because a macOS PTY holds about 1 KiB: parsing between
-  reads stalled the child (see "Closing the CJK gap" in decisions.md);
-  `Writer` (a thread that owns the PTY's write side; everything for the child
-  goes through it, in order; `send_reply` for answers to the program's
+  `advance` reports: replies, title, bell, OSC 52, OSC 7); `start(&pty,
+  shared, wake)` starts a terminal's I/O and returns its `Writer` (D-128).
+  One thread for the whole process (`Hub`, `patter-io`) polls every
+  terminal: it reads into each one's `ReadQueue` (at most 1 MiB; a full
+  queue is left out of the `poll` until its parser makes room, which
+  pokes), 64 KiB a turn at most, asking after each read whether more is
+  there rather than reading until it would block (a macOS PTY holds about
+  1 KiB: see D-128), and writes what the `Writer` queued, in order, as
+  the terminal takes it. A terminal ends when its `Pty` is dropped, its
+  parser stops, its output ends, or 30 ms after its child exited with
+  nothing more read. Each terminal has its own parser thread (takes up to
+  64 KiB, lock, parse, unlock, hand replies to the `Writer`, wake): a
+  flood in one pane never delays another's keys. `Writer::send` for
+  input (never dropped), `send_reply` for answers to the program's
   queries, dropped while more than 1 MiB of replies waits: use it for
-  anything a program can ask for in a loop); `FrameWaker` (coalesces wakes and paces them,
-  D-43); `Timers` (a thread that wakes the main thread at deadlines).
+  anything a program can ask for in a loop. Pokes are a byte on a pipe
+  while a flag is set; the I/O thread reads the pipe *then* clears the
+  flag (the other order loses a poke). `FrameWaker` (coalesces wakes and
+  paces them, D-43); `Timers` (a thread that wakes the main thread at
+  deadlines). `examples/flood.rs` measures the path from a PTY to a
+  parsed terminal.
 - `keys.rs`: key and text events to actions or bytes (D-47); pure and unit
   tested. `Outcome::used` is what `Term::event` returns for a key: the
   platform drops a used key's text (D-53). `passthrough(key, mods)`: a
@@ -867,7 +884,7 @@ pitter. No pixels, fonts or window system.
   program, `paste`, `finish_selection`: primary, and clipboard with
   `copy_on_select`); links under the link modifier and `update_icon`
   stay here. The search bar's state is a `patter_vt::search::Search`
-  (`app/ui.rs`). OSC 52 queries queued by the reader thread are
+  (`app/ui.rs`). OSC 52 queries queued by the parser thread are
   answered in `host_effects`.
 - `config.rs`: `Config` with defaults (the file format is
   `patter_session::conf`'s), keybindings (`action`, `bound`: without the
@@ -943,8 +960,8 @@ copy mode). `#![forbid(unsafe_code)]`; the syscalls are `patter-pty`'s.
   `/tmp/pitter-<uid>/<name>`; `ensure_private_dir`/`check_private_dir`:
   a real directory (not a link), the user's, mode `& 077 == 0`.
 - `pane.rs`: `Pane::spawn`: a `Pty`, a `Terminal` behind
-  `patter-session`'s `SharedLock`, its `Writer` and `spawn_reader`, as
-  patter has them. `queued` keeps a flood of output to one wake in the
+  `patter-session`'s `SharedLock`, and its I/O (`io::start`: the
+  shared I/O thread, a parser thread, the `Writer`), as patter has them. `queued` keeps a flood of output to one wake in the
   server's queue. `cwd()`: the foreground program's directory (new panes
   start there).
 - `layout.rs`: a window's tree of splits, pure. A split keeps its divider

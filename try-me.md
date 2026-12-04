@@ -905,6 +905,25 @@ in patter and in a pitter pane:
 - [ ] pitter's server's memory in Activity Monitor (`pitter __server`)
       after a big `cat`: a few MB, not tens.
 
+## 15. One thread a pane (2026-12-04, new)
+
+Every terminal's reading, writing and exit watching moved onto two threads
+shared by the whole process; a pane keeps only its parser thread (D-128).
+Nothing should look or feel different. In patter and in pitter with
+several panes:
+
+- [ ] Typing while another pane floods (`yes`, or `cat` of a big file):
+      keys appear at once, the flooding pane stops at Ctrl-C at once.
+- [ ] A big paste (a few hundred KB) into `cat > /dev/null` and into vim:
+      all of it arrives, in order; the other panes stay responsive.
+- [ ] `exit` in a pane closes it; `sleep 300 & exit` closes it too (as
+      before, a job left behind does not keep it open). patter's window
+      closes the same way.
+- [ ] Ten or twenty panes in a window, then close them all: the server
+      ends with its last session, nothing left in Activity Monitor.
+- [ ] The server's threads in Activity Monitor (`pitter __server`): about
+      seven, plus one a pane (four a pane before).
+
 ## What to send back
 
 For each problem: the item, what happened, and the output of

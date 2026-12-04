@@ -1,12 +1,13 @@
-//! A pane: a terminal, the program on its pseudo-terminal, and the threads
-//! between them (patter-session's, as patter has them).
+//! A pane: a terminal, the program on its pseudo-terminal, and what is
+//! between them (patter-session's: the process's I/O thread and a parser
+//! thread of the pane's own, as patter has them).
 
 use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use patter_pty::{Pty, PtyConfig, WinSize};
-use patter_session::io::{HostState, Shared, SharedLock, Writer, spawn_reader};
+use patter_session::io::{HostState, Shared, SharedLock, Writer, start};
 use patter_vt::{GridSize, TermOptions, Terminal};
 
 /// A pane's id, never reused within a server.
@@ -35,14 +36,13 @@ impl Pane {
         let size = (cfg.size.cols.max(1), cfg.size.rows.max(1));
         let term = Terminal::new(GridSize::new(size.0, size.1), opts);
         let shared = Arc::new(SharedLock::new(Shared { term, host: HostState::default(), eof: false }));
-        let writer = Writer::spawn(pty.writer()?);
         let queued = Arc::new(AtomicBool::new(false));
         let q = queued.clone();
-        spawn_reader(pty.reader()?, shared.clone(), writer.clone(), move || {
+        let writer = start(&pty, shared.clone(), move || {
             if !q.swap(true, Ordering::AcqRel) {
                 wake();
             }
-        });
+        })?;
         Ok(Pane { id, shared, pty, writer, queued, size })
     }
 

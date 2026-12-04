@@ -150,6 +150,8 @@ numbers are those of that day.
 - **The I/O threads** (`io.rs`): `spawn_reader` takes any `Read` and
   `Writer::spawn` any `Write` (`io.rs:254`, `io.rs:199`), with the bounded
   queue, the reply limit and the panic containment a server wants too.
+  (Since D-128 one call, `io::start(&pty, shared, wake)`, with one I/O
+  thread for every terminal of the process.)
 - **`TermOptions::version`** (D-82): the embedder says who it is.
 - **patter as the outer terminal** already has what pitter will ask for:
   mouse modes 1000 to 1003 with 1006 and 1016, focus reports, bracketed
@@ -263,7 +265,9 @@ or fonts to run it. patter does not link `patter-mux`.
   PTY needs the two-thread reader); one thread owns the model and takes
   every event from one queue; per client a reader and a writer with a
   bounded queue. A poll loop instead of threads per pane (seam 9) only if
-  P7's measurements ask for it. (They did not: D-92.)
+  P7's measurements ask for it. (They did not: D-92. Steve asked for fewer
+  threads later: since D-128 a pane has its parser thread only, its
+  reading, writing and exit watching shared with every other pane.)
 - **Lifetime**: the server starts with the first session and exits with the
   last; a session ends when its last pane's child has exited.
 

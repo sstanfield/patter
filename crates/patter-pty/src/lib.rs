@@ -28,6 +28,8 @@ use std::path::PathBuf;
 use std::process::ExitStatus;
 
 #[cfg(unix)]
+mod exits;
+#[cfg(unix)]
 mod unix;
 #[cfg(unix)]
 use unix as imp;
@@ -258,6 +260,15 @@ impl Pty {
         Ok(PtyWriter { inner: self.inner.writer()? })
     }
 
+    /// The terminal for a thread that serves many with [`poll`] (patter's
+    /// and pitter's I/O thread): reads and writes never block. This makes
+    /// the terminal non-blocking for every handle (readers keep working,
+    /// writers return [`io::ErrorKind::WouldBlock`]).
+    #[cfg(unix)]
+    pub fn port(&self) -> io::Result<PtyPort> {
+        Ok(PtyPort { inner: self.inner.port()? })
+    }
+
     /// Tells the child the new size (it gets SIGWINCH).
     pub fn resize(&self, size: WinSize) -> io::Result<()> {
         self.inner.resize(size)
@@ -310,6 +321,83 @@ impl io::Read for PtyReader {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         self.inner.read(buf)
     }
+}
+
+/// The terminal, without blocking. See [`Pty::port`].
+#[cfg(unix)]
+#[derive(Debug)]
+pub struct PtyPort {
+    inner: imp::Port,
+}
+
+#[cfg(unix)]
+impl PtyPort {
+    /// Reads the child's output: [`io::ErrorKind::WouldBlock`] when there
+    /// is none, 0 at its end.
+    pub fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.inner.read(buf)
+    }
+
+    /// Writes the child's input: [`io::ErrorKind::WouldBlock`] when the
+    /// terminal takes none now.
+    pub fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.inner.write(buf)
+    }
+
+    /// What to [`poll`]: the terminal (to read and write), then two that
+    /// become readable once, for good: when the [`Pty`] is dropped (the end
+    /// of output), and when the child exits (the end of output once
+    /// nothing is left to read, even if something it started keeps the
+    /// terminal open; give output on its way a moment).
+    pub fn fds(&self) -> [std::os::fd::RawFd; 3] {
+        self.inner.fds()
+    }
+}
+
+/// One descriptor for [`poll`], by number.
+#[cfg(unix)]
+#[derive(Clone, Copy, Debug)]
+#[repr(transparent)]
+pub struct PollFd(libc::pollfd);
+
+#[cfg(unix)]
+impl PollFd {
+    /// Waits on `fd` for reading, writing, either or neither (then only
+    /// its hang-up and errors are reported).
+    pub fn new(fd: std::os::fd::RawFd, read: bool, write: bool) -> PollFd {
+        let events = if read { libc::POLLIN } else { 0 } | if write { libc::POLLOUT } else { 0 };
+        PollFd(libc::pollfd { fd, events, revents: 0 })
+    }
+
+    /// Something was reported.
+    pub fn ready(&self) -> bool {
+        self.0.revents != 0
+    }
+
+    /// A read will not block (data, the end, or an error to read).
+    pub fn readable(&self) -> bool {
+        self.0.revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0
+    }
+
+    /// A write will not block (room, or an error to see).
+    pub fn writable(&self) -> bool {
+        self.0.revents & (libc::POLLOUT | libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0
+    }
+}
+
+/// Waits until one of `fds` is ready or `timeout` passes (None: no limit);
+/// how many are ready. An interrupted wait is resumed.
+#[cfg(unix)]
+pub fn poll(fds: &mut [PollFd], timeout: Option<std::time::Duration>) -> io::Result<usize> {
+    // `PollFd` is a transparent `pollfd`.
+    let raw: &mut [libc::pollfd] = {
+        let len = fds.len();
+        let ptr = fds.as_mut_ptr().cast::<libc::pollfd>();
+        // SAFETY: `PollFd` is `repr(transparent)` over `libc::pollfd`, so
+        // the slice is `len` valid pollfd values, borrowed for this call.
+        unsafe { std::slice::from_raw_parts_mut(ptr, len) }
+    };
+    imp::poll(raw, timeout)
 }
 
 /// Writes the child's input. See [`Pty::writer`].
