@@ -1036,6 +1036,27 @@ Ferret's now:
       `font_style`, or a family whose Regular is not first): the menu and
       About use the same face as the terminal.
 
+## 19. The leftovers, and nvim's cursor (2026-12-04, new)
+
+`design/decisions.md`, "The leftovers" (D-141 to D-148).
+
+- [ ] nvim (your init.vim, solarized): `i` on a line end (the `¬`) and
+      on a space (`·`): the bar shows, light, where it was gone. Before
+      a letter it is still thin (say if you want it thicker).
+- [ ] The same in nvim inside pitter.
+- [ ] `wheel_lines = 6` in patter.conf, reload (`pkill -USR1 patter`):
+      a notch scrolls six lines; in less, six arrows. Also
+      `wheel_lines = 6` in pitter.conf and `pitter reload-config`: a
+      notch scrolls a pane six lines.
+- [ ] `fallback_fonts = ["STIX Two Math"]`: Claude Code's `⎿` is a full
+      height corner (Apple Symbols drew a small L).
+- [ ] Linux, Num Lock off: the keypad's 5 in `cat -v` shows `^[[E`.
+- [ ] Linux, X11: select a big file in patter (`cat` a 1 MB file, select
+      all), middle click in another program (xterm, a browser's text
+      field): all of it arrives (over 192 KiB nothing did).
+- [ ] `printf 'é\e[9999b'` a few hundred times (`for i in $(seq 300);
+      do printf 'é\e[9999b'; done`): the window keeps up, as with `x`.
+
 ## What to send back
 
 For each problem: the item, what happened, and the output of

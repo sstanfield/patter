@@ -25,7 +25,10 @@ test, are in `design/escape-sequences.md`.
 
 ## Where things stand (picking up after a break)
 
-Last updated 2026-12-04 (Turbo Ferret's fixes taken in and font files
+Last updated 2026-12-04 (the leftovers, D-141 to D-148: output's memory
+bounded, PRIMARY's late answers and big selections, REP, OSC 52, the
+keypad's 5, `wheel_lines`, a bar cursor that stands out, images not
+supported; before that Turbo Ferret's fixes taken in and font files
 mapped, D-139 and D-140: an emoji on screen 288 to 93 MB; before that the
 Later lists cleared, D-132 to D-137: what the reviews left, at Steve's
 choosing; before that pitter builds on FreeBSD, NetBSD and illumos,
@@ -44,10 +47,26 @@ what he has not pushed yet.
   changed; section 12 is pitter, section 13 is what the fourth review
   changed, section 14 the rows in chunks, section 15 one thread a
   pane, section 16 pitter's menu, section 17 the Later lists cleared, section 18
-Turbo Ferret's fixes and the mapped fonts). His reports come back as bug fixes; record each in
+Turbo Ferret's fixes and the mapped fonts, section 19 the leftovers and nvim's cursor). His reports come back as bug fixes; record each in
   `design/decisions.md` next to the decision it touches. He uses patter
   and pitter daily on the Mac.
-- **Versions:** patter 0.5.22, pitter 0.7.8 (each has its own; see "Rules").
+- **Versions:** patter 0.6.1, pitter 0.8.0 (each has its own; see "Rules").
+- **The leftovers** (2026-12-04, D-141 to D-148, "The leftovers" in
+  `design/decisions.md`): Steve's "do next" list and his closures. The
+  core bounds what output can make it hold (OSC 8 links 32 MiB in all;
+  reflow reads a long line row by row: +452 to +5 MB); X11 PRIMARY takes
+  only its own read's answer and sends big selections in pieces; REP of
+  é as fast as ASCII; a deferred OSC 52 reply ends as its query did; the
+  keypad's 5 without Num Lock sends `CSI E`; `wheel_lines` in patter and
+  pitter; a bar, underline or hollow cursor takes a color that stands
+  out from the cell (Steve's nvim with solarized lost its insert-mode
+  bar on whitespace marks). Images are not supported, by design (D-148).
+  Closed and documented: the kitty protocol's details and where
+  terminals disagree (`escape-sequences.md`), drag and drop, the −1.8%,
+  key delay, impossible blocking, other Unixes. To talk over next:
+  ligatures (Steve wants them where a font has them), input methods on
+  Linux, the launcher's allow-list, atlas pages, packed old rows, a
+  thicker bar, and Turbo Ferret's N1 to N4.
 - **Turbo Ferret's fixes taken in, fonts mapped** (2026-12-04, D-139 and
   D-140, "Turbo Ferret's fixes taken in, fonts mapped" in
   `design/decisions.md`): Turbo Ferret took patter's U-1 to U-5, U-8,

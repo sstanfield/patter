@@ -733,10 +733,15 @@ Not there yet (see PLAN.md section 15, "Later"):
 
 - Input methods on Linux (composition and candidate windows); committed
   text works.
-- Images in the terminal (sixel, the kitty graphics protocol).
 - Ligatures, and shaping for scripts that need it (Devanagari and others).
 - Windows.
 - Wayland has had less use than X11.
+
+Not supported, by design:
+
+- Images in the terminal (sixel, the kitty graphics protocol). Their
+  sequences are read and ignored; programs that ask whether the terminal
+  shows images are told nothing and fall back to text.
 
 ## 10. Troubleshooting
 

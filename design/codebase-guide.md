@@ -116,7 +116,10 @@ and `csi_dispatch` / `esc_dispatch` / `osc_dispatch` / `dcs_dispatch` /
   tells what it holds.
 - **The pen** (`Cursor::pen`): fg, bg, SGR attributes and a `CellExtra`
   (underline color, hyperlink). Writing a cell with a non-empty extra interns
-  it in the row (`Row::intern_extra`).
+  it in the row (`Row::intern_extra`). The OSC 8 links alive in a terminal
+  take at most `LINK_BUDGET` (32 MiB, `LinkBudget` in `term.rs`, D-141):
+  weak references, the dead counted out when the budget looks spent; past
+  it text prints without its link.
 - **Pending wrap:** after writing the last column, the cursor stays there with
   `wrap_pending` (only if autowrap is on). The next printable character first
   wraps: `State::wrap` marks the row `wrapped`, does IND and CR. Every cursor
@@ -152,8 +155,11 @@ saved cursor), joins soft wraps into logical lines, drops `WRAP_PAD` cells,
 trims trailing blanks into a fill color, and wraps again; a one-row line
 that fits is resized in place (keeps its `RowId`). A wrapped row is read up
 to the old width, its last row up to its last cell that is not blank, and
-the new rows are built in the same store (D-127); the old rows' cells are
-given back after. Placement
+the new rows are built in the same store (D-127). A long line is read one
+old row at a time (a buffer of one row) and each old row's cells given
+back as soon as it is placed, so the new rows take its chunks: never a
+copy of the whole line (D-141; a line as long as the scrollback took
++452 MB to resize). Placement
 (`reflow_primary`, D-101): the grid starts at the row it started at (carried
 through the reflow as a `Point`), so a cleared screen stays cleared; a
 cursor on the bottom row stays there (rows come back when lines above it
@@ -545,7 +551,10 @@ miniquad fallback there was removed, D-104):
   and needs no window (D-105). On X11 the clipboard's
   primary selection is `x11_primary.rs` (D-59): a second X connection on a
   thread of its own that owns PRIMARY and asks its owner, with libX11
-  loaded by `dlopen`.
+  loaded by `dlopen`. Each read asks for an answer in a property of its
+  own (eight in turn), so a late answer to a read given up is never the
+  next one's; selections past one request (192 KiB) are sent and read in
+  pieces (INCR, D-142).
 
 ## patter-miniquad
 

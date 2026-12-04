@@ -36,6 +36,7 @@ the newest section is "Turbo Ferret's fixes taken in, fonts mapped
 | The Later lists cleared (D-132 to D-137) | Done 2026-12-04, awaiting Steve's checks (`try-me.md` section 17) | Every "Later" and "Not done" item Steve picked: pitter's held input, copy mode and find, the cursor style, links cached, the hello deadline, reloads keeping values, stricter files, patter's popups after a reload, the search bar's count and focus, windows fitted, search in one pass, CI's actions by commit. Two closed by design, off the lists (a child ignoring SIGHUP, submenus). Its section below |
 | A λ prompt for the icon (D-138) | Done 2026-12-04, awaiting Steve's look (`try-me.md` section 17) | macOS's `.icns`, Linux's desktop icons and `install.sh`, X11's window icon (checked under Xvfb); made once and checked in, no generator |
 | Turbo Ferret's fixes taken in, fonts mapped (D-139, D-140) | Done 2026-12-04, Turbo Ferret pinned at `8445c8f` (Steve pushes Turbo Ferret first). Awaiting Steve's checks (`try-me.md` section 18) | Font files mapped: an emoji on screen 288 to 93 MB, the font scan's peak 429 to 4 MB. The popups' workarounds gone: Turbo Ferret's menu items, keys, placement and message windows |
+| The leftovers, and nvim's cursor (D-141 to D-148) | Done 2026-12-04. Awaiting Steve's checks (`try-me.md` section 19) | Memory a program can make the core hold bounded (links, reflow); PRIMARY's late answers and big selections; REP of non-ASCII as fast as ASCII; OSC 52's terminator; the keypad's middle key; `wheel_lines`; a bar cursor that stands out (nvim with solarized); images not supported, by design |
 | pitter's menu, Help and About (D-129) | Built 2026-12-04, awaiting Steve's use | Drawn with characters over the panes, in any terminal: a right click or leader `m`, leader `?`, About from the menu. Its section below; `try-me.md` section 16 |
 
 ### M0 acceptance
@@ -1479,11 +1480,13 @@ Later, noted by the reviewers:
   (D-90: `patter_vt::search::Search`, shared with pitter).
 - Memory bounds: OSC 8 links are one `Arc` each with a URI up to 4 KiB,
   up to `cols + 16` per row, with no total cap; reflow of one very long
-  logical line builds a vector of every cell.
+  logical line builds a vector of every cell. (Done since: D-141.)
 - Kitty protocol details outside the spec: non-US layouts under flag 8
   (the key code is the US position), releases of keys an input method
-  used while composing.
-- OSC 52 replies always end with ST, even after a query ending with BEL;
+  used while composing. (Closed: documented in `escape-sequences.md`,
+  "Where terminals disagree".)
+- OSC 52 replies always end with ST, even after a query ending with BEL
+  (done since: D-144);
   clipboard reads are answered after later queries (DA1 used as a
   sentinel arrives first).
 
@@ -1795,7 +1798,7 @@ Later, noted and not done:
 - REP of a non-ASCII character still costs about 1 s of lock per 64 KiB
   of `CSI 9999 b` at 300×80 (0.1 to 0.2 s at 80×24): a screenful of
   `print` calls per sequence. Writing the cells directly per row would
-  bring it to the ASCII path's 80 ms.
+  bring it to the ASCII path's 80 ms. (Done since: D-143.)
 - A configuration reload does not reach the popups (their colors and
   fonts are from the start). (Done since: D-136.)
 - X11 PRIMARY: a late answer to a read that timed out is taken as the
@@ -2746,7 +2749,8 @@ The application, packaging, CI:
   unknown character set designations (`ESC ( A`) ignored rather than
   ASCII; a plain-text URL taking trailing CJK punctuation; an XTGETTCAP of
   empty names answered with six times its bytes (bounded by the reply
-  cap).
+  cap). (Closed: documented in `escape-sequences.md`, "Where terminals
+  disagree".)
 - The keypad under the kitty protocol on Linux (above; tf-updates.md
   M-10). Done: D-109.
 
@@ -2984,7 +2988,7 @@ locks as they are (X11: `XLookupString`; Wayland:
 when it is `KP_Home` to `KP_Delete`. What Shift does to the keypad is the
 keyboard map's choice and is followed. The middle key without Num Lock
 (`KP_Begin`; xterm sends `CSI E`) has no key code and sends nothing: not
-done. In `patter-session` a keypad digit is then a key that types on
+done. (Done since: D-145.) In `patter-session` a keypad digit is then a key that types on
 every system, so under the kitty protocol it is left to its text event
 (flag 8, a chord or its release still make the escape code).
 
@@ -3447,7 +3451,8 @@ there was one.
   compose and dead keys work, D-121). PRIMARY's owner side still
   refuses a selection over 192 KiB (patter keeps it for its own
   pastes), and a PRIMARY read given up part way leaves its owner to its
-  own timeout (INCR has no way to say stop). An EGL surface that cannot
+  own timeout (INCR has no way to say stop). (The 192 KiB and a late
+  answer taken by the next read: done since D-142.) An EGL surface that cannot
   be made has no test: nothing found makes Mesa refuse one. One run of
   the whole suite hung in `clipboard_silent_owner` once, beside two
   crashing tests that are fixed; it has not come back since.
@@ -3608,7 +3613,7 @@ fails with the piece it guards broken (checked by breaking it).
   changes. The store runs more instructions per line (taking the oldest
   row out and putting it back, freeing its cells) than the old ring did;
   turning the deque in place instead (`rotate_left`) did not help. Not
-  noticeable; worth a look only if the per-line path is touched again.
+  noticeable; worth a look only if the per-line path is touched again. (Closed 2026-12-04: "The leftovers", below; this note stays.)
 - A pane's memory after a big `cat` is mostly cells (16 bytes each); a
   packed form for old scrollback rows (no colours: 4 bytes a cell) would
   roughly quarter it again, at a cost on reading them (selection, search,
@@ -3708,11 +3713,11 @@ the child's exit, input from many threads, a full queue after the exit.
 - The worst key delay on the Mac was higher in some runs (up to 11.5 ms
   of 200 keys; before up to 10.7). The median is level; if Steve feels a
   stutter, the place to look is a turn reading 64 KiB from a flooding
-  pane before the key's pane is served.
+  pane before the key's pane is served. (Closed 2026-12-04: "The leftovers", below; this note stays.)
 - Writing and reading the same terminal share one thread: a child that
   reads its input slowly costs nothing (the write waits in `poll`), but a
   terminal whose master blocks despite `O_NONBLOCK` would stop every pane.
-  None does on macOS or Linux.
+  None does on macOS or Linux. (Closed 2026-12-04: "The leftovers", below; this note stays.)
 
 ## pitter's menu, Help and About (2026-12-04, at Steve's request)
 
@@ -3890,10 +3895,10 @@ idle terminals.
 
 - pitter's key delay is still about 1 ms against tmux's 0.3: the rest is
   the way through pitter's client and the server's threads per client
-  (a reader, a writer and a channel), not measured apart yet.
+  (a reader, a writer and a channel), not measured apart yet. (Closed 2026-12-04: "The leftovers", below; this note stays.)
 - If a future macOS refused a terminal in a kqueue, its pane would end
   at once (reported, not silent); a `poll` fallback for one descriptor
-  is not there.
+  is not there. (Closed 2026-12-04: "The leftovers", below; this note stays.)
 
 ## Other Unixes, and Windows kept ready (2026-12-04, at Steve's request)
 
@@ -3966,6 +3971,8 @@ library for it). Everything else as before, on macOS and Linux.
   someone runs it there and can check it.
 - illumos's event ports for `Poller` if anyone serves many panes there.
 - OpenBSD: no check; `libc` has what the code uses.
+- (All three closed 2026-12-04 until someone runs pitter there: "The
+  leftovers", below.)
 
 ## The Later lists cleared (2026-12-04, at Steve's request)
 
@@ -4291,6 +4298,157 @@ cached copy outlived `add_font`. Found here with Help: a message's scroll
 bar ate the end of its widest line. Left on purpose: the TrueType crate
 needs atomic pointers now (no thumbv6m), popups are kept in the root
 vertically only, an overlong word overflows sideways.
+
+## The leftovers: the do-next list, the closures, and nvim's cursor (2026-12-04, at Steve's request)
+
+Shown what was left after the Later lists were cleared, with a triage,
+Steve: "knock out the 'do next' list", close drag and drop and images,
+answer the font question with the configuration, close or document the
+rest he named, and "add a config for scroll wheel speed". While it was
+done he reported nvim's cursor missing in insert mode.
+
+**D-141 What a program's output can make the core hold is bounded**
+(review after M8, "memory bounds"). Two places grew with output:
+
+- OSC 8 links: every link its own `Arc` with up to 4 KiB of address, and
+  nothing capped the total (a program giving every cell a new link held
+  4 KiB a cell, the scrollback's worth). The links alive in a terminal
+  now take at most 32 MiB (`LINK_BUDGET`, counting each one's text and
+  64 bytes besides); past it the text prints without its link (counted
+  as ignored). A link is not told when its last cell goes, so the
+  terminal keeps weak references and counts the dead out when the budget
+  looks spent, no more often than input pays for: a count that leaves the
+  budget all but full waits for a quarter of it in refused links before
+  the next. A day of `ls --hyperlink` in a full scrollback is some 20 MB.
+  A new field on `Hyperlink` would have told it exactly, but pitter and
+  the tests build `Hyperlink`s themselves.
+- Reflow of one logical line copied all its cells first (24 bytes each)
+  and built the new rows beside the old: a line as long as the
+  scrollback (a file without newlines; 6 million cells in the test) took
+  +452 MB to resize. Now `wrap_line` reads one old row at a time and
+  gives each back to the store once placed, so the new rows take its
+  chunks: +5 MB. Resizing a full scrollback at 300×80 (M2, release): a
+  long line 400 to 236 ms, short lines level, lines of 700 cells 157 to
+  170 ms (+8%: the bookkeeping per cell; taken for the bound).
+
+Tests: `tools/vtreplay/tests/memory_bounds.rs` (an allocator that counts
+live and peak bytes): `links_take_at_most_their_budget` (47 MB before,
+32 now; links again once their rows are gone),
+`a_reflow_reads_a_long_line_as_it_goes` (+452 MB before, under 24
+asserted). `REFLOW_RUNS=20000` and two minutes of `fuzz_more` pass.
+
+**D-142 PRIMARY: a late answer is not the next read's, and big
+selections are offered in pieces** (the copy's review, X11's Later
+list). Every read asked for the selection in one property of patter's
+window: an owner that answered after the read was given up (300 ms)
+answered into the property the next read was waiting on, and a middle
+click pasted the older text. Reads now take turns with eight properties
+(`PATTER_SELECTION_0` to `_7`) and take only an answer in their own; a
+late refusal still fails the next read (it names no property), which
+pastes nothing, never the wrong text. And patter gave PRIMARY up for a
+selection over 192 KiB (one request on a server without BIG-REQUESTS);
+it now sends anything up to 64 MiB, in 64 KiB pieces past 192 KiB
+(ICCCM 2.7.2, INCR: it watches the reader's property and sends the next
+piece each time the reader deletes it; a reader silent for 5 s is
+dropped).
+
+Tests (`x11_primary.rs`, under Xvfb on the Linux machine):
+`a_late_answer_is_not_the_next_reads` (a test owner that answers its
+first request late: "stale" was pasted), and
+`primary_between_two_clients` now sends a 1.3 MB selection twice (it was
+refused). The tests failed now and then with no display: Xvfb resets
+when its last client leaves, and a test that connected during the reset
+skipped; they now keep one connection open (and call `XInitThreads`, as
+patter does through miniquad). Fifteen runs clean.
+
+**D-143 REP of a non-ASCII character writes its rows at once** (review
+after M8). `CSI 9999 b` after `é` printed each repeat through `print`:
+a second per 64 KiB of such sequences at 300×80, the terminal locked.
+The first is printed (pen, link, charset), the rest of the row are
+copies of its cell (its cluster and extra stay in their row). é 1.1 s to
+77 ms, 中 1.26 s to 127 ms, as fast as ASCII. Tests:
+`rep_floods_stay_fast_in_insert_mode_and_without_autowrap` now also
+times é and 中; `rep_equals_printing_in_every_mode` passes 30,000 cases.
+
+**D-144 A deferred OSC 52 reply ends as its query did** (review after
+M8). The reply made at once used the query's terminator, but patter's
+(and every host's that answers from another thread) went through
+`osc52_reply`, which always wrote ST. `Host::clipboard_load` is now told
+the terminator, and `osc52_reply` takes it. Test: `osc52_reply_format`.
+
+**D-145 The keypad's middle key without Num Lock** (D-109's "not
+done"). `KP_Begin` had no key code and sent nothing; it is `KeyCode::
+Begin` / `Key::Begin` now and sends `CSI E` (`SS3 E` with application
+cursor keys, `CSI 1;m E` with modifiers), as xterm does and as kitty
+0.51.1's own encoder does under every flag (checked with it, and
+`tests/data/kitty-keys.txt` made again with KP_BEGIN: only its lines
+were added). pitter decodes it. Tests:
+`the_keypad_middle_key_without_num_lock`, `kitty_keys.rs` (kitty's
+table), `input_decode.rs` (round trips), and the copy's
+`a_keypad_key_is_what_it_does_now`.
+
+**D-146 `wheel_lines`** (Steve: "add a config for scroll wheel speed").
+patter: lines per notch, 0.1 to 100, default 3 (it was a constant);
+fractions of a notch from a trackpad add up; the arrows sent to a
+full-screen program and the scrolling of About and Help follow it; a
+program that takes the mouse still gets one wheel event per notch.
+pitter: the same setting, 1 to 100 (the outer terminal reports whole
+notches). Both reload. Tests: `the_wheel_scrolls_as_set` (patter's
+step), `wheel_lines_read`, and pitter's `the_wheel_scrolls_as_set` (five
+lines a notch, end to end).
+
+**D-147 A cursor beside the text stands out from the cell's background**
+(Steve's report: nvim's cursor gone in insert mode, back as a block in
+normal mode). Not a lost style: nvim sends `CSI 6 q` and patter draws a
+bar. The bar was in the color of the character under it, and Steve's
+solarized (`g:solarized_visibility="low"`, `set list`) draws spaces and
+line ends a shade from the background: on them the bar was #073642 on
+#002b36. A block fills the cell and draws the character in the
+background color, so it always showed. A bar, an underline and the
+hollow (unfocused) block now take the character's color only if its
+contrast with the cell's background is 3 or more (WCAG's ratio, gamma
+taken as 2: `no_std`), else the first of the default foreground, the
+default background, white and black that has it. A cursor color that
+was set (configuration, OSC 12) still wins. The bar stays 2 pixels: next
+to a letter's stem in the same color it is still hard to see (offered
+to Steve: a thicker bar). Tests:
+`a_cursor_beside_the_text_stands_out_from_the_background` (fails before:
+the dim color), golden `cursor_bar_on_dim` (looked at; Metal matches).
+
+**D-148 Images are not supported** (Steve: "I have never once used my
+terminal for images or wanted to"; `PLAN.md` deferred them). No program
+needs them: sixel and the kitty graphics protocol are optional
+everywhere (image previews in file managers, logos in system summaries),
+and programs find out by asking. Their sequences stay consumed and
+ignored (DCS, APC), so asking gets no answer and a program falls back.
+The cell model's room for them stays unused.
+
+**Closed, by design or with Steve:**
+
+- Font for ⎿ (offered: STIX Two Math over Apple Symbols): a matter of
+  configuration. `fallback_fonts = ["STIX Two Math"]` does it (checked
+  with a screenshot: full height); the sample configuration and the
+  manual say so.
+- Dropping a file on the window to paste its path (offered; drag and
+  drop went in the copy's review, D-116): closed.
+- The kitty protocol's details outside its spec, and the cases where
+  terminals disagree (the fourth review's list): documented in
+  `escape-sequences.md`, "Where terminals disagree"; reopened if a
+  program breaks on one.
+- Linux `git log --graph` −1.8% since rows in chunks, and the worst key
+  delay on the Mac and pitter's 1 ms against tmux's 0.3: closed; their
+  notes stay where they are in case they are looked at again.
+- A terminal that blocks despite `O_NONBLOCK`, and a macOS that refused
+  terminals in a kqueue: neither happens; closed (their notes stay).
+- Other Unixes (`IUTF8` on newer FreeBSD, illumos event ports, OpenBSD):
+  closed until someone runs pitter there. Windows stays kept ready.
+
+**Kept:** the copy's OpenGL layer panicking on misuse patter never does
+(for completeness), Wayland's notes (touch and the wheel against a real
+compositor, the wheel over a decoration, seat version 9), input methods
+on Linux, the launcher's allow-list, drawing atlas pages apart, a packed
+form for old rows, and ligatures (Steve: "we probably want" them, where
+a font has them): to be talked over next.
 
 ## Review (2026-12-01, after M8)
 

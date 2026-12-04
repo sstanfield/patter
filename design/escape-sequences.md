@@ -146,3 +146,23 @@ focus (`focus_reporting`). With the kitty protocol and without its flag 8,
 a key that types text and is not a character key (the keypad with Num Lock
 on) sends its text (`kitty_keys.rs`
 `a_keypad_key_that_types_text_sends_it_without_flag_8`).
+
+## Where terminals disagree (left as they are)
+
+Closed by design (2026-12-04, Steve: "agree just document"): terminals
+differ here, or the effect is small, and nothing real has broken on them.
+Each is reopened if a program does.
+
+- **The kitty keyboard protocol outside its spec:** under flag 8 a key on a
+  non-US layout reports the US key at its place (the spec says the key's
+  own unshifted code; patter's platforms report positions); a key an input
+  method used while composing still sends its release.
+- **Cases where terminals do different things** and patter does one of
+  them (seen by the fourth review, not changed): ED 3 on the alternate
+  screen; `?1049l` outside the alternate screen, and `?1049h` after
+  `?47h`; tab stops in columns gained after `CSI 3 g`; the `wrapped`
+  flag of a once-wrapped row rewritten by CUP and text; an unknown
+  character set designation (`ESC ( A`) ignored rather than taken as
+  ASCII; a plain-text URL taking trailing CJK punctuation.
+- **XTGETTCAP of empty names** answers with up to six times its bytes
+  (bounded by the reply cap).
