@@ -74,7 +74,7 @@ Parameters in `<>`; a missing or 0 count means 1.
 | `s` `u` | SCOSC, SCORC | `scosc_scorc` |
 | `> s` | XTSHIFTESCAPE: 1 and 2 give Shift with the mouse to the program (a modifier in its reports), 0 and 3 to the terminal (D-91); RIS clears it | `modes.rs` `xtshiftescape`; patter-session `gestures.rs` `shift_escape_leaves_shift_to_the_program`; pitter `nesting.rs` `shift_with_the_mouse_for_a_program_that_asks` |
 | `t` | XTWINOPS 14, 18, 22, 23 (no move/resize/iconify) | `xtwinops_size_reports_and_title_stack` |
-| `SP q` | DECSCUSR 0 to 6 (0: the configured shape) | `decscusr_sets_cursor_shape`, `decscusr_zero_and_ris_restore_the_configured_shape` |
+| `SP q` | DECSCUSR 0 to 6 (0: the configured shape; 1 to 6 mark the style chosen, `CursorView::styled`, D-134) | `decscusr_sets_cursor_shape`, `decscusr_zero_and_ris_restore_the_configured_shape`, `the_cursor_is_styled_only_when_the_program_chose` |
 | `> q` | XTVERSION `DCS > \| patter <version> ST` (patter's version, D-82; the embedder's name and version: `pitter <version>` in pitter's panes) | `xtversion`, `the_version_reported_is_the_programs` |
 | `! p` | DECSTR (D-20) | `decstr_soft_reset` |
 | `> u` `< u` `= u` `? u` | kitty keyboard protocol: push, pop, set (modes 1 to 3), query (`CSI ? flags u`); a stack per screen, 16 deep (D-71) | `kitty_keyboard_flags_stack`, `kitty_keyboard_stacks_per_screen`; keys: the file `kitty_keys.rs` (against kitty's encoder), neovim: `shim.rs` `neovim_uses_the_kitty_keyboard_protocol` |

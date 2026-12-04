@@ -170,6 +170,9 @@ pub struct Colors {
 /// Everything configurable.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
+    /// The file's lines that applied (a reload keeps their values for
+    /// lines with problems).
+    pub applied: patter_session::conf::Applied,
     /// Family name or path.
     pub font: Option<String>,
     /// Points.
@@ -278,6 +281,7 @@ fn default_keybindings() -> Vec<(Chord, Action)> {
 impl Default for Config {
     fn default() -> Self {
         Config {
+            applied: Default::default(),
             font: None,
             font_size: if cfg!(target_os = "macos") { 13.0 } else { 11.0 },
             bold_font: None,
@@ -426,12 +430,30 @@ impl Config {
 
     /// The configuration from a file's text; problems are reported with
     /// their location and leave the defaults in place.
+    #[cfg(test)]
     pub fn from_text(text: &str) -> (Config, Vec<Problem>) {
+        Config::reloaded(text, None)
+    }
+
+    /// The same on a reload over `old`: a line with a problem keeps the
+    /// value `old` had from its file for that key (not the default), and
+    /// says so.
+    pub fn reloaded(text: &str, old: Option<&Config>) -> (Config, Vec<Problem>) {
         let (entries, mut problems) = patter_session::conf::parse(text);
         let mut cfg = Config::default();
         for e in &entries {
-            if let Err(msg) = cfg.apply(e) {
-                problems.push(Problem { line: e.line, col: e.col, msg });
+            match cfg.apply(e) {
+                Ok(()) => cfg.applied.record(&e.section, &e.key, &e.value),
+                Err(mut msg) => {
+                    if let Some(prev) = old.and_then(|o| o.applied.last(&e.section, &e.key)) {
+                        let prev = Entry { value: prev.clone(), ..e.clone() };
+                        if cfg.apply(&prev).is_ok() {
+                            cfg.applied.record(&e.section, &e.key, &prev.value);
+                            msg.push_str(patter_session::conf::KEPT);
+                        }
+                    }
+                    problems.push(Problem { line: e.line, col: e.col, msg });
+                }
             }
         }
         problems.sort_by_key(|p| (p.line, p.col));
@@ -515,13 +537,22 @@ pub type Problems = (String, Vec<String>);
 /// the file are printed to stderr and returned (the window shows them too)
 /// as the file's name and one "line N: message" per problem.
 pub fn load(explicit: Option<&Path>) -> Result<(Config, Option<PathBuf>, Option<Problems>), String> {
+    reload(explicit, None)
+}
+
+/// [`load`] on a reload over `old`: a line with a problem keeps its key's
+/// value in `old` ([`Config::reloaded`]).
+pub fn reload(
+    explicit: Option<&Path>,
+    old: Option<&Config>,
+) -> Result<(Config, Option<PathBuf>, Option<Problems>), String> {
     let path = match explicit {
         Some(p) => Some(p.to_path_buf()),
         None => default_paths().into_iter().find(|p| p.is_file()),
     };
     let Some(path) = path else { return Ok((Config::default(), None, None)) };
     let text = patter_session::conf::read(&path)?;
-    let (cfg, problems) = Config::from_text(&text);
+    let (cfg, problems) = Config::reloaded(&text, old);
     if !problems.is_empty() {
         eprint!("{}", Report { path: &path, problems: &problems });
     }
@@ -803,6 +834,21 @@ mod tests {
 
     /// A byte-order mark at the start (a file saved as "UTF-8 with BOM")
     /// is skipped: it made the first line a problem and lost its setting.
+    /// The fourth review's Later list: a reload applied the default for a
+    /// key whose line had a problem (a font size typed `"14"`, the window
+    /// jumping to 13). It keeps the value in use now, and says so.
+    #[test]
+    fn a_reload_keeps_a_value_whose_line_has_a_problem() {
+        let (old, p) = Config::from_text("font_size = 16\npadding = 7\n");
+        assert!(p.is_empty(), "{p:?}");
+        let (cfg, p) = Config::reloaded("font_size = \"14\"\npadding = 3\ncursor_blink = 2\n", Some(&old));
+        assert_eq!((cfg.font_size, cfg.padding), (16.0, 3));
+        assert!(!cfg.cursor_blink, "nothing before: the default");
+        assert_eq!(p.len(), 2, "{p:?}");
+        assert!(p[0].msg.ends_with(patter_session::conf::KEPT), "{}", p[0].msg);
+        assert!(!p[1].msg.ends_with(patter_session::conf::KEPT), "{}", p[1].msg);
+    }
+
     #[test]
     fn a_byte_order_mark_is_skipped() {
         let (cfg, problems) = Config::from_text("\u{feff}font_size = 20\npadding = 7\n");

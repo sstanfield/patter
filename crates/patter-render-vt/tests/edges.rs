@@ -420,8 +420,9 @@ fn check(outer: &Terminal, frame: &Frame, caps: Caps, cursor: Option<CursorState
         Some(c) => {
             assert!(cur.visible, "{what}: cursor hidden");
             assert_eq!((cur.col, cur.row), (c.col, c.row), "{what}: cursor");
-            assert_eq!(cur.shape, c.shape, "{what}: cursor shape");
-            assert_eq!(cur.blinking, c.blinking, "{what}: cursor blinking");
+            // Unstyled: the outer terminal's own (a steady block, here).
+            let want = if c.styled { (c.shape, c.blinking) } else { (CursorShape::Block, false) };
+            assert_eq!((cur.shape, cur.blinking), want, "{what}: cursor shape and blinking");
         }
         None => assert!(!cur.visible, "{what}: cursor shown"),
     }
@@ -479,6 +480,7 @@ fn random_frames_caps_and_resizes_show_exactly() {
                 row: rng.below(rows as u64) as usize,
                 shape: [CursorShape::Block, CursorShape::Bar, CursorShape::Underline][rng.below(3) as usize],
                 blinking: rng.chance(2),
+                styled: !rng.chance(4),
             });
             let history = outer.line_count();
             let mut out = Vec::new();
@@ -551,4 +553,36 @@ fn a_frame_at_its_worst_without_links_is_bounded() {
     VtRenderer::new(Caps { same_widths: false, ..Caps::PATTER }).render(&frame, None, &mut out);
     let per_cell = out.len() / (cols * rows);
     assert!(per_cell < 200, "{per_cell} bytes a cell");
+}
+
+/// The fourth review's Later list: the cursor's style was sent again with
+/// every frame drawn without synchronized output (hiding the cursor
+/// while drawing forgot what was sent), and a pane's program that never
+/// chose a style replaced the outer terminal's own with a blinking block
+/// (`CSI 1 q`). The style is now sent when it changes, and an unstyled
+/// cursor is the outer terminal's own (`CSI 0 q`).
+#[test]
+fn the_cursor_style_is_sent_once_and_left_alone_unless_chosen() {
+    let styles = |b: &[u8]| -> Vec<String> {
+        let s = String::from_utf8_lossy(b);
+        s.match_indices(" q").map(|(i, _)| s[..i].rsplit('\x1b').next().unwrap_or("").to_string()).collect()
+    };
+    for caps in [Caps::XTERM_256, Caps::BASIC, Caps::PATTER] {
+        let mut pane = term(10, 2);
+        let mut r = VtRenderer::new(caps);
+        let mut frame = Frame::new(10, 2);
+        let mut sent = Vec::new();
+        for (i, text) in ["a", "ab", "abc", "\x1b[5 qabcd", "abcde", "\x1b[0 qx"].iter().enumerate() {
+            pane.advance(text.as_bytes(), &mut NoHost);
+            frame.put_pane(&pane, (0, 0), (10, 2));
+            let cursor = patter_render_vt::pane_cursor(&pane, (0, 0));
+            let mut out = Vec::new();
+            r.render(&frame, cursor, &mut out);
+            assert!(!out.is_empty(), "{caps:?} frame {i}");
+            sent.extend(styles(&out));
+        }
+        // The default first, the bar when the program chose it, the
+        // default again after `CSI 0 q`: nothing more.
+        assert_eq!(sent, ["[0", "[5", "[0"], "{caps:?}");
+    }
 }

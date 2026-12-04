@@ -726,7 +726,10 @@ sequences (D-87). Depends on `patter-vt` and `patter-unicode` only.
   Changed spans per row, joined across `GAP` (8) unchanged cells; a span
   reaching the row's blank tail ends with EL. Smallest SGR: only what
   turns on, from a reset when anything turns off. Mode 2026 around the
-  frame if `Caps::sync`, else the cursor is hidden while drawing.
+  frame if `Caps::sync`, else the cursor is hidden while drawing. The
+  cursor's style (DECSCUSR) is kept apart from whether it is shown and
+  sent only when it changes; a cursor not `styled` (its program chose no
+  style, `CursorView::styled`) is the outer terminal's own (`CSI 0 q`).
   `invalidate` after a resize or anything else that wrote to the client:
   the next frame clears and draws everything, after putting right what
   the screen's last user may have left on and what would misplace the
@@ -779,6 +782,10 @@ and `d` with Shift as the kitty protocol reports it.
 What a terminal session needs besides a window, used by patter and by
 pitter. No pixels, fonts or window system.
 
+- `conf.rs`'s `Applied`: the lines of a file that applied, kept in each
+  program's `Config` (equal whatever it holds); a reload (`reloaded`,
+  `reload`) gives a line with a problem the value its key had, and says
+  so (`KEPT`).
 - `io.rs`: `SharedLock` (the terminal and `HostState`, which collects what
   `advance` reports: replies, title, bell, OSC 52, OSC 7); `start(&pty,
   shared, wake)` starts a terminal's I/O and returns its `Writer` (D-128).

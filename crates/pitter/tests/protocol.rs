@@ -85,3 +85,19 @@ fn a_made_up_size_is_cut() {
     write_msg(&mut s, &Msg::Resize { cols: 65535, rows: 65535 }).unwrap();
     wait_ls(&format!("att: 1 window {big} (attached)"));
 }
+
+/// The fourth review's Later list: a connection that never says hello
+/// kept its thread (and its descriptor) for as long as it stayed open. It
+/// is closed after a few seconds now; the server carries on.
+#[test]
+fn a_connection_that_never_says_hello_is_closed() {
+    let srv = Server::new("nohello");
+    assert!(srv.cmd(&["new", "-d", "-s", "s", "--", "sh"]).0);
+    let mut s = UnixStream::connect(&srv.socket).unwrap();
+    s.set_read_timeout(Some(TIMEOUT)).unwrap();
+    let start = std::time::Instant::now();
+    // The server's end closes: the read sees the end, not a timeout.
+    assert_eq!(read_msg(&mut s).ok(), Some(None), "closed");
+    assert!(start.elapsed() < TIMEOUT, "before the read gave up");
+    assert!(srv.cmd(&["ls"]).0, "the server goes on");
+}

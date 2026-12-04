@@ -102,7 +102,9 @@ fn check(outer: &Terminal, frame: &Frame, caps: Caps, cursor: Option<CursorState
         Some(c) => {
             assert!(cur.visible, "{what}: cursor hidden");
             assert_eq!((cur.col, cur.row), (c.col, c.row), "{what}: cursor");
-            assert_eq!(cur.shape, c.shape, "{what}: cursor shape");
+            // Unstyled: the outer terminal's own (a block, here).
+            let want = if c.styled { c.shape } else { CursorShape::Block };
+            assert_eq!(cur.shape, want, "{what}: cursor shape");
         }
         None => assert!(!cur.visible, "{what}: cursor shown"),
     }
@@ -307,6 +309,7 @@ fn random_frames_show_exactly() {
                     row: rng.below(rows as u64) as usize,
                     shape: [CursorShape::Block, CursorShape::Bar, CursorShape::Underline][rng.below(3) as usize],
                     blinking: rng.below(2) == 0,
+                    styled: rng.below(4) != 0,
                 });
                 let bytes = show(&mut r, &mut outer, &frame, cursor);
                 check(&outer, &frame, caps, cursor, &format!("{caps:?} round {round} step {step}"));

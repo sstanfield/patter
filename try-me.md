@@ -971,6 +971,13 @@ lists cleared"). In pitter:
       typed into the program.
 - [ ] `"ctrl+a" = "zoom"` in `[keybindings]` (with the leader Ctrl+A):
       reload says it is the leader and leader keys keep working.
+- [ ] With a bar cursor set in your terminal's own settings, attach:
+      the shell's cursor is your bar, not a block; vim's insert mode
+      still turns it into a bar and back.
+- [ ] A typo in a setting you had (`escape_time = "x"` where it was 50),
+      then reload: the message ends "the value in use stays" and the old
+      value stays. The same in patter (`font_size = "14"`: the size does
+      not jump back to the default).
 
 ## What to send back
 

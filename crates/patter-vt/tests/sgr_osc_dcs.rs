@@ -374,6 +374,18 @@ fn new_options_keep_what_programs_set() {
     assert_eq!(t.palette().colors[1], Rgb::new(9, 9, 9));
 }
 
+/// A reload's scrollback size is a new terminal's: this one keeps its own
+/// and says so (patter's About showed the configured one, the fourth
+/// review's Later list).
+#[test]
+fn a_reload_keeps_the_scrollback_size() {
+    let mut t =
+        patter_vt::Terminal::new(GridSize::new(4, 1), TermOptions { scrollback_lines: 100, ..TermOptions::default() });
+    assert_eq!(t.scrollback_lines(), 100);
+    t.set_options(TermOptions { scrollback_lines: 5, ..TermOptions::default() });
+    assert_eq!(t.scrollback_lines(), 100);
+}
+
 /// Erasing the screen (`clear`, Ctrl+L) erases the rows' prompt marks too:
 /// output later written there is not a prompt (review, after M9).
 #[test]

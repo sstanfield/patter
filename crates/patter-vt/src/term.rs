@@ -242,6 +242,8 @@ struct State {
     title: String,
     title_stack: Vec<String>,
     cursor_shape: CursorShape,
+    /// The program set the cursor's style ([`CursorView::styled`]).
+    cursor_styled: bool,
     /// Synchronized updates begun (mode 2026 set while reset).
     sync_updates: u64,
     ids: u64,
@@ -297,6 +299,7 @@ impl Terminal {
             title: String::new(),
             title_stack: Vec::new(),
             cursor_shape: opts.cursor_shape,
+            cursor_styled: false,
             sync_updates: 0,
             ids,
             seg: GraphemeSegmenter::new(),
@@ -397,6 +400,12 @@ impl Terminal {
         st.opts = opts;
         (st.opts.scrollback_lines, st.opts.limits) = keep;
         st.damage_all = true;
+    }
+
+    /// The scrollback's size in lines: the one it was made with (a reload's
+    /// new size applies to a new terminal only, [`Terminal::set_options`]).
+    pub fn scrollback_lines(&self) -> usize {
+        self.st.opts.scrollback_lines
     }
 
     /// Grid size.
@@ -599,6 +608,7 @@ impl State {
             blinking: self.modes.cursor_blink,
             visible: self.modes.cursor_visible,
             wrap_pending: self.cur.wrap_pending,
+            styled: self.cursor_styled,
         }
     }
 
@@ -1431,6 +1441,7 @@ impl State {
         self.title.clear();
         self.title_stack.clear();
         self.cursor_shape = self.opts.cursor_shape;
+        self.cursor_styled = false;
         self.display_offset = 0;
         self.damage_all = true;
         self.last_char = None;
@@ -1815,6 +1826,7 @@ impl Perform for Handler<'_> {
                 };
                 self.st.cursor_shape = shape;
                 self.st.modes.cursor_blink = blink;
+                self.st.cursor_styled = params.value(0) != 0;
                 self.host.cursor_style_changed();
             }
             ([b'>'], b'q') if params.value(0) == 0 => {
@@ -2031,6 +2043,7 @@ impl Handler<'_> {
                 }
                 12 => {
                     st.modes.cursor_blink = on;
+                    st.cursor_styled = true;
                     self.host.cursor_style_changed();
                 }
                 25 => st.modes.cursor_visible = on,

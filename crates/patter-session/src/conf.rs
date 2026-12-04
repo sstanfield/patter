@@ -202,6 +202,34 @@ impl Cursor<'_> {
     }
 }
 
+/// The lines of a configuration file that applied, by section and key:
+/// on a reload, a line with a problem takes the value its key had (the
+/// last line for it that applied) rather than the default. Two are always
+/// equal: a configuration is its settings, not where they came from.
+#[derive(Clone, Debug, Default)]
+pub struct Applied(Vec<(String, String, Value)>);
+
+impl PartialEq for Applied {
+    fn eq(&self, _: &Applied) -> bool {
+        true
+    }
+}
+
+impl Applied {
+    /// `value` applied for `key` in `section`.
+    pub fn record(&mut self, section: &str, key: &str, value: &Value) {
+        self.0.push((section.to_string(), key.to_string(), value.clone()));
+    }
+
+    /// The last value that applied for `key` in `section`.
+    pub fn last(&self, section: &str, key: &str) -> Option<&Value> {
+        self.0.iter().rev().find(|(s, k, _)| s == section && k == key).map(|(_, _, v)| v)
+    }
+}
+
+/// What a problem on a reload says when the key keeps its value.
+pub const KEPT: &str = " (the value in use stays)";
+
 /// Parses a file's text into entries; problems are returned alongside.
 pub fn parse(text: &str) -> (Vec<Entry>, Vec<Problem>) {
     // A byte-order mark (editors on Windows write one) is not text.

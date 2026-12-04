@@ -362,6 +362,10 @@ pub struct CursorState {
     pub shape: CursorShape,
     /// Blinking.
     pub blinking: bool,
+    /// Shown with this shape and blinking; else in the outer terminal's
+    /// own style (`CSI 0 q`): a pane's program that never chose one, which
+    /// would otherwise replace the user's cursor with a block.
+    pub styled: bool,
 }
 
 /// The cursor of `term` drawn with its top-left at `at`, if it is visible
@@ -381,6 +385,7 @@ pub fn pane_cursor(term: &Terminal, at: (usize, usize)) -> Option<CursorState> {
         row: at.1 + row,
         shape: c.shape,
         blinking: c.blinking,
+        styled: c.styled,
     })
 }
 
@@ -413,6 +418,8 @@ pub struct VtRenderer {
     at: Option<(usize, usize)>,
     /// The cursor as last shown (`None`: hidden); unknown at first.
     cursor: Option<Option<CursorState>>,
+    /// The cursor style last sent (DECSCUSR's number), if known.
+    style: Option<u8>,
     /// Bytes of link addresses written in this frame.
     link_bytes: usize,
     /// Cells of this frame drawn without their link.
@@ -442,6 +449,7 @@ impl VtRenderer {
             link: None,
             at: None,
             cursor: None,
+            style: None,
             link_bytes: 0,
             unlinked: Vec::new(),
         }
@@ -467,12 +475,16 @@ impl VtRenderer {
         self.link = None;
         self.at = None;
         self.cursor = None;
+        self.style = None;
     }
 
     /// Writes to `out` what turns the client's screen into `frame`, then
     /// places the cursor (`None`: hidden). Writes nothing if nothing
     /// changed.
     pub fn render(&mut self, frame: &Frame, cursor: Option<CursorState>, out: &mut Vec<u8>) {
+        // An unstyled cursor's shape is not shown: not a change.
+        let cursor =
+            cursor.map(|c| if c.styled { c } else { CursorState { shape: CursorShape::Block, blinking: false, ..c } });
         let start = out.len();
         let mut body = Vec::new();
         let full = match &self.shown {
@@ -547,14 +559,22 @@ impl VtRenderer {
                     cup(c.col, c.row, out);
                     self.at = Some((c.col, c.row));
                 }
-                let same_look = matches!(before, Some(Some(b)) if b.shape == c.shape && b.blinking == c.blinking);
-                if !same_look {
-                    let n = match c.shape {
+                // The style as last sent, kept apart from whether the cursor
+                // is shown: hiding it while a frame is drawn (no synchronized
+                // output) sent the style again every frame.
+                let n = if c.styled {
+                    let base: u8 = match c.shape {
                         CursorShape::Block => 1,
                         CursorShape::Underline => 3,
                         CursorShape::Bar => 5,
-                    } + u8::from(!c.blinking);
+                    };
+                    base + u8::from(!c.blinking)
+                } else {
+                    0
+                };
+                if self.style != Some(n) {
                     out.extend_from_slice(format!("\x1b[{n} q").as_bytes());
+                    self.style = Some(n);
                 }
                 if !matches!(before, Some(Some(_))) {
                     out.extend_from_slice(b"\x1b[?25h");

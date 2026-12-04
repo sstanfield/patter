@@ -472,7 +472,8 @@ impl Term {
         let m = self.fonts.metrics();
         let scrollback = {
             let g = self.shared.lock_main();
-            (g.term.line_count().saturating_sub(g.term.size().rows as usize), self.cfg.scrollback_lines)
+            // The terminal's own size: a reload's applies to new windows.
+            (g.term.line_count().saturating_sub(g.term.size().rows as usize), g.term.scrollback_lines())
         };
         crate::about::State {
             renderer: self.renderer.info(),
@@ -501,7 +502,7 @@ impl Term {
     /// size and the shell need a new window. `-f` and `-s` keep winning.
     /// Problems are shown as at start; an unreadable file changes nothing.
     fn reload_config(&mut self) {
-        let (cfg, problems) = match crate::config::load(self.config_path.as_deref()) {
+        let (cfg, problems) = match crate::config::reload(self.config_path.as_deref(), Some(&self.cfg)) {
             Ok((cfg, file, problems)) => {
                 self.config_file = file;
                 (cfg, problems)

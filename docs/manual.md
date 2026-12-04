@@ -545,6 +545,8 @@ file again. Fonts, font size, colours, padding, key bindings, the cursor
 shape and the other settings apply at once. Colours or a cursor shape a
 program set (your shell's theme through OSC 4, say) stay as the program
 set them. `scrollback_lines`, `shell`, `term` and `backend` take effect in a new window.
+A line with a mistake keeps the value its setting had (the message ends
+"the value in use stays"), not the default.
 `-f` and `-s` on the command line keep overriding the file.
 
 ## 6. Fonts
@@ -877,7 +879,9 @@ nothing). On the command line `-` and `_` are the same.
 server starts. The format is `patter.conf`'s (section 3). Mistakes are
 shown in the status row of each terminal that attaches, and by `pitter
 reload-config`; the rest of the file still applies. A mistake never ends
-the server, at a reload either.
+the server, at a reload either: there a line with a mistake keeps its
+setting's value in use (the message says so), and a file that cannot be
+read changes nothing.
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -1060,7 +1064,8 @@ not left with a button held.
   A size beyond 2000 columns or 1000 rows is cut to that.
 - **What passes through** to your terminal: the active pane's title, the
   bell, clipboard stores (OSC 52, if your terminal allows them), the
-  cursor's shape, links (OSC 8). The active pane's kitty keyboard flags
+  cursor's shape (a program that sets none shows your terminal's own),
+  links (OSC 8). The active pane's kitty keyboard flags
   are set in your terminal (with the first flag always on), so keys reach
   the program as it asked. A terminal that is behind (a slow link) gets
   one bell however many rang, and the last clipboard store of each kind.

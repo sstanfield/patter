@@ -30,7 +30,7 @@ use patter_vt::input::{
     Key, KeyAction, Mods as VtMods, MouseButton, MouseEvent, MouseEventKind, encode_focus, encode_key, encode_mouse,
     encode_paste,
 };
-use patter_vt::links::text_links;
+use patter_vt::links::TextLinks;
 use patter_vt::search::{Match, Search};
 use patter_vt::{
     Attrs, ClipboardKind, CursorShape, Hyperlink, MouseTracking, Osc52, ScrollDelta, TermOptions, Terminal, osc52_reply,
@@ -113,6 +113,10 @@ const SETUP: &[u8] = b"\x1b[22;0t\x1b[?1049h\x1b[?2004h\x1b[?1004h\x1b[>0u\x1b[?
 /// its end with nothing more read: then its end is taken as lost and the
 /// rest is typed (`Decoder::give_up`).
 const HELD_GIVE_UP: Duration = Duration::from_secs(1);
+/// How long a connection may take to say hello: pitter's client says it
+/// first thing. One that never does is closed, and its thread ends.
+const HELLO_WAIT: Duration = Duration::from_secs(3);
+
 /// The same for a bracketed paste: longer, as what is pasted after it is
 /// typed (a slow link may pause a big paste).
 const PASTE_GIVE_UP: Duration = Duration::from_secs(5);
@@ -304,6 +308,8 @@ struct Client {
     frame: Frame,
     decoder: Decoder,
     matcher: SequenceMatcher,
+    /// When it connected (it has [`HELLO_WAIT`] to say hello).
+    connected: Instant,
     /// When to decide that a lone ESC is the Escape key, or to give up
     /// waiting for the end of what the decoder holds ([`Client::decoder_due`]).
     esc_at: Option<Instant>,
@@ -410,6 +416,8 @@ struct PaneEntry {
     keys_outer: bool,
     /// Copy mode, while it is on (D-94).
     copy: Option<CopyMode>,
+    /// The links written as text, found again only when a row changed.
+    links: TextLinks,
 }
 
 /// Bookkeeping per session that is not the model's.
@@ -547,6 +555,9 @@ impl Server {
         let mut next: Option<Instant> = None;
         let mut at = |t: Instant| next = Some(next.map_or(t, |n| n.min(t)));
         for c in self.clients.values() {
+            if c.state == State::New {
+                at(c.connected + HELLO_WAIT);
+            }
             if let Some(t) = c.esc_at {
                 at(t);
             }
@@ -570,6 +581,10 @@ impl Server {
         let ids: Vec<ClientId> = self.clients.keys().copied().collect();
         for id in ids {
             let Some(c) = self.clients.get_mut(&id) else { continue };
+            if c.state == State::New && c.connected + HELLO_WAIT <= now {
+                self.close(id, None);
+                continue;
+            }
             if c.message.as_ref().is_some_and(|(_, t)| *t <= now) {
                 c.message = None;
                 c.dirty = true;
@@ -645,6 +660,7 @@ impl Server {
         let client = Client {
             out,
             state: State::New,
+            connected: Instant::now(),
             cols: 80,
             rows: 24,
             renderer: VtRenderer::new(Caps::BASIC),
@@ -818,8 +834,18 @@ impl Server {
         // terminal's title.
         let program = name.trim_start_matches('-').chars().filter(|c| !c.is_control()).take(TITLE_MAX).collect();
         let gestures = Default::default();
-        self.panes
-            .insert(pid, PaneEntry { pane, title: String::new(), program, gestures, keys_outer: false, copy: None });
+        self.panes.insert(
+            pid,
+            PaneEntry {
+                pane,
+                title: String::new(),
+                program,
+                gestures,
+                keys_outer: false,
+                copy: None,
+                links: TextLinks::new(),
+            },
+        );
         Ok(pid)
     }
 
@@ -1984,7 +2010,7 @@ impl Server {
 
     /// Reads the configuration again; what to tell the user.
     fn reload(&mut self) -> String {
-        let (cfg, path, problems) = crate::command::load(self.opts.config.as_deref());
+        let (cfg, path, problems) = crate::command::reload(self.opts.config.as_deref(), Some(&self.cfg));
         self.config_path = path.clone();
         let status_moved = cfg.status != self.cfg.status;
         self.cfg = cfg;
@@ -2102,7 +2128,8 @@ impl Server {
             pane_colors(&mut c.frame, *r, self.cfg.colors.pane(*pid == active));
             let selection = e.gestures.spans(&g.term, &self.cfg.word_separators);
             let search = c.find.as_mut().filter(|f| f.pane == *pid).map(|f| &mut f.search);
-            overlays(&mut c.frame, &g.term, *r, links, &selection, search, &self.cfg.colors);
+            let text_links = links.then_some(&mut e.links);
+            overlays(&mut c.frame, &g.term, *r, text_links, &selection, search, &self.cfg.colors);
             // Copy mode: its cursor, and where the view is in the history.
             let copy_at = e.copy.as_mut().map(|m| m.in_view(&g.term));
             if copy_at.is_some() {
@@ -2119,7 +2146,7 @@ impl Server {
                 && let Some((row, col)) = copy_at
             {
                 let (row, col) = ((r.y as usize + row), (r.x as usize + col));
-                cursor = Some(CursorState { col, row, shape: CursorShape::Block, blinking: false });
+                cursor = Some(CursorState { col, row, shape: CursorShape::Block, blinking: false, styled: true });
                 active_mouse = modes.mouse;
                 active_kitty = modes.kitty_keyboard;
             } else if *pid == active {
@@ -2151,7 +2178,7 @@ impl Server {
                 None => "find: ",
             };
             let col = draw_prompt(&mut c.frame, row, label, f.search.text(), &right, &self.cfg.colors);
-            cursor = Some(CursorState { col, row, shape: CursorShape::Bar, blinking: false });
+            cursor = Some(CursorState { col, row, shape: CursorShape::Bar, blinking: false, styled: true });
             status = None;
         }
         if let (Some(row), Some(st)) = (status_row, status.as_mut()) {
@@ -2397,14 +2424,14 @@ impl Server {
 }
 
 /// What pitter shows over a pane at `at` of `size` cells: the URLs in its
-/// text as links (`links`: the terminal takes OSC 8), the selection
+/// text as links (`links`, kept per pane: the terminal takes OSC 8), the selection
 /// (`selection`: view rows and columns) in reverse video, the matches of a
 /// search in the find colours.
 fn overlays(
     frame: &mut Frame,
     term: &Terminal,
     r: Rect,
-    links: bool,
+    links: Option<&mut TextLinks>,
     selection: &[(usize, usize, usize)],
     search: Option<&mut Search>,
     colors: &Colors,
@@ -2427,9 +2454,11 @@ fn overlays(
             }
         }
     };
-    if links && rows > 0 {
-        for l in text_links(term, top, top + rows - 1) {
-            let link = Arc::new(Hyperlink { id: None, uri: l.uri });
+    if let Some(links) = links
+        && rows > 0
+    {
+        for l in links.get(term, top, top + rows - 1) {
+            let link = Arc::new(Hyperlink { id: None, uri: l.uri.clone() });
             each(&l.range, &mut |c| {
                 if c.link.is_none() {
                     c.link = Some(link.clone());
@@ -2616,7 +2645,7 @@ mod tests {
         let r = Rect { x: 0, y: 0, w: 40, h: 10 };
         let mut frame = Frame::new(20, 5);
         frame.put_pane(&t, (0, 0), (40, 10));
-        overlays(&mut frame, &t, r, true, &[], None, &Colors::default());
+        overlays(&mut frame, &t, r, Some(&mut TextLinks::new()), &[], None, &Colors::default());
         // Nothing of either link is in the frame's 20x5 cells, and the
         // first must not show up on the next row.
         for row in 0..5 {
@@ -2627,7 +2656,7 @@ mod tests {
         // The selection: the same clipping.
         let mut frame = Frame::new(20, 5);
         frame.put_pane(&t, (0, 0), (40, 10));
-        overlays(&mut frame, &t, r, false, &[(0, 24, 40), (9, 0, 40)], None, &Colors::default());
+        overlays(&mut frame, &t, r, None, &[(0, 24, 40), (9, 0, 40)], None, &Colors::default());
         for row in 0..5 {
             for col in 0..20 {
                 assert_eq!(frame.cell(col, row).attrs & Attrs::INVERSE, 0, "selected at {col},{row}");

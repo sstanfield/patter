@@ -2698,21 +2698,22 @@ The application, packaging, CI:
 ### Later (seen, not done)
 
 - pitter: a peer that connects and never says hello keeps its thread (it
-  is the same user's); `patter-session`'s `expect`s when a thread cannot
+  is the same user's; done since); `patter-session`'s `expect`s when a thread cannot
   be started would end the server at a new pane (since D-128 the pane's
   I/O reports it instead: `io::start` returns the error, and the new pane
   fails); a child that ignores
-  SIGHUP is never killed harder; the find prompt stays open when its
-  pane's window stops being current (done since); a paste and the wheel
-  on the alternate screen go to the program in copy mode (done since,
-  D-133); a leader equal to a direct chord silently hides its sequences
-  (done since); `text_links` runs for every pane on every frame. (See
-  "The Later lists cleared (2026-12-04)".)
+  SIGHUP is never killed harder (not done, on purpose); the find prompt
+  stays open when its pane's window stops being current (done since); a
+  paste and the wheel on the alternate screen go to the program in copy
+  mode (done since, D-133); a leader equal to a direct chord silently
+  hides its sequences (done since); `text_links` runs for every pane on
+  every frame (done since). (See "The Later lists cleared (2026-12-04)".)
 - The decoder: strings (`ESC ]`, `ESC P`) end only at BEL or ST, so Alt+]
   and keys within `escape_time` wait for a pause; a paste whose end never
   comes swallows input. Done since: D-132.
 - The renderer: the cursor's shape is sent again every frame without
-  synchronized output, and replaces the user's own while attached.
+  synchronized output, and replaces the user's own while attached. Done
+  since: D-134.
 - Search: naive matching is quadratic for a long needle with a long common
   prefix on a huge wrapped line.
 - The launcher list is a deny-list and will miss types; an allow-list of
@@ -2722,7 +2723,7 @@ The application, packaging, CI:
   `[section]` and raw control characters in strings are accepted.
 - About shows the configured `scrollback_lines` after a reload though the
   terminal keeps its old size; a reload applies defaults for keys whose
-  lines have problems.
+  lines have problems. Both done since (D-135).
 - CI: actions are pinned by tag, not by commit.
 - The core, where terminals disagree or the effect is small: ED 3 on the
   alternate screen; `?1049l` outside the alternate screen and `?1049h`
@@ -4002,6 +4003,56 @@ direct chord silently hides its sequences"): a key is looked up alone
 first, so `"ctrl+a" = ...` with the leader Ctrl+A hid every `leader ...`.
 Reported with its line, and not bound. Test: `command.rs`'s
 `the_leader_bound_alone_is_a_problem`.
+
+**D-134 The cursor's style passes through only as the program chose it**
+(same list: "the cursor's shape is sent again every frame without
+synchronized output, and replaces the user's own while attached").
+Hiding the cursor while drawing forgot the style sent, so it went again
+with every frame; the renderer now keeps the style sent apart from
+whether the cursor shows. And a pane whose program never chose a style
+sent `CSI 1 q`, a blinking block over the user's bar: the core says
+whether the program chose (`CursorView::styled`: DECSCUSR 1 to 6 or mode
+12; not at start, after RIS or DECSCUSR 0), and an unstyled cursor is
+`CSI 0 q`, the outer terminal's own. pitter's own cursors (copy mode,
+the prompt) are styled. Test: `edges.rs`'s
+`the_cursor_style_is_sent_once_and_left_alone_unless_chosen`; the
+randomized `oracle.rs` and `edges.rs` runs check both kinds.
+
+**Text links are found again only when a row changed** (same list:
+"`text_links` runs for every pane on every frame"). `patter_vt::links::TextLinks`
+keeps a pane's links with each row's identity and change count (the
+rows a wrapped line may reach beyond the view included); pitter keeps
+one per pane. A frame drawn for one pane's change no longer reads every
+other pane's text. Test: `links.rs`'s
+`text_links_are_kept_until_a_row_changes`.
+
+**A connection that never says hello is closed after 3 s** (same list:
+"a peer that connects and never says hello keeps its thread"). pitter's
+client says hello first thing; one that does not is closed, which ends
+its thread. Test: `protocol.rs`'s
+`a_connection_that_never_says_hello_is_closed`.
+
+**Not done: a child that ignores SIGHUP is not killed harder** (same
+list). Pushed back: closing a pane hangs up its terminal as tmux does,
+and a program that ignores the hang-up (`nohup`, a daemon started from
+the pane) has asked to outlive it. Killing it would be a surprise, and
+tmux does not either.
+
+**About's scrollback is the terminal's** (same list: "About shows the
+configured `scrollback_lines` after a reload though the terminal keeps
+its old size"; patter's About). `Terminal::scrollback_lines` is the
+size the terminal was made with, and About shows it. Test:
+`sgr_osc_dcs.rs`'s `a_reload_keeps_the_scrollback_size`.
+
+**D-135 A reload keeps the value in use for a line with a problem** (same
+list: "a reload applies defaults for keys whose lines have problems"),
+in patter and pitter. Each configuration keeps the lines that applied
+(`conf::Applied`); on a reload a line with a problem applies the last
+value its key had from the file, and its message ends "(the value in
+use stays)". A key that had no line before takes the default, as at
+start. pitter's reload of a file that cannot be read changes nothing
+(it reset every setting); patter's already did. Tests: `command.rs`'s
+and `config.rs`'s `a_reload_keeps_a_value_whose_line_has_a_problem`.
 
 ## Review (2026-12-01, after M8)
 

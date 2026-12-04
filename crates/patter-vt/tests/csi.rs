@@ -259,6 +259,23 @@ fn decscusr_zero_and_ris_restore_the_configured_shape() {
     assert_eq!(t.cursor().shape, patter_vt::CursorShape::Bar);
 }
 
+/// Whether the program chose the cursor's style (D-134: pitter leaves the
+/// outer terminal's own otherwise): DECSCUSR 1 to 6 and mode 12 choose;
+/// the start, DECSCUSR 0 and RIS do not.
+#[test]
+fn the_cursor_is_styled_only_when_the_program_chose() {
+    let mut t = patter_vt::Terminal::new(patter_vt::GridSize::new(2, 1), Default::default());
+    assert!(!t.cursor().styled);
+    t.advance(b"\x1b[1 q", &mut Rec::default());
+    assert!(t.cursor().styled, "even the default's look, chosen");
+    t.advance(b"\x1b[0 q", &mut Rec::default());
+    assert!(!t.cursor().styled);
+    t.advance(b"\x1b[?12h", &mut Rec::default());
+    assert!(t.cursor().styled);
+    t.advance(b"\x1bc", &mut Rec::default());
+    assert!(!t.cursor().styled);
+}
+
 #[test]
 fn xtversion() {
     assert_eq!(replies(b"\x1b[>q"), format!("^[P>|patter {}^[\\", patter_vt::VERSION));

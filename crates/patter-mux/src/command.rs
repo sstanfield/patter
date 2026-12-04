@@ -353,6 +353,9 @@ pub fn sequence(keys: &str, leader: &str) -> Option<Sequence> {
 pub struct Config {
     /// The leader key, as written (`ctrl+a`).
     pub leader: String,
+    /// The file's lines that applied (a reload keeps their values for
+    /// lines with problems).
+    pub applied: patter_session::conf::Applied,
     /// Where the status row is.
     pub status: StatusPos,
     /// The program new panes run (default: the user's shell).
@@ -403,6 +406,7 @@ impl Default for Config {
     fn default() -> Config {
         let mut c = Config {
             leader: DEFAULT_LEADER.to_string(),
+            applied: Default::default(),
             status: StatusPos::Bottom,
             shell: None,
             scrollback_lines: 10_000,
@@ -445,6 +449,13 @@ impl Config {
     /// (relative to `dir`, `~/` for the home directory) reads another
     /// file's settings at that point, as tmux's `source` (themes).
     pub fn from_file_text(text: &str, dir: Option<&Path>) -> (Config, Vec<Problem>) {
+        Config::reloaded(text, dir, None)
+    }
+
+    /// The same on a reload over `old`: a line with a problem keeps the
+    /// value `old` had from its file for that key (not the default), and
+    /// says so.
+    pub fn reloaded(text: &str, dir: Option<&Path>, old: Option<&Config>) -> (Config, Vec<Problem>) {
         let (entries, mut problems) = patter_session::conf::parse(text);
         let mut cfg = Config::default();
         // The leader first: the bindings are written with it.
@@ -460,16 +471,28 @@ impl Config {
                     Err(format!("cannot read the key `{l}` (one key, as `ctrl+a` or `ctrl+space`)"))
                 }
             }) {
-                Ok(l) => cfg.leader = l,
-                Err(msg) => problems.push(Problem { line: e.line, col: e.col, msg }),
+                Ok(l) => {
+                    cfg.leader = l;
+                    cfg.applied.record("", "leader", &e.value);
+                }
+                Err(mut msg) => {
+                    if let Some(o) = old.filter(|o| o.applied.last("", "leader").is_some()) {
+                        cfg.leader = o.leader.clone();
+                        cfg.applied.record("", "leader", &Value::Str(o.leader.clone()));
+                        msg.push_str(patter_session::conf::KEPT);
+                    }
+                    problems.push(Problem { line: e.line, col: e.col, msg });
+                }
             }
         }
         cfg.bindings = cfg.default_bindings();
         for e in &entries {
             let r = if e.section.is_empty() && e.key == "include" {
-                cfg.include(&e.value, dir, 0)
+                cfg.include(&e.value, dir, 0, old)
+            } else if e.section.is_empty() && e.key == "leader" {
+                Ok(())
             } else {
-                cfg.apply(&e.section, &e.key, &e.value)
+                cfg.apply_or_keep(&e.section, &e.key, &e.value, old)
             };
             if let Err(msg) = r {
                 problems.push(Problem { line: e.line, col: e.col, msg });
@@ -481,7 +504,27 @@ impl Config {
 
     /// Applies the files `v` names (a string or a list), relative to `dir`;
     /// their problems come back as one message.
-    fn include(&mut self, v: &Value, dir: Option<&Path>, depth: usize) -> Result<(), String> {
+    /// Applies a line and records it; if it has a problem, the value `old`
+    /// had for the key from its file applies instead (a reload).
+    fn apply_or_keep(&mut self, section: &str, key: &str, v: &Value, old: Option<&Config>) -> Result<(), String> {
+        match self.apply(section, key, v) {
+            Ok(()) => {
+                self.applied.record(section, key, v);
+                Ok(())
+            }
+            Err(mut msg) => {
+                if let Some(prev) = old.and_then(|o| o.applied.last(section, key))
+                    && self.apply(section, key, prev).is_ok()
+                {
+                    self.applied.record(section, key, prev);
+                    msg.push_str(patter_session::conf::KEPT);
+                }
+                Err(msg)
+            }
+        }
+    }
+
+    fn include(&mut self, v: &Value, dir: Option<&Path>, depth: usize, old: Option<&Config>) -> Result<(), String> {
         let names: Vec<String> = match v {
             Value::List(items) => items.iter().map(|i| want_str(i).map(str::to_string)).collect::<Result<_, _>>()?,
             v => vec![want_str(v)?.to_string()],
@@ -509,9 +552,9 @@ impl Config {
             let mut bad: Vec<String> = problems.iter().map(|p| format!("{}:{}: {}", p.line, p.col, p.msg)).collect();
             for e in &entries {
                 let r = match (e.section.as_str(), e.key.as_str()) {
-                    ("", "include") => self.include(&e.value, path.parent(), depth + 1),
+                    ("", "include") => self.include(&e.value, path.parent(), depth + 1, old),
                     ("", "leader") => Err(String::from("`leader` must be in the main file")),
-                    (s, k) => self.apply(s, k, &e.value),
+                    (s, k) => self.apply_or_keep(s, k, &e.value, old),
                 };
                 if let Err(m) = r {
                     bad.push(format!("{}:{}: {m}", e.line, e.col));
@@ -651,6 +694,12 @@ pub fn want_term_color(v: &Value) -> Result<Color, String> {
 /// exists, else the defaults. Returns it, the file read, and its problems
 /// as `file:line:col: message` lines.
 pub fn load(explicit: Option<&Path>) -> (Config, Option<PathBuf>, Vec<String>) {
+    reload(explicit, None)
+}
+
+/// [`load`] on a reload over `old`: a line with a problem keeps its key's
+/// value in `old`, and a file that cannot be read changes nothing.
+pub fn reload(explicit: Option<&Path>, old: Option<&Config>) -> (Config, Option<PathBuf>, Vec<String>) {
     let path = match explicit {
         Some(p) => Some(p.to_path_buf()),
         None => patter_session::conf::default_paths("pitter").into_iter().find(|p| p.is_file()),
@@ -658,9 +707,17 @@ pub fn load(explicit: Option<&Path>) -> (Config, Option<PathBuf>, Vec<String>) {
     let Some(path) = path else { return (Config::default(), None, Vec::new()) };
     let text = match patter_session::conf::read(&path) {
         Ok(t) => t,
-        Err(e) => return (Config::default(), Some(path), vec![e]),
+        Err(e) => {
+            let cfg = old.cloned().unwrap_or_default();
+            let e = if old.is_some() {
+                format!("{e}{}", patter_session::conf::KEPT.replace("value", "configuration"))
+            } else {
+                e
+            };
+            return (cfg, Some(path), vec![e]);
+        }
     };
-    let (cfg, problems) = Config::from_file_text(&text, path.parent());
+    let (cfg, problems) = Config::reloaded(&text, path.parent(), old);
     let report = Report { path: &path, problems: &problems }.to_string();
     (cfg, Some(path), report.lines().map(str::to_string).collect())
 }
@@ -985,6 +1042,29 @@ mod tests {
         assert_eq!(cfg.bindings.len(), Config::default().bindings.len());
         // Every default reads (none is silently left out).
         assert_eq!(Config::default().bindings.len(), DEFAULT_BINDINGS.len() + CMD_BINDINGS.len());
+    }
+
+    /// The fourth review's Later list: a reload applied the default for a
+    /// key whose line had a problem. It keeps the value in use now (from
+    /// the file before), and says so; a key that had none takes the
+    /// default.
+    #[test]
+    fn a_reload_keeps_a_value_whose_line_has_a_problem() {
+        let (old, problems) =
+            Config::from_text("leader = \"ctrl+b\"\nescape_time = 50\n[keybindings]\n\"leader v\" = \"split_right\"\n");
+        assert!(problems.is_empty(), "{problems:?}");
+        let text = "leader = \"ctrl+ b\"\nescape_time = \"slow\"\nmouse = 3\n[keybindings]\n\"leader v\" = \"split_sideways\"\n";
+        let (cfg, problems) = Config::reloaded(text, None, Some(&old));
+        assert_eq!(cfg.leader, "ctrl+b");
+        assert_eq!(cfg.escape_time, std::time::Duration::from_millis(50));
+        assert!(cfg.mouse, "no value before: the default");
+        let v = sequence("leader v", "ctrl+b").unwrap();
+        assert_eq!(cfg.bindings.iter().rev().find(|(s, _)| *s == v).map(|b| &b.1), Some(&Command::SplitRight));
+        let kept = problems.iter().filter(|p| p.msg.ends_with(patter_session::conf::KEPT)).count();
+        assert_eq!((problems.len(), kept), (4, 3), "{problems:?}");
+        // Read afresh, the same text gives the defaults.
+        let (fresh, _) = Config::from_text(text);
+        assert_eq!((fresh.leader.as_str(), fresh.escape_time), (DEFAULT_LEADER, std::time::Duration::from_millis(20)));
     }
 
     /// The fourth review's Later list: the leader bound alone hid every

@@ -43,7 +43,7 @@ what he has not pushed yet.
   pane, section 16 pitter's menu). His reports come back as bug fixes; record each in
   `design/decisions.md` next to the decision it touches. He uses patter
   and pitter daily on the Mac.
-- **Versions:** patter 0.5.16, pitter 0.7.4 (each has its own; see "Rules").
+- **Versions:** patter 0.5.17, pitter 0.7.5 (each has its own; see "Rules").
 - **Other systems** (2026-12-04, D-131, "Other Unixes, and Windows kept
   ready" in `design/decisions.md`): pitter and its crates build on
   FreeBSD, NetBSD and illumos, patter and every crate it shares on

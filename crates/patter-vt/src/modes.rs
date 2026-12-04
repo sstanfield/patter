@@ -135,6 +135,10 @@ pub struct CursorView {
     pub blinking: bool,
     /// DECTCEM.
     pub visible: bool,
+    /// The program chose the style (DECSCUSR 1 to 6, or mode 12); false at
+    /// start, after RIS and after DECSCUSR 0. A terminal drawn into
+    /// another (pitter) then leaves that terminal's own style alone.
+    pub styled: bool,
     /// The cursor is past the last column; the next character wraps.
     pub wrap_pending: bool,
 }

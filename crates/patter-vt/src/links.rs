@@ -6,7 +6,7 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use crate::row::Hyperlink;
+use crate::row::{Hyperlink, RowId};
 use crate::search::{Match, push_row};
 use crate::term::Terminal;
 
@@ -138,6 +138,60 @@ pub fn text_links(term: &Terminal, first: usize, last: usize) -> Vec<Link> {
     out
 }
 
+/// [`text_links`] kept between frames: found again only when a row it
+/// reads (the range and the rows a wrapped line may reach beyond it)
+/// changed, by each row's identity and change count, or the range or the
+/// width did. A multiplexer redraws every pane on any change; the panes
+/// that did not change cost a look at their rows' counts.
+#[derive(Debug, Default)]
+pub struct TextLinks {
+    key: Vec<(RowId, u32)>,
+    range: (usize, usize, u16),
+    links: Vec<Link>,
+    /// How many times the links were found (tests).
+    runs: usize,
+}
+
+impl TextLinks {
+    /// Nothing kept yet.
+    pub fn new() -> TextLinks {
+        TextLinks::default()
+    }
+
+    /// [`text_links`]`(term, first, last)`, again only if what it reads
+    /// changed.
+    pub fn get(&mut self, term: &Terminal, first: usize, last: usize) -> &[Link] {
+        let range = (first, last, term.size().cols);
+        let lines = first.saturating_sub(NEAR_ROWS)..=last.saturating_add(NEAR_ROWS);
+        let mut same = range == self.range;
+        let mut n = 0;
+        for line in lines {
+            let Some(row) = term.line(line) else { break };
+            let k = (row.id(), row.seq());
+            if same && self.key.get(n) != Some(&k) {
+                same = false;
+                self.key.truncate(n);
+            }
+            if !same {
+                self.key.push(k);
+            }
+            n += 1;
+        }
+        if !same || self.key.len() != n {
+            self.key.truncate(n);
+            self.range = range;
+            self.links = text_links(term, first, last);
+            self.runs += 1;
+        }
+        &self.links
+    }
+
+    /// How many times the links were found rather than kept.
+    pub fn runs(&self) -> usize {
+        self.runs
+    }
+}
+
 /// A URL found in text is at most this many characters; a longer one is cut
 /// there (none is: what browsers and servers take ends far below). It
 /// bounds what one lookup costs and what is handed on as a link.
@@ -228,5 +282,34 @@ mod tests {
         assert_eq!(url("ftp://not.this", 3), None);
         // The click must be on the URL, not on the punctuation trimmed off.
         assert_eq!(url("https://a.b.", 11), None);
+    }
+
+    /// The fourth review's Later list: pitter found every pane's links on
+    /// every frame. `TextLinks` finds them again only when a row changed.
+    #[test]
+    fn text_links_are_kept_until_a_row_changes() {
+        use crate::{GridSize, NoHost, TermOptions};
+        let mut t = Terminal::new(GridSize { cols: 20, rows: 4 }, TermOptions::default());
+        t.advance(b"see https://a.b/c\r\nand more", &mut NoHost);
+        let mut cache = TextLinks::new();
+        let top = t.view_top();
+        let want = text_links(&t, top, top + 3);
+        assert_eq!(want.len(), 1);
+        assert_eq!(cache.get(&t, top, top + 3), want.as_slice());
+        assert_eq!(cache.get(&t, top, top + 3), want.as_slice());
+        assert_eq!(cache.runs(), 1, "kept");
+        // A row written to: found again.
+        t.advance(b"\r\nhttp://x.y", &mut NoHost);
+        let want = text_links(&t, top, top + 3);
+        assert_eq!(want.len(), 2);
+        assert_eq!(cache.get(&t, top, top + 3), want.as_slice());
+        assert_eq!(cache.runs(), 2);
+        // A different range: found again.
+        cache.get(&t, top, top + 1);
+        assert_eq!(cache.runs(), 3);
+        // Cleared rows: found again, and nothing is left of the old ones.
+        t.advance(b"\x1b[2J", &mut NoHost);
+        assert_eq!(cache.get(&t, top, top + 1), &[]);
+        assert_eq!(cache.runs(), 4);
     }
 }
