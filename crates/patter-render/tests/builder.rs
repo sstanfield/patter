@@ -236,6 +236,26 @@ fn wide_character_in_the_last_column_is_drawn_in_one_cell() {
     assert!(frame.glyphs.iter().all(|g| g.pos[0] as i32 + g.size[0] as i32 <= right + 1), "inside the grid");
 }
 
+/// The bar is a touch wider than the underline cursor: a third more than
+/// the font's underline (at least 2 pixels), and at least a pixel more;
+/// never wider than the cell.
+#[test]
+fn the_bar_is_a_touch_wider_than_the_underline() {
+    let mut f = fonts();
+    let mut size = |shape: &str| {
+        let t = term(4, 2, &format!("ab{shape}"));
+        let mut b = FrameBuilder::new(FrameOptions::default());
+        let frame = b.build(&t, &mut f, VIEW, &Overlays::default());
+        frame.decorations.last().map(|d| d.size)
+    };
+    let underline = size("\x1b[4 q").expect("an underline cursor")[1];
+    let bar = size("\x1b[6 q").expect("a bar cursor")[0];
+    assert!(underline >= 2);
+    assert_eq!(bar, underline + (underline / 3).max(1), "the bar beside an underline {underline} thick");
+    let cell = f.metrics().width as u16;
+    assert!(bar < cell, "a bar {bar} as wide as its cell {cell}");
+}
+
 #[test]
 fn underline_cursor_in_a_tiny_cell() {
     // A damaged font found by fuzzing gives a very small cell.

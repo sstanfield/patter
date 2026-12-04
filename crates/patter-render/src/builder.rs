@@ -601,6 +601,10 @@ impl FrameBuilder {
         let h = m.height.min(u16::MAX as u32) as u16;
         // Thick enough to see, but never more than the cell.
         let t = (m.underline_thickness.max(2) as u16).min(h).min(w);
+        // The bar a touch wider than that, a third more and at least a
+        // pixel (Steve: 2 pixels "would be OK", a touch wider better):
+        // 3 where the underline is 2.
+        let bar = (t + (t / 3).max(1)).min(w);
         let rect = |x: i16, y: i16, w: u16, h: u16| RectInstance {
             pos: [x, y],
             size: [w, h],
@@ -644,7 +648,7 @@ impl FrameBuilder {
                 self.deco.push(rect(x.saturating_add(w as i16 - 1), y, 1, h));
             }
             (CursorShape::Underline, _) => self.deco.push(rect(x, y.saturating_add((h - t) as i16), w, t)),
-            (CursorShape::Bar, _) => self.deco.push(rect(x, y, t, h)),
+            (CursorShape::Bar, _) => self.deco.push(rect(x, y, bar, h)),
         }
     }
 }

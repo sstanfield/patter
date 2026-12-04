@@ -27,7 +27,7 @@ test, are in `design/escape-sequences.md`.
 
 Last updated 2026-12-04 (the last of the lists, D-151 to D-154: the
 copy's GL misuse does nothing, links open only listed types, Wayland's
-wheel and input methods; before that ligatures for code, off unless set, and fonts
+wheel and input methods, the bar cursor a touch wider (D-155); before that ligatures for code, off unless set, and fonts
 to try in `fonts/`, D-149 and D-150; before that the leftovers, D-141 to D-148: output's memory
 bounded, PRIMARY's late answers and big selections, REP, OSC 52, the
 keypad's 5, `wheel_lines`, a bar cursor that stands out, images not
@@ -53,7 +53,7 @@ what he has not pushed yet.
 Turbo Ferret's fixes and the mapped fonts, section 19 the leftovers and nvim's cursor, section 20 ligatures, section 21 the last of the lists). His reports come back as bug fixes; record each in
   `design/decisions.md` next to the decision it touches. He uses patter
   and pitter daily on the Mac.
-- **Versions:** patter 0.8.1, pitter 0.8.0 (each has its own; see "Rules").
+- **Versions:** patter 0.8.2, pitter 0.8.0 (each has its own; see "Rules").
 - **The last of the lists** (2026-12-04, D-151 to D-154, "The last of
   the lists" in `design/decisions.md`): Steve's word on what was left.
   The copy's OpenGL layer does nothing on misuse (D-151); a link opens
@@ -84,8 +84,8 @@ Turbo Ferret's fixes and the mapped fonts, section 19 the leftovers and nvim's c
   bar on whitespace marks). Images are not supported, by design (D-148).
   Closed and documented: the kitty protocol's details and where
   terminals disagree (`escape-sequences.md`), drag and drop, the −1.8%,
-  key delay, impossible blocking, other Unixes. To talk over next:
-  a thicker bar. (Since done or closed: D-151 to D-154 below.)
+  key delay, impossible blocking, other Unixes. (Since done or
+  closed: D-151 to D-155 below; the bar a touch wider is D-155.)
 - **Turbo Ferret's fixes taken in, fonts mapped** (2026-12-04, D-139 and
   D-140, "Turbo Ferret's fixes taken in, fonts mapped" in
   `design/decisions.md`): Turbo Ferret took patter's U-1 to U-5, U-8,

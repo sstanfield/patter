@@ -4442,7 +4442,7 @@ taken as 2: `no_std`), else the first of the default foreground, the
 default background, white and black that has it. A cursor color that
 was set (configuration, OSC 12) still wins. The bar stays 2 pixels: next
 to a letter's stem in the same color it is still hard to see (offered
-to Steve: a thicker bar). Tests:
+to Steve: a thicker bar; done since: D-155). Tests:
 `a_cursor_beside_the_text_stands_out_from_the_background` (fails before:
 the dim color), golden `cursor_bar_on_dim` (looked at; Metal matches).
 
@@ -4997,4 +4997,15 @@ lost by 2% there. A large change likely to cost speed for memory Steve
 does not need: left. A row already holds only the cells written to it
 (D-127), which took the most of what packing would have saved
 (pitter's server after `seq 1 20000`: 18 MB to 4 MB).
+
+**D-155 The bar cursor a touch wider.** Steve: 2 pixels "would be OK
+but I think a touch wider will work better". The bar was as thick as
+the underline cursor (the font's underline, at least 2 pixels); it is
+now a third more and at least a pixel more, never as wide as its cell:
+3 pixels where the underline is 2 (1.5 points on a Retina screen), 4
+where it is 3. The underline cursor is unchanged. Tests: `patter-render`'s
+`the_bar_is_a_touch_wider_than_the_underline` (fails before: the bar
+was the underline's width); goldens `cursor_bar`, `cursor_bar_on_dim`
+and `ligatures` rewritten (looked at: one pixel wider, still thinner
+than a letter's stem beside it; Metal matches).
 

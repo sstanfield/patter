@@ -1089,6 +1089,9 @@ font_ligatures = true
       `README` (no extension) or a `.sh`: the Finder shows it, and the
       status line said `(shown, not opened)` while you pointed at it.
       A folder opens in the Finder as before.
+- [ ] The bar cursor is a touch wider (D-155): `printf '\e[6 q'`, or
+      nvim's insert mode. 3 pixels where it was 2: easier to find beside
+      a letter, still clearly a bar.
 - [ ] Optional, only if you ever run patter on Wayland with an input
       method (fcitx5 or IBus; D-154): type `nihon` or `zhongwen`. The
       composition shows at the cursor, the candidates beside it, and
