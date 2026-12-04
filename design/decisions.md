@@ -4300,6 +4300,30 @@ bar ate the end of its widest line. Left on purpose: the TrueType crate
 needs atomic pointers now (no thumbv6m), popups are kept in the root
 vertically only, an overlong word overflows sideways.
 
+## Turbo Ferret's leftovers N1 to N4 (2026-12-04, at Steve's word)
+
+The four left from "Turbo Ferret's fixes taken in" above:
+- **N1, T-8 (emoji sequences in Turbo Ferret):** closed. They stay in
+  `patter-font` (`seq.rs`), whose table readers the ligature shaper now
+  shares (D-149).
+- **N2, the TrueType crate needs atomic pointers (no thumbv6m):** closed.
+  Steve: a device that small would pre-process its fonts into bitmap
+  fonts and atlases (`turbo-ferret-fontgen`, what Turbo Badger was built
+  for), not read TrueType on the device.
+- **N3, popups past the root's sides and words wider than a message:**
+  fixed in Turbo Ferret as bugs (Steve: "two legit bugs whether we hit
+  them now or not"), its deviations 78 and 79: a popup is clamped into
+  the root both ways, Left and Right choose sides as Top and Bottom do;
+  a word with no break point is broken where the line ends (a font
+  error naming a long file). An independent review in two further
+  passes found the layout quadratic for a long word, then for many, and
+  an indentation as wide as the line putting a rule of dashes one a
+  line outside the field; each fixed with its failing test (Turbo
+  Ferret's "Review (2026-12-04, of 78 and 79)"). patter's tests pass on
+  it unchanged; patter takes it by moving its pin once Steve pushes.
+- **N4, M-5, M-6 and M-8:** closed; they concern only Turbo Ferret's
+  demo, which stays on upstream miniquad.
+
 ## The leftovers: the do-next list, the closures, and nvim's cursor (2026-12-04, at Steve's request)
 
 Shown what was left after the Later lists were cleared, with a triage,

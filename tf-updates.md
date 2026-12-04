@@ -36,7 +36,11 @@ Open, most important first:
 |---|---|---|
 | M-8 | macOS activation and the "minimized" events | not patter's any more: the macOS fallback is gone (D-104). Upstream only |
 | M-5, M-6 | PRIMARY / clipboard, IME preedit | nothing in patter now; Turbo Ferret's own use |
-| T-8 | Emoji ligatures (`GSUB`, `morx`) could move into `turbo-ferret-ttf` | nothing (patter has its own, D-67) |
+
+Closed by Steve (2026-12-04): T-8 stays in patter (`seq.rs` now shares
+its table readers with the ligature shaper, D-149); M-5, M-6 and M-8 stay
+upstream's, Turbo Ferret's demo staying on upstream miniquad ("it is just
+a demo"). Below, their text is kept for reference.
 
 Done (kept here as one line each; the details are in Turbo Ferret's
 `design/decisions-and-status.md` and patter's D-65 and D-105 to D-110):
@@ -127,7 +131,7 @@ window front on the first frame and ignored both events. **Change.** Activate wi
 
 ## turbo-ferret-ttf
 
-### T-8 Emoji ligatures (optional)
+### T-8 Emoji ligatures (closed: stays in patter)
 
 patter follows a color font's ligatures for one emoji cluster
 (`crates/patter-font/src/seq.rs`, about 640 lines with tests): `GSUB`
