@@ -261,6 +261,13 @@ struct Transfer {
 #[derive(Default)]
 pub(crate) struct Sends {
     list: Vec<Transfer>,
+    /// For each asker's window listened to, the events this client chose
+    /// on it before: put back when its transfers end. An asker may name
+    /// any window, the window's own or the root included, and a client has
+    /// one set of events a window: setting `PropertyChangeMask` alone
+    /// took the window's keys, pointer and focus, or the root's property
+    /// changes (`Xft.dpi`), for good (the review of 2026-12-04).
+    masks: Vec<(Window, libc::c_long)>,
 }
 
 impl Sends {
@@ -280,7 +287,18 @@ impl Sends {
         if self.list.len() >= SENDS_MAX {
             return false;
         }
-        (libx11.XSelectInput)(display, request.requestor, PropertyChangeMask);
+        if !self.masks.iter().any(|&(w, _)| w == request.requestor) {
+            let mut attributes: XWindowAttributes = std::mem::zeroed();
+            // A window that is gone has none (its error is ignored, D-115).
+            let mask = if (libx11.XGetWindowAttributes)(display, request.requestor, &mut attributes) != 0 {
+                attributes.your_event_mask
+            } else {
+                NoEventMask
+            };
+            self.masks.push((request.requestor, mask));
+        }
+        let before = self.masks.iter().find(|&&(w, _)| w == request.requestor).map_or(NoEventMask, |&(_, m)| m);
+        (libx11.XSelectInput)(display, request.requestor, before | PropertyChangeMask);
         // The type INCR, and a lower bound of the size (ICCCM 2.7.2).
         let size: [libc::c_ulong; 1] = [bytes.len() as libc::c_ulong];
         (libx11.XChangeProperty)(
@@ -351,12 +369,16 @@ impl Sends {
         self.list.iter().map(|s| s.deadline).min()
     }
 
-    /// No longer hears `requestor`'s properties, unless another transfer
-    /// to it goes on. (Its window may be gone: the error is ignored.)
+    /// Hears of `requestor`'s window what it did before its transfers,
+    /// unless another transfer to it goes on. (Its window may be gone: the
+    /// error is ignored.)
     unsafe fn stop_listening(&mut self, libx11: &mut LibX11, display: *mut Display, requestor: Window) {
-        if !self.list.iter().any(|s| s.requestor == requestor) {
-            (libx11.XSelectInput)(display, requestor, NoEventMask);
+        if self.list.iter().any(|s| s.requestor == requestor) {
+            return;
         }
+        let Some(at) = self.masks.iter().position(|&(w, _)| w == requestor) else { return };
+        let (_, before) = self.masks.swap_remove(at);
+        (libx11.XSelectInput)(display, requestor, before);
     }
 }
 

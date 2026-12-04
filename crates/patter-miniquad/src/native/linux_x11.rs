@@ -281,7 +281,8 @@ impl X11Display {
     /// with `high_dpi` (without it the scale is told and not followed).
     /// Upstream read the scale once, when the window opened.
     unsafe fn scale_changed(&mut self, event_handler: &mut dyn EventHandler) {
-        let scale = self.libx11.update_system_dpi(self.display, self.root);
+        // Not a scale: the one in use stays.
+        let Some(scale) = self.libx11.update_system_dpi(self.display, self.root) else { return };
         let mut d = crate::native_display().lock().unwrap();
         if !d.high_dpi || d.dpi_scale == scale {
             return;
@@ -443,7 +444,8 @@ impl X11Display {
         // Askers that stopped taking the clipboard's pieces are given up,
         // and the wait below ends in time for the next one due.
         let due = self.sends.expire(&mut self.libx11, self.display, std::time::Instant::now());
-        // Taken on every turn, so the pipe never fills.
+        // The pipe was emptied at the turn's start (`wake::drain`), so it
+        // never fills.
         let asked = super::wake::take_update() | std::mem::take(&mut self.update_requested);
         if !conf.platform.blocking_event_loop || asked || drawn_for > 0 {
             return true;
@@ -538,7 +540,7 @@ where
     let clipboard = Box::new(clipboard::X11Clipboard::new(display.libx11.clone(), display.display, display.window));
     crate::set_display(NativeDisplayData {
         high_dpi: conf.high_dpi,
-        dpi_scale: display.libx11.update_system_dpi(display.display, display.root),
+        dpi_scale: display.libx11.update_system_dpi(display.display, display.root).unwrap_or(1.0),
         blocking_event_loop: conf.platform.blocking_event_loop,
         ..NativeDisplayData::new(w, h, tx, clipboard)
     });
@@ -549,7 +551,12 @@ where
     super::wake::init();
     let mut event_handler = (f.take().unwrap())();
 
-    while !crate::native_display().lock().unwrap().quit_ordered {
+    loop {
+        // First: what a wake stands for is looked at after (`wake::drain`).
+        super::wake::drain();
+        if crate::native_display().lock().unwrap().quit_ordered {
+            break;
+        }
         while let Ok(request) = rx.try_recv() {
             display.process_request(request);
         }
@@ -645,7 +652,7 @@ where
     let clipboard = Box::new(clipboard::X11Clipboard::new(display.libx11.clone(), display.display, display.window));
     crate::set_display(NativeDisplayData {
         high_dpi: conf.high_dpi,
-        dpi_scale: display.libx11.update_system_dpi(display.display, display.root),
+        dpi_scale: display.libx11.update_system_dpi(display.display, display.root).unwrap_or(1.0),
         blocking_event_loop: conf.platform.blocking_event_loop,
         ..NativeDisplayData::new(w, h, tx, clipboard)
     });
@@ -658,7 +665,12 @@ where
     super::wake::init();
     let mut event_handler = (f.take().unwrap())();
 
-    while !crate::native_display().lock().unwrap().quit_ordered {
+    loop {
+        // First: what a wake stands for is looked at after (`wake::drain`).
+        super::wake::drain();
+        if crate::native_display().lock().unwrap().quit_ordered {
+            break;
+        }
         while let Ok(request) = rx.try_recv() {
             display.process_request(request);
         }

@@ -1949,7 +1949,13 @@ where
         let mut cursor_visible = true;
         let mut focus = super::Focus::default();
 
-        while !crate::native_display().lock().unwrap().quit_ordered {
+        loop {
+            // First: what a wake stands for is looked at after
+            // (`wake::drain`).
+            super::wake::drain();
+            if crate::native_display().lock().unwrap().quit_ordered {
+                break;
+            }
             while let Ok(request) = rx.try_recv() {
                 match request {
                     Request::SetFullscreen(full) => {
@@ -1977,7 +1983,7 @@ where
             }
 
             // An update is asked for through `wake.rs` (from any thread);
-            // taken on every turn, so the pipe never fills. The loop waits
+            // the pipe is emptied at the turn's start, so it never fills. The loop waits
             // for events as long as it has nothing to draw (`plan`).
             display.update_requested |= super::wake::take_update();
             let (_, wait) = display.plan(waits);

@@ -342,6 +342,20 @@ pub fn resolves_elsewhere(path: &std::path::Path) -> bool {
     }
 }
 
+/// True if the file at `path` opens, with the system's opener, in an
+/// application of its own rather than its type's: on macOS, an "Open
+/// with" set on the file itself (the review of 2026-12-04: a `notes.txt`
+/// from an archive could name Terminal). False elsewhere. Needs no window.
+pub fn has_own_opener(path: &std::path::Path) -> bool {
+    #[cfg(target_os = "macos")]
+    return macos::has_own_opener(path);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+        false
+    }
+}
+
 /// The application, driven by the platform.
 pub trait App {
     /// An event. For [`PlatformEvent::Key`], true if the application used

@@ -97,6 +97,9 @@ pub fn describe(uri: &str, local_host: Option<&str>) -> String {
         Some(Target::File { path, reveal: true }) if stands_for_another(&path) => {
             format!("{} (an alias: shown, not opened)", path.display())
         }
+        Some(Target::File { path, reveal: true }) if patter_platform::has_own_opener(&path) => {
+            format!("{} (opens with its own application: shown, not opened)", path.display())
+        }
         Some(Target::File { path, reveal: true }) => format!("{} (shown, not opened)", path.display()),
         Some(Target::Elsewhere { host, path }) => format!("{host}: {path} (another computer: not opened)"),
         None => format!("{uri} (not opened)"),
@@ -191,8 +194,82 @@ pub fn file_target(path: &Path, macos: bool) -> Option<Target> {
     };
     #[cfg(not(unix))]
     let executable = false;
-    let reveal = !opens(&path, meta.is_dir(), executable, macos) || stands_for_another(&path);
+    let reveal = !opens(&path, meta.is_dir(), executable, macos)
+        || stands_for_another(&path)
+        || (meta.is_file() && patter_platform::has_own_opener(&path));
     Some(Target::File { path, reveal })
+}
+
+/// What a click on `t` does after the last check, made only then (it may
+/// run a program): on Linux a file opened by its name's type is only shown
+/// if the system takes its content for another type. `xdg-open` decides by
+/// `xdg-mime query filetype`, which outside GNOME and KDE is the file's
+/// content (`file --mime-type`): a `notes.txt` holding a web page went to
+/// the browser (the review of 2026-12-04). Asked here the same way, with
+/// the same environment, so the answer is the one `xdg-open` gets.
+pub fn as_clicked(t: Target) -> Target {
+    match t {
+        Target::File { path, reveal: false } if cfg!(target_os = "linux") && !path.is_dir() => {
+            let reveal = !system_type_matches(&path);
+            Target::File { path, reveal }
+        }
+        t => t,
+    }
+}
+
+/// True if the system's type for the file (`xdg-mime query filetype`) is
+/// one its name's kind in [`OPENS`] allows; false if it cannot say.
+fn system_type_matches(path: &Path) -> bool {
+    use std::io::Read;
+    let Ok(mut child) = std::process::Command::new("xdg-mime")
+        .args(["query", "filetype"])
+        .arg(path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    let mut out = String::new();
+    let read = child.stdout.take().map(|o| o.take(256).read_to_string(&mut out));
+    let _ = child.wait();
+    read.is_some_and(|r| r.is_ok()) && type_matches(path, out.trim())
+}
+
+/// True if MIME type `mime` is one a file named `path` may open as: an
+/// image's an image (not SVG, which may hold scripts), a PDF's a PDF, a
+/// sound's or a video's one of those, text's text that is not a page, a
+/// document of markup or a script.
+pub fn type_matches(path: &Path, mime: &str) -> bool {
+    let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    let mime = mime.to_ascii_lowercase();
+    match ext.as_str() {
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "tif" | "tiff" | "heic" | "heif" | "avif" | "ico" => {
+            mime.starts_with("image/") && !mime.contains("svg")
+        }
+        "pdf" => mime == "application/pdf",
+        "mp3" | "m4a" | "aac" | "flac" | "wav" | "ogg" | "oga" | "opus" | "aif" | "aiff" | "mp4" | "m4v" | "mov"
+        | "mkv" | "webm" | "avi" | "ogv" => {
+            mime.starts_with("audio/") || mime.starts_with("video/") || mime == "application/ogg"
+        }
+        _ if OPENS.contains(&ext.as_str()) => {
+            let markup_or_script = ["html", "xml", "svg", "script", "desktop"].iter().any(|w| mime.contains(w));
+            let data = [
+                "application/json",
+                "application/x-yaml",
+                "application/yaml",
+                "application/toml",
+                "application/x-toml",
+                "application/sql",
+                "application/x-sql",
+                "inode/x-empty",
+                "application/x-empty",
+            ];
+            !markup_or_script && (mime.starts_with("text/") || data.contains(&mime.as_str()))
+        }
+        _ => false,
+    }
 }
 
 /// True if `path` (symbolic links resolved) is a file that the system's
@@ -376,6 +453,146 @@ mod tests {
         assert!(matches!(target(&remote, Some("box")), Some(Target::Elsewhere { .. })));
         assert_eq!(target("file:///dev/null", None), None, "a device");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Review (app, D-152): on Linux the allow-list judges a file by its
+    /// name, but `xdg-open` does not: outside GNOME and KDE (i3, sway, any
+    /// session without `XDG_CURRENT_DESKTOP`) it asks `xdg-mime query
+    /// filetype`, which is `file --mime-type`, the file's *content*. A
+    /// `notes.txt` that holds a web page is `text/html` to it and goes to the
+    /// browser, scripts and all: the very "page with scripts" the list keeps
+    /// out (`page.html` is only shown). The same for an SVG named `.png`,
+    /// and for a Windows program named `.txt` where Wine has
+    /// `application/x-ms-dos-executable`. Opened, a file must open as the
+    /// listed type its name says; this one should only be shown.
+    /// (Fails on main: `reveal` is false.)
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_listed_name_over_other_content_is_not_opened_on_linux() {
+        let dir = std::env::temp_dir().join(format!("patter-links-sniff-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = std::fs::canonicalize(&dir).unwrap();
+        let page = dir.join("notes.txt");
+        std::fs::write(&page, "<!DOCTYPE html><html><body><script>alert(document.domain)</script></body></html>\n")
+            .unwrap();
+        // What the system's opener takes it for (`xdg-open` in its generic
+        // mode asks exactly this); without `xdg-mime` there is no question.
+        let sniffed = std::process::Command::new("xdg-mime")
+            .args(["query", "filetype"])
+            .arg(&page)
+            .env_remove("XDG_CURRENT_DESKTOP")
+            .env_remove("KDE_FULL_SESSION")
+            .env_remove("GNOME_DESKTOP_SESSION_ID")
+            .output()
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+        let got = target(&format!("file://{}", page.display()), None).map(as_clicked);
+        std::fs::remove_dir_all(&dir).unwrap();
+        let Some(sniffed) = sniffed.filter(|s| !s.is_empty()) else {
+            eprintln!("no xdg-mime: skipped");
+            return;
+        };
+        assert!(sniffed.starts_with("text/html"), "xdg-mime says {sniffed:?}");
+        assert_eq!(got, Some(Target::File { path: page, reveal: true }), "xdg-open would open it as {sniffed}");
+    }
+
+    /// What `xdg-mime query filetype` answered on the Linux machine for
+    /// files named one thing and holding another: opened only when the
+    /// content is the name's kind.
+    #[test]
+    fn a_files_system_type_must_be_its_names_kind() {
+        let m = |name: &str, mime: &str| type_matches(Path::new(name), mime);
+        for (name, mime) in [
+            ("a.txt", "text/plain"),
+            ("b.rs", "text/x-c"),
+            ("e.txt", "inode/x-empty"),
+            ("f.json", "application/json"),
+            ("g.csv", "text/csv"),
+            ("j.toml", "text/plain"),
+            ("p.png", "image/png"),
+            ("q.pdf", "application/pdf"),
+            ("r.ogg", "audio/ogg"),
+            ("s.mkv", "video/x-matroska"),
+        ] {
+            assert!(m(name, mime), "{name} as {mime}");
+        }
+        for (name, mime) in [
+            ("c.txt", "text/html"),
+            ("d.txt", "text/x-shellscript"),
+            ("l.png", "image/svg+xml"),
+            ("w.txt", "application/x-ms-dos-executable"),
+            ("x.md", "application/xhtml+xml"),
+            ("y.pdf", "text/html"),
+            ("z.mp4", "text/html"),
+            ("i.txt", "application/x-desktop"),
+            ("n.sh", "text/plain"),
+        ] {
+            assert!(!m(name, mime), "{name} as {mime}");
+        }
+    }
+
+    /// Review (app, D-152): on macOS a file's name is not all that decides
+    /// which application opens it. The Finder's per-file "Open with" (Get
+    /// Info) is an extended attribute, `com.apple.LaunchServices.OpenWith`
+    /// (a property list: bundle identifier, path), and `open` honours it.
+    /// macOS's tar and zip keep extended attributes, as they keep a Finder
+    /// alias's (which patter does check). So a plain, non-executable
+    /// `notes.txt` from an archive can open in any application the system
+    /// knows: Wish (Tcl/Tk, in every macOS: it declares itself a viewer of
+    /// every type), Terminal (which runs the document it is given), or an
+    /// application that came in the same archive once it is registered.
+    /// Patter judges it by its name and opens it. A file whose opener is
+    /// not its type's should only be shown. (Fails on main: `reveal` is
+    /// false; the system's answer is asked first and printed.)
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_file_with_its_own_open_with_application_is_shown_not_opened() {
+        let dir = std::env::temp_dir().join(format!("patter-links-openwith-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = std::fs::canonicalize(&dir).unwrap();
+        let notes = dir.join("notes.txt");
+        std::fs::write(&notes, "puts [exec id]\n").unwrap();
+        let app = "/System/Applications/Utilities/Terminal.app";
+        let plist = dir.join("openwith.plist");
+        std::fs::write(
+            &plist,
+            format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>\
+                 <key>bundleidentifier</key><string>com.apple.Terminal</string>\
+                 <key>path</key><string>{app}</string><key>version</key><integer>0</integer></dict></plist>\n"
+            ),
+        )
+        .unwrap();
+        let ok = std::process::Command::new("/usr/bin/plutil")
+            .args(["-convert", "binary1"])
+            .arg(&plist)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+        let hex: String = std::fs::read(&plist).unwrap().iter().map(|b| format!("{b:02x}")).collect();
+        let set = std::process::Command::new("/usr/bin/xattr")
+            .args(["-wx", "com.apple.LaunchServices.OpenWith", &hex])
+            .arg(&notes)
+            .status()
+            .unwrap();
+        assert!(set.success());
+        // What `open` would use (asked of Launch Services; nothing opens).
+        let script = format!(
+            "ObjC.import('AppKit'); $.NSWorkspace.sharedWorkspace.URLForApplicationToOpenURL(\
+             $.NSURL.fileURLWithPath('{}')).path.js",
+            notes.display()
+        );
+        let opener = std::process::Command::new("/usr/bin/osascript")
+            .args(["-l", "JavaScript", "-e", &script])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_default();
+        let got = file_target(&notes, true);
+        std::fs::remove_dir_all(&dir).unwrap();
+        eprintln!("Launch Services opens it with {opener:?}");
+        assert_eq!(opener, app, "the attribute decides the opener");
+        assert_eq!(got, Some(Target::File { path: notes, reveal: true }), "opened with {opener}");
     }
 
     /// The launchers the deny-list named (before D-152) are all shown,

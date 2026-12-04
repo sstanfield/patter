@@ -359,7 +359,12 @@ struct Conn {
     next_property: usize,
     incr: Atom,
     /// What patter offers while it owns PRIMARY.
-    owned: Option<String>,
+    /// The text owned, shared with what is being sent of it (a reader
+    /// sent the text in pieces had a copy of its own: the review of
+    /// 2026-12-04, 64 readers of 2 MiB held 128 MiB).
+    owned: Option<std::sync::Arc<str>>,
+    /// It as Latin-1, made at the first request for `STRING`.
+    owned_latin1: Option<std::sync::Arc<[u8]>>,
     /// A read waiting for the owner's answer.
     reading: Option<Reading>,
     /// What patter sends to other programs in pieces.
@@ -427,6 +432,7 @@ impl Conn {
             next_property: 0,
             incr,
             owned: None,
+            owned_latin1: None,
             reading: None,
             sending: Vec::new(),
         }
@@ -488,7 +494,8 @@ impl Conn {
     fn command(&mut self, cmd: Cmd) {
         match cmd {
             Cmd::Own(text) => {
-                self.owned = Some(text);
+                self.owned = Some(text.into());
+                self.owned_latin1 = None;
                 // SAFETY: a live display, our window, an interned atom.
                 unsafe {
                     (self.x.set_selection_owner)(self.dpy, self.primary, self.win, CURRENT_TIME);
@@ -519,7 +526,7 @@ impl Conn {
                     self.owned = None;
                 }
                 if let Some(text) = &self.owned {
-                    let _ = tx.send(Step::Done(Primary::Text(text.clone())));
+                    let _ = tx.send(Step::Done(Primary::Text(text.to_string())));
                     return;
                 }
                 // SAFETY: a live display and an interned atom.
@@ -639,7 +646,7 @@ impl Conn {
         // Old clients leave the property out: use the target's name.
         let prop = if req.property == 0 { req.target } else { req.property };
         let mut ok = false;
-        if let (Some(text), true) = (&self.owned, req.selection == self.primary) {
+        if let (Some(text), true) = (self.owned.clone(), req.selection == self.primary) {
             // SAFETY: a live display; the data pointers and counts describe
             // live buffers (format 32 data is an array of C longs).
             unsafe {
@@ -658,12 +665,13 @@ impl Conn {
                     ok = true;
                 } else if [self.utf8, self.string, self.text].contains(&req.target) {
                     // STRING is Latin-1 (ICCCM); TEXT and UTF8_STRING get UTF-8.
-                    let latin1: Vec<u8>;
-                    let (kind, bytes) = if req.target == self.string {
-                        latin1 = text.chars().map(|c| u8::try_from(u32::from(c)).unwrap_or(b'?')).collect();
-                        (self.string, latin1.as_slice())
+                    let (kind, bytes): (Atom, std::sync::Arc<[u8]>) = if req.target == self.string {
+                        let latin1 = self.owned_latin1.get_or_insert_with(|| {
+                            text.chars().map(|c| u8::try_from(u32::from(c)).unwrap_or(b'?')).collect()
+                        });
+                        (self.string, latin1.clone())
                     } else {
-                        (self.utf8, text.as_bytes())
+                        (self.utf8, text.into())
                     };
                     if bytes.len() <= ONE_REQUEST {
                         (self.x.change_property)(
@@ -684,6 +692,8 @@ impl Conn {
                         // starts again.
                         self.sending.retain(|s| (s.requestor, s.property) != (req.requestor, prop));
                         let size = [bytes.len() as c_ulong];
+                        // (This connection hears nothing else of any
+                        // window but its own, which hears this too.)
                         (self.x.select_input)(self.dpy, req.requestor, PROPERTY_CHANGE_MASK);
                         (self.x.change_property)(
                             self.dpy,
@@ -699,7 +709,7 @@ impl Conn {
                             requestor: req.requestor,
                             property: prop,
                             kind,
-                            bytes: bytes.to_vec(),
+                            bytes,
                             sent: 0,
                             deadline: Instant::now() + SEND_TIMEOUT,
                         });
@@ -767,9 +777,12 @@ impl Conn {
     fn stop_sending(&mut self, n: usize) {
         let s = self.sending.swap_remove(n);
         if !self.sending.iter().any(|o| o.requestor == s.requestor) {
+            // Its own window keeps hearing its properties (a reader may
+            // name it): its reads in pieces need them.
+            let keep = if s.requestor == self.win { PROPERTY_CHANGE_MASK } else { 0 };
             // SAFETY: a live display; the window may be gone (errors ignored).
             unsafe {
-                (self.x.select_input)(self.dpy, s.requestor, 0);
+                (self.x.select_input)(self.dpy, s.requestor, keep);
                 (self.x.flush)(self.dpy);
             }
         }
@@ -817,7 +830,8 @@ struct Sending {
     property: Atom,
     /// The type of the text (UTF8_STRING or STRING).
     kind: Atom,
-    bytes: Vec<u8>,
+    /// Shared with the text owned (`Conn::owned`).
+    bytes: std::sync::Arc<[u8]>,
     /// How much was sent; the last piece is empty.
     sent: usize,
     /// When it is given up if the reader asks for nothing more.
@@ -1159,6 +1173,77 @@ mod tests {
         assert_eq!(reader.get(), Primary::Failed, "the first read is given up");
         assert_eq!(reader.get(), Primary::Text(String::from("fresh")));
         assert_eq!(owner.join().unwrap(), Ok(2));
+    }
+
+    /// This process's resident memory, in bytes (Linux).
+    fn resident() -> usize {
+        let statm = std::fs::read_to_string("/proc/self/statm").unwrap_or_default();
+        let pages: usize = statm.split_whitespace().nth(1).and_then(|n| n.parse().ok()).unwrap_or(0);
+        pages * 4096
+    }
+
+    /// Review (app, D-142): what patter sends in pieces is bounded per
+    /// sending (64 MiB), but not how many sendings there are. Every request
+    /// for a big PRIMARY with another property (or another window) starts a
+    /// `Sending` with a copy of the whole text (`bytes.to_vec()`), kept for
+    /// as long as its reader asks for a piece every 5 s. Another X client,
+    /// hostile or only buggy, that asks 64 times for a 2 MiB selection and
+    /// never reads makes patter hold 64 copies (128 MiB; at the 64 MiB a
+    /// selection may be, 4 GiB); asking again within the 5 s keeps them.
+    /// The text could be shared, and sendings bounded. (Fails on main:
+    /// resident memory grows by about 128 MiB.)
+    #[test]
+    fn many_readers_of_a_big_primary_do_not_each_get_a_copy() {
+        let _one = one_at_a_time();
+        let Some(owner) = X11Primary::connect() else {
+            eprintln!("no X display: skipped");
+            return;
+        };
+        let Some(x) = Xlib::load() else { return };
+        // SAFETY: a null name opens $DISPLAY; this thread's connection,
+        // closed at the end.
+        let dpy = unsafe { (x.open_display)(std::ptr::null()) };
+        assert!(!dpy.is_null());
+        let big = "z".repeat(2 << 20);
+        assert!(owner.set(&big));
+        // The owner's thread has handled `Own` once it answers a read.
+        assert_eq!(owner.get(), Primary::Text(big.clone()));
+        let before = resident();
+        const ASKS: usize = 64;
+        // SAFETY: a live display and NUL-terminated names; a 1×1 window of
+        // this connection asks for PRIMARY in properties of its own, and
+        // never deletes them (it reads nothing).
+        let answered = unsafe {
+            let (primary, utf8) =
+                ((x.intern_atom)(dpy, c"PRIMARY".as_ptr(), 0), (x.intern_atom)(dpy, c"UTF8_STRING".as_ptr(), 0));
+            let w = (x.create_simple_window)(dpy, (x.default_root_window)(dpy), 0, 0, 1, 1, 0, 0, 0);
+            for n in 0..ASKS {
+                let name = std::ffi::CString::new(format!("HOSTILE_{n}")).unwrap();
+                let prop = (x.intern_atom)(dpy, name.as_ptr(), 0);
+                (x.convert_selection)(dpy, primary, utf8, prop, w, CURRENT_TIME);
+            }
+            (x.flush)(dpy);
+            let end = Instant::now() + Duration::from_secs(4);
+            let mut answered = 0;
+            while answered < ASKS && Instant::now() < end {
+                if (x.pending)(dpy) == 0 {
+                    std::thread::sleep(Duration::from_millis(2));
+                    continue;
+                }
+                let mut ev = XEvent { pad: [0; 24] };
+                (x.next_event)(dpy, &mut ev);
+                if ev.kind == SELECTION_NOTIFY && ev.notify.property != 0 {
+                    answered += 1;
+                }
+            }
+            answered
+        };
+        let grown = resident().saturating_sub(before);
+        // SAFETY: the connection is not used after.
+        unsafe { (x.close_display)(dpy) };
+        drop(owner);
+        assert_eq!(answered, ASKS, "every request was answered (in pieces)");
+        assert!(grown < 16 << 20, "{} MiB more held for {ASKS} readers of 2 MiB that read nothing", grown >> 20);
     }
 
     /// A PRIMARY sent in pieces is read whole. It was refused once its

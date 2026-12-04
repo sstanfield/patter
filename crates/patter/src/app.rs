@@ -155,7 +155,7 @@ pub struct Term {
     preedit: String,
     /// The cursor cell last given to the platform for input methods.
     ime_area: Option<(i32, i32, u32, u32)>,
-    wheel: f32,
+    wheel: WheelAcc,
     title: String,
     stats: Option<Stats>,
     /// The mouse: the selection (`PLAN.md` 10.4), drags, reports to the
@@ -232,7 +232,9 @@ impl Term {
         let started = Instant::now();
         let renderer = renderer_for(gpu);
         let renderer_ready = started.elapsed();
-        let scale = platform.dpi_scale();
+        // A scale nothing can draw at (a bad `Xft.dpi` once gave 0 or
+        // infinity) is taken as 1, as a resize ignores it.
+        let scale = Some(platform.dpi_scale()).filter(|s| s.is_finite() && *s > 0.0).unwrap_or(1.0);
         let fonts = Fonts::new(s.fontset.config(pixel_size(s.points, scale), &s.cfg));
         let (w, h) = platform.framebuffer_size();
         let builder = FrameBuilder::new(frame_options(&s.cfg, scale));
@@ -294,7 +296,7 @@ impl Term {
             hover: None,
             preedit: String::new(),
             ime_area: None,
-            wheel: 0.0,
+            wheel: WheelAcc::default(),
             default_title: s.title.clone(),
             title: s.title,
             stats: s.stats.then(Stats::default),
@@ -804,6 +806,7 @@ impl Term {
     fn wheel(&mut self, dy: f32, mods: Mods) {
         let per_notch = self.cfg.wheel_lines;
         let Some((n, notches)) = wheel_step(&mut self.wheel, dy, per_notch) else { return };
+        let up = dy > 0.0;
         let mut g = self.shared.lock_main();
         let modes = *g.term.modes();
         let mut out = Vec::new();
@@ -812,7 +815,7 @@ impl Term {
         if modes.mouse != MouseTracking::None && !shift_takes {
             // One wheel event per notch, at the pointer.
             let p = self.grid_pos(self.pointer.0, self.pointer.1);
-            let button = if n > 0 { VtButton::WheelUp } else { VtButton::WheelDown };
+            let button = if up { VtButton::WheelUp } else { VtButton::WheelDown };
             for _ in 0..notches {
                 let ev = MouseEvent {
                     kind: MouseEventKind::Press,
@@ -831,14 +834,16 @@ impl Term {
             for _ in 0..n.unsigned_abs() {
                 encode_key(key, Default::default(), &modes, &mut out);
             }
-        } else {
+        } else if n != 0 {
             g.term.scroll_display(ScrollDelta::Lines(n as isize));
             drop(g);
             self.request_frame();
             return;
         }
         drop(g);
-        self.writer.send(out);
+        if !out.is_empty() {
+            self.writer.send(out);
+        }
     }
 
     /// Host side effects collected by the parser thread.
@@ -1386,20 +1391,33 @@ impl App for Term {
     }
 }
 
+/// What the wheel has turned and not yet given: lines, notches.
+#[derive(Clone, Copy, Debug, Default)]
+struct WheelAcc {
+    lines: f32,
+    notches: f32,
+}
+
 /// The wheel turned `dy` notches with `per_notch` lines to each (the
 /// `wheel_lines` setting): the whole lines to scroll now (positive towards
 /// the top), and how many wheel events a program that has the mouse gets
-/// for them (one a notch, whatever `per_notch`). What is not a whole line
-/// yet stays in `acc` for the next turn.
-fn wheel_step(acc: &mut f32, dy: f32, per_notch: f32) -> Option<(i32, u32)> {
-    *acc += dy * per_notch;
-    let lines = acc.trunc();
-    if lines == 0.0 {
-        return None;
+/// now (one a whole notch, whatever `per_notch`, and however the platform
+/// cuts a notch: counted from the notches, not the lines of each turn,
+/// which made every turn of a trackpad's fractions an event; the review of
+/// 2026-12-04). What is not whole yet stays in `acc` for the next turn.
+/// `None` if there is neither.
+fn wheel_step(acc: &mut WheelAcc, dy: f32, per_notch: f32) -> Option<(i32, u32)> {
+    // A turn the other way starts over (what was left of the other way is
+    // not taken off this one).
+    if acc.notches * dy < 0.0 {
+        *acc = WheelAcc::default();
     }
-    *acc -= lines;
-    let n = lines as i32;
-    Some((n, (n.unsigned_abs() as f32 / per_notch).ceil() as u32))
+    acc.lines += dy * per_notch;
+    acc.notches += dy;
+    let (lines, notches) = (acc.lines.trunc(), acc.notches.trunc());
+    acc.lines -= lines;
+    acc.notches -= notches;
+    (lines != 0.0 || notches != 0.0).then_some((lines as i32, notches.abs() as u32))
 }
 
 #[cfg(test)]
@@ -1411,7 +1429,7 @@ mod tests {
     /// setting was a constant, 3).
     #[test]
     fn the_wheel_scrolls_as_set() {
-        let mut acc = 0.0;
+        let mut acc = WheelAcc::default();
         assert_eq!(wheel_step(&mut acc, 1.0, 3.0), Some((3, 1)));
         assert_eq!(wheel_step(&mut acc, -2.0, 5.0), Some((-10, 2)));
         assert_eq!(wheel_step(&mut acc, 1.0, 1.0), Some((1, 1)));
@@ -1426,6 +1444,26 @@ mod tests {
         assert!(p.is_empty() && c.wheel_lines == 7.5, "{p:?}");
         let (c, p) = crate::config::Config::from_text("wheel_lines = 0\n");
         assert_eq!((p.len(), c.wheel_lines), (1, 3.0));
+    }
+
+    /// Review (app, D-146): a program that has the mouse gets one wheel
+    /// event per notch "whatever `wheel_lines` is" (the manual and the
+    /// default file say so). But the events are counted from the whole
+    /// lines of each turn, at least one per turn that yields a line: when
+    /// the wheel comes in fractions of a notch (a trackpad, a smooth wheel:
+    /// the platforms give fractions), each such turn is an event. Two
+    /// notches in quarters at `wheel_lines = 10` send vim eight wheel
+    /// events, four times what two clicks of a wheel send; at the default
+    /// 3, a notch in small steps is three events (one a line). (Fails on
+    /// main: 8, not 2.)
+    #[test]
+    fn a_program_gets_one_wheel_event_a_notch_from_fractions_too() {
+        let mut acc = WheelAcc::default();
+        let mut events = 0;
+        for _ in 0..8 {
+            events += wheel_step(&mut acc, 0.25, 10.0).map_or(0, |(_, e)| e);
+        }
+        assert_eq!(events, 2, "two notches, in quarters");
     }
 
     /// `font_ligatures` (D-149): off unless set, read from the file, and

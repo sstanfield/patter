@@ -146,7 +146,7 @@ impl Term {
     /// another machine only named.
     pub(super) fn open_link(&mut self, uri: &str, platform: &mut dyn Platform) {
         use crate::links::Target;
-        match crate::links::target(uri, patter_pty::hostname().as_deref()) {
+        match crate::links::target(uri, patter_pty::hostname().as_deref()).map(crate::links::as_clicked) {
             Some(Target::Url(url)) => platform.open_url(&url),
             Some(Target::File { path, reveal }) => platform.open_path(&path, reveal),
             Some(Target::Elsewhere { host, path }) => {

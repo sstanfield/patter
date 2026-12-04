@@ -39,17 +39,20 @@ pub(crate) fn x_error_name(code: u8) -> String {
 }
 
 impl LibX11 {
-    /// The scale `Xft.dpi` says (its value over 96), 1 without one. It is
-    /// read from the root window's `RESOURCE_MANAGER` as it is now:
-    /// desktops change it while windows are open (upstream read the copy
-    /// Xlib keeps from when the display was opened, once).
+    /// The scale `Xft.dpi` says (its value over 96), 1 without one, `None`
+    /// if it says something that is not a scale (anything but a number
+    /// from 24 to 960: 0, a negative, `nan`, `1e40` made the scale 0,
+    /// negative, NaN or infinite; any program may write it, the review of
+    /// 2026-12-04). It is read from the root window's `RESOURCE_MANAGER`
+    /// as it is now: desktops change it while windows are open (upstream
+    /// read the copy Xlib keeps from when the display was opened, once).
     ///
     /// # Safety
     ///
     /// `display` is a live connection opened with this `LibX11`, used from
     /// the thread that opened it, and `root` is its root window.
-    pub unsafe fn update_system_dpi(&mut self, display: *mut Display, root: Window) -> f32 {
-        let mut dpi_scale = 1.;
+    pub unsafe fn update_system_dpi(&mut self, display: *mut Display, root: Window) -> Option<f32> {
+        let mut dpi_scale = Some(1.);
         if let Some(rms) = self.resources(display, root) {
             let db = (self.XrmGetStringDatabase)(rms.as_ptr());
             if !db.is_null() {
@@ -60,7 +63,8 @@ impl LibX11 {
                     && !type_.is_null()
                     && libc::strcmp(type_, c"String".as_ptr() as _) == 0
                 {
-                    dpi_scale = libc::atof(value.addr as *const _) as f32 / 96.0;
+                    let dpi = libc::atof(value.addr as *const _);
+                    dpi_scale = (24.0..=960.0).contains(&dpi).then_some((dpi / 96.0) as f32);
                 }
                 (self.XrmDestroyDatabase)(db);
             }

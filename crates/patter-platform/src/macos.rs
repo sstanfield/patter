@@ -922,6 +922,21 @@ pub fn is_alias_file(path: &std::path::Path) -> bool {
     })
 }
 
+/// True if the file has an "Open with" of its own (the Finder's Get Info:
+/// the extended attribute `com.apple.LaunchServices.OpenWith`, which tar
+/// and zip keep), so `open` hands it to that application, not its type's;
+/// or if that cannot be told.
+pub fn has_own_opener(path: &std::path::Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(c) = std::ffi::CString::new(path.as_os_str().as_bytes()) else { return true };
+    // SAFETY: both strings are NUL-terminated and live for the call; a
+    // null buffer of size 0 asks only for the value's size.
+    let n = unsafe {
+        libc::getxattr(c.as_ptr(), c"com.apple.LaunchServices.OpenWith".as_ptr(), std::ptr::null_mut(), 0, 0, 0)
+    };
+    n >= 0
+}
+
 pub fn run(cfg: WindowConfig, make: impl FnOnce(&mut dyn Platform, Gpu) -> Box<dyn App> + 'static) {
     let mtm = MainThreadMarker::new().expect("patter must run on the main thread");
     let app = NSApplication::sharedApplication(mtm);

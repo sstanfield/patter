@@ -70,11 +70,13 @@ pub(crate) fn request_update() {
     }
 }
 
-/// True if an update was asked for since the last call. The loop calls it
-/// once per turn, before deciding whether to wait: it empties the pipe
-/// first and reads the flag after, so a request that comes between the two
-/// leaves its byte behind and the next wait returns at once.
-pub(crate) fn take_update() -> bool {
+/// Empties the pipe. The loop calls it first in every turn, before it
+/// looks at anything a wake stands for (the quit flags, the requests, the
+/// update flag): a wake that comes after leaves its byte behind and the
+/// turn's wait returns at once. (Emptied later in the turn, it took the
+/// byte of a request sent after the requests were looked at, and the loop
+/// slept on it: the review of 2026-12-04.)
+pub(crate) fn drain() {
     let fd = READ.load(Ordering::Acquire);
     if fd >= 0 {
         let mut buf = [0u8; 64];
@@ -82,6 +84,11 @@ pub(crate) fn take_update() -> bool {
         // descriptor is the pipe's read end, non-blocking, never closed.
         while unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) } == buf.len() as isize {}
     }
+}
+
+/// True if an update was asked for since the last call (the pipe emptied
+/// by [`drain`] before, in the same turn).
+pub(crate) fn take_update() -> bool {
     UPDATE.swap(false, Ordering::AcqRel)
 }
 
@@ -139,7 +146,9 @@ mod tests {
         assert!(before.elapsed() >= std::time::Duration::from_millis(40), "it waited: {:?}", before.elapsed());
         t.join().unwrap();
         // A thousand requests are one update, and their bytes are gone
-        // with it: the next wait would block again (asked with no wait).
+        // with the turn's drain: the next wait would block again (asked
+        // with no wait).
+        drain();
         assert!(take_update());
         assert!(!take_update());
         let (mut p, _) = pollfd();
@@ -150,6 +159,7 @@ mod tests {
         // A nudge ends a wait and asks for no frame.
         nudge();
         wait(-1);
+        drain();
         assert!(!take_update());
     }
 }
