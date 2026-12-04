@@ -203,7 +203,7 @@ dependencies = [
 
 [[package]]
 name = "patter"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "patter-font",
  "patter-keys",
@@ -403,12 +403,12 @@ checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
 [[package]]
 name = "turbo-ferret"
 version = "0.1.0"
-source = "git+https://github.com/sstanfield/turbo-ferret?rev=8445c8f8ab39b436e7d587535ddaaa09ecab5918#8445c8f8ab39b436e7d587535ddaaa09ecab5918"
+source = "git+https://github.com/sstanfield/turbo-ferret?rev=4ea94b028798406278c34f677b24c5d660cb13f1#4ea94b028798406278c34f677b24c5d660cb13f1"
 
 [[package]]
 name = "turbo-ferret-ttf"
 version = "0.1.0"
-source = "git+https://github.com/sstanfield/turbo-ferret?rev=8445c8f8ab39b436e7d587535ddaaa09ecab5918#8445c8f8ab39b436e7d587535ddaaa09ecab5918"
+source = "git+https://github.com/sstanfield/turbo-ferret?rev=4ea94b028798406278c34f677b24c5d660cb13f1#4ea94b028798406278c34f677b24c5d660cb13f1"
 dependencies = [
  "turbo-ferret",
 ]

@@ -37,6 +37,7 @@ the newest section is "Turbo Ferret's fixes taken in, fonts mapped
 | A λ prompt for the icon (D-138) | Done 2026-12-04, awaiting Steve's look (`try-me.md` section 17) | macOS's `.icns`, Linux's desktop icons and `install.sh`, X11's window icon (checked under Xvfb); made once and checked in, no generator |
 | Turbo Ferret's fixes taken in, fonts mapped (D-139, D-140) | Done 2026-12-04, Turbo Ferret pinned at `8445c8f` (Steve pushes Turbo Ferret first). Awaiting Steve's checks (`try-me.md` section 18) | Font files mapped: an emoji on screen 288 to 93 MB, the font scan's peak 429 to 4 MB. The popups' workarounds gone: Turbo Ferret's menu items, keys, placement and message windows |
 | The leftovers, and nvim's cursor (D-141 to D-148) | Done 2026-12-04. Awaiting Steve's checks (`try-me.md` section 19) | Memory a program can make the core hold bounded (links, reflow); PRIMARY's late answers and big selections; REP of non-ASCII as fast as ASCII; OSC 52's terminator; the keypad's middle key; `wheel_lines`; a bar cursor that stands out (nvim with solarized); images not supported, by design |
+| The last of the lists (D-151 to D-154) | Done 2026-12-04, Turbo Ferret pinned at `4ea94b0`. Awaiting Steve's checks (`try-me.md` section 21) | The copy's OpenGL layer does nothing on misuse; links open only listed document types; Wayland's wheel not over a decoration; input methods on Wayland (text-input v3). Left: XIM, atlas pages drawn apart, packed old rows |
 | Ligatures, and fonts to try (D-149, D-150) | Done 2026-12-04. Awaiting Steve's checks (`try-me.md` section 20) | `font_ligatures` (off unless set, follows a reload): the font's `calt`, `liga`, `clig` through our own `GSUB` shaper, checked cell by cell against HarfBuzz; the word under the cursor plain. `fonts/`: nine open-licensed terminal fonts, Regular and Bold, 5.0 MB |
 | pitter's menu, Help and About (D-129) | Built 2026-12-04, awaiting Steve's use | Drawn with characters over the panes, in any terminal: a right click or leader `m`, leader `?`, About from the menu. Its section below; `try-me.md` section 16 |
 
@@ -4324,6 +4325,8 @@ The four left from "Turbo Ferret's fixes taken in" above:
   line outside the field; each fixed with its failing test (Turbo
   Ferret's "Review (2026-12-04, of 78 and 79)"). patter's tests pass on
   it unchanged; patter takes it by moving its pin once Steve pushes.
+  Taken in: Steve pushed, Turbo Ferret pinned at `4ea94b0` (patter
+  0.8.1), every patter test passing on it, the popups' goldens unchanged.
 - **N4, M-5, M-6 and M-8:** closed; they concern only Turbo Ferret's
   demo, which stays on upstream miniquad.
 

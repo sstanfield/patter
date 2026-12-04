@@ -53,7 +53,7 @@ what he has not pushed yet.
 Turbo Ferret's fixes and the mapped fonts, section 19 the leftovers and nvim's cursor, section 20 ligatures, section 21 the last of the lists). His reports come back as bug fixes; record each in
   `design/decisions.md` next to the decision it touches. He uses patter
   and pitter daily on the Mac.
-- **Versions:** patter 0.8.0, pitter 0.8.0 (each has its own; see "Rules").
+- **Versions:** patter 0.8.1, pitter 0.8.0 (each has its own; see "Rules").
 - **The last of the lists** (2026-12-04, D-151 to D-154, "The last of
   the lists" in `design/decisions.md`): Steve's word on what was left.
   The copy's OpenGL layer does nothing on misuse (D-151); a link opens

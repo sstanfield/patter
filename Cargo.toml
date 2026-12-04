@@ -34,8 +34,8 @@ patter-vt = { path = "crates/patter-vt", version = "0.1.0", default-features = f
 patter-font = { path = "crates/patter-font", version = "0.1.0", default-features = false }
 patter-render = { path = "crates/patter-render", version = "0.1.0", default-features = false }
 # Steve's UI toolkit (github.com/sstanfield/turbo-ferret), pinned; bump deliberately.
-turbo-ferret = { git = "https://github.com/sstanfield/turbo-ferret", rev = "8445c8f8ab39b436e7d587535ddaaa09ecab5918", default-features = false }
-turbo-ferret-ttf = { git = "https://github.com/sstanfield/turbo-ferret", rev = "8445c8f8ab39b436e7d587535ddaaa09ecab5918" }
+turbo-ferret = { git = "https://github.com/sstanfield/turbo-ferret", rev = "4ea94b028798406278c34f677b24c5d660cb13f1", default-features = false }
+turbo-ferret-ttf = { git = "https://github.com/sstanfield/turbo-ferret", rev = "4ea94b028798406278c34f677b24c5d660cb13f1" }
 
 [profile.release]
 debug = "line-tables-only"
