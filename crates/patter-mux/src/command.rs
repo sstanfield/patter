@@ -342,6 +342,27 @@ pub const CMD_BINDINGS: &[(&str, &str)] = &[
 /// The default leader.
 pub const DEFAULT_LEADER: &str = "ctrl+a";
 
+/// The most files a configuration's includes read, in all.
+const INCLUDES: usize = 64;
+
+/// The values each included file gave: section, key and value by file.
+/// Not compared (two configurations are equal by what they set).
+#[derive(Clone, Debug, Default)]
+pub struct Included(Vec<(PathBuf, String, String, Value)>);
+
+impl PartialEq for Included {
+    fn eq(&self, _: &Included) -> bool {
+        true
+    }
+}
+
+impl Included {
+    /// What `path` gave, in order.
+    fn of(&self, path: &Path) -> Vec<(String, String, Value)> {
+        self.0.iter().filter(|(p, ..)| p == path).map(|(_, s, k, v)| (s.clone(), k.clone(), v.clone())).collect()
+    }
+}
+
 /// A binding's keys with `leader` replaced; `None` if they do not parse.
 pub fn sequence(keys: &str, leader: &str) -> Option<Sequence> {
     let text: Vec<&str> = keys.split_whitespace().map(|k| if k == "leader" { leader } else { k }).collect();
@@ -356,6 +377,9 @@ pub struct Config {
     /// The file's lines that applied (a reload keeps their values for
     /// lines with problems).
     pub applied: patter_session::conf::Applied,
+    /// What each included file gave (a reload that cannot read one keeps
+    /// its values).
+    pub included: Included,
     /// Where the status row is.
     pub status: StatusPos,
     /// The program new panes run (default: the user's shell).
@@ -409,6 +433,7 @@ impl Default for Config {
         let mut c = Config {
             leader: DEFAULT_LEADER.to_string(),
             applied: Default::default(),
+            included: Default::default(),
             status: StatusPos::Bottom,
             shell: None,
             scrollback_lines: 10_000,
@@ -489,9 +514,10 @@ impl Config {
             }
         }
         cfg.bindings = cfg.default_bindings();
+        let mut reads = 0;
         for e in &entries {
             let r = if e.section.is_empty() && e.key == "include" {
-                cfg.include(&e.value, dir, 0, old)
+                cfg.include(&e.value, dir, 0, old, &mut reads)
             } else if e.section.is_empty() && e.key == "leader" {
                 Ok(())
             } else {
@@ -505,8 +531,6 @@ impl Config {
         (cfg, problems)
     }
 
-    /// Applies the files `v` names (a string or a list), relative to `dir`;
-    /// their problems come back as one message.
     /// Applies a line and records it; if it has a problem, the value `old`
     /// had for the key from its file applies instead (a reload).
     fn apply_or_keep(&mut self, section: &str, key: &str, v: &Value, old: Option<&Config>) -> Result<(), String> {
@@ -527,7 +551,19 @@ impl Config {
         }
     }
 
-    fn include(&mut self, v: &Value, dir: Option<&Path>, depth: usize, old: Option<&Config>) -> Result<(), String> {
+    /// Applies the files `v` names (a string or a list), relative to `dir`;
+    /// their problems come back as one message. At most [`INCLUDES`] files
+    /// are read in all (`reads` counts them):
+    /// a file that names itself a hundred times was read a million times
+    /// at a depth of four.
+    fn include(
+        &mut self,
+        v: &Value,
+        dir: Option<&Path>,
+        depth: usize,
+        old: Option<&Config>,
+        reads: &mut usize,
+    ) -> Result<(), String> {
         let names: Vec<String> = match v {
             Value::List(items) => items.iter().map(|i| want_str(i).map(str::to_string)).collect::<Result<_, _>>()?,
             v => vec![want_str(v)?.to_string()],
@@ -546,9 +582,26 @@ impl Config {
                 (None, Some(d)) => d.join(&name),
                 (None, None) => PathBuf::from(&name),
             };
+            if *reads >= INCLUDES {
+                msgs.push(format!("include: more than {INCLUDES} files in all; {} and after not read", path.display()));
+                break;
+            }
+            *reads += 1;
             let text = match patter_session::conf::read(&path) {
                 Ok(t) => t,
-                Err(e) => {
+                Err(mut e) => {
+                    // A reload keeps what the file gave, as it keeps a
+                    // main file that cannot be read.
+                    let gave = old.map(|o| o.included.of(&path)).unwrap_or_default();
+                    if !gave.is_empty() {
+                        for (s, k, v) in gave {
+                            if self.apply(&s, &k, &v).is_ok() {
+                                self.applied.record(&s, &k, &v);
+                                self.included.0.push((path.clone(), s, k, v));
+                            }
+                        }
+                        e.push_str(&patter_session::conf::KEPT.replace("value", "file's values"));
+                    }
                     msgs.push(format!("include: {e}"));
                     continue;
                 }
@@ -557,9 +610,15 @@ impl Config {
             let mut bad: Vec<String> = problems.iter().map(|p| format!("{}:{}: {}", p.line, p.col, p.msg)).collect();
             for e in &entries {
                 let r = match (e.section.as_str(), e.key.as_str()) {
-                    ("", "include") => self.include(&e.value, path.parent(), depth + 1, old),
+                    ("", "include") => self.include(&e.value, path.parent(), depth + 1, old, reads),
                     ("", "leader") => Err(String::from("`leader` must be in the main file")),
-                    (s, k) => self.apply_or_keep(s, k, &e.value, old),
+                    (s, k) => {
+                        let r = self.apply_or_keep(s, k, &e.value, old);
+                        if r.is_ok() {
+                            self.included.0.push((path.clone(), s.to_string(), k.to_string(), e.value.clone()));
+                        }
+                        r
+                    }
                 };
                 if let Err(m) = r {
                     bad.push(format!("{}:{}: {m}", e.line, e.col));
@@ -1210,5 +1269,75 @@ mod tests {
         let (_, p) = Config::from_file_text("include = []\n", Some(&dir));
         assert!(p.is_empty(), "{p:?}");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Review (2026-12-04). `include` reads whatever it names to its end,
+    /// on the server's one thread (at start and on every reload): a FIFO
+    /// nobody writes holds the reload, and with it every session, for good
+    /// (`/dev/zero` or `/dev/urandom` allocate until the server is killed).
+    /// Only a regular file should be read, and not without bound.
+    #[test]
+    fn an_include_that_never_ends_does_not_hold_the_server() {
+        let dir = std::env::temp_dir().join(format!("pitter-review-fifo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let fifo = dir.join("theme.conf");
+        assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let d = dir.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(Config::from_file_text("include = \"theme.conf\"\n", Some(&d)).1.len());
+        });
+        let done = rx.recv_timeout(std::time::Duration::from_secs(3));
+        if done.is_err() {
+            // Let the reader go (an end of file), then fail.
+            drop(std::fs::OpenOptions::new().write(true).open(&fifo));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(done.is_ok(), "reading the configuration waited for a FIFO's writer");
+    }
+
+    /// Review (2026-12-04). `include` stops at a depth of four, but each
+    /// level may name a file many times: a file of 1 KB that names itself
+    /// a hundred times is read a million times (100^3), with a problem
+    /// string of each nested in its includer's (some 100 MB), on the
+    /// server's thread, holding every session. Reading a configuration
+    /// must stay cheap whatever it says.
+    #[test]
+    fn includes_that_fan_out_stay_cheap() {
+        let dir = std::env::temp_dir().join(format!("pitter-review-fan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let names = vec!["\"a.conf\""; 100].join(", ");
+        std::fs::write(dir.join("a.conf"), format!("include = [{names}]\n")).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let d = dir.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(Config::from_file_text("include = \"a.conf\"\n", Some(&d)).1.len());
+        });
+        let done = rx.recv_timeout(std::time::Duration::from_secs(5));
+        assert!(done.is_ok(), "reading the configuration took more than 5 s");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Review (2026-12-04, D-135). A reload keeps the value in use for a
+    /// line with a problem, and a main file that cannot be read changes
+    /// nothing; but an included file (a theme) that cannot be read on a
+    /// reload sets every key it gave back to its default: the theme's
+    /// colors and settings are lost though nothing in the file changed.
+    #[test]
+    fn a_reload_keeps_what_an_unreadable_include_gave() {
+        let dir = std::env::temp_dir().join(format!("pitter-review-reinc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("theme.conf"), "status = \"top\"\n").unwrap();
+        let text = "include = \"theme.conf\"\n";
+        let (old, p) = Config::from_file_text(text, Some(&dir));
+        assert!(p.is_empty() && old.status == StatusPos::Top, "{p:?}");
+        std::fs::remove_file(dir.join("theme.conf")).unwrap();
+        let (cfg, p) = Config::reloaded(text, Some(&dir), Some(&old));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(p.len(), 1, "{p:?}");
+        assert_eq!(cfg.status, StatusPos::Top, "the include's value in use was dropped: {p:?}");
     }
 }

@@ -101,3 +101,20 @@ fn a_connection_that_never_says_hello_is_closed() {
     assert!(start.elapsed() < TIMEOUT, "before the read gave up");
     assert!(srv.cmd(&["ls"]).0, "the server goes on");
 }
+
+/// Review (2026-12-04). The hello deadline covers only a connection that
+/// says nothing: one that says hello as a command and never sends the
+/// command is kept for good (its thread and descriptor), and since the
+/// server stays up while any command connection is open, it outlives its
+/// last session too. pitter's client sends the command with its hello.
+#[test]
+fn a_command_connection_that_never_sends_its_command_is_closed() {
+    let srv = Server::new("nocommand");
+    assert!(srv.cmd(&["new", "-d", "-s", "s", "--", "sh"]).0);
+    let mut s = UnixStream::connect(&srv.socket).unwrap();
+    s.set_read_timeout(Some(TIMEOUT)).unwrap();
+    write_msg(&mut s, &Msg::Hello(hello(Kind::Command, "", Create::Never, (80, 24)))).unwrap();
+    let start = std::time::Instant::now();
+    assert_eq!(read_msg(&mut s).ok(), Some(None), "closed");
+    assert!(start.elapsed() < TIMEOUT, "before the read gave up");
+}

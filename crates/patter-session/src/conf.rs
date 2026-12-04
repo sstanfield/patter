@@ -412,11 +412,28 @@ fn paths_from(program: &str, home: Option<PathBuf>, xdg_config: Option<PathBuf>)
     v
 }
 
+/// The most a configuration file may hold (a few KB is usual).
+pub const MOST: u64 = 1 << 20;
+
 /// A configuration file's text. Not UTF-8 is a problem like any other
 /// (D-50): reported on stderr, and the file is read with the bad bytes
-/// replaced.
+/// replaced. Only a regular file, of at most [`MOST`] bytes: pitter reads
+/// its file (and what it includes) on the server's one thread, and a FIFO
+/// held the reload, and every session, until someone wrote to it;
+/// `/dev/zero` grew until the server was killed (the review of
+/// 2026-12-04).
 pub fn read(path: &Path) -> Result<String, String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    use std::io::Read;
+    let what = |e: std::io::Error| format!("{}: {e}", path.display());
+    let meta = std::fs::metadata(path).map_err(what)?;
+    if !meta.is_file() {
+        return Err(format!("{}: not a regular file", path.display()));
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path).map_err(what)?.take(MOST + 1).read_to_end(&mut bytes).map_err(what)?;
+    if bytes.len() as u64 > MOST {
+        return Err(format!("{}: bigger than {} KiB", path.display(), MOST / 1024));
+    }
     Ok(match String::from_utf8(bytes) {
         Ok(t) => t,
         Err(e) => {

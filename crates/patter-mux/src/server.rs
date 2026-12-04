@@ -553,7 +553,7 @@ impl Server {
         let mut next: Option<Instant> = None;
         let mut at = |t: Instant| next = Some(next.map_or(t, |n| n.min(t)));
         for c in self.clients.values() {
-            if c.state == State::New {
+            if matches!(c.state, State::New | State::Command) {
                 at(c.connected + HELLO_WAIT);
             }
             if let Some(t) = c.esc_at {
@@ -579,7 +579,10 @@ impl Server {
         let ids: Vec<ClientId> = self.clients.keys().copied().collect();
         for id in ids {
             let Some(c) = self.clients.get_mut(&id) else { continue };
-            if c.state == State::New && c.connected + HELLO_WAIT <= now {
+            // A hello, and a command's command, come at once from pitter's
+            // client: a peer that holds either back is closed (it held a
+            // thread, a descriptor, and the server past its last session).
+            if matches!(c.state, State::New | State::Command) && c.connected + HELLO_WAIT <= now {
                 self.close(id, None);
                 continue;
             }
@@ -811,7 +814,7 @@ impl Server {
             (None, Some(shell)) => PtyConfig::command(shell, std::iter::empty::<String>(), ws),
             (None, None) => PtyConfig::shell(ws),
         };
-        cfg.cwd = cwd.or_else(|| std::env::var_os("HOME").map(PathBuf::from));
+        cfg.cwd = cwd.or_else(patter_session::conf::home);
         let term = self.pane_term();
         cfg.env = vec![
             (String::from("TERM"), term.to_string()),
@@ -961,6 +964,20 @@ impl Server {
         }
     }
 
+    /// Pastes `text` into pane `pid`'s program, checked for it (D-79). A
+    /// paste ends copy mode, however it came (the outer terminal's, the
+    /// middle button, `paste-selection`): it is for the program, shown
+    /// live, and the keys after it (Enter) are the program's too.
+    fn paste(&mut self, pid: PaneId, text: &str) {
+        if self.panes.get(&pid).is_some_and(|e| e.copy.is_some()) {
+            self.leave_copy(pid);
+            if let Some((sid, _)) = self.model.find_pane(pid) {
+                self.mark_dirty(sid);
+            }
+        }
+        self.to_pane(pid, |m, out| encode_paste(text, m, true, out))
+    }
+
     fn input(&mut self, id: ClientId, bytes: &[u8]) {
         let Some(c) = self.clients.get_mut(&id) else { return };
         c.prompt = PROMPT_FRAMES;
@@ -1001,6 +1018,11 @@ impl Server {
                     return self.overlay_outcome(id, out);
                 }
                 Input::Key(_) | Input::Paste(_) => return,
+                // A button pressed before the menu opened (leader m while
+                // dragging) is let go where it was pressed: a program is
+                // not left with a button held, a selection is ended.
+                Input::Mouse(m)
+                    if m.kind == MouseEventKind::Release && (c.mouse_pane.is_some() || c.drag.is_some()) => {}
                 Input::Mouse(m) => {
                     let out = match c.overlay.as_mut() {
                         Some(Overlay::Menu(menu, _)) => menu.mouse(m),
@@ -1072,13 +1094,7 @@ impl Server {
             }
             // Checked again for the pane, bracketed or not (D-79). A paste
             // ends copy mode: it is for the program, shown live.
-            Input::Paste(b) => {
-                if self.panes.get(&pid).is_some_and(|e| e.copy.is_some()) {
-                    self.leave_copy(pid);
-                    self.mark_dirty(sid);
-                }
-                self.to_pane(pid, |m, out| encode_paste(&String::from_utf8_lossy(&b), m, true, out))
-            }
+            Input::Paste(b) => self.paste(pid, &String::from_utf8_lossy(&b)),
             Input::Focus(f) => self.to_pane(pid, |m, out| encode_focus(f, m, out)),
             Input::Reply(r) => {
                 // XTVERSION's answer: what the terminal is.
@@ -1315,6 +1331,9 @@ impl Server {
         if let Some(c) = self.clients.get_mut(&id) {
             menu.fit(c.cols, c.rows);
             c.overlay = Some(Overlay::Menu(menu, pane));
+            // A leader pressed before (leader m is one) is over: the key
+            // after the menu closes is not the rest of a sequence.
+            c.matcher.reset();
             c.drag = None;
             c.autoscroll = None;
             c.dirty = true;
@@ -1338,10 +1357,11 @@ impl Server {
                 };
                 c.dirty = true;
                 let State::Attached(sid) = c.state else { return };
-                // The pane it was opened on, if it is still in the session.
-                let pane = pane
-                    .filter(|p| self.model.find_pane(*p).is_some_and(|(s, _)| s == sid))
-                    .or_else(|| self.model.active(sid));
+                // The pane it was opened on, while it is in the session:
+                // never another (Close Pane closed the active pane when the
+                // menu's own had gone). The menu closes with its pane
+                // (`compose`); this is for a choice in the same turn.
+                let pane = pane.filter(|p| self.model.find_pane(*p).is_some_and(|(s, _)| s == sid));
                 if let Some(pane) = pane
                     && let Err(e) = self.run_command(Some(id), Target { sid, pane }, &cmd)
                     && let Some(c) = self.clients.get_mut(&id)
@@ -1365,7 +1385,7 @@ impl Server {
             socket: self.opts.socket.clone(),
             counts: (self.model.sessions.len(), windows, self.panes.len()),
             config: self.config_path.clone(),
-            home: std::env::var_os("HOME").map(PathBuf::from),
+            home: patter_session::conf::home(),
             leader: crate::help::leader(&self.cfg),
             term: self.pane_term(),
             size: c.map_or((0, 0), |c| (c.cols, c.rows)),
@@ -1455,7 +1475,7 @@ impl Server {
         }
         if out.paste_primary && !self.primary.is_empty() {
             let text = self.primary.clone();
-            self.to_pane(p, |m, o| encode_paste(&text, m, true, o));
+            self.paste(p, &text);
         }
         if out.selected {
             self.selected(id, p);
@@ -1893,7 +1913,7 @@ impl Server {
                     return Err(String::from("nothing selected to paste"));
                 }
                 let text = self.primary.clone();
-                self.to_pane(pane, |m, o| encode_paste(&text, m, true, o));
+                self.paste(pane, &text);
             }
             Command::Menu | Command::Help | Command::About => {
                 // On the terminal that asked, else the one the session is
@@ -1907,12 +1927,13 @@ impl Server {
                     return Ok(String::new());
                 }
                 let pager = if *cmd == Command::Help {
-                    let home = std::env::var_os("HOME").map(PathBuf::from);
+                    let home = patter_session::conf::home();
                     let lines = help_lines(&self.cfg, self.config_path.as_deref(), home.as_deref());
                     Pager::new(&format!("pitter {} help", self.opts.version), lines, true)
                 } else {
                     Pager::new("About pitter", about_lines(&self.about(id)), false)
                 };
+                let pager = pager.with_wheel(self.cfg.wheel_lines);
                 if let Some(c) = self.clients.get_mut(&id) {
                     c.overlay = Some(Overlay::Pager(pager));
                     c.dirty = true;
@@ -2111,6 +2132,13 @@ impl Server {
         // open, searching what could not be seen).
         if c.find.as_ref().is_some_and(|f| !placed.panes.iter().any(|(p, _)| *p == f.pane)) {
             c.find = None;
+        }
+        // So does the menu whose pane is gone: what it offered was for that
+        // pane.
+        if let Some(Overlay::Menu(_, p)) = &c.overlay
+            && !self.panes.contains_key(p)
+        {
+            c.overlay = None;
         }
         c.frame.clear();
         for (pid, r) in &placed.panes {

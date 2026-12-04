@@ -95,6 +95,23 @@ fn a_right_click_opens_the_menu_and_a_click_runs_an_entry() {
 /// `leader m` opens the menu in the middle; the arrows move over what can
 /// be done, the selection in the status row's colours; Enter runs it;
 /// Escape closes the menu with nothing done.
+/// The review of 2026-12-04: a leader pressed before the menu opened (here
+/// before a right click) stayed pending after it closed, so the first key
+/// typed then finished a leader sequence (`x` would close the pane).
+#[test]
+fn a_leader_pending_when_the_menu_opens_is_over_when_it_closes() {
+    let (_srv, mut t) = start("menuleader");
+    t.send(b"\x01");
+    t.settle(Duration::from_millis(100));
+    t.send(b"\x1b[<2;5;2M\x1b[<2;5;2m");
+    wait_until(&mut t, "the menu", menu_open);
+    t.send(b"\x1b");
+    wait_until(&mut t, "the menu closed", |t| !menu_open(t));
+    t.send(b"echo leaderless\r");
+    wait_until(&mut t, "the shell's answer", |t| t.text().contains("\nleaderless"));
+    assert!(t.text().contains("echo leaderless"), "the first key went to a leader sequence:\n{}", t.text());
+}
+
 #[test]
 fn the_menu_from_the_keyboard() {
     let (_srv, mut t) = start("menukeys");
@@ -245,4 +262,100 @@ fn the_menu_in_a_small_terminal() {
     assert_eq!(got[8], "│ About pitter         │", "{}", t.text());
     t.send(b"\r");
     wait_until(&mut t, "About", |t| t.text().contains("┌ About pitter"));
+}
+
+/// Review (2026-12-04, pitter's menu). A mouse report's column comes from
+/// the outer terminal and goes up to 65535 (`\e[<35;65536;4M`). With the
+/// menu open it reaches `Menu::item_at`, which adds one to it in `u16`:
+/// with overflow checks (the debug build these tests run, `cargo run -p
+/// pitter`) the server's one thread panics and every session ends.
+#[test]
+fn a_mouse_report_at_the_last_column_with_the_menu_open() {
+    let (srv, mut t) = start("menufar");
+    t.send(b"\x01m");
+    wait_until(&mut t, "the menu", menu_open);
+    // The pointer moved (35: motion, no button) to column 65536, row 4.
+    t.send(b"\x1b[<35;65536;4M");
+    t.settle(Duration::from_millis(300));
+    let (ok, ls) = srv.cmd(&["ls"]);
+    assert!(ok && ls.contains("m: 1 window"), "the server is gone: {ls}");
+}
+
+/// Review (2026-12-04, pitter's menu). The menu is opened on a pane by a
+/// right click; that pane closes while the menu is open (its program
+/// ended; here a command from a shell); Close Pane is then chosen. It
+/// closed the pane that is active now instead, one the user never chose:
+/// here the session's last pane, ending the session. An entry for a pane
+/// that is gone must not act on another one.
+#[test]
+fn close_pane_from_the_menu_never_closes_another_pane() {
+    let (srv, mut t) = start("menustale");
+    // Two panes side by side: %0 left, %1 right (active).
+    t.send(b"\x01%");
+    t.wait_for_row(0, &format!("{:<30}│$", "$"));
+    // A right click on the left pane, %0: the menu acts on it.
+    t.send(b"\x1b[<2;5;2M\x1b[<2;5;2m");
+    wait_until(&mut t, "the menu", menu_open);
+    // %0 goes away while the menu is open.
+    assert!(srv.cmd(&["close-pane", "-t", "%0"]).0);
+    let (_, ls) = srv.cmd(&["list-panes", "-t", "m"]);
+    assert_eq!(ls.lines().count(), 1, "one pane left: {ls}");
+    assert!(menu_open(&t), "still open:\n{}", t.text());
+    // Close Pane: its row is the 12th (1-based) of the menu at row 2.
+    t.send(b"\x1b[<0;12;12M\x1b[<0;12;12m");
+    t.settle(Duration::from_millis(500));
+    let (ok, ls) = srv.cmd(&["ls"]);
+    assert!(ok && ls.contains("m: 1 window"), "the other pane was closed, and the session with it: {ls}");
+}
+
+/// Review (2026-12-04, pitter's menu). A program with the mouse is told
+/// of a press; the menu is opened from the keyboard (leader m) while the
+/// button is still down; the release comes while the menu is open and the
+/// menu takes it. The program is never told the button went up (the
+/// fourth review fixed the same for the status row: "a program never told
+/// of the release"); it is left dragging.
+#[test]
+fn a_release_under_the_menu_still_reaches_the_program_that_had_the_press() {
+    let (_srv, mut t) = start("menurel");
+    t.send(b"clear; printf '\\033[?1002h\\033[?1006hRE''ADY\\n'; stty raw -echo; head -c 18 | od -An -c; stty sane\r");
+    t.wait_for("READY");
+    t.settle(Duration::from_millis(300)); // `stty` has run
+    let squeezed = |t: &Tty| t.text().split_whitespace().collect::<String>();
+    // Pressed in the pane: the program's.
+    t.send(b"\x1b[<0;5;3M");
+    t.settle(Duration::from_millis(200));
+    // The menu from the keys, the button still down; let go; Escape.
+    t.send(b"\x01m");
+    wait_until(&mut t, "the menu", menu_open);
+    t.send(b"\x1b[<0;5;3m");
+    t.settle(Duration::from_millis(200));
+    t.send(b"\x1b");
+    wait_until(&mut t, "closed", |t| !menu_open(t));
+    // The program read the press and the release (18 bytes).
+    wait_until(&mut t, "the release to the program", |t| squeezed(t).contains("033[<0;5;3m"));
+}
+
+/// Review (2026-12-04, pitter's menu). The menu opened from the status
+/// row of a tall terminal (row 30), then the terminal made 10 rows high
+/// while it is open: it is placed above row 30, below the last row, and
+/// not drawn at all, while it still takes every key (typing goes
+/// nowhere, with nothing on the screen to say why).
+#[test]
+fn the_menu_stays_on_screen_when_the_terminal_shrinks() {
+    let (_srv, mut t) = start("menushrink");
+    t.send(b"\x1b[<2;3;30M\x1b[<2;3;30m");
+    wait_until(&mut t, "the menu", menu_open);
+    t.term.resize(patter_vt::GridSize::new(60, 10));
+    t.pty.resize(patter_pty::WinSize::new(60, 10)).unwrap();
+    // Drawn again inside the 10 rows (over the status row: the menu is as
+    // tall as the terminal now), its bottom edge on the last row.
+    wait_until(&mut t, "the menu inside 10 rows", |t| {
+        menu_open(t) && rows(&t.text()).get(9).is_some_and(|r| r.contains("└ leader"))
+    });
+    // And it is the menu that takes the keys: Escape closes it, and then
+    // the shell has them.
+    t.send(b"\x1b");
+    wait_until(&mut t, "the menu closed", |t| !menu_open(t));
+    t.send(b"echo typed\r");
+    wait_until(&mut t, "the shell's echo", |t| t.text().contains("typed"));
 }

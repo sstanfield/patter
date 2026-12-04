@@ -118,9 +118,12 @@ impl Menu {
         let (x, y) = match self.at {
             Some((px, py)) => {
                 let x = px.min(cols - w);
+                // A pointer row the terminal no longer has (it was made
+                // shorter while the menu was open) is its last.
+                let py = py.min(rows.saturating_sub(1));
                 // Below the pointer if it fits, else above it, else as low
                 // as it goes.
-                let y = if py + h <= rows {
+                let y = if u32::from(py) + u32::from(h) <= u32::from(rows) {
                     py
                 } else if py + 1 >= h {
                     py + 1 - h
@@ -142,7 +145,10 @@ impl Menu {
     /// The item at a cell, if one is shown there.
     fn item_at(&self, col: u16, row: u16) -> Option<usize> {
         let r = self.rect;
-        if r.w < 3 || col <= r.x || col + 1 >= r.x + r.w || row <= r.y || row + 1 >= r.y + r.h {
+        // In `u32`: a mouse report's cell may be the last a `u16` holds.
+        let (c, w, x) = (u32::from(col), u32::from(r.w), u32::from(r.x));
+        let (rw, y, h) = (u32::from(row), u32::from(r.y), u32::from(r.h));
+        if r.w < 3 || c <= x || c + 1 >= x + w || rw <= y || rw + 1 >= y + h {
             return None;
         }
         let i = self.top + usize::from(row - r.y - 1);
@@ -412,16 +418,23 @@ pub struct Pager {
     top: usize,
     /// Where it was drawn last.
     rect: Rect,
+    /// Lines a notch of the wheel scrolls (`wheel_lines`).
+    wheel: usize,
 }
-
-/// Lines the wheel scrolls (patter's).
-const WHEEL: usize = 3;
 
 impl Pager {
     /// `lines` under `title`; the whole terminal or a box.
     pub fn new(title: &str, lines: Vec<Line>, full: bool) -> Pager {
         let shown = lines.clone();
-        Pager { title: title.to_string(), lines, shown, full, top: 0, rect: Rect { x: 0, y: 0, w: 0, h: 0 } }
+        let rect = Rect { x: 0, y: 0, w: 0, h: 0 };
+        Pager { title: title.to_string(), lines, shown, full, top: 0, rect, wheel: 3 }
+    }
+
+    /// Lines a notch of the wheel scrolls, as `wheel_lines` says (3
+    /// unless set; it was always 3).
+    pub fn with_wheel(mut self, lines: usize) -> Pager {
+        self.wheel = lines.max(1);
+        self
     }
 
     /// The first line shown.
@@ -485,8 +498,8 @@ impl Pager {
     /// in a box that holds all its text, a press anywhere).
     pub fn mouse(&mut self, m: &MouseEvent) -> Outcome {
         match (m.kind, m.button) {
-            (MouseEventKind::Press, MouseButton::WheelUp) => self.scroll_to(self.top.saturating_sub(WHEEL)),
-            (MouseEventKind::Press, MouseButton::WheelDown) => self.scroll_to(self.top + WHEEL),
+            (MouseEventKind::Press, MouseButton::WheelUp) => self.scroll_to(self.top.saturating_sub(self.wheel)),
+            (MouseEventKind::Press, MouseButton::WheelDown) => self.scroll_to(self.top.saturating_add(self.wheel)),
             (MouseEventKind::Press, MouseButton::Left | MouseButton::Right | MouseButton::Middle)
                 if !self.full && (!self.rect.contains(m.col, m.row) || self.fits()) =>
             {
@@ -745,8 +758,61 @@ mod tests {
         assert_eq!(m.mouse(&mouse(Release, Left, 6, 6)), Outcome::Run(Command::SplitRight));
     }
 
+    /// Review (2026-12-04, pitter's menu). A menu opened at the pointer low
+    /// in a tall terminal, then the terminal made shorter (a resize while it
+    /// is open): `place` puts it above a pointer row that is no longer in
+    /// the terminal (`py + 1 - h`), so the whole box is drawn below the
+    /// last row: nothing of it shows, yet it still takes every key and the
+    /// mouse. It must stay inside the terminal.
+    #[test]
+    fn a_menu_open_low_stays_inside_a_terminal_made_shorter() {
+        let mut m = Menu::new("pitter", "", items(), Some((3, 25)));
+        let mut f = Frame::new(40, 30);
+        m.draw(&mut f, &Colors::default());
+        assert!(text(&f).iter().any(|r| r.contains("┌ pitter")));
+        // Resized to 10 rows while open.
+        let mut f = Frame::new(40, 10);
+        m.draw(&mut f, &Colors::default());
+        assert!(m.rect.y + m.rect.h <= 10, "placed below the terminal: {:?}", m.rect);
+        assert!(text(&f).iter().any(|r| r.contains("┌ pitter")), "not drawn: {:?}", text(&f));
+    }
+
+    /// Review (2026-12-04, pitter's menu). A mouse report's column or row
+    /// comes from the outer terminal, up to 65535 (`\e[<0;65536;4M`):
+    /// `item_at` adds one to it in `u16` (`col + 1`, `row + 1`). With
+    /// overflow checks (debug builds, `cargo run -p pitter`) that panics
+    /// the server's one thread, ending every session; without them it
+    /// wraps to 0 and a press far right of the box counts as inside it,
+    /// running the entry on that row instead of closing the menu.
+    #[test]
+    fn a_press_at_the_last_column_closes_the_menu() {
+        let mut f = Frame::new(40, 12);
+        let mut m = Menu::new("pitter", "", items(), Some((3, 2)));
+        m.draw(&mut f, &Colors::default());
+        // Row 4 is Find… (enabled): far to the right of it.
+        let out = m.mouse(&mouse(MouseEventKind::Press, MouseButton::Left, u16::MAX, 4));
+        assert_eq!(out, Outcome::Close);
+        let mut m = Menu::new("pitter", "", items(), Some((3, 2)));
+        m.draw(&mut f, &Colors::default());
+        let out = m.mouse(&mouse(MouseEventKind::Motion, MouseButton::None, 6, u16::MAX));
+        assert_eq!(out, Outcome::Nothing);
+    }
+
     fn lines(n: usize) -> Vec<Line> {
         (1..=n).map(|i| Line::text(format!("line {i}"))).collect()
+    }
+
+    /// The review of 2026-12-04: the wheel in the Help and About scrolled
+    /// 3 lines whatever `wheel_lines` said (patter's own follow it).
+    #[test]
+    fn the_pagers_wheel_follows_wheel_lines() {
+        let mut f = Frame::new(50, 10);
+        let mut p = Pager::new("Help", lines(30), true).with_wheel(5);
+        p.draw(&mut f, &Colors::default());
+        p.mouse(&mouse(MouseEventKind::Press, MouseButton::WheelDown, 5, 5));
+        assert_eq!(p.top(), 5);
+        p.mouse(&mouse(MouseEventKind::Press, MouseButton::WheelUp, 5, 5));
+        assert_eq!(p.top(), 0);
     }
 
     /// The Help fills the terminal and scrolls; the footer says where.

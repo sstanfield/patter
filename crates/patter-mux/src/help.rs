@@ -42,13 +42,17 @@ pub fn sequence_label(s: &Sequence) -> String {
 /// same keys wins, and a single key bound to `none` is not bound.
 pub fn keys_of(cfg: &Config, cmd: &Command) -> Vec<Sequence> {
     let lead = Chord::parse(&cfg.leader);
+    // From the last binding back: the first seen of each keys is the one
+    // that counts (linear: the menu and the Help ask for some seventy
+    // commands, and a configuration may bind thousands of keys).
+    let mut seen: std::collections::HashSet<&Sequence> = std::collections::HashSet::new();
     let mut found: Vec<&Sequence> = Vec::new();
-    for (i, (seq, c)) in cfg.bindings.iter().enumerate() {
-        let later = cfg.bindings[i + 1..].iter().any(|(s, _)| s == seq);
-        if c == cmd && !later && !found.contains(&seq) {
+    for (seq, c) in cfg.bindings.iter().rev() {
+        if seen.insert(seq) && c == cmd {
             found.push(seq);
         }
     }
+    found.reverse();
     let leads = |s: &Sequence| s.0.len() > 1 && lead.as_ref() == s.0.first();
     let mut keys: Vec<Sequence> = found.iter().filter(|s| leads(s)).map(|s| (*s).clone()).collect();
     keys.extend(found.iter().filter(|s| !leads(s) && !s.0.iter().any(|c| c.mods.logo)).map(|s| (*s).clone()));
@@ -320,8 +324,10 @@ fn group_keys(cfg: &Config, cmds: &[Command]) -> Option<String> {
     (!firsts.is_empty()).then(|| firsts.join(", "))
 }
 
-/// `path` with the home directory written `~`.
+/// `path` with the home directory written `~`: only a home that is
+/// absolute and not the root (`HOME=/` would make every path `~/…`).
 fn tilde(path: &Path, home: Option<&Path>) -> String {
+    let home = home.filter(|h| h.is_absolute() && h.parent().is_some());
     match home.and_then(|h| path.strip_prefix(h).ok()) {
         Some(rest) => format!("~/{}", rest.display()),
         None => path.display().to_string(),
@@ -422,6 +428,37 @@ mod tests {
         })
     }
 
+    /// The review of 2026-12-04: the keys of a command were found by
+    /// looking, for each binding, at every binding after it: with a few
+    /// thousand bindings (a generated configuration) the menu and the Help
+    /// held the server's one thread for many seconds as they opened.
+    #[test]
+    fn keys_are_found_in_linear_time() {
+        let mut cfg = Config::default();
+        // Distinct keys (three letters each), so no search ends early.
+        let letters: Vec<char> = ('a'..='z').collect();
+        for &a in &letters {
+            for &b in &letters {
+                for &c in &letters {
+                    let seq = Sequence::parse(&format!("ctrl+b {a} {b} {c}")).unwrap();
+                    cfg.bindings.push((seq, Command::None));
+                }
+            }
+        }
+        let start = std::time::Instant::now();
+        for _ in 0..10 {
+            keys_of(&cfg, &Command::SplitRight);
+        }
+        assert!(start.elapsed() < std::time::Duration::from_secs(2), "took {:?}", start.elapsed());
+        // And still the right keys: the default leader's, and a later
+        // binding of the same keys wins.
+        assert_eq!(first_key(&cfg, &Command::SplitRight), "Ctrl+A %");
+        let pct = keys_of(&cfg, &Command::SplitRight)[0].clone();
+        cfg.bindings.push((pct, Command::SplitDown));
+        assert_eq!(first_key(&cfg, &Command::SplitRight), "Ctrl+A |", "% is Split Down's now");
+        assert!(keys_of(&cfg, &Command::SplitDown).iter().any(|k| sequence_label(k) == "Ctrl+A %"));
+    }
+
     /// The menu shows each entry's leader key (as typed: `x`, not `X`),
     /// greys what cannot be done, and follows the bindings.
     #[test]
@@ -498,6 +535,18 @@ mod tests {
         assert_eq!(line(&lines, "About pitter"), Some("F1"));
         assert_eq!(line(&lines, "This help"), None);
         assert_eq!(lines[2].text, "Configuration: none: the defaults");
+    }
+
+    /// Review (2026-12-04). The server passes `HOME` as it is (not
+    /// `conf::home`, D-136's absolute directories): an empty `HOME` (or a
+    /// relative one) makes every path `~` and the path again (`~//tmp/…`),
+    /// and `HOME=/` (a service's) shows `/tmp/pitter-0/default` as
+    /// `~/tmp/pitter-0/default`, a file that is not there.
+    #[test]
+    fn a_home_that_is_empty_or_the_root_is_not_written_as_tilde() {
+        let socket = Path::new("/tmp/pitter-0/default");
+        assert_eq!(tilde(socket, Some(Path::new(""))), "/tmp/pitter-0/default");
+        assert_eq!(tilde(socket, Some(Path::new("/"))), "/tmp/pitter-0/default");
     }
 
     /// About: the version first, then the server and this terminal.

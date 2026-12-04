@@ -78,6 +78,29 @@ fn the_history() {
     t.wait_screen(&["29", "30", "$ echo ok", "ok", "$", "[h] 1:sh*"]);
 }
 
+/// Review (2026-12-04). D-133: a paste ends copy mode ("it is for the
+/// program, shown live"). Pasting pitter's selection does not: the new
+/// `paste_selection` (the menu's Paste Selection, a binding, a command)
+/// and the middle click type it into the program with copy mode still on
+/// (the keys that follow, Enter to run what was pasted, are copy mode's).
+#[test]
+fn pasting_the_selection_ends_copy_mode() {
+    let srv = Server::with_config("cpastesel", SH);
+    let mut t = srv.tty(&["new", "-s", "c"], (40, 8));
+    t.wait_for("[c] 1:sh*");
+    t.send(b"clear; echo hello\r");
+    t.wait_for_row(1, "$");
+    // A double click on hello: pitter's selection.
+    t.send(b"\x1b[<0;2;1M\x1b[<0;2;1m\x1b[<0;2;1M\x1b[<0;2;1m");
+    wait_until(&mut t, "the selection", |t| clips(t).iter().any(|c| c == "hello"));
+    t.send(b"\x01[");
+    t.wait_for_row(0, &format!("{:<35}[0/0]", "hello"));
+    assert!(srv.cmd(&["paste_selection", "-t", "c"]).0);
+    wait_until(&mut t, "copy mode ended and the paste shown", |t| {
+        !t.text().contains("[0/0]") && rows(&t.text()).get(1).is_some_and(|r| r == "$ hello")
+    });
+}
+
 /// Fourth review's Later list: in copy mode on the alternate screen the
 /// wheel went to the program as arrows (under the copy cursor) and a
 /// paste was typed into it with copy mode still on. Now the wheel is copy
