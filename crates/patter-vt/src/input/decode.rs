@@ -368,6 +368,11 @@ impl Decoder {
                             if d.paste.is_some() {
                                 self.paste = d.paste;
                             }
+                            // And a sequence too long, dropped whole: its
+                            // tail, in the next read, is not typing (it was
+                            // typed into the pane, the review of 2026-12-04).
+                            self.skipping |= d.skipping;
+                            self.discarding |= d.discarding;
                             Step::Used(1 + n)
                         }
                     }

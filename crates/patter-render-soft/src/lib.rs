@@ -161,16 +161,18 @@ impl Renderer for SoftRenderer {
         let bpp = page.format.bytes();
         let size = page.size as usize;
         let row = u.w as usize * bpp;
-        // Data that is not the region's size is not written (it panicked);
-        // the GPU renderers do the same.
-        if u.data.len() != row * u.h as usize {
+        // Data that is not the region's size is not written (it panicked),
+        // nor a region past the page's edge (it was written in part, where
+        // Metal and OpenGL write none: the review of 2026-12-04); the GPU
+        // renderers do the same.
+        if u.data.len() != row * u.h as usize
+            || u.x as usize + u.w as usize > size
+            || u.y as usize + u.h as usize > size
+        {
             return;
         }
         for r in 0..u.h as usize {
             let y = u.y as usize + r;
-            if y >= size || u.x as usize + u.w as usize > size {
-                break;
-            }
             let dst = (y * size + u.x as usize) * bpp;
             page.data[dst..dst + row].copy_from_slice(&u.data[r * row..(r + 1) * row]);
         }

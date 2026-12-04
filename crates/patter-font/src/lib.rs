@@ -498,6 +498,8 @@ pub struct Fonts {
     /// spaces beside it): what each character's cell draws, `None` if
     /// nothing changes.
     words: BTreeMap<String, Option<alloc::boxed::Box<[Shaped]>>>,
+    /// About what `words` holds, in bytes (emptied past [`WORDS_BYTES`]).
+    words_bytes: usize,
     /// The key being looked up (a lookup allocates nothing).
     word_key: String,
     /// Whether an ASCII character takes part in ligatures, by style.
@@ -569,6 +571,7 @@ impl Fonts {
             id: NEXT_ID.fetch_add(1, core::sync::atomic::Ordering::Relaxed),
             shapers: Vec::new(),
             words: BTreeMap::new(),
+            words_bytes: 0,
             word_key: String::new(),
             ligature_ascii: [[None; 128]; 4],
         }
@@ -752,9 +755,13 @@ impl Fonts {
             };
         }
         let found = self.shape_word(word, style, space_before, space_after);
-        if self.words.len() >= CACHE_CAP {
+        // An entry's bytes: its key, its cells, the map's own share.
+        let bytes = self.word_key.len() + found.as_ref().map_or(0, |c| core::mem::size_of_val(&**c)) + 64;
+        if self.words.len() >= CACHE_CAP || self.words_bytes + bytes > WORDS_BYTES {
             self.words.clear();
+            self.words_bytes = 0;
         }
+        self.words_bytes += bytes;
         let changed = found.is_some();
         if let Some(cells) = &found {
             out.extend_from_slice(cells);
@@ -1192,6 +1199,12 @@ impl Fonts {
 /// Entries a glyph cache holds before it is thinned out (`glyph_cluster`,
 /// `glyph_uncached`, `remember_resolved`).
 const CACHE_CAP: usize = 16 * 1024;
+
+/// What the ligature word cache may hold, in bytes: words are as long as
+/// a row (up to [`MAX_WORD`]), and output chooses them (minified code: a
+/// row a word, none alike). Counted by entries alone it held 25 to 42 MB
+/// (the review of 2026-12-04); a screen of code's words is some 100 KB.
+const WORDS_BYTES: usize = 4 << 20;
 
 /// The slot of a cluster's glyph for a style and a span (1 or 2) in
 /// `Fonts::clusters`.

@@ -206,6 +206,25 @@ impl Screen {
                 self.cells.relocate(l);
             }
         }
+        // And every row (the scrollback's too) of a chunk that is mostly
+        // dead cells: one row kept a whole chunk alive (the store's docs).
+        let keep = self.lines.iter().take(sb).find(|l| l.cap > 0).map(|l| l.chunk);
+        let sparse = self.cells.sparse(keep);
+        if !sparse.is_empty() {
+            for l in self.lines.iter_mut() {
+                if l.cap > 0 && sparse.get(l.chunk as usize) == Some(&true) {
+                    self.cells.relocate(l);
+                }
+            }
+        }
+    }
+
+    /// What [`check_pins`](Self::check_pins) does, for the end of a batch
+    /// of output: a screen that does not scroll never got there, and its
+    /// rows each kept an old chunk (the review of 2026-12-04).
+    #[inline]
+    pub(crate) fn settle(&mut self) {
+        self.check_pins();
     }
 
     /// Forgets the scrollback.

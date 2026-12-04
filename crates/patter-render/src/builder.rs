@@ -130,10 +130,12 @@ struct Key {
 
 #[derive(Clone, Debug, Default)]
 struct RowCache {
-    /// The row, its contents' sequence number, and the cursor's column if
-    /// it is on the row and ligatures are drawn (the word under it is
-    /// drawn plain), else `u16::MAX`.
-    key: Option<(RowId, u32, u16)>,
+    /// The row, its contents' sequence number, the cursor's column if it
+    /// is on the row and ligatures are drawn (the word under it is drawn
+    /// plain), else `u16::MAX`, and the columns an overlay covers on the
+    /// row when ligatures are drawn (a word it cuts is drawn plain), else
+    /// `(0, 0)`.
+    key: Option<(RowId, u32, u16, (u16, u16))>,
     bg: Vec<BgInstance>,
     /// Positions with y relative to the row's top.
     glyphs: Vec<GlyphInstance>,
@@ -364,7 +366,7 @@ impl FrameBuilder {
             let mut prev = core::mem::take(&mut self.rows);
             let sc = &mut self.scratch;
             sc.by_id.clear();
-            sc.by_id.extend(prev.iter().enumerate().filter_map(|(j, c)| c.key.map(|(id, _, _)| (id, j))));
+            sc.by_id.extend(prev.iter().enumerate().filter_map(|(j, c)| c.key.map(|(id, ..)| (id, j))));
             sc.by_id.sort_unstable();
             sc.taken.clear();
             sc.taken.resize(prev.len(), false);
@@ -407,6 +409,22 @@ impl FrameBuilder {
             // The cursor's display row and column, when ligatures are drawn.
             let c = term.cursor();
             let cursor_at = (opts.ligatures && c.visible).then(|| (c.row + term.display_offset(), c.col));
+            // What the status line and composed text will cover, when
+            // ligatures are drawn: a word they cut is drawn plain, so its
+            // cells outside stay drawn (a ligature is one glyph over all its
+            // cells; the review of 2026-12-04).
+            let mut cuts: [Option<(usize, usize, usize)>; 2] = [None; 2];
+            if opts.ligatures {
+                cuts[0] = overlays
+                    .status
+                    .and_then(|st| status_layout(term, st, vis_cols, vis_lines))
+                    .map(|l| (l.drow, 0, l.end));
+                cuts[1] = overlays
+                    .preedit
+                    .filter(|t| !t.is_empty())
+                    .and_then(|t| preedit_layout(term, t, vis_cols, vis_lines))
+                    .map(|l| (l.drow, l.col0, l.col0 + l.total));
+            }
             for i in 0..vis_lines {
                 let row = term.display_row(i);
                 let cache = &mut self.rows[i];
@@ -416,11 +434,23 @@ impl FrameBuilder {
                     .filter(|&(r, _)| r == i)
                     .map(|(_, col)| col)
                     .filter(|&col| ligature_cell(fonts, row, &row.cell(col)).is_some());
-                let rk =
-                    Some((row.id(), row.seq(), cursor_col.map_or(u16::MAX, |c| c.min(u16::MAX as usize - 1) as u16)));
+                // (Both on one row: the composition is at the cursor, the
+                // status line at the row's start; one span over both.)
+                let cut = cuts.iter().flatten().filter(|&&(r, ..)| r == i).fold(None, |acc, &(_, a, b)| match acc {
+                    None => Some((a, b)),
+                    Some((x, y)) => Some((a.min(x), b.max(y))),
+                });
+                let cut_key =
+                    cut.map_or((0, 0), |(a, b)| (a.min(u16::MAX as usize) as u16, b.min(u16::MAX as usize) as u16));
+                let rk = Some((
+                    row.id(),
+                    row.seq(),
+                    cursor_col.map_or(u16::MAX, |c| c.min(u16::MAX as usize - 1) as u16),
+                    cut_key,
+                ));
                 if cache.key != rk {
                     if opts.ligatures {
-                        shape_row(&mut self.scratch, row, vis_cols, fonts, cursor_col);
+                        shape_row(&mut self.scratch, row, vis_cols, fonts, cursor_col, cut);
                     } else {
                         self.scratch.shaped.clear();
                     }
@@ -703,17 +733,9 @@ impl FrameBuilder {
         cols: usize,
         lines: usize,
     ) -> bool {
-        let c = term.cursor();
-        let drow = c.row + term.display_offset();
-        if drow >= lines || c.col >= cols || cols == 0 {
+        let Some(PreeditLayout { clusters, total, drow, col0 }) = preedit_layout(term, text, cols, lines) else {
             return false;
-        }
-        // Grapheme clusters and their widths, as many as fit in a row.
-        let (clusters, total, _) = clusters_that_fit(text, cols, term.ambiguous_wide());
-        if total == 0 {
-            return false; // not even one character fits: the cursor stays
-        }
-        let col0 = c.col.min(cols - total);
+        };
         let pad = self.opts.padding;
         let y = (pad.top + drow as u32 * m.height) as i16;
         // The row's own text and decorations under it go: the composition
@@ -797,29 +819,7 @@ impl FrameBuilder {
         cols: usize,
         lines: usize,
     ) -> Option<(usize, usize)> {
-        // A blank cell on each side, where the row has room for them.
-        let margin = if cols >= 4 { 1 } else { 0 };
-        let room = cols.checked_sub(2 * margin).filter(|r| *r > 0 && lines > 0)?;
-        let ambiguous = term.ambiguous_wide();
-        let (mut clusters, mut total, cut) = clusters_that_fit(status.text, room, ambiguous);
-        if cut {
-            // Room for the mark that says there is more.
-            while total + 1 > room {
-                let Some((_, w)) = clusters.pop() else { break };
-                total -= w;
-            }
-            clusters.push(("…", 1));
-            total += 1;
-        }
-        if total == 0 {
-            return None;
-        }
-        let drow = if status.top { 0 } else { lines - 1 };
-        let mut end = total + 2 * margin;
-        // Not through the middle of a wide character: its second half goes too.
-        if end < cols && term.display_row(drow).cell(end).is_spacer() {
-            end += 1;
-        }
+        let StatusLayout { clusters, margin, drow, end } = status_layout(term, status, cols, lines)?;
         let pad = self.opts.padding;
         let x0 = pad.left as i32;
         self.clear_cells(drow, x0, x0 + (end as u32 * m.width) as i32, true);
@@ -834,6 +834,74 @@ impl FrameBuilder {
         self.push_text(fonts, &clusters, margin, drow, ctx.default_bg, m);
         Some((drow, end))
     }
+}
+
+/// Where the status line goes and what it draws.
+struct StatusLayout<'t> {
+    /// Its grapheme clusters with their widths.
+    clusters: Vec<(&'t str, usize)>,
+    /// The blank cells before its text.
+    margin: usize,
+    drow: usize,
+    /// The column where it ends (it starts at 0).
+    end: usize,
+}
+
+/// The status line's layout (see [`StatusLine`]), or `None` if nothing is
+/// drawn.
+fn status_layout<'t>(term: &Terminal, status: StatusLine<'t>, cols: usize, lines: usize) -> Option<StatusLayout<'t>> {
+    // A blank cell on each side, where the row has room for them.
+    let margin = if cols >= 4 { 1 } else { 0 };
+    let room = cols.checked_sub(2 * margin).filter(|r| *r > 0 && lines > 0)?;
+    let ambiguous = term.ambiguous_wide();
+    let (mut clusters, mut total, cut) = clusters_that_fit(status.text, room, ambiguous);
+    if cut {
+        // Room for the mark that says there is more.
+        while total + 1 > room {
+            let Some((_, w)) = clusters.pop() else { break };
+            total -= w;
+        }
+        clusters.push(("…", 1));
+        total += 1;
+    }
+    if total == 0 {
+        return None;
+    }
+    let drow = if status.top { 0 } else { lines - 1 };
+    let mut end = total + 2 * margin;
+    // Not through the middle of a wide character: its second half goes too.
+    if end < cols && term.display_row(drow).cell(end).is_spacer() {
+        end += 1;
+    }
+    Some(StatusLayout { clusters, margin, drow, end })
+}
+
+/// Where composed text goes and what it draws.
+struct PreeditLayout<'t> {
+    clusters: Vec<(&'t str, usize)>,
+    /// Its width in cells.
+    total: usize,
+    drow: usize,
+    /// Its first column: the cursor's, or left of it where it would not fit.
+    col0: usize,
+}
+
+/// The layout of input method text at the cursor (see
+/// [`Overlays::preedit`]), or `None` if it is not drawn (the cursor is off
+/// screen, or not one character fits).
+fn preedit_layout<'t>(term: &Terminal, text: &'t str, cols: usize, lines: usize) -> Option<PreeditLayout<'t>> {
+    let c = term.cursor();
+    let drow = c.row + term.display_offset();
+    if drow >= lines || c.col >= cols || cols == 0 {
+        return None;
+    }
+    // Grapheme clusters and their widths, as many as fit in a row.
+    let (clusters, total, _) = clusters_that_fit(text, cols, term.ambiguous_wide());
+    if total == 0 {
+        return None; // not even one character fits: the cursor stays
+    }
+    let col0 = c.col.min(cols - total);
+    Some(PreeditLayout { clusters, total, drow, col0 })
 }
 
 /// The grapheme clusters of `text` with their widths in cells (1 or 2), as
@@ -900,8 +968,18 @@ fn ligature_cell(fonts: &mut Fonts, row: Row<'_>, cell: &Cell) -> Option<(char, 
 /// Fills `sc.shaped` with what each cell of the row draws under the font's
 /// ligatures: words (runs of cells that take part, of one style) shaped
 /// one at a time, a space on either side seen as context. The word under
-/// the cursor is drawn plain, so what is being typed stays readable.
-fn shape_row(sc: &mut Scratch, row: Row<'_>, vis_cols: usize, fonts: &mut Fonts, cursor: Option<usize>) {
+/// the cursor is drawn plain, so what is being typed stays readable, and
+/// so is a word an overlay covers part of (`cut`, columns `[a, b)`): the
+/// overlay empties the glyphs under it, and a ligature is one glyph over
+/// all its cells.
+fn shape_row(
+    sc: &mut Scratch,
+    row: Row<'_>,
+    vis_cols: usize,
+    fonts: &mut Fonts,
+    cursor: Option<usize>,
+    cut: Option<(usize, usize)>,
+) {
     sc.shaped.clear();
     sc.shaped.resize(vis_cols, Shaped::Same);
     let cells = row.cells();
@@ -925,6 +1003,9 @@ fn shape_row(sc: &mut Scratch, row: Row<'_>, vis_cols: usize, fonts: &mut Fonts,
             col += 1;
         }
         if cursor.is_some_and(|k| (start..col).contains(&k)) || sc.word.len() < 2 {
+            continue;
+        }
+        if cut.is_some_and(|(a, b)| start < b && a < col) {
             continue;
         }
         let before = start > 0 && is_space(start - 1);

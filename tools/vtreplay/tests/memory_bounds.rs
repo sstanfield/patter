@@ -113,3 +113,29 @@ fn a_reflow_reads_a_long_line_as_it_goes() {
     assert!(added < 24 * MB, "the reflow took +{} MB", added / MB);
     assert_eq!(t.cursor().col, (cols as usize * rows) % (cols as usize - 1));
 }
+
+/// Review 2026-12-04: with `font_ligatures` on, `Fonts` keeps every word it
+/// shaped (D-149), up to 16,384 of them, each with its key (the word, up
+/// to 512 characters) and, when a ligature changed it, a `Shaped` per
+/// character (4 bytes each). Output decides what the words are: minified
+/// JavaScript or a log in a 300-column window (the size `bench_frame`
+/// measures) is a stream of distinct words of 300 characters with `=>` or
+/// `->` in them. Here 16,384 such words: some 25 MB held for good (42 MB
+/// at 512 characters), beside an atlas of 16 MiB at most.
+#[test]
+fn the_ligature_word_cache_holds_a_bounded_amount() {
+    use patter_font::{FontConfig, FontData, Fonts, Style};
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fonts/FiraCode/FiraCode-Regular.ttf");
+    let mut fonts = Fonts::new(FontConfig::new(FontData::load(path).unwrap(), 16.0));
+    let mut out = Vec::new();
+    // A word first, so the shaper's own tables are read before counting.
+    assert!(fonts.ligatures(&['-', '>'], Style::Regular, false, false, &mut out));
+    let before = LIVE.load(Ordering::Relaxed);
+    for i in 0..16_000 {
+        let word: Vec<char> = format!("f{i:06}=>x").chars().chain(std::iter::repeat_n('a', 290)).collect();
+        assert!(fonts.ligatures(&word, Style::Regular, true, true, &mut out));
+    }
+    let held = LIVE.load(Ordering::Relaxed).saturating_sub(before);
+    assert!(held < 8 * MB, "the ligature cache holds {} MB", held / MB);
+}

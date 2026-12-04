@@ -372,6 +372,8 @@ impl Terminal {
     pub fn advance(&mut self, bytes: &[u8], host: &mut dyn Host) {
         let mut h = Handler { st: &mut self.st, host };
         self.parser.advance(bytes, &mut h);
+        self.st.primary.settle();
+        self.st.alt.settle();
     }
 
     /// Forgets the scrollback, as `CSI 3 J` does, for the user (the menu's

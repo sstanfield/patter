@@ -42,6 +42,12 @@ const MAX_DEPTH: usize = 8;
 const MAX_GLYPHS: usize = 512;
 /// Steps of work a run may take (subtables tried, glyphs matched).
 const BUDGET: usize = 400_000;
+
+/// The coverage entries read for a face's digests ([`Shaper::new`]): a
+/// lookup read after them takes every glyph as one it may start at. The
+/// fonts in `fonts/` read 600 to 1,300; a hostile table could make it
+/// 10¹⁰ (the review of 2026-12-04: minutes on the thread that draws).
+const DIGEST_BUDGET: usize = 1 << 20;
 /// Glyphs matched by one rule (input, backtrack or lookahead).
 const MAX_CONTEXT: usize = 64;
 
@@ -94,8 +100,9 @@ impl Shaper {
     pub(crate) fn new(gsub: &[u8]) -> Option<Shaper> {
         let lookups = feature_lookups(gsub)?;
         let list = gsub.get(u16_at(gsub, 8)? as usize..)?;
+        let mut budget = DIGEST_BUDGET;
         let lookups: Vec<(u16, Digest)> =
-            lookups.into_iter().map(|li| (li, digest(list, li).unwrap_or(Digest::ALL))).collect();
+            lookups.into_iter().map(|li| (li, digest(list, li, &mut budget).unwrap_or(Digest::ALL))).collect();
         (!lookups.is_empty()).then_some(Shaper { lookups })
     }
 }
@@ -183,10 +190,11 @@ impl<'a> Lookup<'a> {
 
 /// The digest of the glyphs a lookup may start at: every subtable's first
 /// coverage.
-fn digest(list: &[u8], index: u16) -> Option<Digest> {
+fn digest(list: &[u8], index: u16, budget: &mut usize) -> Option<Digest> {
     let l = Lookup::get(list, index)?;
     let mut d = Digest::default();
     for i in 0..l.count {
+        *budget = budget.checked_sub(1)?;
         let (kind, sub) = l.subtable(i)?;
         let cov = match (kind, u16_at(sub, 0)?) {
             (1 | 2 | 4, _) | (5 | 6, 1 | 2) => u16_at(sub, 2)?,
@@ -200,13 +208,16 @@ fn digest(list: &[u8], index: u16) -> Option<Digest> {
             }
             _ => continue,
         };
-        digest_coverage(sub.get(cov as usize..)?, &mut d)?;
+        digest_coverage(sub.get(cov as usize..)?, &mut d, budget)?;
     }
     Some(d)
 }
 
-fn digest_coverage(t: &[u8], d: &mut Digest) -> Option<()> {
+/// Adds a coverage table's glyphs to `d`; `None` if it is damaged or the
+/// budget runs out (the caller then takes every glyph).
+fn digest_coverage(t: &[u8], d: &mut Digest, budget: &mut usize) -> Option<()> {
     let n = u16_at(t, 2)? as usize;
+    *budget = budget.checked_sub(n)?;
     match u16_at(t, 0)? {
         1 => (0..n).try_for_each(|i| {
             d.add(u16_at(t, 4 + 2 * i)?);
@@ -411,12 +422,17 @@ fn multiple(sub: &[u8], i: usize, run: &mut Vec<Glyph>) -> Option<usize> {
 }
 
 /// The next glyph after `p` that a lookup with `l`'s flags looks at.
-fn next(ctx: &Ctx<'_>, l: &Lookup<'_>, run: &[Glyph], mut p: usize) -> Option<usize> {
+/// Every glyph looked at is a step of the budget (a `GDEF` that makes
+/// most glyphs skipped made one word walk the rest of it at every step:
+/// the review of 2026-12-04); out of it, none (and the caller's next
+/// `spend` ends the run).
+fn next(ctx: &mut Ctx<'_>, l: &Lookup<'_>, run: &[Glyph], mut p: usize) -> Option<usize> {
     loop {
         p += 1;
         if p >= run.len() {
             return None;
         }
+        ctx.budget = ctx.budget.checked_sub(1)?;
         if !ctx.skips(l.flag, l.filter, run[p].id) {
             return Some(p);
         }
@@ -424,9 +440,10 @@ fn next(ctx: &Ctx<'_>, l: &Lookup<'_>, run: &[Glyph], mut p: usize) -> Option<us
 }
 
 /// The previous glyph before `p` that `l` looks at.
-fn prev(ctx: &Ctx<'_>, l: &Lookup<'_>, run: &[Glyph], mut p: usize) -> Option<usize> {
+fn prev(ctx: &mut Ctx<'_>, l: &Lookup<'_>, run: &[Glyph], mut p: usize) -> Option<usize> {
     loop {
         p = p.checked_sub(1)?;
+        ctx.budget = ctx.budget.checked_sub(1)?;
         if !ctx.skips(l.flag, l.filter, run[p].id) {
             return Some(p);
         }

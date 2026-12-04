@@ -15,6 +15,19 @@
 //!   its oldest rows, so chunks come free in the order they were written.
 //!   Screen rows left in old chunks are moved on when a chunk starts
 //!   (`Screen::unpin`), so a status line does not hold an old chunk.
+//! - A chunk also counts its dead cells (`dead`: written before, no row's
+//!   now; growth at the head leaves it alone, so the count costs nothing
+//!   per character). While the chunks hold more than twice what their rows
+//!   need (and four chunks more), one that is old (not the newest two) and
+//!   less than half used has its
+//!   rows moved to the head when a chunk starts, and so comes free
+//!   ([`sparse`](Cells::sparse), `Screen::unpin`): rows moved and cut back
+//!   leave dead cells behind them, and without this one row of the
+//!   scrollback kept a whole chunk of them alive (the review of
+//!   2026-12-04: 2.6 GB for a terminal's scrollback from 26 MB of output).
+//!   The chunk holding the oldest row of the scrollback is left alone: it
+//!   is the one the scrollback is dropping, row by row, and moving its
+//!   last rows would only copy what is about to go.
 //! - Cells past a row's length are empty (`Cell::DEFAULT`) without being
 //!   stored. A row's cells from its length to its capacity are its own but
 //!   hold anything: they are made empty when the row grows into them.
@@ -76,6 +89,9 @@ struct Chunk {
     clean: usize,
     /// Rows with cells here; none: the chunk is free.
     live: u32,
+    /// Cells before `top` that no row has room for (freed away from the
+    /// head): `top - dead` is what the rows' `cap`s add up to.
+    dead: u32,
     /// The generation it started in (`Cells::generation`).
     born: u32,
 }
@@ -107,7 +123,7 @@ impl Chunk {
 
     /// Free: written again from the start, its cells made ready again.
     fn empty(&mut self) {
-        (self.top, self.clean) = (0, 0);
+        (self.top, self.clean, self.dead) = (0, 0, 0);
     }
 
     /// Room left after `top`.
@@ -323,6 +339,8 @@ impl Cells {
         if newest && c.top == at + cap as usize {
             clear(&mut c.cells[at..c.top]);
             c.top = at;
+        } else {
+            c.dead += cap;
         }
     }
 
@@ -367,12 +385,41 @@ impl Cells {
         self.head = i;
     }
 
+    /// The chunks whose rows should move to the head, by index: old (not
+    /// the newest two), holding rows, less than half used, and not
+    /// `keep` (the chunk of the scrollback's oldest row). Empty if none.
+    /// Only while the chunks in use hold more than twice what their rows
+    /// have room for, and four chunks more: output as it comes (a redraw
+    /// moves rows and leaves some dead cells) never pays for moving rows.
+    pub(crate) fn sparse(&self, keep: Option<u32>) -> Vec<bool> {
+        let (held, used) = self
+            .chunks
+            .iter()
+            .filter(|c| c.live > 0)
+            .fold((0, 0), |(h, u), c| (h + c.cells.capacity(), u + c.top - c.dead as usize));
+        if held <= 2 * used + 4 * CHUNK {
+            return Vec::new();
+        }
+        let now = self.generation;
+        let sparse = |(i, c): (usize, &Chunk)| {
+            c.live > 0
+                && now.wrapping_sub(c.born) > 1
+                && Some(i as u32) != keep
+                && (c.top - c.dead as usize) * 2 < c.cells.capacity()
+        };
+        if !self.chunks.iter().enumerate().any(sparse) {
+            return Vec::new();
+        }
+        self.chunks.iter().enumerate().map(sparse).collect()
+    }
+
     /// Checks that the chunks' counts match the rows given (every row of
     /// the screen), that no two rows share a cell, and that what is past
     /// the written part is empty. For tests.
     pub(crate) fn check<'a>(&self, lines: impl Iterator<Item = &'a Line>) -> Result<(), alloc::string::String> {
         use alloc::format;
         let mut live = alloc::vec![0u32; self.chunks.len()];
+        let mut used = alloc::vec![0u32; self.chunks.len()];
         let mut spans: Vec<(usize, usize, usize)> = Vec::new();
         for (k, l) in lines.enumerate() {
             if l.len > l.cap {
@@ -387,12 +434,16 @@ impl Cells {
                 return Err(format!("row {k}: cells {}+{} past the chunk's {}", l.at, l.cap, c.top));
             }
             live[i] += 1;
+            used[i] += l.cap;
             spans.push((i, l.at as usize, (l.at + l.cap) as usize));
         }
         let free = self.chunks.iter().filter(|c| c.live == 0 && c.cells.capacity() > 0).count();
         for (i, c) in self.chunks.iter().enumerate() {
             if c.live != live[i] {
                 return Err(format!("chunk {i}: counts {} rows, holds {}", c.live, live[i]));
+            }
+            if c.top - c.dead as usize != used[i] as usize {
+                return Err(format!("chunk {i}: {} cells written, {} dead, its rows have {}", c.top, c.dead, used[i]));
             }
             if c.top > c.clean || c.clean > c.cells.len() || c.cells[c.top..c.clean].iter().any(|x| *x != Cell::DEFAULT)
             {

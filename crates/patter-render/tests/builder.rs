@@ -513,3 +513,132 @@ fn ligatures_are_drawn_when_asked_except_under_the_cursor() {
     assert!(lig.stats().full);
     assert_eq!(r0, off);
 }
+
+/// Review 2026-12-04: the status line (a hovered link's address) covers
+/// the cells it is drawn over by emptying the glyphs whose middle lies
+/// there (`clear_cells`). A ligature is one glyph drawn from one cell over
+/// several (Fira Code draws `==` from its second cell, back over the
+/// first), so a word cut by the status line's end is either kept whole,
+/// drawn over the status line's last cell, or emptied whole, taking the
+/// characters right of the status line with it. Over cells 0 to 3 here
+/// ("ab" and a blank each side): `  === x` loses the `=` in cell 4,
+/// `  <!-- x` the `--` in cells 4 and 5; `   == x` and `   www x` draw
+/// their first character's part over the status line's cell 3.
+#[test]
+fn a_ligature_cut_by_the_status_line_neither_covers_it_nor_vanishes() {
+    use patter_render::StatusLine;
+    let mut f = fira();
+    let m = f.metrics();
+    let w = m.width as i32;
+    // The status covers cells 0 to 3: x below `end`.
+    let end = 4 * w;
+    for (text, last) in [("  === x", 4), ("  <!-- x", 5), ("   == x", 4), ("   www x", 5)] {
+        let t = term(12, 3, &format!("{text}\r\n\r\n"));
+        let view = Size::new(12 * m.width, 3 * m.height);
+        let mut b = FrameBuilder::new(FrameOptions { ligatures: true, cursor_on: false, ..FrameOptions::default() });
+        let ov = Overlays { status: Some(StatusLine { text: "ab", top: true }), ..Overlays::default() };
+        let frame = b.build(&t, &mut f, view, &ov);
+        // The top row's own glyphs (the status's text is in the default
+        // background color), as pixel columns [x0, x1).
+        let fg = TermOptions::default().palette.foreground;
+        let own: Vec<(i32, i32)> = frame
+            .glyphs
+            .iter()
+            .filter(|g| g.size != [0, 0] && (g.pos[1] as i32) < m.height as i32)
+            .filter(|g| g.color == [fg.r, fg.g, fg.b, 255])
+            .map(|g| (g.pos[0] as i32, g.pos[0] as i32 + g.size[0] as i32))
+            .collect();
+        // Every cell from the status line's end to the word's last is drawn.
+        for cell in 4..=last {
+            let mid = cell * w + w / 2;
+            assert!(
+                own.iter().any(|&(x0, x1)| x0 <= mid && mid < x1),
+                "{text:?}: cell {cell}, right of the status line, draws nothing: {own:?}"
+            );
+        }
+        // And nothing of the row is drawn over the status line (a pixel of
+        // overhang allowed, as plain glyphs have).
+        assert!(own.iter().all(|&(x0, _)| x0 >= end - 1), "{text:?}: drawn over the status line: {own:?}");
+    }
+}
+
+/// Review 2026-12-04: the same with an input method's text, which empties
+/// the glyphs under it the same way and is moved left when it would not fit
+/// right of the cursor. The cursor on the last column (a blank: the word
+/// left of it is shaped), composing four cells: they go over columns 8 to
+/// 11, and `==` in columns 7 and 8 is one glyph drawn from column 8, so the
+/// `=` in column 7, left of the composition, is not drawn.
+#[test]
+fn a_ligature_cut_by_composed_text_keeps_its_cells_outside() {
+    let mut f = fira();
+    let m = f.metrics();
+    let w = m.width as i32;
+    let t = term(12, 2, "       ==\x1b[1;12H");
+    let view = Size::new(12 * m.width, 2 * m.height);
+    let mut b = FrameBuilder::new(FrameOptions { ligatures: true, ..FrameOptions::default() });
+    let ov = Overlays { preedit: Some("abcd"), ..Overlays::default() };
+    let frame = b.build(&t, &mut f, view, &ov);
+    let fg = TermOptions::default().palette.foreground;
+    let own: Vec<(i32, i32)> = frame
+        .glyphs
+        .iter()
+        .filter(|g| g.size != [0, 0] && (g.pos[1] as i32) < m.height as i32)
+        .filter(|g| g.color == [fg.r, fg.g, fg.b, 255])
+        .map(|g| (g.pos[0] as i32, g.pos[0] as i32 + g.size[0] as i32))
+        .collect();
+    // The composition's own four glyphs, and something drawn in column 7.
+    let mid = 7 * w + w / 2;
+    assert!(own.iter().any(|&(x0, x1)| x0 <= mid && mid < x1), "column 7 draws nothing: {own:?}");
+}
+
+/// Review 2026-12-04 (a measurement: run with `--release -- --ignored`):
+/// `PLAN.md` M3 wants a full-damage frame of 300×80 in under 1 ms, and
+/// D-149 measured 793 µs with ligatures, every word already cached. Text
+/// not seen before is what output brings: a screen of minified JavaScript
+/// (one word of 300 characters a row, none alike) takes some 20 ms with
+/// ligatures (Fira Code, M2), shaping each row's word anew; without them
+/// well under the target. Asserted here with five times the target's room.
+#[test]
+#[ignore]
+fn a_full_frame_of_new_text_with_ligatures_builds_within_budget() {
+    let mut f = fira();
+    let m = f.metrics();
+    let (cols, rows) = (300u16, 80u16);
+    let alpha: Vec<char> = "abcdefxyz(){}=>;,.!=&&||+-*/<>?:[]\"'0123".chars().collect();
+    let mut x: u64 = 0x2545_f491_4f6c_dd1d;
+    let mut text = String::new();
+    for r in 0..rows {
+        for _ in 0..cols {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            text.push(alpha[(x % alpha.len() as u64) as usize]);
+        }
+        if r + 1 < rows {
+            text.push_str("\r\n");
+        }
+    }
+    let mut t = term(cols, rows, &text);
+    let view = Size::new(cols as u32 * m.width, rows as u32 * m.height);
+    let mut b = FrameBuilder::new(FrameOptions { ligatures: true, cursor_on: false, ..FrameOptions::default() });
+    // A first screen (its glyphs rasterized), then a second of new words
+    // made of the same characters (nothing left to rasterize).
+    b.build(&t, &mut f, view, &Overlays::default());
+    let mut text2 = String::new();
+    for c in text.chars() {
+        text2.push(match c {
+            'a' => 'b',
+            'b' => 'a',
+            '1' => '2',
+            '2' => '1',
+            c => c,
+        });
+    }
+    t.advance(b"\x1b[H", &mut NoHost);
+    t.advance(text2.as_bytes(), &mut NoHost);
+    let start = std::time::Instant::now();
+    b.build(&t, &mut f, view, &Overlays::default());
+    let took = start.elapsed();
+    assert_eq!(b.stats().rows_rebuilt, rows as u32);
+    assert!(took < std::time::Duration::from_millis(5), "a full frame of new words took {took:?}");
+}
