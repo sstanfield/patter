@@ -93,6 +93,17 @@ impl Cursor<'_> {
         matches!(self.peek(), None | Some(b'#'))
     }
 
+    /// The comment from here, if it has a control character TOML refuses
+    /// in one (all but tab): where.
+    fn bad_comment(&self) -> Option<Problem> {
+        if self.peek() != Some(b'#') {
+            return None;
+        }
+        let at = self.s[self.i..].iter().position(|&b| (b < 0x20 && b != b'\t') || b == 0x7f)?;
+        let msg = "a control character in a comment (TOML allows none but tab)";
+        Some(Problem { line: self.line, col: self.i + at + 1, msg: msg.into() })
+    }
+
     fn bare(&mut self) -> &str {
         let start = self.i;
         while matches!(self.peek(), Some(c) if c.is_ascii_alphanumeric() || c == b'_' || c == b'-') {
@@ -189,8 +200,14 @@ impl Cursor<'_> {
                         // TOML's numbers only (the files stay TOML): Rust
                         // also reads `1.`, `.5` and `01`.
                         let w = if toml_number(w) { w.replace('_', "") } else { String::new() };
+                        let integer = !w.is_empty() && !w.contains(['.', 'e', 'E']);
                         if let Ok(n) = w.parse::<i64>() {
                             Value::Int(n)
+                        } else if integer {
+                            // TOML: an integer that does not fit in 64 bits is
+                            // an error, not a float.
+                            self.i = start;
+                            return self.err("an integer too big (64 bits at most)");
                         } else if let Ok(f) = w.parse::<f64>()
                             && f.is_finite()
                             && w.bytes().any(|c| c.is_ascii_digit())
@@ -249,7 +266,7 @@ pub fn parse(text: &str) -> (Vec<Entry>, Vec<Problem>) {
         let mut c = Cursor { s: line.as_bytes(), i: 0, line: n + 1 };
         let r: Result<(), Problem> = (|| {
             if c.at_end() {
-                return Ok(());
+                return c.bad_comment().map_or(Ok(()), Err);
             }
             if c.peek() == Some(b'[') {
                 c.i += 1;
@@ -270,7 +287,13 @@ pub fn parse(text: &str) -> (Vec<Entry>, Vec<Problem>) {
                 if !sections.insert(name.clone()) {
                     return Err(Problem { line: n + 1, col: 1, msg: format!("`[{name}]` appears twice in the file") });
                 }
-                return Ok(());
+                // A key of the file by that name (before every section):
+                // TOML refuses a name that is both.
+                if seen.contains(&(String::new(), name.clone())) {
+                    let msg = format!("`[{name}]` is also a key above");
+                    return Err(Problem { line: n + 1, col: 1, msg });
+                }
+                return c.bad_comment().map_or(Ok(()), Err);
             }
             let key = match c.peek() {
                 Some(b'"' | b'\'') => c.string()?,
@@ -294,7 +317,7 @@ pub fn parse(text: &str) -> (Vec<Entry>, Vec<Problem>) {
                 return Err(Problem { line: n + 1, col: 1, msg: format!("`{key}` is set twice") });
             }
             entries.push(Entry { section: section.clone(), key, value, line: n + 1, col });
-            Ok(())
+            c.bad_comment().map_or(Ok(()), Err)
         })();
         if let Err(p) = r {
             problems.push(p);

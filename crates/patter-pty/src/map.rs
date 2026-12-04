@@ -4,12 +4,22 @@
 //! terminal reads the few megabytes of one strike's glyphs.
 //!
 //! The mapping is private and read-only: nothing in this process can write
-//! through it. What no mapping can rule out is another process making the
-//! file shorter while it is mapped: a read of a page past the new end then
-//! raises SIGBUS. Font files are not cut short in place (installers and
-//! package managers write a new file and rename it over the old, which
-//! leaves the mapped one whole), and every other terminal and toolkit that
-//! maps fonts (CoreText, FreeType through fontconfig) takes the same risk.
+//! through it. Another process can write the file itself, and what the
+//! mapping then shows depends on the system:
+//!
+//! - macOS keeps a private mapping's pages as they were when the file
+//!   changes (cut short, or written again in place): the bytes stay those
+//!   opened. Files are mapped.
+//! - Linux shows the new bytes of pages not yet copied, and a read past a
+//!   new, shorter end raises SIGBUS: `cp` of another version over a font
+//!   (it opens the old file with `O_TRUNC`) would kill patter, or change
+//!   a font under its parsed tables (the review of 2026-12-04). So a file
+//!   is mapped there only if this process cannot write it (a system's
+//!   fonts: package managers write a new file and rename it over the old,
+//!   which leaves the mapped one whole); a user's own fonts, which `cp`
+//!   may rewrite, are read into memory. (Linux's fonts are small: Noto
+//!   Color Emoji is 10 MB, where Apple's is 188.) As root everything is
+//!   writable, so everything is read.
 
 use std::fs::File;
 use std::io;
@@ -42,11 +52,12 @@ unsafe impl Sync for MappedFile {}
 impl MappedFile {
     /// Maps the file at `path` (see the module docs for what that means).
     pub fn open(path: impl AsRef<Path>) -> io::Result<MappedFile> {
-        let file = File::open(path)?;
+        let file = File::open(path.as_ref())?;
         let len = file.metadata()?.len();
         let len = usize::try_from(len).map_err(|_| io::Error::new(io::ErrorKind::OutOfMemory, "file too big"))?;
         #[cfg(unix)]
         if len > 0
+            && stays(path.as_ref())
             && let Some(ptr) = map(&file, len)
         {
             return Ok(MappedFile { inner: Inner::Mapped { ptr, len } });
@@ -100,6 +111,20 @@ impl Drop for MappedFile {
     }
 }
 
+/// Whether a mapping of the file at `path` keeps showing the bytes opened
+/// (the module docs): always on macOS; elsewhere, only for a file this
+/// process cannot write.
+#[cfg(unix)]
+fn stays(path: &Path) -> bool {
+    if cfg!(target_os = "macos") {
+        return true;
+    }
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(c) = std::ffi::CString::new(path.as_os_str().as_bytes()) else { return false };
+    // SAFETY: a NUL-terminated path that lives for the call.
+    unsafe { libc::access(c.as_ptr(), libc::W_OK) != 0 }
+}
+
 /// A private, read-only mapping of the first `len` bytes of `file`, or
 /// `None` if the system refuses (the caller reads the file instead).
 #[cfg(unix)]
@@ -126,9 +151,19 @@ mod tests {
     fn a_file_reads_as_its_bytes_and_is_mapped_on_unix() {
         let bytes: Vec<u8> = (0..100_000u32).map(|i| (i * 7) as u8).collect();
         let path = temp("big", &bytes);
+        // Read-only: mapped on Linux too (a file this process may write
+        // is read there, see `a_file_that_may_be_rewritten_is_read_on_linux`).
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).unwrap();
+        }
         let m = MappedFile::open(&path).unwrap();
         assert_eq!(m.bytes(), &bytes[..]);
-        assert_eq!(m.is_mapped(), cfg!(unix));
+        // (root may write anything: read, not mapped, off macOS.)
+        // SAFETY: geteuid has no preconditions.
+        let root = cfg!(unix) && unsafe { libc::geteuid() } == 0;
+        assert_eq!(m.is_mapped(), cfg!(unix) && (cfg!(target_os = "macos") || !root));
         // Shared between threads, read from each.
         let m = std::sync::Arc::new(m);
         let sums: Vec<u64> = (0..4)
@@ -144,6 +179,18 @@ mod tests {
         assert_eq!(m.bytes(), &bytes[..]);
         std::fs::remove_file(&path).unwrap();
         assert_eq!(m.bytes().len(), bytes.len());
+    }
+
+    /// The review of 2026-12-04: on Linux a mapping shows a file rewritten
+    /// in place, and SIGBUS past a new end; a file this process may write
+    /// (a user's own font, which `cp` rewrites in place) is read there.
+    #[test]
+    fn a_file_that_may_be_rewritten_is_read_on_linux() {
+        let path = temp("writable", b"some bytes of a font");
+        let m = MappedFile::open(&path).unwrap();
+        assert_eq!(m.bytes(), b"some bytes of a font");
+        assert_eq!(m.is_mapped(), cfg!(target_os = "macos"));
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]

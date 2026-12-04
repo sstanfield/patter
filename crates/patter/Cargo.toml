@@ -3,7 +3,7 @@ name = "patter"
 description = "A small, fast GPU terminal emulator."
 # The program's version (`patter --version`, the About window): bumped with
 # each commit that changes the program (CLAUDE.md, "Rules").
-version = "0.8.3"
+version = "0.8.4"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

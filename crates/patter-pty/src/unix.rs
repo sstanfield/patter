@@ -101,7 +101,9 @@ impl Port {
 /// `poll` on descriptors given by number: a closed or reused one is no
 /// danger to memory (it reports `POLLNVAL`, or another file's readiness).
 pub(crate) fn poll(fds: &mut [libc::pollfd], timeout: Option<std::time::Duration>) -> io::Result<usize> {
-    let ms = timeout.map_or(-1, |t| t.as_millis().min(i32::MAX as u128) as libc::c_int);
+    // Rounded up, as `Poller` does: a wait under a millisecond is one, not
+    // none (a caller waiting for a near deadline spun).
+    let ms = timeout.map_or(-1, |t| t.as_nanos().div_ceil(1_000_000).min(i32::MAX as u128) as libc::c_int);
     loop {
         // SAFETY: poll reads and writes `fds`, `fds.len()` valid pollfd entries.
         let r = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, ms) };

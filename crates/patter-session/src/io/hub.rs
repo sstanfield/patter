@@ -65,21 +65,38 @@ impl Hub {
     }
 }
 
-/// The I/O thread, started on first use.
+/// The I/O thread, started on first use. A start that fails (no
+/// descriptor or thread to be had at that moment) is tried again by the
+/// next terminal: it was kept, and every later terminal of the process
+/// failed (in pitter every pane, until the server restarted).
 fn hub() -> std::io::Result<&'static Hub> {
-    static HUB: OnceLock<Option<Hub>> = OnceLock::new();
-    HUB.get_or_init(|| {
-        let (poke_r, poke_w) = std::io::pipe().ok()?;
-        let mut poller = Poller::new().ok()?;
-        poller.watch(poke_r.as_raw_fd(), POKED, true, false).ok()?;
-        std::thread::Builder::new()
-            .name("patter-io".into())
-            .spawn(move || serve(hub().expect("set before its thread runs"), poke_r, poller))
-            .ok()?;
-        Some(Hub { new: Mutex::new(Vec::new()), poke_w, poked: AtomicBool::new(false) })
-    })
-    .as_ref()
-    .ok_or_else(|| std::io::Error::other("cannot start the I/O thread"))
+    static HUB: OnceLock<Hub> = OnceLock::new();
+    static STARTING: Mutex<()> = Mutex::new(());
+    if let Some(h) = HUB.get() {
+        return Ok(h);
+    }
+    let _one = STARTING.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(h) = HUB.get() {
+        return Ok(h);
+    }
+    let fail = |e: std::io::Error| std::io::Error::other(format!("cannot start the I/O thread: {e}"));
+    let (poke_r, poke_w) = std::io::pipe().map_err(fail)?;
+    let mut poller = Poller::new().map_err(fail)?;
+    poller.watch(poke_r.as_raw_fd(), POKED, true, false).map_err(fail)?;
+    // The thread is told where the hub is once it is set: it is set only
+    // when the thread runs.
+    let (tx, rx) = std::sync::mpsc::sync_channel::<&'static Hub>(1);
+    std::thread::Builder::new()
+        .name("patter-io".into())
+        .spawn(move || {
+            if let Ok(hub) = rx.recv() {
+                serve(hub, poke_r, poller);
+            }
+        })
+        .map_err(fail)?;
+    let hub = HUB.get_or_init(|| Hub { new: Mutex::new(Vec::new()), poke_w, poked: AtomicBool::new(false) });
+    let _ = tx.send(hub);
+    Ok(hub)
 }
 
 /// The token of the pipe that wakes the I/O thread; a terminal's are its
