@@ -10,7 +10,7 @@ tones and ZWJ sequences, reflow on resize, the kitty keyboard protocol,
 prompt marks and links (`cargo run --release -p patter`); and **pitter**,
 a terminal multiplexer built on the same core, which works in any
 terminal and in patter seamlessly, with a menu, Help and About drawn in
-the terminal (a right click, leader `m`, leader `?`; `cargo run
+the terminal (a right click or Ctrl+click, leader `m`, leader `?`; `cargo run
 --release -p pitter`; manual section 11). **How to use it, every option and
 setting: [docs/manual.md](docs/manual.md).** It is built from:
 

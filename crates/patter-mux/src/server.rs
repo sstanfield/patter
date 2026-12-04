@@ -1119,7 +1119,7 @@ impl Server {
             // Not while the find prompt covers the row: the windows' places
             // are not shown.
             if m.kind == MouseEventKind::Press
-                && m.button == MouseButton::Right
+                && opens_menu(&m)
                 && c.find.is_none()
                 && let Some(pane) = self.model.active(sid)
             {
@@ -1178,9 +1178,10 @@ impl Server {
                 if self.model.focus_pane(p) {
                     self.changed(sid, before);
                 }
-                // The right button is the menu's, unless the pane's program
-                // has the mouse (then Shift takes it back, as patter does).
-                if m.button == MouseButton::Right && !self.reports_press(p, m.mods) {
+                // The right button (or Ctrl+click) is the menu's, unless the
+                // pane's program has the mouse (then Shift takes it back, as
+                // patter does).
+                if opens_menu(&m) && !self.reports_press(p, m.mods) {
                     if let Some(c) = self.clients.get_mut(&id) {
                         c.mouse_pane = None;
                     }
@@ -1252,8 +1253,9 @@ impl Server {
             windows: s.windows.len(),
         };
         let footer = format!("leader {}", crate::help::leader(&self.cfg));
-        let menu = Menu::new("pitter", &footer, menu_items(&self.cfg, st), at);
+        let mut menu = Menu::new("pitter", &footer, menu_items(&self.cfg, st), at);
         if let Some(c) = self.clients.get_mut(&id) {
+            menu.fit(c.cols, c.rows);
             c.overlay = Some(Overlay::Menu(menu, pane));
             c.drag = None;
             c.autoscroll = None;
@@ -2427,6 +2429,14 @@ fn key_mods(m: VtMods) -> patter_keys::Mods {
         logo: m.has(VtMods::SUPER),
         ..patter_keys::Mods::default()
     }
+}
+
+/// A press that opens the menu: the right button, or Ctrl with the left
+/// (macOS's secondary click, which patter and other Mac terminals report
+/// as the left button with Ctrl; xterm's Ctrl+click menu).
+fn opens_menu(m: &MouseEvent) -> bool {
+    m.button == MouseButton::Right
+        || (m.button == MouseButton::Left && m.mods.has(VtMods::CTRL) && !m.mods.has(VtMods::ALT))
 }
 
 /// A button the gestures know (the wheel is handled apart).

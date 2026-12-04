@@ -3714,7 +3714,7 @@ mouse modes pitter already uses.
   takes every key, paste and mouse event, before the find prompt and the
   bindings, and the outer terminal reports every motion (1003) for the
   menu, presses and drags (1002) for a pager, whatever `mouse` says.
-- **The menu**: a right press opens it at the pointer (below it if it
+- **The menu**: a right press, or Ctrl with the left (see below), opens it at the pointer (below it if it
   fits, else above; moved in from the right edge), on a pane or on the
   status row; leader `m` (`menu`) in the middle. On a pane whose program
   asked for the mouse the press is the program's and Shift takes it back,
@@ -3772,6 +3772,21 @@ Shift taking it, the status row). Looked at in patter
   than the menu scrolls it (▲ ▼). Neither was tried by hand.
 - The Help lists keys, not what each command takes as an argument (the
   manual and `pitter --commands` do).
+
+### Steve's report (2026-12-04)
+
+- **Ctrl+click opened nothing** (pitter 0.7.1). On a Mac without a mouse
+  the secondary click is Ctrl+click, and a terminal reports it to the
+  program as the left button with Ctrl (patter does, `\e[<16;…M`): pitter
+  opened the menu for the right button only. A left press with Ctrl (not
+  Alt) now opens it too (`opens_menu`), with the same rule for a program
+  that has the mouse (it gets the click; Shift takes it back); xterm's
+  Ctrl+click is its menu as well, and Ctrl+left meant nothing else in
+  pitter (links are opened by the outer terminal). The menu runs an entry
+  on the release of the left button as of the right
+  (`ctrl_click_opens_the_menu`). Found with it: the menu's box was only
+  placed when drawn, so a press, a move and a release read at once found
+  no entries; it is placed when it opens (`Menu::fit`).
 
 ## Review (2026-12-01, after M8)
 

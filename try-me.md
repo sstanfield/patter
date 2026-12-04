@@ -929,6 +929,10 @@ several panes:
 Drawn with characters, so they should look the same in patter, Terminal,
 iTerm, kitty, and over ssh (D-129; manual 11.10).
 
+- [ ] (0.7.1) Ctrl+click in a pane opens the menu as a right click
+      does (the trackpad's Ctrl+click reached pitter as a left click with
+      Ctrl, and opened nothing); held, moved onto an entry and let go, it
+      runs the entry.
 - [ ] A right click in a pane: the menu opens at the pointer, with the
       keys as you have them bound and "leader Ctrl+A" (or yours) in its
       bottom edge. Copy is dim with nothing selected, Zoom with one pane.

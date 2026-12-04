@@ -229,8 +229,16 @@ impl Menu {
                 None => Outcome::Close,
             },
             (MouseEventKind::Press, _) if !inside => Outcome::Close,
-            (MouseEventKind::Release, MouseButton::Right) if opening == Some((m.col, m.row)) => Outcome::Nothing,
-            (MouseEventKind::Release, MouseButton::Right) => at.map_or(Outcome::Nothing, |i| self.run(i)),
+            // The button that opened it (the right one, or the left with
+            // Ctrl), let go on an entry. A left press on an entry ran it
+            // already, so a left release comes only after a Ctrl+click or
+            // a press beside the entries.
+            (MouseEventKind::Release, MouseButton::Right | MouseButton::Left) if opening == Some((m.col, m.row)) => {
+                Outcome::Nothing
+            }
+            (MouseEventKind::Release, MouseButton::Right | MouseButton::Left) => {
+                at.map_or(Outcome::Nothing, |i| self.run(i))
+            }
             (MouseEventKind::Motion | MouseEventKind::Press, _) => {
                 // Keep waiting for the opening press's release while the
                 // pointer has not moved off its cell.
@@ -249,14 +257,19 @@ impl Menu {
         }
     }
 
+    /// Places it in a terminal of `cols` by `rows`, as it will be drawn:
+    /// done when it opens, so that the mouse finds its entries before the
+    /// first frame (a press, a move and a release read at once).
+    pub fn fit(&mut self, cols: u16, rows: u16) {
+        self.rect = if cols < 4 || rows < 3 { Rect { x: 0, y: 0, w: 0, h: 0 } } else { self.place(cols, rows) };
+    }
+
     /// Draws it over `frame`.
     pub fn draw(&mut self, frame: &mut Frame, colors: &Colors) {
-        let (cols, rows) = (frame.cols() as u16, frame.rows() as u16);
-        if cols < 4 || rows < 3 {
-            self.rect = Rect { x: 0, y: 0, w: 0, h: 0 };
+        self.fit(frame.cols() as u16, frame.rows() as u16);
+        if self.rect.w == 0 {
             return;
         }
-        self.rect = self.place(cols, rows);
         if let Some(i) = self.selected {
             self.select(i); // still in view after a resize
         }
@@ -715,6 +728,18 @@ mod tests {
         m.draw(&mut f, &Colors::default());
         assert_eq!(m.mouse(&mouse(Motion, Right, 6, 6)), Outcome::Redraw);
         assert_eq!(m.mouse(&mouse(Release, Right, 6, 6)), Outcome::Run(Command::SplitRight));
+        // Placed when it opens, before any frame: the mouse finds entries.
+        let mut m = Menu::new("pitter", "", items(), Some((3, 2)));
+        m.fit(40, 12);
+        assert_eq!(m.mouse(&mouse(Motion, Right, 6, 6)), Outcome::Redraw);
+        // Opened by Ctrl+click: the same with the left button.
+        let mut m = Menu::new("pitter", "", items(), Some((3, 2)));
+        m.draw(&mut f, &Colors::default());
+        assert_eq!(m.mouse(&mouse(Release, Left, 3, 2)), Outcome::Nothing);
+        let mut m = Menu::new("pitter", "", items(), Some((3, 2)));
+        m.draw(&mut f, &Colors::default());
+        assert_eq!(m.mouse(&mouse(Motion, Left, 6, 6)), Outcome::Redraw);
+        assert_eq!(m.mouse(&mouse(Release, Left, 6, 6)), Outcome::Run(Command::SplitRight));
     }
 
     fn lines(n: usize) -> Vec<Line> {

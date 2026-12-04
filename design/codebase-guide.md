@@ -1114,7 +1114,9 @@ copy mode). `#![forbid(unsafe_code)]`; the syscalls are `patter-pty`'s.
     (before the find prompt and the bindings) and acts on the `Outcome`
     in `overlay_outcome` (`Run` closes it, then `run_command` on the pane
     the menu was opened on, if still there, else the active one). A right
-    press opens the menu (`open_menu`) on the status row, and on a pane
+    press or Ctrl+left (`opens_menu`) opens the menu (`open_menu`, which
+    places it at once with `Menu::fit` so the mouse finds its entries
+    before the first frame) on the status row, and on a pane
     unless its program has the mouse (`reports_press`: the press policy,
     Shift taking it back); `menu`, `help`, `about` from a binding or the
     command line open them on the client that asked, else the session's

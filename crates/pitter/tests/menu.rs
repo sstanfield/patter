@@ -202,3 +202,22 @@ fn a_program_with_the_mouse_keeps_the_right_button() {
     wait_until(&mut t, "the menu from the status row", menu_open);
     assert_eq!(rows(&t.text())[6], menu_rows(2)[0], "its bottom edge on the pointer's row:\n{}", t.text());
 }
+
+/// Ctrl+click opens the menu too (macOS's secondary click, which patter
+/// and other Mac terminals report as the left button with Ctrl): at the
+/// pointer, with nothing selected; held, moved onto an entry and let go,
+/// it runs the entry.
+#[test]
+fn ctrl_click_opens_the_menu() {
+    let (_srv, mut t) = start("menuctrl");
+    // Left (0) with Ctrl (16), pressed and let go at column 5, row 2.
+    t.send(b"\x1b[<16;5;2M\x1b[<16;5;2m");
+    wait_until(&mut t, "the menu", menu_open);
+    assert_eq!(rows(&t.text())[1], menu_rows(4)[0]);
+    t.send(b"\x1b");
+    wait_until(&mut t, "closed", |t| !menu_open(t));
+    // Held: onto Split Right (row 9), let go there.
+    t.send(b"\x1b[<16;5;2M\x1b[<48;12;9M\x1b[<16;12;9m");
+    t.wait_for_row(0, &format!("{:<30}│$", "$"));
+    assert!(!menu_open(&t));
+}

@@ -40,10 +40,10 @@ what he has not pushed yet.
   pane, section 16 pitter's menu). His reports come back as bug fixes; record each in
   `design/decisions.md` next to the decision it touches. He uses patter
   and pitter daily on the Mac.
-- **Versions:** patter 0.5.13, pitter 0.7.0 (each has its own; see "Rules").
+- **Versions:** patter 0.5.13, pitter 0.7.1 (each has its own; see "Rules").
 - **pitter's menu, Help and About** (2026-12-04, D-129, "pitter's menu"
   in `design/decisions.md`): drawn with characters over the panes, so in
-  any terminal. A right click (Shift with a program that has the mouse)
+  any terminal. A right click or Ctrl+click (Shift with a program that has the mouse)
   or leader `m`: the everyday commands with their keys as bound and the
   leader; leader `?` the Help (full screen, scrolls, every key as
   bound); About from the menu. `patter-mux`'s `overlay.rs` and

@@ -954,9 +954,10 @@ With `mouse = true`, pitter asks your terminal for presses and drags:
   `copy_on_select`) through OSC 52, so your terminal
   must allow programs to set the clipboard (patter does by default; in
   xterm `allowWindowOps`, in kitty `clipboard_control`).
-- **The right button** opens the menu where it was pressed (11.10), on
-  a pane or on the status row; when the pane's program asked for the
-  mouse, it gets the right button and Shift+right click opens the menu.
+- **The right button**, or **Ctrl+click** (a Mac without a mouse),
+  opens the menu where it was pressed (11.10), on a pane or on the status
+  row; when the pane's program asked for the mouse, it gets the click and
+  Shift with it opens the menu.
 - **The middle button** pastes pitter's last selection into the pane
   (pitter cannot read your terminal's clipboard; paste that with your
   terminal's own paste key).
@@ -1160,7 +1161,7 @@ equivalent. An example, setting by setting:
 pitter draws them with characters over the panes, so they work in any
 terminal, over ssh too.
 
-**The menu**: a right click (on a pane or on the status row), or leader
+**The menu**: a right click or Ctrl+click (on a pane or on the status row), or leader
 `m` (in the middle of the terminal). It holds the everyday commands,
 each with its keys as they are bound now (your own bindings included),
 and the leader in its bottom edge:
@@ -1176,7 +1177,7 @@ What cannot be done now is dim and passed over (Copy without a
 selection, Zoom with one pane, the next window with one window). The
 arrows, `j` `k`, Tab, Home, End and the pages move; Enter or Space runs
 the entry; Escape or `q` closes the menu. With the mouse: point at an
-entry and click it, or press the right button, move onto the entry and
+entry and click it, or press the right button (or Ctrl+click), move onto the entry and
 let it go; a press outside closes the menu; the wheel moves over the
 entries. An entry acts on the pane the menu was opened on. A terminal
 shorter than the menu scrolls it.
@@ -1198,5 +1199,5 @@ XTVERSION). Any key or click closes it.
 From a shell, `pitter menu`, `pitter help` and `pitter about` open them
 in the terminal that shows the session. Their colours are `menu`,
 `menu_selected` and `menu_border` in `[colors]` (11.4). With
-`mouse = false` the right button is the program's: use leader `m`.
+`mouse = false` the right button and Ctrl+click are the program's: use leader `m`.
 
