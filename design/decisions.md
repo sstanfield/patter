@@ -2729,7 +2729,8 @@ The application, packaging, CI:
 - About shows the configured `scrollback_lines` after a reload though the
   terminal keeps its old size; a reload applies defaults for keys whose
   lines have problems. Both done since (D-135).
-- CI: actions are pinned by tag, not by commit.
+- CI: actions are pinned by tag, not by commit. Done since: "CI's actions
+  by commit" in "The Later lists cleared".
 - The core, where terminals disagree or the effect is small: ED 3 on the
   alternate screen; `?1049l` outside the alternate screen and `?1049h`
   after `?47h`; tab stops in columns gained after `CSI 3 g`; a stale
@@ -4142,6 +4143,15 @@ of the line, the same matches (leftmost, none overlapping). Tests in
 line up to 11 over two letters) and
 `a_long_needle_with_a_long_repeated_prefix_is_linear` (fails with the
 naive matcher: its count of comparisons).
+
+**CI's actions by commit** (the third review's list: "actions are pinned
+by tag, not by commit"). A tag or a branch can be moved to other code by
+whoever holds the action's repository; a commit cannot. `actions/checkout`
+and `dtolnay/rust-toolchain` are named by commit, the tag or branch they
+were taken from in a comment (`# v5`, `# 1.96`). To move one on: `git
+ls-remote https://github.com/actions/checkout refs/tags/v5` (for the
+toolchain action the branch, `refs/heads/1.96`, named after the MSRV),
+and the hash goes in its place. No program changes, no version.
 
 ## Review (2026-12-01, after M8)
 

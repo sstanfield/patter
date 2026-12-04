@@ -272,7 +272,9 @@ tests that name them), `KEY_GAP_MS` (pitter's `measure`).
 
 - **Rust:** edition 2024, toolchain pinned in `rust-toolchain.toml` (1.100),
   MSRV 1.96 (D-25: the release from about six months back, moved up as time
-  passes unless a feature needs more). `rustfmt.toml`: width 120.
+  passes unless a feature needs more; CI's MSRV step names
+  `dtolnay/rust-toolchain`'s branch by commit, so moving the MSRV moves
+  that hash too: decisions, "CI's actions by commit"). `rustfmt.toml`: width 120.
 - **Dependencies:** as few as possible; `PLAN.md` section 12 is the complete
   allowed list (miniquad there is now the copy in the tree, D-102: change
   it like any other crate of patter's, with a test, and say in
