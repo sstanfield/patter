@@ -118,10 +118,10 @@ impl X11Display {
                 match composed {
                     Composed::NotComposing => {
                         let chr = keycodes::keysym_to_unicode(&mut self.libxkbcommon, keysym as KeySym);
-                        if chr > 0 {
-                            if let Some(chr) = char::from_u32(chr as u32) {
-                                event_handler.char_event(chr, mods, repeat);
-                            }
+                        if chr > 0
+                            && let Some(chr) = char::from_u32(chr as u32)
+                        {
+                            event_handler.char_event(chr, mods, repeat);
                         }
                     }
                     Composed::Text(text) => {
@@ -211,10 +211,10 @@ impl X11Display {
                         compose.reset();
                     }
                 }
-                if let Some(now) = x11_focus(event.type_0, event.xfocus.mode) {
-                    if let Some(focused) = self.focus.set(now) {
-                        event_handler.window_focus_event(focused);
-                    }
+                if let Some(now) = x11_focus(event.type_0, event.xfocus.mode)
+                    && let Some(focused) = self.focus.set(now)
+                {
+                    event_handler.window_focus_event(focused);
                 }
             }
             22 => {
@@ -370,6 +370,12 @@ impl X11Display {
         (self.libx11.XMoveWindow)(self.display, window, new_x, new_y);
     }
 
+    /// Shows `cursor` over the window (`None`: none).
+    ///
+    /// # Safety
+    ///
+    /// `window` is this display's window, and the call is on the thread that
+    /// runs the loop.
     pub unsafe fn set_cursor(&mut self, window: Window, cursor: Option<CursorIcon>) {
         let libx11 = &mut self.libx11;
         let display = self.display;

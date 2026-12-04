@@ -159,6 +159,12 @@ impl std::error::Error for EglError {}
 
 pub struct Egl {}
 
+/// Chooses a config and makes a context on `display`.
+///
+/// # Safety
+///
+/// `display` is an `EGLDisplay` initialized with `egl`, used from this
+/// thread.
 pub unsafe fn create_egl_context(
     egl: &mut LibEgl,
     display: *mut std::ffi::c_void,

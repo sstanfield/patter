@@ -43,6 +43,11 @@ impl LibX11 {
     /// read from the root window's `RESOURCE_MANAGER` as it is now:
     /// desktops change it while windows are open (upstream read the copy
     /// Xlib keeps from when the display was opened, once).
+    ///
+    /// # Safety
+    ///
+    /// `display` is a live connection opened with this `LibX11`, used from
+    /// the thread that opened it, and `root` is its root window.
     pub unsafe fn update_system_dpi(&mut self, display: *mut Display, root: Window) -> f32 {
         let mut dpi_scale = 1.;
         if let Some(rms) = self.resources(display, root) {
@@ -52,10 +57,10 @@ impl LibX11 {
                 let mut type_ = std::ptr::null_mut();
                 if (self.XrmGetResource)(db, c"Xft.dpi".as_ptr() as _, c"Xft.Dpi".as_ptr() as _, &mut type_, &mut value)
                     != 0
+                    && !type_.is_null()
+                    && libc::strcmp(type_, c"String".as_ptr() as _) == 0
                 {
-                    if !type_.is_null() && libc::strcmp(type_, c"String".as_ptr() as _) == 0 {
-                        dpi_scale = libc::atof(value.addr as *const _) as f32 / 96.0;
-                    }
+                    dpi_scale = libc::atof(value.addr as *const _) as f32 / 96.0;
                 }
                 (self.XrmDestroyDatabase)(db);
             }
@@ -101,6 +106,12 @@ impl LibX11 {
     /// may be an error that comes later: what Xlib returns (a new window's
     /// id) says nothing of it. Errors of other connections (PRIMARY's in
     /// patter) are not kept, and none is printed.
+    ///
+    /// # Safety
+    ///
+    /// `display` is a live connection opened with this `LibX11`, used from
+    /// the thread that opened it, and [`Self::watched_error`] is called
+    /// for it before errors are watched on another display.
     pub unsafe fn watch_errors(&mut self, display: *mut Display) {
         // The errors of earlier requests go to the ignoring handler.
         (self.XSync)(display, false as _);
@@ -112,6 +123,11 @@ impl LibX11 {
     /// Waits until the server has handled every request since
     /// [`Self::watch_errors`] and gives the first error's code, if one
     /// came; errors are ignored again from here on.
+    ///
+    /// # Safety
+    ///
+    /// `display` is a live connection opened with this `LibX11`, used from
+    /// the thread that opened it, the one given to [`Self::watch_errors`].
     pub unsafe fn watched_error(&mut self, display: *mut Display) -> Option<u8> {
         (self.XSync)(display, false as _);
         // Back to the copy's own handler (upstream: to Xlib's, which ends
@@ -127,6 +143,11 @@ impl LibX11 {
     /// clipboard), which may be gone by the time the server sees them: a
     /// paste tool that exits early took the terminal and its shells with
     /// it. The handler is the process's, for every connection.
+    ///
+    /// # Safety
+    ///
+    /// libX11 is loaded (this `LibX11`); the handler stays the process's, so
+    /// no other code may count on Xlib's or its own.
     pub unsafe fn ignore_errors(&mut self) {
         unsafe extern "C" fn ignore_x_error(_display: *mut Display, _event: *mut XErrorEvent) -> libc::c_int {
             0
@@ -134,12 +155,24 @@ impl LibX11 {
         (self.XSetErrorHandler)(Some(ignore_x_error));
     }
 
+    /// The window's size in pixels, as the server has it.
+    ///
+    /// # Safety
+    ///
+    /// `display` is a live connection opened with this `LibX11`, used from
+    /// the thread that opened it, and `window` is a window on it.
     pub unsafe fn query_window_size(&mut self, display: *mut Display, window: Window) -> (i32, i32) {
         let mut attribs: XWindowAttributes = std::mem::zeroed();
         (self.XGetWindowAttributes)(display, window, &mut attribs);
         (attribs.width, attribs.height)
     }
 
+    /// Sets the window's title (cleaned of control characters).
+    ///
+    /// # Safety
+    ///
+    /// `display` is a live connection opened with this `LibX11`, used from
+    /// the thread that opened it, and `window` is a window on it.
     pub unsafe fn update_window_title(&mut self, display: *mut Display, window: Window, title: &str) {
         let c_title = crate::title_c(title);
 
@@ -177,6 +210,12 @@ impl LibX11 {
         (self.XFlush)(display);
     }
 
+    /// Sets the window's icon (`_NET_WM_ICON`).
+    ///
+    /// # Safety
+    ///
+    /// `display` is a live connection opened with this `LibX11`, used from
+    /// the thread that opened it, and `window` is a window on it.
     pub unsafe fn update_window_icon(&mut self, display: *mut Display, window: Window, icon: &crate::conf::Icon) {
         let bytes_length = (icon.small.len() + icon.medium.len() + icon.big.len()) / 4 + 3 * 2;
 
@@ -198,7 +237,7 @@ impl LibX11 {
                     let b = pixels[2] as u32;
                     let a = pixels[3] as u32;
 
-                    *target.next().unwrap() = ((r << 16) | (g << 8) | (b << 0) | (a << 24)) as usize;
+                    *target.next().unwrap() = ((r << 16) | (g << 8) | b | (a << 24)) as usize;
                 }
             }
         }
@@ -215,6 +254,13 @@ impl LibX11 {
         );
     }
 
+    /// Creates the window on `root` with a visual for `conf`'s context.
+    ///
+    /// # Safety
+    ///
+    /// `display` is a live connection opened with this `LibX11`, used from
+    /// the thread that opened it, `root` is its root window, and `visual`
+    /// (when not null) is a visual of that screen.
     pub unsafe fn create_window(
         &mut self,
         root: Window,
@@ -323,6 +369,12 @@ impl LibX11 {
         Ok(window)
     }
 
+    /// Maps and raises the window.
+    ///
+    /// # Safety
+    ///
+    /// `display` is a live connection opened with this `LibX11`, used from
+    /// the thread that opened it, and `window` is a window on it.
     pub unsafe fn show_window(&mut self, display: *mut Display, window: Window) {
         (self.XMapWindow)(display, window);
         (self.XRaiseWindow)(display, window);

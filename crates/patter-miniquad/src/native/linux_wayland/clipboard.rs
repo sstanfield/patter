@@ -129,10 +129,11 @@ unsafe extern "C" fn data_offer_handle_offer(
         (_, Some(offer)) if offer.proxy == data_offer => offer,
         _ => return,
     };
-    if offer.types.len() < TYPES_MOST && mime_type.len() <= TYPE_LONGEST {
-        if let Ok(mime_type) = std::str::from_utf8(mime_type) {
-            offer.types.push(mime_type.to_string());
-        }
+    if offer.types.len() < TYPES_MOST
+        && mime_type.len() <= TYPE_LONGEST
+        && let Ok(mime_type) = std::str::from_utf8(mime_type)
+    {
+        offer.types.push(mime_type.to_string());
     }
 }
 

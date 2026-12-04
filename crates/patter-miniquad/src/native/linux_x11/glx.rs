@@ -393,10 +393,8 @@ unsafe fn choose_fbconfig(
         if 0 == glx_attrib(n, GLX_RENDER_TYPE) & GLX_RGBA_BIT {
             continue;
         }
-        if 0 == glx_attrib(n, GLX_DRAWABLE_TYPE) & GLX_WINDOW_BIT {
-            if trust_window_bit {
-                continue;
-            }
+        if 0 == glx_attrib(n, GLX_DRAWABLE_TYPE) & GLX_WINDOW_BIT && trust_window_bit {
+            continue;
         }
 
         u.red_bits = glx_attrib(n, GLX_RED_SIZE);
@@ -509,13 +507,10 @@ pub unsafe extern "C" fn gl_choose_fbconfig(
             if (*desired).samples != -1 {
                 extra_diff += ((*desired).samples - (*current).samples) * ((*desired).samples - (*current).samples);
             }
-            #[allow(clippy::comparison_chain)]
-            if missing < least_missing {
+            // Fewest missing buffers first, then the closest color sizes, then
+            // the closest other sizes.
+            if (missing, color_diff, extra_diff) < (least_missing, least_color_diff, least_extra_diff) {
                 closest = current
-            } else if missing == least_missing {
-                if color_diff < least_color_diff || color_diff == least_color_diff && extra_diff < least_extra_diff {
-                    closest = current
-                }
             }
 
             // Figure out if the current one is better than the best one found so far

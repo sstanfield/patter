@@ -833,6 +833,12 @@ macro_rules! declare_atoms {
             $(pub $name: Atom,)*
         }
         impl X11Extensions {
+            /// The atoms the window uses, interned on `display`.
+            ///
+            /// # Safety
+            ///
+            /// `display` is a live connection opened with this `LibX11`, used from
+            /// the thread that opened it.
             pub unsafe fn load(libx11: &mut LibX11, display: *mut Display) -> Self {
                 Self {
                     $($name: {
@@ -931,6 +937,12 @@ crate::declare_module!(
 );
 
 impl LibX11 {
+    /// Interns the atoms the window uses ([`X11Extensions`]).
+    ///
+    /// # Safety
+    ///
+    /// `display` is a live connection opened with this `LibX11`, used from
+    /// the thread that opened it.
     pub unsafe fn load_extensions(&mut self, display: *mut Display) {
         self.extensions = X11Extensions::load(self, display);
     }

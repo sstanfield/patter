@@ -270,6 +270,10 @@ macro_rules! gl_loader {
 
         $(
             #[allow(clippy::too_many_arguments)]
+/// # Safety
+///
+/// A context is current on this thread and the functions were loaded
+/// for it; the arguments are valid for the GL call of the same name.
             pub unsafe fn $fn($($arg: $t),*) -> $res {
                 __pfns::$fn.unwrap()( $($arg),* )
             }
@@ -604,6 +608,11 @@ gl_loader!(
 
 // note that glGetString only works after first glSwapBuffer,
 // not just after context creation
+/// Whether the context is OpenGL 2 (not 3 or later, nor ES).
+///
+/// # Safety
+///
+/// A context is current on this thread and the GL functions are loaded.
 pub unsafe fn is_gl2() -> bool {
     let version_string = glGetString(super::gl::GL_VERSION);
     let version_string = std::ffi::CStr::from_ptr(version_string as _).to_str().unwrap();

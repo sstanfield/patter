@@ -11,13 +11,6 @@
 //! The crate is empty on every system but Linux: patter's other windows
 //! are its own (AppKit and Metal on macOS, D-52).
 #![cfg(target_os = "linux")]
-#![allow(
-    clippy::collapsible_if,
-    clippy::collapsible_else_if,
-    clippy::unused_unit,
-    clippy::identity_op,
-    clippy::missing_safety_doc
-)]
 // As in patter's other crates that may use `unsafe`: every block says why
 // it is sound (the review of the copy wrote what upstream had not).
 #![deny(clippy::undocumented_unsafe_blocks)]

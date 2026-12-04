@@ -669,10 +669,11 @@ impl Textures {
     /// The texture was deleted: its place is free. (An id that is not the
     /// table's, or was freed already, is left alone.)
     fn remove(&mut self, texture: TextureId) {
-        if let TextureIdInner::Managed(place) = texture.0 {
-            if place < self.all.len() && !self.free.contains(&place) {
-                self.free.push(place);
-            }
+        if let TextureIdInner::Managed(place) = texture.0
+            && place < self.all.len()
+            && !self.free.contains(&place)
+        {
+            self.free.push(place);
         }
     }
 }

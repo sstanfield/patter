@@ -602,10 +602,10 @@ impl WaylandPayload {
         match composed {
             Composed::NotComposing => {
                 let chr = (self.xkb.xkb_keysym_to_utf32)(keysym);
-                if chr > 0 {
-                    if let Some(chr) = char::from_u32(chr) {
-                        self.events.push(WaylandEvent::Char(chr, keymods, repeat));
-                    }
+                if chr > 0
+                    && let Some(chr) = char::from_u32(chr)
+                {
+                    self.events.push(WaylandEvent::Char(chr, keymods, repeat));
                 }
             }
             Composed::Text(text) => {
