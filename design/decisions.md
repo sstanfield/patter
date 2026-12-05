@@ -5452,3 +5452,31 @@ exec pipe); the shaper's lookup set and mark filtering set; the
 `mailto:` check; the link thread; `shown_in`; the copy's texture and
 removed borders; the PRIMARY test's round trip.
 
+
+Measured after it (patter 0.8.12, pitter 0.8.6; Mac M2, release; Linux
+the X11 machine, `vtreplay` pinned to one core), against the last
+numbers recorded (D-127, D-130, D-149):
+
+| | Mac | Mac before | Linux | Linux before |
+|---|---|---|---|---|
+| `vtreplay` plain text, MB/s | 725 | 727 | 894 | 899 |
+| SGR | 232 | 232 | 293 | 292 |
+| Unicode | 123 | 123 | 146 | 147 |
+| `git log --graph` | 360 | 359 | 510 | 494 |
+| `less` | 790 | 788 | 1060 | 1060 |
+| `ls --color` | 492 | 495 | 719 | 715 |
+| nvim | 573 | 570 | 775 | 786 |
+| tmux | 172 | 169 | 234 | 231 |
+| vim | 335 | 334 | 492 | 492 |
+| `flood` alone, MB/s | 180–185 | 164–178 | 175–207 | 192–202 |
+| `flood` beside 50 idle | 163–166 | 140–160 | 173–203 | 192–212 |
+| pitter key to screen, median / p90 | 0.97 / 1.36 ms | 1.03–1.17 / 1.47–2.21 | 1.29 / 1.54 ms | 1.28–1.53 / 1.33–1.79 |
+| pitter ASCII, SGR (MB/s) | 135, 120 | 128–129, 111–118 | 175, 175 | |
+| tmux ASCII, SGR (MB/s) | 24, 17 | | 58, 28 | |
+
+The frame builder (`bench_frame`, 300×80): a full frame 240 to 312 µs
+(M8: 268), one row 18 µs, a scroll 5 µs; with ligatures (Fira Code,
+words cached) 643 to 655 µs (D-149: 793), a new word 6.7 µs (6.8). On
+Linux 193 µs, and 550 µs with ligatures. pitter's server with 50 panes:
+10 to 13 MB on the Mac, 7 to 9 MB on Linux; idle CPU 0. Everything level
+or better; Linux's `flood` varies from run to run as it always has.
