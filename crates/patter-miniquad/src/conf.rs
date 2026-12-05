@@ -82,8 +82,6 @@ pub enum WaylandDecorations {
     /// choice.
     #[default]
     ServerWithLibDecorFallback,
-    /// If SSD is not supported, draw a light gray border.
-    ServerWithMiniquadFallback,
     /// If SSD is not supported, no CSD will be drawn.
     ServerOnly,
 }

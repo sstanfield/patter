@@ -451,9 +451,13 @@ impl Texture {
         self.params.height = height;
 
         // SAFETY: the context's contract (top of the file). `source`, when
-        // given, was checked above to be the size OpenGL reads for the new
-        // width and height; null allocates without reading.
+        // given, was checked above to be `self.size` of the new width and
+        // height, which is what OpenGL reads for them at an unpack alignment
+        // of 1: set here, not left to whatever the last upload set (at 4 a
+        // row of 1-byte pixels whose width is not a multiple of 4 is read
+        // padded, past the slice's end); null allocates without reading.
         unsafe {
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
             glTexImage2D(
                 GL_TEXTURE_2D,
                 0,

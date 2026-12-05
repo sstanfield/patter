@@ -986,7 +986,13 @@ mod tests {
             unsafe {
                 let w = (x.create_simple_window)(dpy, (x.default_root_window)(dpy), 0, 0, 1, 1, 0, 0, 0);
                 (x.set_selection_owner)(dpy, primary, w, CURRENT_TIME);
-                (x.flush)(dpy);
+                // A round trip: the server has made it the owner before the
+                // reader is told (a flush only sent the request, and a
+                // reader on another connection could get there first and
+                // find no owner: the test failed once so).
+                if (x.get_selection_owner)(dpy, primary) != w {
+                    return Err(String::from("PRIMARY was not taken"));
+                }
             }
             let _ = ready.send(());
             let req = loop {
@@ -1089,7 +1095,13 @@ mod tests {
             unsafe {
                 let w = (x.create_simple_window)(dpy, (x.default_root_window)(dpy), 0, 0, 1, 1, 0, 0, 0);
                 (x.set_selection_owner)(dpy, primary, w, CURRENT_TIME);
-                (x.flush)(dpy);
+                // A round trip: the server has made it the owner before the
+                // reader is told (a flush only sent the request, and a
+                // reader on another connection could get there first and
+                // find no owner: the test failed once so).
+                if (x.get_selection_owner)(dpy, primary) != w {
+                    return Err(String::from("PRIMARY was not taken"));
+                }
             }
             let _ = ready.send(());
             let mut answered = 0;

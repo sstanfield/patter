@@ -21,6 +21,8 @@ const TITLE: &str = "patter-miniquad input test";
 static FOCUS: Mutex<Vec<bool>> = Mutex::new(Vec::new());
 /// Every key and character event, in order, as text.
 static KEYS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// The wheel's motion told so far (x, y).
+static WHEEL: Mutex<(f32, f32)> = Mutex::new((0.0, 0.0));
 /// What the controller could not do, if anything.
 static PROBLEM: Mutex<Option<String>> = Mutex::new(None);
 
@@ -41,6 +43,30 @@ impl EventHandler for Recorder {
     fn char_event(&mut self, character: char, _mods: KeyMods, _repeat: bool) {
         KEYS.lock().unwrap().push(format!("char {:?}", character));
     }
+    fn mouse_wheel_event(&mut self, x: f32, y: f32) {
+        let mut w = WHEEL.lock().unwrap();
+        *w = (w.0 + x, w.1 + y);
+    }
+}
+
+/// The wheel, as Wayland's (`tests/wayland.rs`, `wheel`) tells it: up is
+/// positive, and right (the review of 2026-12-04: X11's button 6, left,
+/// was +1, Wayland's right; patter takes no horizontal motion yet).
+fn wheel(x: &x11::X, window: x11::Window) -> Result<(), String> {
+    let told = |want: (f32, f32)| {
+        x11::wait_for(|| (*WHEEL.lock().unwrap() == want).then_some(()))
+            .ok_or_else(|| format!("the wheel: told {:?}, expected {want:?}", *WHEEL.lock().unwrap()))
+    };
+    x.click(window, 4);
+    told((0.0, 1.0))?;
+    x.click(window, 5);
+    x.click(window, 5);
+    told((0.0, -1.0))?;
+    x.click(window, 7);
+    x.click(window, 7);
+    told((2.0, -1.0))?;
+    x.click(window, 6);
+    told((1.0, -1.0))
 }
 
 /// Types the key and waits until the handler has heard `events` more
@@ -93,7 +119,8 @@ fn control() -> Result<(), String> {
     focus_becomes(false)?;
     x.focus(window);
     focus_becomes(true)?;
-    keypad(&x, window)
+    keypad(&x, window)?;
+    wheel(&x, window)
 }
 
 #[test]

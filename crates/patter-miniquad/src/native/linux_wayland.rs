@@ -8,7 +8,6 @@ mod clipboard;
 mod decorations;
 mod extensions;
 mod keycodes;
-mod shm;
 
 use crate::{wl_request, wl_request_constructor};
 use libwayland_client::*;
@@ -763,15 +762,8 @@ impl WaylandPayload {
             d.dpi_scale = scale as f32;
         }
 
-        let mut window_width = screen_width;
-        let mut window_height = screen_height;
-        if let decorations::Decorations::Fallback(fallback) = &self.decorations {
-            window_width -= decorations::FALLBACK_WIDTH * 2 * scale;
-            window_height -= (decorations::FALLBACK_BAR_HEIGHT + decorations::FALLBACK_WIDTH) * scale;
-            fallback.resize(&mut self.client, width, height);
-        }
         if !self.egl_window.is_null() {
-            (self.egl.wl_egl_window_resize)(self.egl_window, window_width.max(1), window_height.max(1), 0, 0);
+            (self.egl.wl_egl_window_resize)(self.egl_window, screen_width.max(1), screen_height.max(1), 0, 0);
         }
         // The compositor can send multiple resizing configure during a single frame, and we
         // probably don't want to fire the resize event for every one of them
@@ -1588,7 +1580,7 @@ unsafe extern "C" fn touch_handle_down(
     let display: &mut WaylandPayload = &mut *(data as *mut _);
     display.last_serial = Some(serial);
     // A touch is the window's from a down on its surface to its end; one
-    // on another (libdecor's title bar, the fallback borders) is not. The
+    // on another (libdecor's title bar) is not. The
     // pointer's surface is the pointer's: a touch set it, and the window
     // then heard no motion of the pointer, and no end of a touch while the
     // pointer was elsewhere.
@@ -3741,7 +3733,7 @@ mod tests {
 
     /// A touch is the window's from its `down` on the window's surface to
     /// its end, wherever the pointer is; a touch down on another surface
-    /// (libdecor's title bar, the fallback borders) is none of the
+    /// (libdecor's title bar) is none of the
     /// window's. The touch handlers shared the pointer's idea of the
     /// surface it is over: a touch elsewhere made the window deaf to the
     /// pointer's motion until it left and came back, and a touch on the

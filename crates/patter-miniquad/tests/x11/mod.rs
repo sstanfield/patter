@@ -164,7 +164,20 @@ impl X {
     /// is the same).
     pub fn type_key(&self, window: Window, keycode: c_uint, state: c_uint) {
         // KeyPress is 2 with KeyPressMask 1; KeyRelease 3 with mask 2.
-        for (kind, mask) in [(2, 1), (3, 2)] {
+        self.send_input(window, keycode, state, [(2, 1), (3, 2)]);
+    }
+
+    /// Sends `window` a press and a release of the pointer's `button` (4
+    /// and 5 the wheel up and down, 6 and 7 left and right), the pointer
+    /// at (1, 1). `XButtonEvent` is laid out as `XKeyEvent`, the button
+    /// where the key code is.
+    pub fn click(&self, window: Window, button: c_uint) {
+        // ButtonPress is 4 with ButtonPressMask 4; ButtonRelease 5 with 8.
+        self.send_input(window, button, 0, [(4, 4), (5, 8)]);
+    }
+
+    fn send_input(&self, window: Window, keycode: c_uint, state: c_uint, kinds: [(c_int, c_long); 2]) {
+        for (kind, mask) in kinds {
             let mut event = Event { pad: [0; 24] };
             event.key = KeyEvent {
                 kind,
