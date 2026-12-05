@@ -25,7 +25,9 @@ test, are in `design/escape-sequences.md`.
 
 ## Where things stand (picking up after a break)
 
-Last updated 2026-12-04 (the fifth review's Later list worked through,
+Last updated 2026-12-04 (Reset Terminal asks first, D-165; ligatures
+documented as they stand and left; a docs and Help sweep; before that
+the fifth review's Later list worked through,
 D-161 to D-164: links looked at only at the click, on a thread; the
 shaper's caps, `latn` and pieces stretched to their cells; pitter's
 server started without its client's descriptors; the copy's wheel and
@@ -61,7 +63,7 @@ what he has not pushed yet.
 Turbo Ferret's fixes and the mapped fonts, section 19 the leftovers and nvim's cursor, section 20 ligatures, section 21 the last of the lists, section 22 the fifth review, section 23 its Later list). His reports come back as bug fixes; record each in
   `design/decisions.md` next to the decision it touches. He uses patter
   and pitter daily on the Mac.
-- **Versions:** patter 0.8.10, pitter 0.8.4 (each has its own; see "Rules").
+- **Versions:** patter 0.8.11, pitter 0.8.5 (each has its own; see "Rules").
 - **The fifth review's Later list** (2026-12-04, D-161 to D-164, "The
   fifth review's Later list worked through" in `design/decisions.md`):
   Steve's word, every item fixed or closed. A hover looks at no file and
@@ -289,7 +291,7 @@ Turbo Ferret's fixes and the mapped fonts, section 19 the leftovers and nvim's c
 | `crates/patter-session` | What a terminal session needs besides a window, shared with pitter: the I/O (`io.rs`, the thread itself Unix's in `io/hub.rs`, D-131: one thread waiting on every terminal of the process in a `Poller`, looking only at what is ready, a parser thread per terminal, D-128 and D-130; keys written by the sender's thread; `examples/flood.rs` measures it; `tests/threads.rs` counts the threads), the keyboard and mouse-press policy, the mouse as a state machine in cells (`gestures.rs`: selection, drags, reports; patter's and pitter's), the configuration file format (`conf.rs`), the terminfo entry |
 | `crates/patter-mux` | pitter's server: the protocol (`proto.rs`), socket paths and their checks (`paths.rs`), a pane (`pane.rs`), a window's splits (`layout.rs`), sessions and windows (`model.rs`, pure), copy mode with vi's keys (`copy.rs`, pure), the menu and the pager of Help and About (`overlay.rs`, pure) and what they say (`help.rs`, pure; D-129), commands, default bindings and `pitter.conf` (`command.rs`), dividers and the status row (`compose.rs`), keys from the outer terminal (`keys.rs`), the server (`server.rs`). No `unsafe` |
 | `crates/pitter` | The multiplexer's binary (its own version): command line, the client (`client.rs`), the hidden `__server`. End-to-end tests: `tests/session.rs` (P3), `tests/multiplex.rs` (P4), `tests/interface.rs` (P5), `tests/nesting.rs` (P6), `tests/settings.rs` (D-93), `tests/copy_mode.rs` (D-94), `tests/menu.rs` (D-129: the menu, Help, About), and from the fourth review `tests/boundaries.rs` (socket, descriptors, signals, stalled clients), `tests/protocol.rs` (a peer that speaks the protocol itself), `tests/outer.rs` (what reaches the outer terminal), `tests/routing.rs` (mouse, focus, bindings, sizes); `tests/measure.rs` (P7, ignored: measurements), harness in `tests/common/` |
-| `crates/patter-platform` | Window, events, clipboard, wakeups (`Platform`/`App` traits): native AppKit on macOS (`macos.rs`, objc2), patter's miniquad on X11/Wayland (`mq.rs`, Linux only), X11 PRIMARY (`x11_primary.rs`), opening and revealing files, whether a file is a Finder alias (`resolves_elsewhere`). `unsafe` allowed (Objective-C, Xlib) |
+| `crates/patter-platform` | Window, events, clipboard, wakeups (`Platform`/`App` traits): native AppKit on macOS (`macos.rs`, objc2), patter's miniquad on X11/Wayland (`mq.rs`, Linux only), X11 PRIMARY (`x11_primary.rs`), opening and revealing files, whether a file is a Finder alias or has its own "Open with" (`resolves_elsewhere`, `has_own_opener`). `unsafe` allowed (Objective-C, Xlib) |
 | `crates/patter-render-metal` | GPU `Renderer` on Metal (macOS; empty elsewhere). `unsafe` allowed (Metal calls). Test `check`: Metal vs soft renderer on the golden scenes, no window needed |
 | `crates/patter-miniquad` | patter's copy of miniquad 0.4.11 (D-102), cut down to X11 and Wayland with OpenGL; the library is still called `miniquad`; empty off Linux. `VENDORED.md` says where it came from; its licences and attributions stay. `unsafe` allowed (Xlib, Wayland, GL), each block with its `// SAFETY:` comment; an `unsafe fn`'s body works under the function's contract (D-122). `native/compose.rs`: dead keys and Compose for both backends. Wayland's unit tests are a compositor over a socket pair (`--lib -- linux_wayland`); `tests/wayland.rs` a real headless sway, with a client of its own over the wire for what no tool does (`tests/wire/mod.rs`: the wheel, an input method). Protocol extensions in `native/linux_wayland/extensions/` (text-input v3 for input methods, D-154) |
 | `crates/patter-render-miniquad` | GPU `Renderer` on OpenGL (instanced, GLSL 100), for X11/Wayland (Linux only; empty elsewhere). Example `check`: GL vs soft renderer on the golden scenes, on Linux under Xvfb |

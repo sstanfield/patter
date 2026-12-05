@@ -115,7 +115,7 @@ patter [options] [-e command [args...]]
 | `--print-default-config` | Print a configuration file with every setting at its default |
 | `--list-fonts` | List the fonts patter can find |
 | `-c class` (also `--class`) | The window class on X11, the app id on Wayland (default `patter`, which the desktop entry expects); ignored on macOS |
-| `-v`, `--version` | The version and what it was built from: `patter 0.5.13 (main e401bf9, release, aarch64-apple-darwin, 2026-12-04 18:05 UTC, rustc 1.100.1)`. A `+` after the commit means the sources had changes that were not committed. The branch and commit are left out when the sources were not a git repository of their own (unpacked from an archive, or inside some other repository) |
+| `-v`, `--version` | The version and what it was built from: `patter 0.8.10 (main b000e5a, release, aarch64-apple-darwin, 2026-12-04 18:05 UTC, rustc 1.100.1)`. A `+` after the commit means the sources had changes that were not committed. The branch and commit are left out when the sources were not a git repository of their own (unpacked from an archive, or inside some other repository) |
 | `-h`, `--help` | Help |
 
 The command runs in a pseudo-terminal with these in its environment:
@@ -243,7 +243,8 @@ A chord is made of modifiers and a key, joined with `+`:
   - a single character (a capital letter by itself is Shift and the
     letter: `"D"` is `"shift+d"`; with `ctrl`, `alt` or `cmd` its case says
     nothing)
-  - `enter`, `tab`, `backspace`, `escape`, `space`
+  - `enter` (or `return`), `tab`, `backspace`, `escape` (or `esc`), `space`
+  - `begin` (the keypad's 5 without Num Lock)
   - `up`, `down`, `left`, `right`
   - `home`, `end`, `pageup`, `pagedown`, `insert`, `delete`
   - `f1` to `f25`
@@ -308,8 +309,8 @@ does:
   F1–F12, with modifiers in the standard `CSI 1;m` form.
 - **Keypad:** in both numeric and application mode. On X11 and Wayland
   it follows Num Lock: on, the keys type digits; off, they are Home,
-  End, the arrows, PageUp and PageDown, Insert and Delete (the middle
-  key, 5, sends nothing). A Mac's keypad always types. With the kitty
+  End, the arrows, PageUp and PageDown, Insert and Delete, and the middle
+  key, 5, sends `CSI E` as in xterm. A Mac's keypad always types. With the kitty
   keyboard protocol on (fish, neovim and helix turn it on), a keypad key
   that types a character still sends that character, unless the program
   asked for every key as an escape code.
@@ -484,7 +485,9 @@ File links are opened with care:
   `.java`, `.swift` and others), images, PDF, audio and video. A file
   that is executable is never opened.
 - Everything else is shown in the Finder (on Linux: its folder is
-  opened) instead, and the status line says `(shown, not opened)`:
+  opened) instead, and the status line says so: `(shown, not opened)` on
+  macOS, or `(a folder is opened, a file shown)` for a name with no
+  extension, and on Linux:
   programs and scripts (`.sh`, `.py`, `.command`), applications and other
   bundles (macOS), launcher files (`.terminal`, `.webloc`, `.desktop`),
   installers, disk images, web pages, archives, files with no extension
@@ -578,6 +581,8 @@ a search bar at the bottom right:
   showing the first lines (`confirm_multiline_paste`, off by default). A
   line too long to show ends with `…`, and control characters are shown
   as signs (`␛`), so nothing is pasted unseen;
+- resetting the terminal from the context menu (Reset Terminal): Reset
+  or Cancel, and Escape cancels;
 - letting a program read the clipboard (`osc52 = "copy-paste"`). This
   one only the mouse answers (or Escape, for no), and not in its first
   half second: a program makes it appear when it likes, and a key you
@@ -760,8 +765,10 @@ on. The complete list, each sequence with its test, is
   X server. The same window code (patter's copy of miniquad), with OpenGL
   through EGL; the window sleeps when idle (0% CPU) and draws only when
   the compositor wants a frame, so it uses nothing while hidden. There's
-  no primary selection between programs. It has had less use than X11:
-  tried under sway and weston.
+  no primary selection between programs. The window's title bar and
+  borders are the compositor's, or libdecor's where the compositor draws
+  none (GNOME, weston); with neither, the window has none. It has had
+  less use than X11: tried under sway and weston.
 
 Environment variables patter reads:
 
@@ -976,12 +983,12 @@ read changes nothing.
 | `mouse` | `true` | pitter takes the mouse (11.5); `false`: your terminal keeps it, and the active pane's program gets it if it asks |
 | `copy_on_select` | `false` | A selection made with the mouse also goes to the clipboard, not only to the primary selection |
 | `word_separators` | patter's | What ends a word for a double click |
-| `wheel_lines` | `3` | Lines the wheel scrolls a pane per notch, 1 to 100 (its scrollback, copy mode, and the arrows sent to a full-screen program); a program that takes the mouse gets the wheel itself |
-| `escape_time` | `20` | Milliseconds a lone ESC (or ESC and one character) may be the start of a key's sequence before it is the Escape key (or Alt and that key). Only that waits: a sequence already begun is completed by what arrives next, however late. Terminals that report keys in the kitty protocol (patter, kitty) never send a lone ESC; `0` suits a terminal on this machine |
+| `wheel_lines` | `3` | Lines the wheel scrolls a pane per notch, a whole number from 1 to 100 (its scrollback, copy mode, and the arrows sent to a full-screen program); a program that takes the mouse gets the wheel itself |
+| `escape_time` | `20` | Milliseconds, 0 to 2000, a lone ESC (or ESC and one character) may be the start of a key's sequence before it is the Escape key (or Alt and that key). Only that waits: a sequence already begun is completed by what arrives next, however late. Terminals that report keys in the kitty protocol (patter, kitty) never send a lone ESC; `0` suits a terminal on this machine |
 | `term` | `""` | `TERM` for programs in panes (`""`: `patter` if its entry is installed, else `xterm-256color`) |
 | `terminal_colors` | `"auto"` | What your terminal can show: `"auto"` (from `TERM`, `COLORTERM` and what the terminal says it is when pitter asks: patter, a pitter around this one, kitty, WezTerm, foot, ghostty, contour, iTerm2 and xterm get 24-bit colours even over ssh), `"truecolor"`, `"256"` or `"16"` |
 | `renumber_windows` | `false` | After a window closes, the others are numbered again from 1 |
-| `include` | | Another file's settings, read at that point (a theme): a name relative to this file's directory, `~/...`, or a list. `leader` must be in the main file. Each file is a regular file of at most 1 MiB, and a load reads 64 files at most; on a reload, a file that cannot be read keeps the values it gave |
+| `include` | | Another file's settings, read at that point (a theme): a name relative to this file's directory, `~/...`, or a list. `leader` must be in the main file. Each file is a regular file of at most 1 MiB, included files nest four deep at most, and a load reads 64 files at most; on a reload, a file that cannot be read keeps the values it gave |
 
 `[keybindings]` binds keys to commands: `"leader v" = "split_right"`,
 `"ctrl+shift+d" = "none"`, `"leader m" = "select_window 3"`,
@@ -1277,7 +1284,10 @@ and the leader in its bottom edge:
 - Help, About pitter.
 
 What cannot be done now is dim and passed over (Copy without a
-selection, Zoom with one pane, the next window with one window). The
+selection, Paste Selection with none, Zoom with one pane, the next
+window with one window); Zoom Pane reads Unzoom Pane while a pane is
+zoomed. In a terminal smaller than 4 columns by 3 rows the menu, the
+Help and About are not opened, and one already open closes. The
 arrows, `j` `k`, Tab, Home, End and the pages move; Enter or Space runs
 the entry; Escape or `q` closes the menu. With the mouse: point at an
 entry and click it, or press the right button (or Ctrl+click), move onto the entry and
@@ -1300,7 +1310,8 @@ server (its process, how long it has run, its socket, the sessions,
 windows and panes it holds), the configuration file in use, the leader,
 `TERM` in panes, and this terminal: its size, the colours pitter draws
 it in, whether it shows links, and what it said it is (its answer to
-XTVERSION). Any key or click closes it.
+XTVERSION). Any key or click closes it; in a terminal too small for it,
+it scrolls as the Help does.
 
 From a shell, `pitter menu`, `pitter help` and `pitter about` open them
 in the terminal that shows the session. Their colours are `menu`,

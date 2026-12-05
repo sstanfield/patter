@@ -1032,17 +1032,17 @@ Ferret's now:
       second.
 - [ ] `patter --list-fonts`: Al Tarikh, Damascus, Geeza Pro and the
       others are listed by their English names.
-- [ ] A font that is a later face of a `.ttc` (`font = "Menlo"` with
-      `font_style`, or a family whose Regular is not first): the menu and
-      About use the same face as the terminal.
+- [ ] A font that is a later face of a `.ttc` (a family whose Regular
+      is not the file's first face): the menu and About use the same
+      face as the terminal.
 
 ## 19. The leftovers, and nvim's cursor (2026-12-04, new)
 
 `design/decisions.md`, "The leftovers" (D-141 to D-148).
 
 - [ ] nvim (your init.vim, solarized): `i` on a line end (the `¬`) and
-      on a space (`·`): the bar shows, light, where it was gone. Before
-      a letter it is still thin (say if you want it thicker).
+      on a space (`·`): the bar shows, light, where it was gone. (Before
+      a letter it was thin; 3 px since D-155, section 21.)
 - [ ] The same in nvim inside pitter.
 - [ ] `wheel_lines = 6` in patter.conf, reload (`pkill -USR1 patter`):
       a notch scrolls six lines; in less, six arrows. Also
@@ -1087,7 +1087,9 @@ font_ligatures = true
       in a source tree, then Cmd+click (Ctrl+click on Linux) a `.rs`
       or `.md` file: it opens in its editor. Cmd+click `Makefile`,
       `README` (no extension) or a `.sh`: the Finder shows it, and the
-      status line said `(shown, not opened)` while you pointed at it.
+      status line said `(shown, not opened)` for the `.sh` and `(a
+      folder is opened, a file shown)` for `Makefile` while you pointed
+      at it.
       A folder opens in the Finder as before.
 - [ ] The bar cursor is a touch wider (D-155): `printf '\e[6 q'`, or
       nvim's insert mode. 3 pixels where it was 2: easier to find beside

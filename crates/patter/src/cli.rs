@@ -51,7 +51,7 @@ usage: patter [options] [-e command [args...]]
                          initial size in cells (default 80x24)
       --config path      configuration file
       --hold             keep the window open after the command exits
-      --stats            print frame timings to stderr every second
+      --stats            print frame timings and throughput to stderr every second
       --install-terminfo install the patter terminfo entry into ~/.terminfo
       --print-default-config
                          print a commented configuration file

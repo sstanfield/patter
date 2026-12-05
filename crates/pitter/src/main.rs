@@ -21,7 +21,7 @@ commands:
                                            -d: start it without attaching
   attach [-t name]                         attach to a session (the last used)
   ls                                       list the sessions
-  has-session [-t name]                    succeed if the session exists
+  has-session [-t target]                  succeed if the session exists
   list-windows [-t target]                 list a session's windows
   list-panes [-t target]                   list a window's panes
   kill [-t name]                           end a session (the last used)

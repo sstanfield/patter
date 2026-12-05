@@ -206,7 +206,10 @@ pub fn help_lines(cfg: &Config, config_file: Option<&Path>, home: Option<&Path>)
     ];
     let s = |a: &str, b: &str| Some((a.to_string(), b.to_string()));
     let fixed: Vec<Section> = vec![
-        ("The find prompt", vec![s("Enter, Shift+Enter", "The next older, newer match"), s("Escape", "Close it")]),
+        (
+            "The find prompt",
+            vec![s("Enter or Up, Shift+Enter or Down", "The next older, newer match"), s("Escape", "Close it")],
+        ),
         (
             "Copy mode",
             vec![
@@ -214,12 +217,16 @@ pub fn help_lines(cfg: &Config, config_file: Option<&Path>, home: Option<&Path>)
                 s("w b e, W B E", "Words, and words between blanks"),
                 s("0 ^ $, Home End", "The start, first character, end of the line"),
                 s("g G, H M L", "Top, bottom; the view's top, middle, bottom"),
-                s("Ctrl+U Ctrl+D, PgUp PgDn", "Half a page, a page"),
+                s("Ctrl+U Ctrl+D", "Half a page"),
+                s("Ctrl+B Ctrl+F, PgUp PgDn", "A page"),
+                s("Ctrl+Y Ctrl+E", "The view a line (the cursor stays)"),
+                s("A number first", "That many times (5j)"),
                 s("v V Ctrl+V, Space", "Select characters, lines, a block"),
                 s("o", "The other end of the selection"),
                 s("y, Enter", "Copy and leave"),
                 s("/ ? n N", "Search down, up, again, back"),
-                s("q, Escape", "Leave"),
+                s("Escape", "Drop the selection, else leave"),
+                s("q, Ctrl+C", "Leave"),
             ],
         ),
         (
@@ -233,7 +240,7 @@ pub fn help_lines(cfg: &Config, config_file: Option<&Path>, home: Option<&Path>)
                 s("Shift+click", "Extend the selection"),
                 s("Middle click", "Paste pitter's selection"),
                 s("Wheel", "Scroll"),
-                s("Right click", "The menu"),
+                s("Right click, Ctrl+click", "The menu"),
                 s("A program has the mouse", "Shift+drag, Shift+right click"),
             ],
         ),
