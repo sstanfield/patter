@@ -263,8 +263,8 @@ Turbo Ferret's fixes and the mapped fonts, section 19 the leftovers and nvim's c
   mode 7288, D-91) so patter's chords reach pitter and pitters nest,
   Steve's tmux settings (D-93; manual 11.9 maps tmux to pitter).
 - **Known gaps (by design for now):** each milestone's "Not done" lists in
-  `design/decisions.md` (M6: no match count in the search bar; the context
-  menu leaves out Open Link when there is none). No input method on
+  `design/decisions.md` (the context menu leaves out Open Link when
+  there is none; the search bar's count came in D-137). No input method on
   X11 (XIM; compose and dead keys work; Wayland's input methods work,
   D-154). Helix is untested (not installed).
 
