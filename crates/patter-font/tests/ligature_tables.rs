@@ -180,7 +180,11 @@ fn a_hostile_gdef_does_not_make_one_word_take_seconds() {
     let font = with_table(with_table(font, b"GSUB", &gsub(1024, &lookup)), b"GDEF", &gdef);
     let word: Vec<char> = std::iter::once('a').chain(std::iter::repeat_n('-', 511)).collect();
     let took = time_shaping(font, word, Duration::from_secs(10));
-    assert!(took.is_some_and(|t| t < Duration::from_millis(500)), "one word took {took:?} (None: over 10 s)");
+    // Bounded, it takes some 10 ms in a release build and 400 ms in a
+    // debug one here, 720 ms on CI's runners (which failed at a limit of
+    // 500 ms); unbounded it was seconds in release.
+    let limit = Duration::from_millis(if cfg!(debug_assertions) { 3000 } else { 200 });
+    assert!(took.is_some_and(|t| t < limit), "one word took {took:?} (None: over 10 s)");
 }
 
 /// A `GSUB` of one script, `tag`, its default language with feature 0
