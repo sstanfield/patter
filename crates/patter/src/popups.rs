@@ -157,6 +157,8 @@ pub enum Dialog {
     About,
     /// The keys and the mouse (information only).
     Help,
+    /// Reset the terminal (the context menu's Reset Terminal)?
+    ResetTerminal,
 }
 
 impl Dialog {
@@ -169,10 +171,11 @@ impl Dialog {
             Dialog::LinkElsewhere => tbid!("d.link"),
             Dialog::About => tbid!("d.about"),
             Dialog::Help => tbid!("d.help"),
+            Dialog::ResetTerminal => tbid!("d.reset"),
         }
     }
 
-    const ALL: [Dialog; 7] = [
+    const ALL: [Dialog; 8] = [
         Dialog::CloseRunning,
         Dialog::MultilinePaste,
         Dialog::ClipboardRead,
@@ -180,6 +183,7 @@ impl Dialog {
         Dialog::LinkElsewhere,
         Dialog::About,
         Dialog::Help,
+        Dialog::ResetTerminal,
     ];
 
     /// A window to read, not a question: the wheel and the arrow keys
@@ -1360,6 +1364,11 @@ mod tests {
         let mut p = popups();
         p.ask(Dialog::CloseRunning, "Close patter?", "A program is still running.", "Close", Some("Cancel"));
         golden("ui_message", &mut p);
+        // The question Reset Terminal asks first, as the menu asks it.
+        let mut p = popups();
+        let q = crate::app::ui::menu_question(MenuItem::Reset).unwrap();
+        p.ask(q.dialog, q.title, q.text, q.yes, Some("Cancel"));
+        golden("ui_reset_question", &mut p);
     }
 
     /// Where menu entry `index` is (its rectangle in the window).

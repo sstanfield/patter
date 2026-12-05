@@ -194,6 +194,18 @@ impl Term {
         if let Some(a) = menu_action(item) {
             return self.action(a, platform);
         }
+        if let (Some(q), Some(p)) = (menu_question(item), &mut self.popups) {
+            p.ask(q.dialog, q.title, q.text, q.yes, Some("Cancel"));
+            self.dirty = true;
+            self.request_frame();
+            return;
+        }
+        self.menu_act(item, platform);
+    }
+
+    /// Does what menu entry `item` does on the terminal or a link (after
+    /// its question, if it has one, was answered yes).
+    fn menu_act(&mut self, item: MenuItem, platform: &mut dyn Platform) {
         match item {
             MenuItem::ClearScrollback => {
                 self.shared.lock_main().term.clear_scrollback();
@@ -454,6 +466,11 @@ impl Term {
                 let q = std::mem::take(&mut self.pending_queries);
                 self.answer_queries(q, yes, platform);
             }
+            Dialog::ResetTerminal => {
+                if yes {
+                    self.menu_act(MenuItem::Reset, platform);
+                }
+            }
             Dialog::ConfigProblems | Dialog::LinkElsewhere | Dialog::About | Dialog::Help => {}
         }
     }
@@ -468,6 +485,32 @@ impl Term {
         }
         lines.push(String::from("The defaults are used for these settings."));
         p.ask(Dialog::ConfigProblems, &format!("Problems in {file}"), &lines.join("\n"), "OK", None);
+    }
+}
+
+/// A question a menu entry asks before it acts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct MenuQuestion {
+    pub dialog: Dialog,
+    pub title: &'static str,
+    pub text: &'static str,
+    /// The button that goes ahead (the other is Cancel).
+    pub yes: &'static str,
+}
+
+/// What menu entry `item` asks first, if anything. Reset Terminal does
+/// (Steve, 2026-12-04): chosen by mistake, it leaves a program running in
+/// the terminal (pitter, vim) drawing over a screen and modes it did not
+/// set, and cannot be undone.
+pub(crate) fn menu_question(item: MenuItem) -> Option<MenuQuestion> {
+    match item {
+        MenuItem::Reset => Some(MenuQuestion {
+            dialog: Dialog::ResetTerminal,
+            title: "Reset the terminal?",
+            text: "The screen is cleared and every mode set back as at start; the scrollback stays. A program running here, such as pitter or vim, may be left confused.",
+            yes: "Reset",
+        }),
+        _ => None,
     }
 }
 
@@ -591,10 +634,24 @@ fn search_count(text: &str, current: Option<usize>, n: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{MenuEntry, MenuItem, menu_entries, menu_items, paste_question, search_count};
+    use super::{MenuEntry, MenuItem, menu_entries, menu_items, menu_question, paste_question, search_count};
     use crate::config::Config;
+    use crate::popups::Dialog;
 
     /// D-137: the search bar's count, as pitter's find prompt says it.
+    /// Reset Terminal asks first (Steve, 2026-12-04: by mistake it wreaks
+    /// havoc on a pitter running inside); nothing else in the menu does.
+    #[test]
+    fn only_reset_terminal_asks_first() {
+        let q = menu_question(MenuItem::Reset).expect("Reset Terminal asks");
+        assert_eq!((q.dialog, q.yes), (Dialog::ResetTerminal, "Reset"));
+        for item in menu_items(true, true) {
+            if item != MenuItem::Reset {
+                assert_eq!(menu_question(item), None, "{item:?}");
+            }
+        }
+    }
+
     #[test]
     fn the_search_count() {
         assert_eq!(search_count("", None, 0), "");

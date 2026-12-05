@@ -514,7 +514,10 @@ when a program has the mouse) opens a menu:
   Paste, Paste Selection (Linux), Select All.
 - **Find…:** opens the search bar.
 - **Open Link:** on a link (see above).
-- **Terminal:** Clear Scrollback, Reset Terminal.
+- **Terminal:** Clear Scrollback, Reset Terminal. Reset Terminal asks
+  first: it clears the screen and sets every mode back as at start (the
+  scrollback stays), which can leave a program running in the terminal,
+  such as pitter or vim, confused.
 - **Font size:** Bigger Font, Smaller Font, Reset Font Size.
 - **New Window:** another patter in the shell's directory, with the same
   `--config`, `-f`, `-s`, `-c` and `-g`.
@@ -656,7 +659,11 @@ every face of a `.ttc` collection):
   gives `!=`. The word under the cursor is drawn plain, so what you are
   typing stays readable. A font without ligatures is unchanged (and so is
   everything when the setting is off). `font_ligatures` follows a reload,
-  so you can try a font and the setting without restarting.
+  so you can try a font and the setting without restarting. Not there:
+  a font's optional variants (stylistic sets such as Fira Code's `ss01`),
+  and Apple's own ligature format (no macOS monospaced font has code
+  ligatures in it). A screen of long words never seen before, such as
+  minified code scrolling by, draws a little slower with ligatures on.
 - **Fonts to try:** the source tree's `fonts/` folder has the Regular and
   Bold faces of popular open-licensed fonts for terminals: Fira Code,
   JetBrains Mono, Cascadia Code, Victor Mono and Monaspace Neon (all with

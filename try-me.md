@@ -1143,6 +1143,10 @@ fourth)" (D-156 on). Mostly checked by tests; what a person sees:
 - [ ] pitter: open the menu (leader `m`), then make the outer terminal
       tiny (two or three columns), type, and make it big again: the menu
       is gone and what you typed reached the shell.
+- [ ] patter (D-165): right click, Reset Terminal: it asks first.
+      Cancel (or Escape) leaves everything as it was; Reset clears the
+      screen. Try it with pitter running in the window: Cancel and
+      pitter carries on untouched.
 - [ ] Nothing else should look different.
 
 ## What to send back
