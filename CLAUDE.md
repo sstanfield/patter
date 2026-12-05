@@ -25,6 +25,15 @@ test, are in `design/escape-sequences.md`.
 
 ## Where things stand (picking up after a break)
 
+**Now (since 2026-12-04): bug fixes only.** Steve uses patter and
+pitter daily and works through `try-me.md`; nothing else changes for a
+while. For a report: find the area in "Layout" and "The things that
+bite", read that part of `design/codebase-guide.md` and the decision it
+touches in `design/decisions.md` (search its D-n), write a test that
+fails, fix, record the fix next to that decision, bump the program's
+patch version, run every command under "Commands", commit locally. The
+history below is for when a bug needs it.
+
 Last updated 2026-12-04 (a final review of everything since the fifth:
 a hostile `GSUB`'s features read within a budget, ligature pieces
 stretched by the face's advance, one sign for the horizontal wheel,
