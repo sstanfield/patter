@@ -58,13 +58,16 @@ fn control() -> Result<(), String> {
     x.sync();
     std::thread::sleep(std::time::Duration::from_millis(300));
     let after = RESIZES.lock().unwrap().len();
+    // Read before the property goes: without it the scale is 1 again, and
+    // a window quick to hear that made this fail (CI, 2026-12-04).
+    let scale = window::dpi_scale();
     x.delete_property(x.root(), resources);
     let found = found.ok_or_else(|| format!("no resize at scale 2 (resizes: {:?})", RESIZES.lock().unwrap()))?;
     if found.0 != 200.0 || found.1 != 100.0 {
         return Err(format!("the resize says {} x {}; the window is 200 x 100", found.0, found.1));
     }
-    if window::dpi_scale() != 2.0 {
-        return Err(format!("dpi_scale() is {} after the resize at 2", window::dpi_scale()));
+    if scale != 2.0 {
+        return Err(format!("dpi_scale() is {scale} after the resize at 2"));
     }
     if after != before {
         return Err(format!("{} resize(s) for a change that kept the scale", after - before));
