@@ -143,13 +143,25 @@ impl Term {
     /// Opens a link the user clicked (`links.rs` has the policy): a URL
     /// in the browser; a file of this machine with its application, or
     /// shown in the file manager when opening it could run it; a file on
-    /// another machine only named.
+    /// another machine only named. A file is looked at, and opened, on a
+    /// thread of its own: a link into a network mount that hangs never
+    /// holds the window (and a file that is gone opens nothing).
     pub(super) fn open_link(&mut self, uri: &str, platform: &mut dyn Platform) {
-        use crate::links::Target;
-        match crate::links::target(uri, patter_pty::hostname().as_deref()).map(crate::links::as_clicked) {
-            Some(Target::Url(url)) => platform.open_url(&url),
-            Some(Target::File { path, reveal }) => platform.open_path(&path, reveal),
-            Some(Target::Elsewhere { host, path }) => {
+        use crate::links::Link;
+        let local_host = patter_pty::hostname();
+        match crate::links::classify(uri, local_host.as_deref()) {
+            Some(Link::Url(url)) => platform.open_url(&url),
+            Some(Link::Local(_)) => {
+                let (uri, local_host) = (uri.to_string(), local_host.clone());
+                let _ = std::thread::Builder::new().name("patter-link".into()).spawn(move || {
+                    use crate::links::Target;
+                    let target = crate::links::target(&uri, local_host.as_deref()).map(crate::links::as_clicked);
+                    if let Some(Target::File { path, reveal }) = target {
+                        patter_platform::open_path(&path, reveal);
+                    }
+                });
+            }
+            Some(Link::Elsewhere { host, path }) => {
                 if let Some(p) = &mut self.popups {
                     p.ask(Dialog::LinkElsewhere, "A file on another computer", &format!("{host}: {path}"), "OK", None);
                     self.dirty = true;

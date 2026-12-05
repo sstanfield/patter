@@ -18,6 +18,13 @@
 //!
 //! And before the click, the user sees where the link leads ([`describe`],
 //! D-81): its text may say `https://bank.example` over any other target.
+//!
+//! What a hover shows is worked out from the URI alone ([`classify`]): no
+//! file is looked at and nothing is run while the pointer moves (a link
+//! into a network mount that hangs froze the window; the review of
+//! 2026-12-04). The file is checked when it is clicked, on a thread of
+//! its own ([`target`] then [`as_clicked`]), and a click that finds a
+//! problem only shows the file.
 
 use std::path::{Path, PathBuf};
 
@@ -64,47 +71,105 @@ const OPENS: &[&str] = &[
     "aac", "flac", "wav", "ogg", "oga", "opus", "aif", "aiff", "mp4", "m4v", "mov", "mkv", "webm", "avi", "ogv",
 ];
 
-/// What to do with `uri`: `None` if it is not a link patter opens (another
-/// scheme, a malformed URI, a file that does not exist). `local_host` is
-/// this machine's name.
-pub fn target(uri: &str, local_host: Option<&str>) -> Option<Target> {
+/// A link as its URI says, before anything on disk is looked at.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Link {
+    /// For the system's opener as it is.
+    Url(String),
+    /// A path of this machine, as written (not resolved: [`target`] does
+    /// that, at a click).
+    Local(PathBuf),
+    /// A file on another machine (see [`Target::Elsewhere`]).
+    Elsewhere {
+        /// The machine the URI names.
+        host: String,
+        /// The path there (for a message; control characters removed).
+        path: String,
+    },
+}
+
+/// What `uri` is, from the URI alone (no file is looked at): `None` if it
+/// is not a link patter opens (another scheme, a malformed URI, a `mailto:`
+/// asking for a file to be attached). `local_host` is this machine's name.
+pub fn classify(uri: &str, local_host: Option<&str>) -> Option<Link> {
     // Control characters have no place in a URI, and none must reach the
     // opener's command line or a message.
     if uri.chars().any(char::is_control) {
         return None;
     }
+    if let Some(mail) = uri.strip_prefix("mailto:")
+        && asks_to_attach(mail)
+    {
+        return None;
+    }
     if URL_SCHEMES.iter().any(|s| uri.starts_with(s)) {
-        return Some(Target::Url(uri.to_string()));
+        return Some(Link::Url(uri.to_string()));
     }
     let (host, path) = file_uri(uri)?;
     if !is_local(host, local_host) {
         let path: String = String::from_utf8_lossy(&path).chars().filter(|c| !c.is_control()).take(200).collect();
-        return Some(Target::Elsewhere { host: host.chars().take(80).collect(), path });
+        return Some(Link::Elsewhere { host: host.chars().take(80).collect(), path });
     }
-    file_target(&path_from_bytes(path)?, cfg!(target_os = "macos"))
+    Some(Link::Local(path_from_bytes(path)?))
+}
+
+/// True if a `mailto:` URI's query asks for a file to be attached
+/// (`attach=`, `attachment=`, in any case or encoding): some mail programs
+/// once attached a local file named so (the "Mailto: me your secrets"
+/// findings of 2020). Such a link is not opened.
+fn asks_to_attach(mail: &str) -> bool {
+    let Some((_, query)) = mail.split_once('?') else { return false };
+    query.split('&').any(|field| {
+        let name = field.split('=').next().unwrap_or(field);
+        String::from_utf8_lossy(&percent_decode(name)).trim().to_ascii_lowercase().starts_with("attach")
+    })
+}
+
+/// What to do with `uri`: `None` if it is not a link patter opens (another
+/// scheme, a malformed URI, a file that does not exist). `local_host` is
+/// this machine's name. Looks at the file on disk: for a click (on a
+/// thread of its own), never for a hover.
+pub fn target(uri: &str, local_host: Option<&str>) -> Option<Target> {
+    match classify(uri, local_host)? {
+        Link::Url(url) => Some(Target::Url(url)),
+        Link::Elsewhere { host, path } => Some(Target::Elsewhere { host, path }),
+        Link::Local(path) => file_target(&path, cfg!(target_os = "macos")),
+    }
 }
 
 /// What the status line says while the pointer is on a link (or its menu
-/// is open): where a click leads, in the words of [`target`]. A URL as it
-/// is; a local file as its resolved path, with a note when it is only
-/// shown; a file elsewhere and anything not opened, with a note saying so.
+/// is open): where a click leads, from the URI alone ([`classify`]: no
+/// file is looked at, nothing is run). A URL as it is; a local file as its
+/// path, with what its name says will happen ([`by_name`]; the click
+/// checks the file itself, and only shows one that is not what its name
+/// says); a file elsewhere and anything not opened, with a note saying so.
 /// Characters that would not show (controls, zero-width and
 /// direction-changing ones) are replaced by `\u{FFFD}`: nothing hides in it.
 pub fn describe(uri: &str, local_host: Option<&str>) -> String {
-    let text = match target(uri, local_host) {
-        Some(Target::Url(url)) => url,
-        Some(Target::File { path, reveal: false }) => path.display().to_string(),
-        Some(Target::File { path, reveal: true }) if stands_for_another(&path) => {
-            format!("{} (an alias: shown, not opened)", path.display())
-        }
-        Some(Target::File { path, reveal: true }) if patter_platform::has_own_opener(&path) => {
-            format!("{} (opens with its own application: shown, not opened)", path.display())
-        }
-        Some(Target::File { path, reveal: true }) => format!("{} (shown, not opened)", path.display()),
-        Some(Target::Elsewhere { host, path }) => format!("{host}: {path} (another computer: not opened)"),
+    let text = match classify(uri, local_host) {
+        Some(Link::Url(url)) => url,
+        Some(Link::Local(path)) => match by_name(&path, cfg!(target_os = "macos")) {
+            Some(note) => format!("{} ({note})", path.display()),
+            None => path.display().to_string(),
+        },
+        Some(Link::Elsewhere { host, path }) => format!("{host}: {path} (another computer: not opened)"),
         None => format!("{uri} (not opened)"),
     };
     text.chars().map(|c| if hidden(c) { '\u{FFFD}' } else { c }).collect()
+}
+
+/// What a path's name alone says a click does: nothing to note for a
+/// listed document type (it opens, if the file is what its name says);
+/// for a name that a folder may have, that a folder opens and a file is
+/// shown; for any other, that it is shown.
+pub fn by_name(path: &Path, macos: bool) -> Option<&'static str> {
+    let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase());
+    match ext {
+        Some(e) if OPENS.contains(&e.as_str()) => None,
+        // On macOS a folder with an extension is a bundle: shown too.
+        Some(_) if macos => Some("shown, not opened"),
+        _ => Some("a folder is opened, a file shown"),
+    }
 }
 
 /// Characters with nothing to see that change how text reads: controls,
@@ -341,12 +406,55 @@ mod tests {
             describe("file://elsewhere/etc/hosts", Some("box")),
             "elsewhere: /etc/hosts (another computer: not opened)"
         );
-        assert_eq!(describe("file:///no/such/file.txt", None), "file:///no/such/file.txt (not opened)");
-        // Local files: the resolved path, and what will happen to a program.
+        // Local files: the path as written, and what its name says.
+        assert_eq!(describe("file:///no/such/file.txt", None), "/no/such/file.txt");
+        assert_eq!(describe("file:///bin/sh", None), "/bin/sh (a folder is opened, a file shown)");
+        assert_eq!(describe("file:///src/a%20b.rs#L3", None), "/src/a b.rs");
+        let tool = if cfg!(target_os = "macos") { "shown, not opened" } else { "a folder is opened, a file shown" };
+        assert_eq!(describe("file:///src/run.sh", None), format!("/src/run.sh ({tool})"));
+        assert_eq!(
+            describe("mailto:a@example.com?attach=/etc/passwd", None),
+            "mailto:a@example.com?attach=/etc/passwd (not opened)"
+        );
+    }
+
+    /// A hover looks at no file (the review of 2026-12-04: a link into a
+    /// network mount that hangs froze the window): what the status line
+    /// says comes from the URI. A link named `notes.txt` to a program is
+    /// described by its name; the click looks at the file and only shows
+    /// it.
+    #[cfg(unix)]
+    #[test]
+    fn a_hover_goes_by_the_name_and_the_click_by_the_file() {
+        let dir = std::env::temp_dir().join(format!("patter-links-hover-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = std::fs::canonicalize(&dir).unwrap();
+        let notes = dir.join("notes.txt");
+        std::os::unix::fs::symlink("/bin/sh", &notes).unwrap();
+        let uri = format!("file://{}", notes.display());
+        let (said, clicked) = (describe(&uri, None), target(&uri, None));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(said, notes.display().to_string());
         let sh = std::fs::canonicalize("/bin/sh").unwrap();
-        assert_eq!(describe("file:///bin/sh", None), format!("{} (shown, not opened)", sh.display()));
-        let dir = std::fs::canonicalize(std::env::temp_dir()).unwrap();
-        assert_eq!(describe(&format!("file://{}", dir.display()), None), dir.display().to_string());
+        assert_eq!(clicked, Some(Target::File { path: sh, reveal: true }));
+        assert_eq!(classify(&uri, None), Some(Link::Local(notes)));
+    }
+
+    /// A `mailto:` link that asks for a file to be attached is not opened,
+    /// however the parameter is written; others go to the mail program.
+    #[test]
+    fn a_mail_link_asking_to_attach_a_file_is_not_opened() {
+        for u in [
+            "mailto:a@example.com?attach=/etc/passwd",
+            "mailto:a@example.com?subject=hi&Attachment=~/.ssh/id_ed25519",
+            "mailto:a@example.com?%61ttach=x",
+            "mailto:?body=x&ATTACH=x",
+        ] {
+            assert_eq!(classify(u, None), None, "{u}");
+        }
+        for u in ["mailto:a@example.com", "mailto:a@example.com?subject=attach%20this&body=attached"] {
+            assert_eq!(classify(u, None), Some(Link::Url(u.into())), "{u}");
+        }
     }
 
     #[test]
@@ -686,6 +794,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(targets.0, Some(Target::File { path: notes.clone(), reveal: true }), "the alias");
         assert_eq!(targets.1, Some(Target::File { path: plain, reveal: false }), "a text file beside it");
-        assert_eq!(said, format!("{} (an alias: shown, not opened)", notes.display()));
+        // The hover goes by the name (the click looked at the file).
+        assert_eq!(said, notes.display().to_string());
     }
 }

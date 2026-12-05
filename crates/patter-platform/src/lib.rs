@@ -404,8 +404,9 @@ pub(crate) fn path_opener(
     })
 }
 
-/// [`Platform::open_path`] for both backends.
-pub(crate) fn open_path(path: &std::path::Path, reveal: bool) {
+/// [`Platform::open_path`] for both backends, and for any thread (it
+/// starts the opener and waits for nothing).
+pub fn open_path(path: &std::path::Path, reveal: bool) {
     if let Some((opener, args)) = path_opener(cfg!(target_os = "macos"), path, reveal) {
         spawn_opener(opener, &args);
     }
