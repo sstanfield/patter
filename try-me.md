@@ -1113,9 +1113,8 @@ fourth)" (D-156 on). Mostly checked by tests; what a person sees:
 - [ ] Links (D-158, macOS): `echo hi > /tmp/n.txt`, then in the Finder
       Get Info on it, "Open with" another application (say TextEdit to
       Terminal, without "Change All"). `ls --hyperlink /tmp/n.txt`,
-      point at it with Cmd held: the status line says `(opens with its
-      own application: shown, not opened)`, and a click shows it in the
-      Finder.
+      Cmd+click it: it is shown in the Finder, not opened. (The status
+      line goes by the name since section 23: it says `/tmp/n.txt`.)
 - [ ] Linux, if you use it: `printf '<html><body>x</body></html>' >
       /tmp/p.txt`, `ls --hyperlink /tmp/p.txt`, Ctrl+click: its folder
       opens, not the browser. A real `.txt` still opens in the editor.
@@ -1125,6 +1124,26 @@ fourth)" (D-156 on). Mostly checked by tests; what a person sees:
 - [ ] Nothing else should look different. Parsing speed is level
       (measured); fonts on Linux in `~/.local/share/fonts` are read into
       memory now, so patter may take a few MB more there.
+
+## 23. The fifth review's Later list (2026-12-04, new)
+
+`design/decisions.md`, "The fifth review's Later list worked through"
+(D-161 on). Mostly checked by tests; what a person sees:
+
+- [ ] Links (D-161): point at a file link with Cmd (Ctrl) held: the
+      status line shows the path as written and what its name says,
+      quickly, even for a link into a network share that is slow or
+      gone. Click a `notes.txt` link: it opens as before; click a link
+      to a program named like a document (`ln -s /bin/sh /tmp/x.txt`,
+      `ls --hyperlink /tmp/x.txt`): it is only shown, though the status
+      line said nothing about it. A missing file: the click does nothing.
+- [ ] If you ever turn ligatures on (`font_ligatures = true`) with
+      `cell_width_adjust` set: Fira Code's `->`, `=>`, `!=` join, no gap
+      in the middle.
+- [ ] pitter: open the menu (leader `m`), then make the outer terminal
+      tiny (two or three columns), type, and make it big again: the menu
+      is gone and what you typed reached the shell.
+- [ ] Nothing else should look different.
 
 ## What to send back
 

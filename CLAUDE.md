@@ -25,8 +25,12 @@ test, are in `design/escape-sequences.md`.
 
 ## Where things stand (picking up after a break)
 
-Last updated 2026-12-04 (the fifth review, of everything since the
-fourth, D-156 to D-160: some thirty fixes, chunks kept alive by one row,
+Last updated 2026-12-04 (the fifth review's Later list worked through,
+D-161 to D-164: links looked at only at the click, on a thread; the
+shaper's caps, `latn` and pieces stretched to their cells; pitter's
+server started without its client's descriptors; the copy's wheel and
+borders; the decoder's scan and the search's memory; before that the
+fifth review, of everything since the fourth, D-156 to D-160: some thirty fixes, chunks kept alive by one row,
 hostile ligature tables, fonts on Linux not mapped if writable, links
 checked for an "Open with" or by content, lost wakes; before that the
 last of the lists, D-151 to D-154: the
@@ -54,10 +58,24 @@ what he has not pushed yet.
   changed; section 12 is pitter, section 13 is what the fourth review
   changed, section 14 the rows in chunks, section 15 one thread a
   pane, section 16 pitter's menu, section 17 the Later lists cleared, section 18
-Turbo Ferret's fixes and the mapped fonts, section 19 the leftovers and nvim's cursor, section 20 ligatures, section 21 the last of the lists, section 22 the fifth review). His reports come back as bug fixes; record each in
+Turbo Ferret's fixes and the mapped fonts, section 19 the leftovers and nvim's cursor, section 20 ligatures, section 21 the last of the lists, section 22 the fifth review, section 23 its Later list). His reports come back as bug fixes; record each in
   `design/decisions.md` next to the decision it touches. He uses patter
   and pitter daily on the Mac.
-- **Versions:** patter 0.8.6, pitter 0.8.3 (each has its own; see "Rules").
+- **Versions:** patter 0.8.9, pitter 0.8.4 (each has its own; see "Rules").
+- **The fifth review's Later list** (2026-12-04, D-161 to D-164, "The
+  fifth review's Later list worked through" in `design/decisions.md`):
+  Steve's word, every item fixed or closed. A hover looks at no file and
+  a click checks and opens a local file on a thread of its own; `mailto:`
+  asking to attach is not opened (D-161). The shaper reads whole tables,
+  prefers `latn`, stretches pieces to their cells; the frame builder is
+  keyed by the terminal (D-162). pitter's server starts without the
+  client's descriptors (`keep_no_descriptors`, D-163). X11's horizontal
+  wheel follows Wayland's sign; the copy's own fallback borders are gone
+  (D-164). Also the exit watcher (retried, exits by watch), the decoder
+  (a 1 MiB reply 4 s to 10 ms), the search (208 to 2 MB), pitter's menu
+  in a tiny terminal, `Texture::resize`, the PRIMARY test's race. Left:
+  ligatures' frame time on new words (20 ms at 300×80), explained to
+  Steve with options, his call.
 - **The fifth review** (2026-12-04, D-156 to D-160, "Review
   (2026-12-04, fifth: everything since the fourth)" in
   `design/decisions.md`): four reviewers (pitter; system calls and I/O;
@@ -72,8 +90,7 @@ Turbo Ferret's fixes and the mapped fonts, section 19 the leftovers and nvim's c
   pane's entry, shrinking), pastes ending copy mode, the I/O thread's
   failed start, the decoder after ESC, the wheel's fractions, PRIMARY's
   copies, X11 event masks, lost wakes (trap 10), `Xft.dpi`. Its "Later"
-  list: ligatures' frame time on new words (20 ms at 300×80, Steve's
-  call), small shaper and I/O items, links on hung mounts.
+  list was worked through the same day (D-161 to D-164, above).
 - **The last of the lists** (2026-12-04, D-151 to D-154, "The last of
   the lists" in `design/decisions.md`): Steve's word on what was left.
   The copy's OpenGL layer does nothing on misuse (D-151); a link opens
@@ -258,7 +275,7 @@ Turbo Ferret's fixes and the mapped fonts, section 19 the leftovers and nvim's c
 | `crates/patter-vt` | The terminal core: parser, grid, scrollback, the rows' cells in chunks (`store.rs`, D-127), modes, damage, reflow (`reflow.rs`), selection, search (`search.rs`), plain-text links (`links.rs`), input encoding and its inverse for a program that is itself a terminal (`input/decode.rs`). `no_std` + `alloc`, depends only on `patter-unicode` |
 | `crates/patter-vt/fuzz` | cargo-fuzz target (not a workspace member) |
 | `crates/patter-vt/examples/shim` | `shim`: runs a program headless and prints the screen (runner in `run.rs`, shared with `tests/shim.rs`) |
-| `crates/patter-pty` | Pseudo-terminal and child process (Unix: macOS and Linux run, FreeBSD, NetBSD, illumos build; other targets return `Unsupported`), and the other system calls its users need: raw mode and the size of standard input, signals as callbacks (`on_sigwinch`, `on_sigusr1`, `on_end`), a new session, the peer of a socket, the descriptor limit, closing inherited descriptors (pitter's client and server), a file mapped read-only (`MappedFile`, `map.rs`: font files, D-139); one thread watching every child's exit (`exits.rs`, D-128), and a non-blocking handle with a safe `poll` for serving many terminals from one thread (`Pty::port`, `PollFd`), and `Poller` (`poller.rs`, D-130: kqueue, epoll, descriptors registered once). `unsafe` allowed (syscalls). Example `cat-pty` |
+| `crates/patter-pty` | Pseudo-terminal and child process (Unix: macOS and Linux run, FreeBSD, NetBSD, illumos build; other targets return `Unsupported`), and the other system calls its users need: raw mode and the size of standard input, signals as callbacks (`on_sigwinch`, `on_sigusr1`, `on_end`), a new session, the peer of a socket, the descriptor limit, a child started without the parent's descriptors (`keep_no_descriptors`: pitter's server), a file mapped read-only (`MappedFile`, `map.rs`: font files, D-139); one thread watching every child's exit (`exits.rs`, D-128), and a non-blocking handle with a safe `poll` for serving many terminals from one thread (`Pty::port`, `PollFd`), and `Poller` (`poller.rs`, D-130: kqueue, epoll, descriptors registered once). `unsafe` allowed (syscalls). Example `cat-pty` |
 | `crates/patter-font` | Faces, fallback, cell metrics, glyph rasterization (via `turbo-ferret-ttf`), the atlases (R8 coverage pages and RGBA pages for color glyphs, `color.rs`), emoji sequences through `GSUB`/`morx` (`seq.rs`), ligatures for code through our own `GSUB` shaper (`shape.rs`, D-149; `tests/ligatures.rs` checks it against HarfBuzz's answers in `tests/data/ligatures.txt`, made by `make-ligatures.py`), procedural box drawing, font discovery (`std` feature). `no_std` + `alloc` without `std` |
 | `crates/patter-font/fuzz` | cargo-fuzz target for damaged fonts (not a workspace member) |
 | `crates/patter-render` | Frame builder (row cache, overlays), instance types, the `Renderer` trait. `no_std`. Example `bench_frame` |

@@ -64,9 +64,9 @@ regenerate, and list any new difference from `unicode-width` in
 | `modes.rs` | `Modes`, `CursorView`, `Damage`, `BitSet` |
 | `palette.rs` | `Palette`, `Rgb`, X11 color-spec parsing |
 | `input.rs` | `encode_key`, `encode_kitty_key`, `encode_mouse`, `encode_paste`, `encode_focus`, `encode_passthrough` (mode 7288: a chord as `CSI u` with every modifier, D-91) |
-| `input/decode.rs` | The way back, for a program that is itself a terminal (pitter): `Decoder::feed` turns bytes into `Input` (keys, mouse, paste pieces of at most 1 MiB, focus, and replies to queries whole); incremental; a lone ESC (or ESC and one character) waits for `flush` (the caller's short timeout: `pending`), and nothing else does: a sequence or a character cut by a read is completed by the next, and a control sequence over the limit is swallowed to its final byte, never typed. What is `held` for an end that never comes is given up after a long silence (`give_up`: the caller's timer, pitter's 1 s, a paste 5 s; D-132). `ESC ]`, `ESC P`, `ESC _` start a string only as replies do (`starts_reply`); `ESC ^`, `ESC X` never: else they are Alt and the key. Typed characters are `Key::Char` as typed (`'A'`), kitty reports the key's own (`'a'` with Shift). `CSI 1;m R` is a cursor report, never F3 |
+| `input/decode.rs` | The way back, for a program that is itself a terminal (pitter): `Decoder::feed` turns bytes into `Input` (keys, mouse, paste pieces of at most 1 MiB, focus, and replies to queries whole); incremental (a string cut by reads is looked through from where the last read stopped, `scanned`); a lone ESC (or ESC and one character) waits for `flush` (the caller's short timeout: `pending`), and nothing else does: a sequence or a character cut by a read is completed by the next, and a control sequence over the limit is swallowed to its final byte, never typed. What is `held` for an end that never comes is given up after a long silence (`give_up`: the caller's timer, pitter's 1 s, a paste 5 s; D-132). `ESC ]`, `ESC P`, `ESC _` start a string only as replies do (`starts_reply`); `ESC ^`, `ESC X` never: else they are Alt and the key. Typed characters are `Key::Char` as typed (`'A'`), kitty reports the key's own (`'a'` with Shift). `CSI 1;m R` is a cursor report, never F3 |
 | `selection.rs` | `Selection` (D-57): anchors by `RowId`, resolved to absolute lines (`Terminal::line`/`find_row`); words, lines, blocks; the copy text; `still_valid` |
-| `search.rs` | `row_chars`: the one place cells become text (spacers and wrap padding skipped, clusters whole): search, links and selection copy read through it (seam 6). `Search` (D-90, seam 7): matches kept per logical line keyed by its rows' `(RowId, seq)`, rescanning only lines that changed; the current match held by its row. `find_all`: a one-shot |
+| `search.rs` | `row_chars`: the one place cells become text (spacers and wrap padding skipped, clusters whole): search, links and selection copy read through it (seam 6). `Search` (D-90, seam 7): matches kept per logical line keyed by its rows' `(RowId, seq)`, rescanning only lines that changed, matched as read (KMP a character at a time, the last needle's positions kept, never the line whole) and only a line's newest `limit` kept; the current match held by its row. `find_all`: a one-shot |
 | `links.rs` | `link_at` (an OSC 8 link, else a URL in the text around a cell); `text_links` (every plain-text URL on some lines, for pitter's OSC 8; one pass over each run of URL characters: a screen of `http://http://...` was quadratic). A URL in text is at most `URL_MAX` (4096) characters |
 | `debug.rs` | `snapshot` (the test format), `scrollback_text` |
 
@@ -294,7 +294,10 @@ end-of-output, even if the child ignores SIGHUP and keeps the terminal
 open. The exit pipe's write end is closed when the child exits, by one
 thread watching every child of the process (`exits.rs`, D-128: a `kqueue`
 on macOS, `pidfd`s in one `poll` on Linux, a thread per child elsewhere;
-never reaping, and no `SIGCHLD` handler): once the
+never reaping, and no `SIGCHLD` handler; an exit is taken for its own
+watch, by the watch's number in the event or by the pidfd, never by a
+pid that may be reused; a start that failed is tried again by the next
+child): once the
 child has exited and nothing is left to read (30 ms of grace), readers
 return end-of-output too (D-80: on Linux a job the shell left behind keeps
 the terminal open, and the window would stay). The reader also turns
@@ -365,7 +368,7 @@ git revision in the root `Cargo.toml`.
 | `atlas.rs` | `Atlas`: square pages, shelf packing, 1 px padding, dirty rectangles (`take_updates`) |
 | `color.rs` | Color emoji: `wants_emoji` (which text asks for emoji presentation), `resample` (integer box filter on premultiplied RGBA) |
 | `seq.rs` | Emoji sequences: `ligature(font, face, cluster)` through `GSUB` ligature lookups or `morx` state machines (types 4, 2, 1); raw table access (`table`, `u16_at`, `coverage`) |
-| `shape.rs` | Ligatures for code (D-149): `Shaper` (a face's `calt`, `liga`, `clig` lookups for `DFLT`, else `latn`, each with a digest of the glyphs it may start at), `shape` (lookup types 1, 2, 4, 5, 6, 7 over a run, in lookup order; `GDEF` classes for the lookup flags), `per_cell` (the glyphs back onto the cells they came from), `Shaped` |
+| `shape.rs` | Ligatures for code (D-149): `Shaper` (a face's `calt`, `liga`, `clig` lookups for `latn`, else `DFLT`, as HarfBuzz for Latin text (D-162); every subtable of a lookup, the budgets bounding the work; each with a digest of the glyphs it may start at), `shape` (lookup types 1, 2, 4, 5, 6, 7 over a run, in lookup order; `GDEF` classes for the lookup flags), `per_cell` (the glyphs back onto the cells they came from), `Shaped` |
 | `boxdraw.rs` | U+2500..U+259F, braille, Powerline, drawn to the cell size |
 | `discovery.rs` (`std`) | `FontIndex`: scan font directories, one `Entry` per face (path and face index), cache in `fonts.idx` (its first line names the format: a new number makes old indexes stale); `read_file` lists one file's faces from one mapping, `best_style` picks among them |
 
@@ -408,7 +411,10 @@ style's own face draws it; not a blank, box drawing or an emoji).
 the spaces beside it as context and says what each cell draws
 (`Shaped::Same`, `Glyph(id)`, or `Nothing` under a ligature drawn from an
 earlier cell); words are cached by text and context (`words`, capped at
-`CACHE_CAP`). Each run glyph carries the first cell it came from and how
+`CACHE_CAP`). A piece (`glyph_id`) is drawn stretched by the cell's width
+over its advance (D-162): pieces are made for cells of the font's advance,
+and cells are that rounded plus `cell_width_adjust`, so unstretched they
+did not join. Each run glyph carries the first cell it came from and how
 many (`Glyph::cell`, `span`): a ligature (type 4) covers its components'
 cells; a multiple substitution keeps its source's; `per_cell` maps a group
 of glyphs back only if it is one glyph or one per cell, else the word stays
@@ -470,9 +476,10 @@ backend implements `Renderer::ui_bitmap` and draws `Frame::ui` last.
 
 The builder (`builder.rs`):
 
-1. A `Key` of everything that changes all rows (font generation, metrics,
-   palette, reverse video, options, columns); if it differs, every row cache
-   is dropped.
+1. A `Key` of everything that changes all rows (the terminal,
+   `Terminal::instance`: row ids are a terminal's own; font generation,
+   metrics, palette, reverse video, options, columns); if it differs,
+   every row cache is dropped.
 2. Row caches follow their rows: the previous frame's caches are looked up by
    `RowId`, so after a scroll only new rows are built. Unclaimed caches are
    reused as buffers. A cache is good while its row's `seq` is the same;
@@ -936,14 +943,18 @@ pitter. No pixels, fonts or window system.
   and pure: their tests read them line by line. The version is this
   crate's own (`Cargo.toml`), and the one programs are told too
   (`TermOptions::version` for XTVERSION and DA2, `TERM_PROGRAM_VERSION`).
-- `links.rs`: what a click on a link does (D-78): `target(uri, hostname)`
-  gives `Url` (http, https, mailto: to the opener), `File { path, reveal }`
-  (a file of this machine, resolved; `reveal` when opening could run it)
-  or `Elsewhere` (another machine: a message). Pure but for the file
-  checks; `Term::open_link` (`app/ui.rs`) applies it through
-  `Platform::open_url` / `open_path`. Add a scheme here, nowhere else.
-  `describe(uri, hostname)` is the same in words, for the status line
-  (D-81): `Term` keeps it with the hovered link (`hover_status`, set in
+- `links.rs`: what a click on a link does (D-78, D-161). `classify(uri,
+  hostname)` is the URI alone, no file looked at: `Url` (http, https,
+  mailto without `attach`), `Local(path)` or `Elsewhere`. `target`
+  then looks at a local file (resolved; `reveal` when opening could run
+  it: executable, alias, its own "Open with", not a listed type) and
+  `as_clicked` asks `xdg-mime` on Linux. `Term::open_link` (`app/ui.rs`)
+  opens a URL at once, and checks and opens a local file on a thread of
+  its own (`patter_platform::open_path`): never on the main thread, a
+  hung mount would freeze the window. Add a scheme here, nowhere else.
+  `describe(uri, hostname)` is the status line's words (D-81), from
+  `classify` and `by_name` only: no file system, no program, at every
+  hover. `Term` keeps it with the hovered link (`hover_status`, set in
   `update_hover`) and with the link the context menu was opened on
   (`menu_status`), each with the row it goes over (`status_on_top`).
 - `app.rs`: `Term` handles events and draws. It holds the renderer as a
@@ -1136,7 +1147,9 @@ copy mode). `#![forbid(unsafe_code)]`; the syscalls are `patter-pty`'s.
   the server in `Colors::find` and `Colors::find_current`), dots where a
   bigger client's rows are outside the session (`draw_outside`).
 - `overlay.rs` (D-129), pure: what a client shows over its panes,
-  `Overlay::Menu(Menu, pane)` or `Overlay::Pager(Pager)`. `Menu`: items
+  `Overlay::Menu(Menu, pane)` or `Overlay::Pager(Pager)`; none in a
+  terminal under 4 by 3 (`shown_in`: the server opens none there and
+  closes one open before it would take a key unseen). `Menu`: items
   (`Item::Entry` with its label, keys, `Command`, `enabled`;
   `Item::Separator`), placed at the pointer (below it if it fits, else
   above, moved in from the right edge) or centred, scrolled in a short
@@ -1286,8 +1299,10 @@ for the server (checked with `Command::parse` first, `list-windows` and
 `list-panes` as they are), with `-t %pane` added from `PITTER` when run
 inside a pane of that server. `-S` and `-f` are made absolute first (the
 server works in `/`). The hidden `__server` is what a client
-starts (`pitter -S path [-f file] __server`, which closes every
-descriptor it inherited, calls `new_session` and `chdir("/")`). `client.rs`: `connect` (starts the server when given a
+starts (`pitter -S path [-f file] __server`, with no descriptor of the
+client's: `patter_pty::keep_no_descriptors` marks every one from 3 up
+close-on-exec in the child before it runs, D-163; the server calls
+`new_session` and `chdir("/")`). `client.rs`: `connect` (starts the server when given a
 `Start`, reading its stderr only until it answers, so a failure is
 reported and a later write never blocks), `command`, `attach` (standard
 input must be a terminal, checked before the hello that would make a

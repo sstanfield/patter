@@ -5,8 +5,8 @@ things stand. Last updated 2026-12-04 (M0 to M9 and the multiplexer built,
 four reviews done, miniquad taken into the tree and reviewed, rows kept in
 chunks, one thread a pane, pitter's menu, the I/O thread on kqueue and
 epoll, pitter building on the BSDs and illumos, the Later lists cleared;
-the newest section is "Turbo Ferret's fixes taken in, fonts mapped
-(2026-12-04)", D-139 and D-140).*
+the newest section is "The fifth review's Later list worked through
+(2026-12-04)", D-161 to D-164).*
 
 ## Status
 
@@ -39,6 +39,7 @@ the newest section is "Turbo Ferret's fixes taken in, fonts mapped
 | The leftovers, and nvim's cursor (D-141 to D-148) | Done 2026-12-04. Awaiting Steve's checks (`try-me.md` section 19) | Memory a program can make the core hold bounded (links, reflow); PRIMARY's late answers and big selections; REP of non-ASCII as fast as ASCII; OSC 52's terminator; the keypad's middle key; `wheel_lines`; a bar cursor that stands out (nvim with solarized); images not supported, by design |
 | The last of the lists (D-151 to D-154) | Done 2026-12-04, Turbo Ferret pinned at `4ea94b0`. Awaiting Steve's checks (`try-me.md` section 21) | The copy's OpenGL layer does nothing on misuse; links open only listed document types; Wayland's wheel not over a decoration; input methods on Wayland (text-input v3). Left: XIM, atlas pages drawn apart, packed old rows |
 | Fifth review: everything since the fourth (D-156 to D-160) | Done 2026-12-04. Awaiting Steve's checks (`try-me.md` section 22) | Four reviewers: pitter, system calls and I/O, the core and fonts, the application and the copy. Some thirty fixes, each with a failing test: chunks kept alive by one row, hostile ligature tables, fonts on Linux, links by an "Open with" or by content, lost wakes. Its section below, with its "Later" list |
+| The fifth review's Later list (D-161 to D-164) | Done 2026-12-04. Awaiting Steve's checks (`try-me.md` section 23) and his call on the ligatures' frame time | Every item fixed or closed: links looked at only at the click, on a thread; the shaper's caps, `latn`, pieces stretched to their cells; the exit watcher; the server's descriptors; the decoder's scan (4 s to 10 ms) and the search's memory (208 to 2 MB); pitter's menu in a tiny terminal; the copy's wheel and borders |
 | Ligatures, and fonts to try (D-149, D-150) | Done 2026-12-04. Awaiting Steve's checks (`try-me.md` section 20) | `font_ligatures` (off unless set, follows a reload): the font's `calt`, `liga`, `clig` through our own `GSUB` shaper, checked cell by cell against HarfBuzz; the word under the cursor plain. `fonts/`: nine open-licensed terminal fonts, Regular and Bold, 5.0 MB |
 | pitter's menu, Help and About (D-129) | Built 2026-12-04, awaiting Steve's use | Drawn with characters over the panes, in any terminal: a right click or leader `m`, leader `?`, About from the menu. Its section below; `try-me.md` section 16 |
 
@@ -5187,35 +5188,146 @@ The application and the copy (patter 0.8.6): D-158; and
 
 ### Later
 
-- A full 300×80 screen of words never seen, with ligatures on (minified
-  code), takes some 20 ms to build, shaping each row's word anew
-  (`a_full_frame_of_new_text_with_ligatures_builds_within_budget`,
-  ignored: a measurement). Ligatures are off unless set, and Steve does
-  not use them: his call.
-- The shaper: `Lookup::get` reads the first 256 subtables of a lookup;
-  `DFLT` is chosen before `latn` when both exist; `width_adjust` can
-  offset a ligature by a pixel; one `FrameBuilder` shared by two
-  terminals would mix their caches (none is).
-- I/O: an exit watched by pid can, in a tiny window, be a reused pid's;
-  `write_out` has no cap a turn; `close_inherited_fds` is a safe
-  function that closes descriptors others may hold (only the client and
-  server call it, at their start); a failed start of the exit watcher is
-  kept, and children fall back to a thread each.
-- Links: the status line looks at a file (its metadata) on the main
-  thread at every hover with the modifier: a link into a hung network
-  mount could stall the window. `mailto:` links go to the mail program
-  unchanged (some once honoured `?attach=`). The Linux check of D-158 is
-  made at a click only, so the status line may say a file opens that is
-  then only shown. Launch Services ignored an old `usro` resource's
-  "Open with" here, so it is not checked.
-- The search bar's count is not refreshed when output changes the
-  matches.
-- The copy: `Texture::resize`'s `// SAFETY:` comment does not say it
-  relies on an unpack alignment of 1; X11 and Wayland give horizontal
-  wheel motion opposite signs (patter ignores it); Wayland's fallback
-  decorations are counted in the size asked for, not in the EGL surface
-  (older than this review).
-- `a_late_answer_is_not_the_next_reads` (PRIMARY, Linux) failed once in
-  a run that took 0.07 s instead of 0.6, and passed five times after: a
-  timing test, watched.
+Worked through the same day: every item fixed or closed, in "The fifth
+review's Later list worked through" below (D-161 to D-164). What is left
+open is in that section's own Later list.
 
+## The fifth review's Later list worked through (2026-12-04, at Steve's word)
+
+Steve: "For links, I want those fast and safe ... If a link is clicked
+and it was a problem it should be ok to find out then vs touching files
+and running programs etc in a live terminal. The search bar count is
+probably fine. You can fix the copy::Texture SAFETY comment. ... I want
+to close these out or mark note we are not doing them." Every item of
+the fifth review's Later list, and four more the reviewers' notes held
+(the decoder's scan, the search's memory, pitter's menu in a tiny
+terminal, the server's descriptors), each fixed with a test that fails
+without it, or closed here with why. X11's and Wayland's were run on the
+Linux machine.
+
+### Decisions
+
+**D-161 A hover looks at no file; the click does, on a thread of its
+own** (amends D-81, D-152, D-158). The status line read a file's
+metadata, resolved it, and on macOS read its extended attributes, on the
+main thread at every hover with the modifier: a link into a network
+mount that hangs froze the window. `links::classify` is the URI alone
+(`Url`, `Local(path)`, `Elsewhere`), and `describe` builds the status
+line from it and the name (`by_name`): the path as written, and what its
+extension says will happen. At a click a URL opens at once; a local file
+is checked (`target`: resolved, executable, alias, its own "Open with";
+`as_clicked`: `xdg-mime` on Linux) and opened on a thread
+(`patter-link`, `patter_platform::open_path`). What the click finds wins
+over what the status line said: a `notes.txt` that is a link to a
+program is shown, not opened; a missing file opens nothing. And a
+`mailto:` link whose query asks to attach a file (`attach`, `attachment`,
+however written or encoded) is not opened: some mail programs honoured
+it. Tests: `links.rs`'s `a_hover_goes_by_the_name_and_the_click_by_the_file`,
+`a_mail_link_asking_to_attach_a_file_is_not_opened`, and the status
+line's and the alias's tests changed to say the name.
+
+**D-162 The ligature shaper reads whole tables, prefers `latn`, and its
+pieces reach their cells** (amends D-149, D-160). A lookup's subtables
+were read up to 256, a feature's lookups up to 1,024, a rule set's rules
+up to 1,024: the budgets of D-160 bound the work now, and the caps only
+cut what a large font says (the mark filtering set, after the last
+subtable, was read at the 256th's place). The script is `latn` before
+`DFLT` (then `dflt`), as HarfBuzz chooses for Latin text, which is how
+`tests/data/ligatures.txt` was made; the 1,652 cases still agree. And a
+ligature's pieces are drawn stretched by the cell's width over the
+font's advance: they are made for cells of the advance, and a cell is
+that rounded plus `cell_width_adjust`, so with cells 3 pixels wider
+Fira Code's `->` had a 1-pixel gap between shaft and head (at 16 px with
+no adjustment the stretch is the rounding, a few percent: the
+`ligatures` golden changed in 747 pixels by sub-pixel amounts, looked
+at; Metal agrees). The frame builder's key holds the terminal
+(`Terminal::instance`): row ids are a terminal's own, and a builder
+given another terminal took its rows for the first one's. Tests:
+`ligature_tables.rs`'s `a_lookup_past_256_subtables_is_read_whole`,
+`the_latin_script_is_chosen_before_the_default`,
+`a_ligatures_pieces_join_when_cells_are_wider_than_the_font`;
+`builder.rs`'s `a_builder_given_another_terminal_draws_that_ones_rows`.
+
+**D-163 pitter's server starts without its client's descriptors;
+nothing closes them in the server.** `close_inherited_fds` was a safe
+function closing every descriptor from 3 up in the calling process,
+whatever owned them (sound only as the server's first act, which
+nothing enforced). `patter_pty::keep_no_descriptors(&mut Command)`
+instead marks them close-on-exec in the child between fork and exec,
+where nothing else owns any (async-signal-safe: `close_range` with
+`CLOSE_RANGE_CLOEXEC` on Linux, else `fcntl` on each); std's pipe for a
+failed exec, close-on-exec already, still reports one. Test:
+`boundaries.rs`'s `the_server_keeps_no_descriptor_of_the_client_that_started_it`,
+which fails without it.
+
+**D-164 The copy: right is positive on both window systems, and its own
+borders are gone.** X11 told the horizontal wheel left as +1, Wayland
+right: X11 follows Wayland now (patter ignores horizontal motion; a
+program given it later gets one meaning). The copy's fallback
+decorations (gray borders for a compositor with neither server-side
+decorations nor libdecor) were never used by patter, which asks for
+libdecor and takes none when it fails; their size was also counted in
+the window and not in the surface. Removed, with `shm.rs` (only they
+used it) and `WaylandDecorations::ServerWithMiniquadFallback`. Test:
+`tests/input.rs` (X11, Xvfb) turns the wheel up, down, right and left.
+
+### Fixed (each with its failing test)
+
+- The exit watcher (`patter-pty/src/exits.rs`): a start that failed (no
+  descriptor free at that moment) was kept for good, every later child
+  getting a thread of its own; it is tried again by the next child, as
+  the I/O thread's start is (`a_watcher_that_could_not_start_is_started_later`,
+  a process of its own under `ulimit -n 64`). And an exit is taken for
+  its own watch only: on macOS by the watch's number in the event's
+  `udata`, on Linux by the pidfd. By pid, a child given an exited one's
+  pid between the event and its handling lost its watch (not made to
+  happen in a test: the window is between two system calls on one
+  thread).
+- The input decoder (pitter's reads of the outer terminal) looked for a
+  string's end from its start at every read: a 1 MiB OSC 52 reply in
+  256-byte reads took 4.0 s of the server's one thread, 10 ms now. It
+  goes on from where it stopped (`scanned`), and an ST cut between two
+  reads still ends it (`a_long_reply_cut_into_many_reads_is_scanned_once`).
+- The search read a logical line whole into a character and a position
+  a cell (some 30 bytes each) before matching, and kept every match of a
+  line: one line wrapped over 10,000 rows of 300, with 1.5 million
+  matches, peaked at 208 MB. It matches as it reads (KMP a character at
+  a time, the last needle's positions in a ring) and keeps a line's
+  newest `limit` matches, the only ones shown: under 2 MB
+  (`memory_bounds.rs`'s `a_search_over_one_long_line_takes_little_beside_it`).
+- pitter's menu, Help or About in a terminal under 4 by 3 was not drawn
+  and took every key: it is not opened there, and one open is closed
+  (`menu.rs`'s `a_menu_the_terminal_is_too_small_to_show_takes_no_keys`).
+- The copy's `Texture::resize` relied on an unpack alignment of 1 set by
+  other uploads: it sets it itself, and its `// SAFETY:` says why that
+  makes the slice's size what OpenGL reads.
+- `a_late_answer_is_not_the_next_reads` (PRIMARY, Linux), which failed
+  once: its owner said it was ready after a flush, before the server had
+  made it the owner, so the reader could find none. The owners in both
+  such tests ask the server (`XGetSelectionOwner`, a round trip) first;
+  eight runs since, all passing.
+
+### Closed, not done
+
+- `write_out` with no cap a turn: measured with `cat` draining a 4 MiB
+  paste as fast as it can, one turn wrote at most 2 KiB on the Mac and
+  29 KiB on Linux, and the whole paste took 20 ms: the terminal's own
+  buffer bounds a turn.
+- The search bar's count not refreshed when output changes the matches:
+  Steve, "probably fine".
+- An old `usro` resource's "Open with": Launch Services ignored it here;
+  not checked.
+- The Linux check of D-158 made at the click only: every status line
+  goes by the name now (D-161), on both systems, by design.
+
+### Later
+
+- A full 300×80 screen of words never seen, with ligatures on, builds
+  in some 20 ms: each new row's word is shaped anew (about 250 µs for a
+  300-character word with Fira Code: 90 of its 101 lookups may start at
+  some glyph of a symbol-dense word, and each is walked over it). Only
+  with `font_ligatures = true`, only while new long words stream by
+  (minified code); typical words cost 7 µs. Explained to Steve with what
+  could be done (a frame's shaping budget, the rest drawn plain and
+  shaped the next frame; a faster shaper; shaping off the drawing
+  thread): his call.

@@ -456,16 +456,24 @@ a program printed (OSC 8: `ls --hyperlink`, `gcc`, `delta`), or a URL in
 the text starting with `http://`, `https://` or `file://`, also when it
 wraps onto the next row. Punctuation after a URL (a full stop, a closing
 bracket with no opening one) is not part of it. Only `http`, `https`,
-`mailto` and `file` links open.
+`mailto` and `file` links open, and a `mailto` link that asks for a file
+to be attached (`?attach=`, `?attachment=`) does not.
 
 A hyperlink's text can say anything, whatever it points to (`bank.example`
 over another address). So while you point at a link with Cmd or Ctrl held,
 and while the context menu is open on one, a line in inverse colours over
 the top or bottom row (the one away from the pointer) shows where it
-really leads: the full address, or for a file its real path and whether it
-will be opened or only shown. Characters that would be invisible there
-(zero-width ones, direction overrides) show as `�`. Read it before you
-click.
+really leads: the full address, or for a file its path and what its name
+says will happen (opened, or only shown). Characters that would be
+invisible there (zero-width ones, direction overrides) show as `�`. Read
+it before you click.
+
+Pointing at a link never touches the file: the status line goes by the
+link's text alone, so a link into a network folder that has stopped
+answering cannot hold up the window. The file itself is looked at when
+you click, away from the window: if it turns out to be a program, an
+alias or a file with its own "Open with" (below), it is only shown,
+whatever the status line said, and if it is not there nothing opens.
 
 File links are opened with care:
 
@@ -485,20 +493,17 @@ File links are opened with care:
   you meant to.
 - A Finder alias (macOS) stands for another file, whatever its own name
   says: `notes.txt` may be an alias of a script. It is shown in the
-  Finder, not opened, and the status line says `(an alias: shown, not
-  opened)`.
+  Finder, not opened.
 - A file with an "Open with" of its own (macOS: set in the Finder's Get
   Info, and kept by tar and zip) opens in that application, whatever its
-  name: it is shown, not opened (`(opens with its own application:
-  shown, not opened)`).
+  name: it is shown, not opened.
 - On Linux, `xdg-open` may decide by a file's content rather than its
   name (outside GNOME and KDE it always does): a `notes.txt` that holds a
   web page would go to the browser. So when you click, patter asks the
   system for the file's type as `xdg-open` will (`xdg-mime query
   filetype`) and opens it only if that is the kind its name says (text
   that is not a page, markup or a script; an image that is not SVG; a
-  PDF; sound or video); otherwise its folder is opened. The status line
-  does not ask (it would run a program at every hover).
+  PDF; sound or video); otherwise its folder is opened.
 - A link to a file on another computer (`ls --hyperlink` over ssh) is not
   opened: patter says which computer and path it names.
 
