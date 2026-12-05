@@ -5264,10 +5264,14 @@ failed exec, close-on-exec already, still reports one. Test:
 `boundaries.rs`'s `the_server_keeps_no_descriptor_of_the_client_that_started_it`,
 which fails without it.
 
-**D-164 The copy: right is positive on both window systems, and its own
+**D-164 The copy: one sign for the horizontal wheel, and its own
 borders are gone.** X11 told the horizontal wheel left as +1, Wayland
-right: X11 follows Wayland now (patter ignores horizontal motion; a
-program given it later gets one meaning). The copy's fallback
+right; patter ignores horizontal motion, but a program given it later
+should get one meaning. (First X11 was made to follow Wayland; the final
+review below found macOS's `scrollingDeltaX` positive to the left, as
+X11's was, so it is Wayland's horizontal axis that is negated now, as
+its vertical always was: positive is towards the start, up or left, on
+every backend, `PlatformEvent::Wheel`'s `dx`.) The copy's fallback
 decorations (gray borders for a compositor with neither server-side
 decorations nor libdecor) were never used by patter, which asks for
 libdecor and takes none when it fails; their size was also counted in
@@ -5404,4 +5408,47 @@ read into memory when writable (D-157), Linux link clicks asking
 `xdg-mime` (D-158), chunk compaction past twice the need (D-156), a
 resize keeping the grid's top (D-101), Shift+drag over pitter being
 pitter's (D-91).
+
+## Final review of the work since the fifth review (2026-12-04, at Steve's word)
+
+Steve: "Do a final review on anything you think is suspect." One
+reviewer read everything from c365da3 on (D-161 to D-165) with fresh
+eyes, ran what it suspected, and fixed nothing; a second checked every
+user document and the Help texts against the code (that sweep is its
+own commit). Fixed, each with a test that fails without it:
+
+- D-162 lifted the shaper's caps on a language's features and a
+  feature's lookups, and with them the bound on reading them: a `GSUB`
+  listing `calt` 65,535 times, and lookup 0 as often in it, made the
+  first shaped word take 9.3 s (release) on the drawing thread. Every
+  index read is a step of a budget (`DIGEST_BUDGET`, 2²⁰); past it the
+  face has no ligatures (`a_feature_listed_over_and_over_is_read_within_a_budget`).
+- D-162's stretch was the cell's width over the piece's own advance: a
+  ligature that is one glyph n cells wide (drawn from the first cell, as
+  the shaper allows) was squeezed into one cell, and a piece of a tiny
+  advance blown up. It is over the face's cell advance now
+  (`nominal_advance`, what the cell's width is made from), as D-162 says
+  (`a_glyph_two_cells_wide_keeps_its_width`); Fira Code's pieces are of
+  that advance, so nothing drawn changed.
+- The horizontal wheel's sign: see D-164 (macOS, X11 and Wayland all
+  positive to the left now; Wayland's played-compositor tests and the
+  sway test, and X11's `tests/input.rs`, say so).
+- pitter: in a terminal under 4 by 3 the key that closed the unseen
+  menu then went on to the pane (`q` typed into the shell); it goes no
+  further now, nor a paste or a press (`menu.rs`'s
+  `a_menu_the_terminal_is_too_small_to_show_takes_no_keys`, extended).
+- D-161: each click on a link into a hung mount left a thread stuck for
+  good: at most four clicked files are looked at at once
+  (`links::check_turn`), a click past that does nothing until one ends
+  (`clicked_files_are_looked_at_a_few_at_a_time`). `Platform::open_path`,
+  unused since, is gone (`patter_platform::open_path` is what opens).
+- `search.rs`: a doc comment of `occurrences` had stayed on `Kmp`.
+
+Checked and sound, by the reviewer: the KMP ring's indices for every
+needle length; the decoder's `scanned` on every way out; `Terminal`'s
+instance across resets; the exit watcher's watch numbers, pidfds and
+retry; `keep_no_descriptors` (async-signal-safe, std's stdio and its
+exec pipe); the shaper's lookup set and mark filtering set; the
+`mailto:` check; the link thread; `shown_in`; the copy's texture and
+removed borders; the PRIMARY test's round trip.
 

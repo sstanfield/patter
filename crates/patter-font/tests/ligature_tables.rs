@@ -335,3 +335,94 @@ fn a_ligatures_pieces_join_when_cells_are_wider_than_the_font() {
         );
     }
 }
+
+/// A `GSUB` whose default language lists feature 0 (`calt`) `n` times,
+/// that feature listing lookup 0 `n` times (the language and the feature
+/// tables overlap, so the table stays small).
+fn repeated_features(n: u16) -> Vec<u8> {
+    let mut d = Vec::new();
+    be16(&mut d, 1);
+    be16(&mut d, 0);
+    be16(&mut d, 0); // script list, set below
+    be16(&mut d, 0); // feature list, set below
+    be16(&mut d, 0); // lookup list, set below
+    // Lookup list: one lookup, type 1, no subtables.
+    let lookups = d.len();
+    set16(&mut d, 8, lookups);
+    be16(&mut d, 1);
+    be16(&mut d, 4);
+    be16(&mut d, 1);
+    be16(&mut d, 0);
+    be16(&mut d, 0);
+    // Script list: DFLT, its table with a default language (set below).
+    let scripts = d.len();
+    set16(&mut d, 4, scripts);
+    be16(&mut d, 1);
+    d.extend_from_slice(b"DFLT");
+    be16(&mut d, 8);
+    let script = d.len();
+    be16(&mut d, 0);
+    be16(&mut d, 0);
+    // Feature list: one record, calt (its table set below).
+    let features = d.len();
+    set16(&mut d, 6, features);
+    be16(&mut d, 1);
+    d.extend_from_slice(b"calt");
+    be16(&mut d, 0);
+    // The language table at `lang`, the feature table at `lang + 2`.
+    let lang = d.len();
+    set16(&mut d, script, lang - script);
+    set16(&mut d, features + 6, lang + 2 - features);
+    be16(&mut d, 0); // lookup order
+    be16(&mut d, n); // required feature / the feature's parameters
+    be16(&mut d, n); // feature count / the feature's lookup count
+    for _ in 0..n as usize + 1 {
+        be16(&mut d, 0);
+    }
+    d
+}
+
+/// The review of 2026-12-04, after D-162 lifted the caps on a language's
+/// features and a feature's lookups: a language listing `calt` 65,535
+/// times, and `calt` lookup 0 as often, made the shaper read 4·10⁹
+/// indices on the thread that draws (9 s in a release build). Every read
+/// is a step of a budget now; past it the face has no ligatures.
+#[test]
+fn a_feature_listed_over_and_over_is_read_within_a_budget() {
+    let font = with_table(fira(), b"GSUB", &repeated_features(65_535));
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let start = std::time::Instant::now();
+        let _ = changes(font, &['-', '>']);
+        let _ = tx.send(start.elapsed());
+    });
+    let took = rx.recv_timeout(std::time::Duration::from_secs(60));
+    assert!(took.is_ok_and(|t| t < std::time::Duration::from_secs(2)), "the first word took {took:?}");
+}
+
+/// The review of 2026-12-04, after D-162: the stretch was the cell's
+/// width over the piece's own advance, so a ligature that is one glyph
+/// two cells wide (fonts that merge `->` into one, drawn from the first
+/// cell) was squeezed into one cell. It is the face's cell advance now.
+#[test]
+fn a_glyph_two_cells_wide_keeps_its_width() {
+    let font = fira();
+    let g = FontData::parse(font.clone()).unwrap().ttf().glyph_index('W').unwrap();
+    let table = |tag: &[u8; 4]| {
+        let n = u16::from_be_bytes([font[4], font[5]]) as usize;
+        let rec = (0..n).map(|i| 12 + 16 * i).find(|&r| &font[r..r + 4] == tag).unwrap();
+        u32::from_be_bytes(font[rec + 8..rec + 12].try_into().unwrap()) as usize
+    };
+    let hhea = table(b"hhea");
+    assert!((g as usize) < u16::from_be_bytes([font[hhea + 34], font[hhea + 35]]) as usize);
+    let at = table(b"hmtx") + 4 * g as usize;
+    let adv = u16::from_be_bytes([font[at], font[at + 1]]);
+    let mut wide = font.clone();
+    wide[at..at + 2].copy_from_slice(&(adv * 2).to_be_bytes());
+    let width = |f: Vec<u8>| {
+        let mut fonts = Fonts::new(FontConfig::new(FontData::parse(f).unwrap(), 16.0));
+        fonts.glyph_id(g, Style::Regular).unwrap().w
+    };
+    let (one, two) = (width(font), width(wide));
+    assert!(two + 1 >= one, "the glyph was squeezed: {one} px wide, then {two}");
+}

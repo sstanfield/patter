@@ -247,14 +247,10 @@ fn borders(needle: &[char]) -> Vec<usize> {
     b
 }
 
-/// Calls `f` with the start of each occurrence of `needle` in `hay`, from
-/// the left, none overlapping the one before (after a match the search
-/// goes on at its end). Linear in `hay` (naive matching was quadratic for
-/// a long needle with a long repeated prefix over a long wrapped line);
-/// returns the number of character comparisons it made. `border` is
-/// [`borders`] of `needle`.
 /// Knuth–Morris–Pratt over characters given one at a time: matches do
-/// not overlap (after one, matching starts over).
+/// not overlap (after one, matching starts over). Linear in the
+/// characters (naive matching was quadratic for a long needle with a
+/// long repeated prefix over a long wrapped line).
 #[derive(Default)]
 struct Kmp {
     /// How much of the needle the characters so far end with.
@@ -285,8 +281,12 @@ impl Kmp {
     }
 }
 
-/// Every match of `needle` in `hay` (its start) to `f`; the comparisons
-/// made.
+/// Calls `f` with the start of each occurrence of `needle` in `hay`, from
+/// the left, none overlapping the one before (after a match the search
+/// goes on at its end). Linear in `hay` (naive matching was quadratic for
+/// a long needle with a long repeated prefix over a long wrapped line);
+/// returns the number of character comparisons it made. `border` is
+/// `borders` of `needle`. (The search itself runs [`Kmp`] as it reads.)
 #[cfg(test)]
 fn occurrences(hay: &[char], needle: &[char], border: &[usize], mut f: impl FnMut(usize)) -> usize {
     let mut kmp = Kmp::default();

@@ -965,16 +965,21 @@ impl Fonts {
             GlyphKey::Cluster(t, s, span) => (t.chars().next()?, *s, *span),
             GlyphKey::Id(g, s) => {
                 // The style's own face, in one cell, as its characters are;
-                // stretched across by the cell's width over the piece's
-                // advance. A ligature's piece is made for a cell of its
+                // stretched across by the cell's width over the face's
+                // cell advance. A ligature's piece is made for a cell of its
                 // advance and reaches back over whole advances (Fira Code's
                 // `->` is one piece in the `>` cell, reaching one advance
                 // left): where a cell is wider or narrower (its rounding,
                 // `cell_width_adjust`) it missed its cells by the difference
                 // for each (the review of 2026-12-04). 1 when they agree.
+                // The face's own cell advance, not the piece's: a glyph
+                // that is itself n cells wide (a font that merges `->` into
+                // one, drawn from the first cell) stays n cells wide, and a
+                // piece with a tiny advance is not blown up (the review of
+                // 2026-12-04, after D-162).
                 let r = self.styles[*s as usize & 3];
                 let f = &self.faces[r.face as usize];
-                let adv = f.font.advance_width(*g) as f32 * f.scale(self.size_px);
+                let adv = nominal_advance(f) * f.scale(self.size_px);
                 let stretch = if adv > 0.0 { self.metrics.width as f32 / adv } else { 1.0 };
                 return self.rasterize_outlines(&[(r, *g, 'x')], 1, stretch);
             }
@@ -1273,13 +1278,21 @@ impl OutlineSink for Sink<'_> {
 }
 
 /// Cell metrics from a face at a size (`PLAN.md` 8.2).
+/// A face's cell advance in font units, before rounding: what the cell's
+/// width is made from (`0`'s advance in a fixed-pitch font, else the widest
+/// printable ASCII character's).
+fn nominal_advance(f: &FontData) -> f32 {
+    let font = &f.font;
+    match font.glyph_index('0') {
+        Some(g) if f.is_fixed_pitch() || f.post.is_none() => font.advance_width(g) as f32,
+        _ => (' '..='~').filter_map(|c| font.glyph_index(c)).map(|g| font.advance_width(g)).max().unwrap_or(0) as f32,
+    }
+}
+
 fn compute_metrics(f: &FontData, px: f32, line_height: f32, width_adjust: i32) -> CellMetrics {
     let scale = f.scale(px);
     let font = &f.font;
-    let advance = match font.glyph_index('0') {
-        Some(g) if f.is_fixed_pitch() || f.post.is_none() => font.advance_width(g) as f32,
-        _ => (' '..='~').filter_map(|c| font.glyph_index(c)).map(|g| font.advance_width(g)).max().unwrap_or(0) as f32,
-    };
+    let advance = nominal_advance(f);
     let width = (round(advance * scale) as i32 + width_adjust).clamp(1, 4096) as u32;
     let (asc, desc, gap) = f.line_metrics();
     let natural = (asc + desc + gap) * scale;

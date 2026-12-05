@@ -139,7 +139,13 @@ fn feature_lookups(g: &[u8]) -> Option<Vec<u16>> {
     // features may list them many times over.
     let mut seen = alloc::vec![0u64; 1024];
     let mut lookups = Vec::new();
+    // Every index read is a step of the budget: a language may list a
+    // feature 65,535 times and the feature a lookup as often (4·10⁹ reads,
+    // seconds on the drawing thread; the review of 2026-12-04, after the
+    // caps went in D-162). Past it, no ligatures.
+    let mut budget = DIGEST_BUDGET;
     for k in 0..u16_at(lang, 4)? as usize {
+        budget = budget.checked_sub(1)?;
         let fi = u16_at(lang, 6 + 2 * k)? as usize;
         if fi >= n_features {
             continue;
@@ -151,6 +157,7 @@ fn feature_lookups(g: &[u8]) -> Option<Vec<u16>> {
         }
         let f = features.get(u16_at(features, rec + 4)? as usize..)?;
         for j in 0..u16_at(f, 2)? as usize {
+            budget = budget.checked_sub(1)?;
             let li = u16_at(f, 4 + 2 * j)?;
             let (word, bit) = (li as usize / 64, 1u64 << (li % 64));
             if seen[word] & bit == 0 {

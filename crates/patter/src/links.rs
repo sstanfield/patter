@@ -358,6 +358,35 @@ pub fn opens(path: &Path, is_dir: bool, executable: bool, macos: bool) -> bool {
     !executable && ext.is_some_and(|e| OPENS.contains(&e.as_str()))
 }
 
+/// Clicked files being looked at, on threads of their own.
+static CHECKS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Most clicked files looked at at once: a look into a network mount
+/// that hangs never returns, and each click on such links left a thread
+/// stuck for good (the review of 2026-12-04). Past this, a click on a
+/// file does nothing until one ends.
+pub const MOST_CHECKS: usize = 4;
+
+/// A turn to look at a clicked file, held by its thread; `None` while
+/// [`MOST_CHECKS`] are under way.
+pub fn check_turn() -> Option<CheckTurn> {
+    use std::sync::atomic::Ordering;
+    if CHECKS.fetch_add(1, Ordering::AcqRel) >= MOST_CHECKS {
+        CHECKS.fetch_sub(1, Ordering::AcqRel);
+        return None;
+    }
+    Some(CheckTurn(()))
+}
+
+/// See [`check_turn`]: given back when dropped.
+pub struct CheckTurn(());
+
+impl Drop for CheckTurn {
+    fn drop(&mut self) {
+        CHECKS.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -438,6 +467,16 @@ mod tests {
         let sh = std::fs::canonicalize("/bin/sh").unwrap();
         assert_eq!(clicked, Some(Target::File { path: sh, reveal: true }));
         assert_eq!(classify(&uri, None), Some(Link::Local(notes)));
+    }
+
+    /// Clicks on files hanging in a dead mount hold at most
+    /// [`MOST_CHECKS`] threads; a turn given back is taken again.
+    #[test]
+    fn clicked_files_are_looked_at_a_few_at_a_time() {
+        let turns: Vec<CheckTurn> = (0..MOST_CHECKS).map(|_| check_turn().expect("a turn")).collect();
+        assert!(check_turn().is_none(), "one more than the most");
+        drop(turns);
+        assert!(check_turn().is_some());
     }
 
     /// A `mailto:` link that asks for a file to be attached is not opened,

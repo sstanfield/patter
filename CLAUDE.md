@@ -25,7 +25,10 @@ test, are in `design/escape-sequences.md`.
 
 ## Where things stand (picking up after a break)
 
-Last updated 2026-12-04 (Reset Terminal asks first, D-165; ligatures
+Last updated 2026-12-04 (a final review of everything since the fifth:
+a hostile `GSUB`'s features read within a budget, ligature pieces
+stretched by the face's advance, one sign for the horizontal wheel,
+link checks bounded; Reset Terminal asks first, D-165; ligatures
 documented as they stand and left; a docs and Help sweep; before that
 the fifth review's Later list worked through,
 D-161 to D-164: links looked at only at the click, on a thread; the
@@ -63,7 +66,7 @@ what he has not pushed yet.
 Turbo Ferret's fixes and the mapped fonts, section 19 the leftovers and nvim's cursor, section 20 ligatures, section 21 the last of the lists, section 22 the fifth review, section 23 its Later list). His reports come back as bug fixes; record each in
   `design/decisions.md` next to the decision it touches. He uses patter
   and pitter daily on the Mac.
-- **Versions:** patter 0.8.11, pitter 0.8.5 (each has its own; see "Rules").
+- **Versions:** patter 0.8.12, pitter 0.8.6 (each has its own; see "Rules").
 - **The fifth review's Later list** (2026-12-04, D-161 to D-164, "The
   fifth review's Later list worked through" in `design/decisions.md`):
   Steve's word, every item fixed or closed. A hover looks at no file and

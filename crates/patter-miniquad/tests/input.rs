@@ -49,9 +49,10 @@ impl EventHandler for Recorder {
     }
 }
 
-/// The wheel, as Wayland's (`tests/wayland.rs`, `wheel`) tells it: up is
-/// positive, and right (the review of 2026-12-04: X11's button 6, left,
-/// was +1, Wayland's right; patter takes no horizontal motion yet).
+/// The wheel as every backend tells it: up and left are positive (towards
+/// the start), as macOS's and Wayland's (`tests/wayland.rs`, `wheel`; the
+/// review of 2026-12-04: Wayland's horizontal was the other way).
+/// patter takes no horizontal motion yet.
 fn wheel(x: &x11::X, window: x11::Window) -> Result<(), String> {
     let told = |want: (f32, f32)| {
         x11::wait_for(|| (*WHEEL.lock().unwrap() == want).then_some(()))
@@ -64,9 +65,9 @@ fn wheel(x: &x11::X, window: x11::Window) -> Result<(), String> {
     told((0.0, -1.0))?;
     x.click(window, 7);
     x.click(window, 7);
-    told((2.0, -1.0))?;
+    told((-2.0, -1.0))?;
     x.click(window, 6);
-    told((1.0, -1.0))
+    told((-1.0, -1.0))
 }
 
 /// Types the key and waits until the handler has heard `events` more

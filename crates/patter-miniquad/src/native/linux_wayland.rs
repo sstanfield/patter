@@ -1013,11 +1013,13 @@ impl Axis {
 }
 
 /// The wheel event for a frame's axes, (dx, dy) in notches, if the wheel
-/// moved. Wayland's vertical axis grows downwards, the application's up.
+/// moved. Wayland's axes grow right and down, the application's towards
+/// the start, left and up (as macOS's and X11's: the review of 2026-12-04;
+/// the horizontal axis was taken as it came, opposite to the other two).
 fn wheel([vertical, horizontal]: [Axis; 2]) -> Option<(f32, f32)> {
     match (horizontal.notches(), vertical.notches()) {
         (None, None) => None,
-        (dx, dy) => Some((dx.unwrap_or(0.0), dy.map_or(0.0, |dy| -dy))),
+        (dx, dy) => Some((dx.map_or(0.0, |dx| -dx), dy.map_or(0.0, |dy| -dy))),
     }
 }
 
@@ -3435,7 +3437,7 @@ mod tests {
             assert_eq!(c.told(), ["wheel 0 -1"], "a notch down");
             comp.event(pointer, POINTER_AXIS, &[U(0), U(HORIZONTAL), Fixed(-15.0)]);
             c.turn();
-            assert_eq!(c.told(), ["wheel -1.5 0"], "15 to the left");
+            assert_eq!(c.told(), ["wheel 1.5 0"], "15 to the left");
         });
     }
 
@@ -3469,7 +3471,7 @@ mod tests {
             comp.event(pointer, POINTER_AXIS, &[U(0), U(HORIZONTAL), Fixed(15.0)]);
             comp.event(pointer, POINTER_FRAME, &[]);
             c.turn();
-            assert_eq!(c.told(), ["wheel 1 2"], "two notches up and one to the right, in one frame");
+            assert_eq!(c.told(), ["wheel -1 2"], "two notches up and one to the right, in one frame");
         });
     }
 
@@ -3507,7 +3509,7 @@ mod tests {
             comp.event(pointer, POINTER_AXIS, &[U(0), U(HORIZONTAL), Fixed(-10.0)]);
             comp.event(pointer, POINTER_FRAME, &[]);
             c.turn();
-            assert_eq!(c.told(), ["wheel -1 0"], "a notch to the left");
+            assert_eq!(c.told(), ["wheel 1 0"], "a notch to the left");
         });
     }
 
@@ -3530,7 +3532,7 @@ mod tests {
             comp.event(pointer, POINTER_AXIS_STOP, &[U(2), U(VERTICAL)]);
             comp.event(pointer, POINTER_FRAME, &[]);
             c.turn();
-            assert_eq!(c.told(), ["wheel 0 -0.4", "wheel 0.3 -0.2"], "the stop scrolls nothing");
+            assert_eq!(c.told(), ["wheel 0 -0.4", "wheel -0.3 -0.2"], "the stop scrolls nothing");
         });
     }
 

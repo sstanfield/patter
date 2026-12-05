@@ -279,7 +279,7 @@ fn wheel() -> Result<(), String> {
         return Err(format!("a notch down, the window was told {:?}", *WHEEL.lock().unwrap()));
     }
     notches(&mut w, horizontal, 2)?;
-    if !until(2 * second, || *WHEEL.lock().unwrap() == (2.0, -1.0)) {
+    if !until(2 * second, || *WHEEL.lock().unwrap() == (-2.0, -1.0)) {
         return Err(format!("then two to the right, the window was told {:?}", *WHEEL.lock().unwrap()));
     }
     // Out of the way: the pointer goes with the connection.

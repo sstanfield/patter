@@ -1009,6 +1009,18 @@ impl Server {
         if c.overlay.is_some() && !crate::overlay::shown_in(c.cols, c.rows) {
             c.overlay = None;
             c.dirty = true;
+            // The key, paste or press that met it closed it, and goes no
+            // further (an Escape or `q` meant for the menu is not typed
+            // into the pane); a release still goes on.
+            match &ev {
+                Input::Key(k) if k.action != KeyAction::Release => {
+                    c.took(k.key);
+                    return;
+                }
+                Input::Paste(_) => return,
+                Input::Mouse(m) if m.kind != MouseEventKind::Release => return,
+                _ => {}
+            }
         }
         if c.overlay.is_some() {
             match &ev {

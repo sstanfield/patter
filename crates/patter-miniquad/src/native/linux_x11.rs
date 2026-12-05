@@ -156,13 +156,13 @@ impl X11Display {
                         5 => {
                             event_handler.mouse_wheel_event(0.0, -1.0);
                         }
-                        // Left and right: right is positive, as on Wayland
-                        // (it was the other way here).
+                        // Left and right: left is positive, as up is (and
+                        // as on macOS and Wayland).
                         6 => {
-                            event_handler.mouse_wheel_event(-1.0, 0.0);
+                            event_handler.mouse_wheel_event(1.0, 0.0);
                         }
                         7 => {
-                            event_handler.mouse_wheel_event(1.0, 0.0);
+                            event_handler.mouse_wheel_event(-1.0, 0.0);
                         }
                         _ => {}
                     }

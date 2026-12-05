@@ -212,7 +212,8 @@ pub enum PlatformEvent {
     /// notches of a wheel: a trackpad gives fractions. Each backend converts
     /// its own units.
     Wheel {
-        /// Horizontal.
+        /// Horizontal: positive to the left (towards the start, as positive
+        /// y is up), on every backend.
         dx: f32,
         /// Vertical.
         dy: f32,
@@ -292,10 +293,6 @@ pub trait Platform {
     fn clipboard(&mut self) -> &mut dyn Clipboard;
     /// Opens a URL in the user's browser.
     fn open_url(&mut self, url: &str);
-    /// Opens a local file or directory (an absolute path) with what the
-    /// system uses for it; with `reveal`, shows it in the file manager
-    /// instead, which never runs it.
-    fn open_path(&mut self, path: &std::path::Path, reveal: bool);
     /// Resizes the window so its content is `width` × `height` framebuffer
     /// pixels (best effort; a resize event follows if it changed).
     fn set_content_size(&mut self, width: u32, height: u32);
@@ -404,8 +401,11 @@ pub(crate) fn path_opener(
     })
 }
 
-/// [`Platform::open_path`] for both backends, and for any thread (it
-/// starts the opener and waits for nothing).
+/// Opens a local file or directory (an absolute path) with what the
+/// system uses for it; with `reveal`, shows it in the file manager
+/// instead, which never runs it. From any thread (it starts the opener
+/// and waits for nothing): patter calls it from the thread that looked at
+/// the clicked file (D-161).
 pub fn open_path(path: &std::path::Path, reveal: bool) {
     if let Some((opener, args)) = path_opener(cfg!(target_os = "macos"), path, reveal) {
         spawn_opener(opener, &args);

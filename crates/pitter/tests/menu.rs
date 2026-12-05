@@ -371,9 +371,14 @@ fn a_menu_the_terminal_is_too_small_to_show_takes_no_keys() {
     t.term.resize(patter_vt::GridSize::new(3, 2));
     t.pty.resize(patter_pty::WinSize::new(3, 2)).unwrap();
     t.settle(Duration::from_millis(300));
+    // The key that closes it goes no further: `q` meant for the menu is
+    // not typed into the shell.
+    t.send(b"q");
+    t.settle(Duration::from_millis(200));
     t.send(b"echo tiny\r");
     t.settle(Duration::from_millis(300));
     t.term.resize(patter_vt::GridSize::new(60, 30));
     t.pty.resize(patter_pty::WinSize::new(60, 30)).unwrap();
     wait_until(&mut t, "the shell's echo, no menu", |t| t.text().contains("tiny") && !menu_open(t));
+    assert!(!t.text().contains("qecho"), "the closing key reached the shell:\n{}", t.text());
 }

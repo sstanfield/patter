@@ -152,8 +152,11 @@ impl Term {
         match crate::links::classify(uri, local_host.as_deref()) {
             Some(Link::Url(url)) => platform.open_url(&url),
             Some(Link::Local(_)) => {
+                // A few at a time: one into a hung mount never ends.
+                let Some(turn) = crate::links::check_turn() else { return };
                 let (uri, local_host) = (uri.to_string(), local_host.clone());
                 let _ = std::thread::Builder::new().name("patter-link".into()).spawn(move || {
+                    let _turn = turn;
                     use crate::links::Target;
                     let target = crate::links::target(&uri, local_host.as_deref()).map(crate::links::as_clicked);
                     if let Some(Target::File { path, reveal }) = target {

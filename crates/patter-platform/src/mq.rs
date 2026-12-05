@@ -222,10 +222,6 @@ impl Platform for MqPlatform {
         crate::open_url_with("xdg-open", url);
     }
 
-    fn open_path(&mut self, path: &std::path::Path, reveal: bool) {
-        crate::open_path(path, reveal);
-    }
-
     fn window_system(&self) -> &'static str {
         match miniquad::window::window_system() {
             Some(miniquad::WindowSystem::X11) => "X11",
