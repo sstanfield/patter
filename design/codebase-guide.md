@@ -402,7 +402,8 @@ at the pen, a mark with an advance (monospace fonts) at its base's origin;
 the run is centred and fitted into its cells (D-68).
 Procedural characters bypass the fonts (`boxdraw::draw`).
 
-**Ligatures** (D-149, `shape.rs`): coding fonts draw `->` as pieces, one
+**Ligatures** (D-149, `shape.rs`; what is and is not there:
+`decisions.md`, "Ligatures: where they stand"): coding fonts draw `->` as pieces, one
 glyph per character (a blank, then a wide glyph drawing back over it), so
 the grid never changes; only some cells draw another glyph of the same
 face. `ligature_char(c, style)` says whether a character may take part (the

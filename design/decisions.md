@@ -3462,6 +3462,10 @@ there was one.
   be made has no test: nothing found makes Mesa refuse one. One run of
   the whole suite hung in `clipboard_silent_owner` once, beside two
   crashing tests that are fixed; it has not come back since.
+  (These four, with touch on a real compositor below, closed 2026-12-04
+  at Steve's word as known limits: INCR has no way to say stop; nothing
+  makes Mesa refuse a surface; the hang never came back; headless sway
+  has no touch device. "Reset Terminal asks first", below.)
 - Wayland (the size asked for and the wheel done, D-124, D-125): no
   input method (text-input v3; done since D-154). Touch has not met a real compositor
   (headless sway has no touch device), and the wheel has not met one
@@ -5337,3 +5341,67 @@ used it) and `WaylandDecorations::ServerWithMiniquadFallback`. Test:
   lookups that may start at it, instead of each lookup's digest walked
   over the word: perhaps 2 to 4 times), last shaping off the drawing
   thread.
+
+## Ligatures: where they stand (2026-12-04, at Steve's word)
+
+Steve: "document the current state of ligatures and lets leave it for
+now." Ligatures for code are supported, off unless set, and not worked
+on further until someone needs more. As of patter 0.8.10:
+
+**What there is.** `font_ligatures = true` (follows a reload) draws a
+font's `calt`, `liga` and `clig` substitutions for code (D-149):
+patter's own `GSUB` shaper in `patter-font/src/shape.rs`, lookup types
+1, 2, 4, 5, 6 and 7 with `GDEF`'s classes and mark filtering sets, the
+script `latn`, else `DFLT`, else `dflt` (D-162). Every character keeps
+its cell; a ligature is pieces, one a cell, as coding fonts draw them,
+each stretched to its cell (D-162). Words are shaped with the blanks
+beside them as context and cached (by count and by bytes, D-160); the
+word under the cursor, and a word an overlay cuts, is drawn plain. The
+shaper is checked cell by cell against HarfBuzz on 1,652 cases
+(`tests/ligatures.rs`, `tests/data/ligatures.txt`, made by
+`make-ligatures.py`), against hostile tables (`tests/ligature_tables.rs`,
+budgets of D-160), and in the `ligatures` golden scene. The fonts in
+`fonts/` with ligatures: Fira Code, JetBrains Mono, Cascadia Code,
+Victor Mono, Monaspace Neon (D-150). Nothing of it is in Turbo Ferret.
+
+**What there is not, and would be wanted only if asked:**
+
+- Speed on a screen of new long words: some 20 ms to build a 300×80
+  frame of 300-character words never seen (typical words, 7 µs; cached
+  words, nothing). The measurement and the cures, cheapest first, are in
+  "The fifth review's Later list worked through", Later.
+- Font features: stylistic sets and character variants (Fira Code's
+  `ss01`, `cv01`); the shaper would take more feature tags.
+- Shaping for scripts that need it (Devanagari, Arabic): positioning
+  (`GPOS`) and reordering, not substitutions; the manual's "Not yet".
+- `morx` ligatures (Apple's own format): no macOS monospaced font has
+  code ligatures.
+- The word cache's lookup is a sorted map, about 120 ns a word on a full
+  frame; a hash would halve it.
+- Emoji sequences through `GSUB` are separate (`seq.rs`, D-67) and done;
+  T-8 (moving them to Turbo Ferret) was not taken.
+
+## Reset Terminal asks first; the last notes closed (2026-12-04, at Steve's word)
+
+**D-165 Reset Terminal asks before it resets.** Steve: "when someone
+selects 'reset terminal' in patter (just patter) this should ask for
+confirmation. If done accidentally it will wreak havoc on a pitter in
+the term." The context menu's Reset Terminal asks "Reset the terminal?"
+(Reset, Cancel; Escape cancels), saying what it does and that a program
+running in the terminal may be left confused; only Reset resets
+(`menu_question`, `Dialog::ResetTerminal`). Nothing else in the menu
+asks. pitter's own Reset (its menu, a pane) is unchanged: it resets one
+pane's terminal, and pitter is what would be confused in patter. Tests:
+`ui.rs`'s `only_reset_terminal_asks_first`; golden
+`ui_reset_question`.
+
+Closed at the same word: the copy of miniquad's review notes (a PRIMARY
+read given up leaves its owner to its own timeout; no test of a surface
+EGL refuses; a hang seen once in `clipboard_silent_owner`; touch never
+met a real compositor): known limits, nothing to do. And Steve accepted
+the choices made in the fifth review he had not seen: fonts on Linux
+read into memory when writable (D-157), Linux link clicks asking
+`xdg-mime` (D-158), chunk compaction past twice the need (D-156), a
+resize keeping the grid's top (D-101), Shift+drag over pitter being
+pitter's (D-91).
+

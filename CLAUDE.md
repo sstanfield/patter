@@ -61,7 +61,7 @@ what he has not pushed yet.
 Turbo Ferret's fixes and the mapped fonts, section 19 the leftovers and nvim's cursor, section 20 ligatures, section 21 the last of the lists, section 22 the fifth review, section 23 its Later list). His reports come back as bug fixes; record each in
   `design/decisions.md` next to the decision it touches. He uses patter
   and pitter daily on the Mac.
-- **Versions:** patter 0.8.9, pitter 0.8.4 (each has its own; see "Rules").
+- **Versions:** patter 0.8.10, pitter 0.8.4 (each has its own; see "Rules").
 - **The fifth review's Later list** (2026-12-04, D-161 to D-164, "The
   fifth review's Later list worked through" in `design/decisions.md`):
   Steve's word, every item fixed or closed. A hover looks at no file and
@@ -76,7 +76,10 @@ Turbo Ferret's fixes and the mapped fonts, section 19 the leftovers and nvim's c
   in a tiny terminal, `Texture::resize`, the PRIMARY test's race.
   Ligatures' frame time on new words (20 ms at 300×80, only with them
   on) closed at Steve's word: documented, with the cure, to take up if
-  it is ever an issue.
+  it is ever an issue; what ligatures do and do not do is in
+  "Ligatures: where they stand" in `design/decisions.md`. Then Reset
+  Terminal asks first (D-165), the copy's review notes closed, and
+  Steve accepted the fifth review's choices he had not seen.
 - **The fifth review** (2026-12-04, D-156 to D-160, "Review
   (2026-12-04, fifth: everything since the fourth)" in
   `design/decisions.md`): four reviewers (pitter; system calls and I/O;
