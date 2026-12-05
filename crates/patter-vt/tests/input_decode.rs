@@ -731,3 +731,40 @@ fn a_megabyte_decodes_in_linear_time() {
     let t = start.elapsed();
     assert!(t < limit, "256 KiB of ESC ESC [ A in one read: {t:?} against {base:?} for a megabyte of text");
 }
+
+/// The review of 2026-12-04: a string (OSC, DCS...) cut by reads was looked
+/// through from its start at every read, for its end: an OSC 52 reply of
+/// 1 MiB (a big clipboard) arriving 256 bytes a read was scanned some 2 GB
+/// over, seconds of pitter's one thread. Each byte is looked at about once
+/// now; and an ST cut between two reads, or a BEL, still ends it.
+#[test]
+fn a_long_reply_cut_into_many_reads_is_scanned_once() {
+    let mut reply = b"\x1b]52;c;".to_vec();
+    reply.resize((1 << 20) - 64, b'A');
+    reply.extend_from_slice(b"\x1b\\");
+    let mut d = Decoder::new();
+    let mut out = Vec::new();
+    let start = std::time::Instant::now();
+    for piece in reply.chunks(256) {
+        d.feed(piece, &mut out);
+    }
+    let took = start.elapsed();
+    assert_eq!(out, vec![Input::Reply(reply.clone())]);
+    assert!(took < std::time::Duration::from_millis(1500), "{took:?}");
+    // Its end cut anywhere: between ESC and \, after BEL, and with a typed
+    // key after it.
+    for end in [&b"\x1b\\"[..], b"\x07"] {
+        let mut whole = b"\x1b]11;rgb:0000/0000/0000".to_vec();
+        whole.extend_from_slice(end);
+        for cut in 1..whole.len() {
+            let (mut d, mut out) = (Decoder::new(), Vec::new());
+            for piece in [&whole[..cut], &whole[cut..], b"x"] {
+                for b in piece.chunks(3) {
+                    d.feed(b, &mut out);
+                }
+            }
+            assert_eq!(out.first(), Some(&Input::Reply(whole.clone())), "cut at {cut}");
+            assert_eq!(out.len(), 2, "cut at {cut}: {out:?}");
+        }
+    }
+}

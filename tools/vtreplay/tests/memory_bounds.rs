@@ -139,3 +139,21 @@ fn the_ligature_word_cache_holds_a_bounded_amount() {
     let held = LIVE.load(Ordering::Relaxed).saturating_sub(before);
     assert!(held < 8 * MB, "the ligature cache holds {} MB", held / MB);
 }
+
+#[test]
+fn a_search_over_one_long_line_takes_little_beside_it() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    // One line wrapped over 10,000 rows of 300 (no newline), "ab" over
+    // and over: 1.5 million matches. A search read the line whole into a
+    // character and a position per cell (some 30 bytes each: 85 MB) and
+    // kept every match (48 MB); it matches as it reads now, and keeps a
+    // line's newest `limit`.
+    let mut t = Terminal::new(GridSize::new(300, 24), TermOptions { scrollback_lines: 10_000, ..Default::default() });
+    t.advance("ab".repeat(150 * 10_020).as_bytes(), &mut NoHost);
+    let mut found = Vec::new();
+    let peak = peak_during(|| found = patter_vt::search::find_all(&t, "ab", 1000));
+    assert_eq!(found.len(), 1000);
+    let last = found.last().unwrap();
+    assert_eq!((last.end.0, last.end.1), (t.line_count() - 1, 300), "the newest match ends the line");
+    assert!(peak < 2 * MB, "the search took {} KB", peak / 1024);
+}

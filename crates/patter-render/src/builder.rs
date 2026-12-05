@@ -112,6 +112,9 @@ pub struct FrameStats {
 /// What invalidates every cached row.
 #[derive(Clone, Debug, PartialEq)]
 struct Key {
+    /// Which terminal (row ids are a terminal's own: another's rows with
+    /// the same ids are other rows; the review of 2026-12-04).
+    terminal: u32,
     /// Which `Fonts` (a new one has new atlas positions) and its generation.
     fonts: (u32, u32),
     metrics: CellMetrics,
@@ -342,6 +345,7 @@ impl FrameBuilder {
 
         for attempt in 0..2 {
             let key = Key {
+                terminal: term.instance(),
                 fonts: (fonts.id(), fonts.generation()),
                 metrics: m,
                 palette: palette.clone(),

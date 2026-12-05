@@ -107,11 +107,15 @@ impl Shaper {
     }
 }
 
-/// The script table to use: `DFLT`, else `latn`.
+/// The script table to use: `latn`, else `DFLT`, else `dflt`, as
+/// HarfBuzz chooses for Latin text (what `tests/data/ligatures.txt` was
+/// made with). Code is Latin text with symbols; `DFLT` first missed a
+/// `latn` table's ligatures where the two differ (the review of
+/// 2026-12-04).
 fn script(g: &[u8]) -> Option<&[u8]> {
     let list = g.get(u16_at(g, 4)? as usize..)?;
-    let n = (u16_at(list, 0)? as usize).min(512);
-    for want in [b"DFLT", b"latn"] {
+    let n = u16_at(list, 0)? as usize;
+    for want in [b"latn", b"DFLT", b"dflt"] {
         for i in 0..n {
             let rec = 2 + 6 * i;
             if list.get(rec..rec + 4)? == want {
@@ -131,8 +135,11 @@ fn feature_lookups(g: &[u8]) -> Option<Vec<u16>> {
     }
     let features = g.get(u16_at(g, 6)? as usize..)?;
     let n_features = u16_at(features, 0)? as usize;
+    // Every lookup index once (a set of the 65,536 there can be): the
+    // features may list them many times over.
+    let mut seen = alloc::vec![0u64; 1024];
     let mut lookups = Vec::new();
-    for k in 0..(u16_at(lang, 4)? as usize).min(512) {
+    for k in 0..u16_at(lang, 4)? as usize {
         let fi = u16_at(lang, 6 + 2 * k)? as usize;
         if fi >= n_features {
             continue;
@@ -143,12 +150,16 @@ fn feature_lookups(g: &[u8]) -> Option<Vec<u16>> {
             continue;
         }
         let f = features.get(u16_at(features, rec + 4)? as usize..)?;
-        for j in 0..(u16_at(f, 2)? as usize).min(1024) {
-            lookups.push(u16_at(f, 4 + 2 * j)?);
+        for j in 0..u16_at(f, 2)? as usize {
+            let li = u16_at(f, 4 + 2 * j)?;
+            let (word, bit) = (li as usize / 64, 1u64 << (li % 64));
+            if seen[word] & bit == 0 {
+                seen[word] |= bit;
+                lookups.push(li);
+            }
         }
     }
     lookups.sort_unstable();
-    lookups.dedup();
     Some(lookups)
 }
 
@@ -169,7 +180,9 @@ impl<'a> Lookup<'a> {
             return None;
         }
         let table = list.get(u16_at(list, 2 + 2 * index as usize)? as usize..)?;
-        let (kind, flag, count) = (u16_at(table, 0)?, u16_at(table, 2)?, (u16_at(table, 4)? as usize).min(256));
+        // Every subtable (the work of trying them is the budget's); the
+        // mark filtering set follows the last of them.
+        let (kind, flag, count) = (u16_at(table, 0)?, u16_at(table, 2)?, u16_at(table, 4)? as usize);
         let filter = if flag & 0x10 != 0 { u16_at(table, 6 + 2 * count) } else { None };
         Some(Lookup { table, kind, flag, count, filter })
     }
@@ -463,7 +476,7 @@ fn ligature(ctx: &mut Ctx<'_>, l: &Lookup<'_>, sub: &[u8], i: usize, run: &mut V
     }
     let Some(set) = u16_at(sub, 6 + 2 * k).and_then(|o| sub.get(o as usize..)) else { return Some(None) };
     let mut pos = [0usize; MAX_CONTEXT];
-    for j in 0..(u16_at(set, 0).unwrap_or(0) as usize).min(1024) {
+    for j in 0..u16_at(set, 0).unwrap_or(0) as usize {
         ctx.spend(1)?;
         let Some(lig) = u16_at(set, 2 + 2 * j).and_then(|o| set.get(o as usize..)) else { continue };
         let (Some(out), Some(n)) = (u16_at(lig, 0), u16_at(lig, 2)) else { continue };
@@ -655,7 +668,7 @@ fn context(
             else {
                 return Some(None);
             };
-            for r in 0..(u16_at(set, 0).unwrap_or(0) as usize).min(1024) {
+            for r in 0..u16_at(set, 0).unwrap_or(0) as usize {
                 ctx.spend(1)?;
                 let Some(rule) = u16_at(set, 2 + 2 * r).and_then(|o| set.get(o as usize..)) else { continue };
                 let (Some(n), Some(count)) = (u16_at(rule, 0), u16_at(rule, 2)) else { continue };
@@ -743,7 +756,7 @@ fn chain(
             let Some(set) = table(sets_at + 2 + 2 * k) else { return Some(None) };
             // A missing class table gives every glyph class 0.
             const EMPTY: &[u8] = &[0, 1, 0, 0, 0, 0];
-            for r in 0..(u16_at(set, 0).unwrap_or(0) as usize).min(1024) {
+            for r in 0..u16_at(set, 0).unwrap_or(0) as usize {
                 ctx.spend(1)?;
                 let Some(rule) = u16_at(set, 2 + 2 * r).and_then(|o| set.get(o as usize..)) else { continue };
                 let Some(ChainRule { nb, back, ni, input, na, ahead, count, records }) = chain_rule(rule, true) else {

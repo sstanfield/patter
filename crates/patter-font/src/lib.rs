@@ -964,9 +964,19 @@ impl Fonts {
             GlyphKey::Char(c, s, span) => (*c, *s, *span),
             GlyphKey::Cluster(t, s, span) => (t.chars().next()?, *s, *span),
             GlyphKey::Id(g, s) => {
-                // The style's own face, in one cell, as its characters are.
+                // The style's own face, in one cell, as its characters are;
+                // stretched across by the cell's width over the piece's
+                // advance. A ligature's piece is made for a cell of its
+                // advance and reaches back over whole advances (Fira Code's
+                // `->` is one piece in the `>` cell, reaching one advance
+                // left): where a cell is wider or narrower (its rounding,
+                // `cell_width_adjust`) it missed its cells by the difference
+                // for each (the review of 2026-12-04). 1 when they agree.
                 let r = self.styles[*s as usize & 3];
-                return self.rasterize_outlines(&[(r, *g, 'x')], 1);
+                let f = &self.faces[r.face as usize];
+                let adv = f.font.advance_width(*g) as f32 * f.scale(self.size_px);
+                let stretch = if adv > 0.0 { self.metrics.width as f32 / adv } else { 1.0 };
+                return self.rasterize_outlines(&[(r, *g, 'x')], 1, stretch);
             }
         };
         let style = [Style::Regular, Style::Bold, Style::Italic, Style::BoldItalic][style as usize & 3];
@@ -1007,11 +1017,12 @@ impl Fonts {
                 Color::NoImage => parts = self.parts(&text, style, None),
             }
         }
-        self.rasterize_outlines(&parts, span)
+        self.rasterize_outlines(&parts, span, 1.0)
     }
 
-    /// Draws the outlines of a cluster's parts into `span` cells.
-    fn rasterize_outlines(&mut self, parts: &[(FaceRef, u16, char)], span: u8) -> Option<GlyphSlot> {
+    /// Draws the outlines of a cluster's parts into `span` cells, `stretch`
+    /// times as wide (1 but for a ligature's piece).
+    fn rasterize_outlines(&mut self, parts: &[(FaceRef, u16, char)], span: u8, stretch: f32) -> Option<GlyphSlot> {
         let m = self.metrics;
         let (base_ref, _, _) = *parts.first()?;
         let room = (m.width * span.max(1) as u32) as f32;
@@ -1058,7 +1069,7 @@ impl Fonts {
             let Some(b) = f.font.glyph_bounds(g) else { continue };
             for (x, y) in [(b.x_min, b.y_min), (b.x_min, b.y_max), (b.x_max, b.y_min), (b.x_max, b.y_max)] {
                 let (x, y) = (x as f32, y as f32);
-                let px = (x + shear * y) * s + x_off + ox * fit;
+                let px = (x + shear * y) * s * stretch + x_off + ox * fit;
                 let py = -y * s;
                 x0 = x0.min(px);
                 x1 = x1.max(px + embolden);
@@ -1084,7 +1095,7 @@ impl Fonts {
                 let f = &self.faces[r.face as usize];
                 let s = f.scale(self.size_px) * fit;
                 let dx = x_off + ox * fit + dx - bx0 as f32;
-                let mut sink = Sink { raster: &mut self.raster, scale: s, shear, dx, dy: -(by0 as f32) };
+                let mut sink = Sink { raster: &mut self.raster, scale: s, stretch, shear, dx, dy: -(by0 as f32) };
                 f.font.outline(g, &mut sink);
             }
         }
@@ -1222,6 +1233,8 @@ fn page_side(configured: u32, m: CellMetrics) -> u32 {
 struct Sink<'a> {
     raster: &'a mut Raster,
     scale: f32,
+    /// Horizontal scale on top of `scale`.
+    stretch: f32,
     shear: f32,
     dx: f32,
     dy: f32,
@@ -1229,7 +1242,7 @@ struct Sink<'a> {
 
 impl Sink<'_> {
     fn p(&self, x: f32, y: f32) -> (f32, f32) {
-        ((x + self.shear * y) * self.scale + self.dx, -y * self.scale + self.dy)
+        ((x + self.shear * y) * self.scale * self.stretch + self.dx, -y * self.scale + self.dy)
     }
 }
 

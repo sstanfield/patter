@@ -49,12 +49,14 @@ pub fn find_all(term: &Terminal, needle: &str, limit: usize) -> Vec<Match> {
     s.matches
 }
 
-/// What one logical line held: its rows (id, seq) and its matches as (row
-/// within the line, column) pairs.
+/// What one logical line held: its rows (id, seq) and its last `limit`
+/// matches as (row within the line, column) pairs (only the newest are
+/// ever shown: a line of a million matches kept them all, tens of MB, the
+/// review of 2026-12-04).
 #[derive(Debug, Default)]
 struct Line {
     rows: Vec<(RowId, u32)>,
-    found: Vec<((usize, usize), (usize, usize))>,
+    found: alloc::collections::VecDeque<((usize, usize), (usize, usize))>,
     seen: bool,
 }
 
@@ -170,8 +172,13 @@ impl Search {
         }
         let n = self.needle.len();
         let mut rows: Vec<(RowId, u32)> = Vec::new();
-        let mut chars: Vec<char> = Vec::new();
-        let mut cells: Vec<(usize, usize, usize)> = Vec::new();
+        // Where the last `n` characters were (row within the line, column,
+        // width), by their index modulo `n`: the line is matched as it is
+        // read, character by character, rather than read whole into a
+        // buffer first (a line wrapped over the whole scrollback took some
+        // 30 bytes a cell: 80 MB at 10,000 rows of 300, the review of
+        // 2026-12-04).
+        let mut recent: Vec<(usize, usize, usize)> = alloc::vec![(0, 0, 0); n];
         // One logical line at a time, newest first; matches are gathered
         // newest first and reversed at the end.
         let mut end = term.line_count();
@@ -185,20 +192,25 @@ impl Search {
             let Some(&(key, _)) = rows.first() else { break };
             let line = self.lines.entry(key).or_default();
             if line.rows != rows {
-                chars.clear();
-                cells.clear();
-                for (i, l) in (first..end).enumerate() {
-                    if let Some(row) = term.line(l) {
-                        push_row(row, i, cols, self.fold, &mut chars, &mut cells);
-                    }
-                }
                 line.found.clear();
-                let found = &mut line.found;
-                occurrences(&chars, &self.needle, &self.border, |i| {
-                    let (r0, c0, _) = cells[i];
-                    let (r1, c1, w1) = cells[i + n - 1];
-                    found.push(((r0, c0), (r1, c1 + w1)));
-                });
+                let (found, limit) = (&mut line.found, self.limit);
+                let mut kmp = Kmp::default();
+                let mut at = 0usize;
+                for (i, l) in (first..end).enumerate() {
+                    let Some(row) = term.line(l) else { continue };
+                    row_chars(row, cols, 0..cols, |c, col, w| {
+                        recent[at % n] = (i, col, w);
+                        if kmp.step(if self.fold { lower(c) } else { c }, &self.needle, &self.border) {
+                            let (r0, c0, _) = recent[(at + 1) % n];
+                            let (r1, c1, w1) = recent[at % n];
+                            if found.len() == limit {
+                                found.pop_front();
+                            }
+                            found.push_back(((r0, c0), (r1, c1 + w1)));
+                        }
+                        at += 1;
+                    });
+                }
                 line.rows.clone_from(&rows);
             }
             line.seen = true;
@@ -241,30 +253,52 @@ fn borders(needle: &[char]) -> Vec<usize> {
 /// a long needle with a long repeated prefix over a long wrapped line);
 /// returns the number of character comparisons it made. `border` is
 /// [`borders`] of `needle`.
+/// Knuth–Morris–Pratt over characters given one at a time: matches do
+/// not overlap (after one, matching starts over).
+#[derive(Default)]
+struct Kmp {
+    /// How much of the needle the characters so far end with.
+    k: usize,
+    /// Comparisons made (tests: linear).
+    steps: usize,
+}
+
+impl Kmp {
+    /// Takes `c`; true if a match of `needle` (not empty) ends with it.
+    fn step(&mut self, c: char, needle: &[char], border: &[usize]) -> bool {
+        loop {
+            self.steps += 1;
+            if c == needle[self.k] {
+                self.k += 1;
+                break;
+            }
+            if self.k == 0 {
+                break;
+            }
+            self.k = border[self.k - 1];
+        }
+        if self.k == needle.len() {
+            self.k = 0;
+            return true;
+        }
+        false
+    }
+}
+
+/// Every match of `needle` in `hay` (its start) to `f`; the comparisons
+/// made.
+#[cfg(test)]
 fn occurrences(hay: &[char], needle: &[char], border: &[usize], mut f: impl FnMut(usize)) -> usize {
-    let n = needle.len();
-    let (mut k, mut steps) = (0, 0);
-    if n == 0 {
+    let mut kmp = Kmp::default();
+    if needle.is_empty() {
         return 0;
     }
     for (i, &c) in hay.iter().enumerate() {
-        loop {
-            steps += 1;
-            if c == needle[k] {
-                k += 1;
-                break;
-            }
-            if k == 0 {
-                break;
-            }
-            k = border[k - 1];
-        }
-        if k == n {
-            f(i + 1 - n);
-            k = 0;
+        if kmp.step(c, needle, border) {
+            f(i + 1 - needle.len());
         }
     }
-    steps
+    kmp.steps
 }
 
 fn lower(c: char) -> char {

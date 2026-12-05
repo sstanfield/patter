@@ -76,13 +76,16 @@ pub fn raise_fd_limit() -> io::Result<u64> {
     unix::raise_fd_limit()
 }
 
-/// Closes every descriptor above standard error: for a process that keeps
-/// running after the one that started it (a server), so that it holds
-/// nothing of its starter's open (a lock file, a pipe somebody waits on).
-/// Call it first thing, before the process opens anything of its own.
+/// Has `cmd`'s program start with no descriptor above standard error but
+/// what `cmd` itself gives it: for a process that keeps running after the
+/// one that started it (a server), so that it holds nothing of its
+/// starter's open (a lock file, a pipe somebody waits on). Done in the
+/// child before it runs the program, where nothing else owns a descriptor
+/// (the server closing them itself, as before the review of 2026-12-04,
+/// was a safe function closing what anything in the process might own).
 #[cfg(unix)]
-pub fn close_inherited_fds() {
-    unix::close_inherited_fds();
+pub fn keep_no_descriptors(cmd: &mut std::process::Command) {
+    unix::keep_no_descriptors(cmd);
 }
 
 /// Standard input's terminal in raw mode (no echo, no line editing, no

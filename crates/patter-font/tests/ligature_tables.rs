@@ -182,3 +182,156 @@ fn a_hostile_gdef_does_not_make_one_word_take_seconds() {
     let took = time_shaping(font, word, Duration::from_secs(10));
     assert!(took.is_some_and(|t| t < Duration::from_millis(500)), "one word took {took:?} (None: over 10 s)");
 }
+
+/// A `GSUB` of one script, `tag`, its default language with feature 0
+/// (`calt`) when `on`, else none; and the lookups as [`gsub`] has them.
+fn gsub_scripts(scripts: &[(&[u8; 4], bool)], lookups: usize, lookup: &[u8]) -> Vec<u8> {
+    let mut d = Vec::new();
+    be16(&mut d, 1);
+    be16(&mut d, 0);
+    be16(&mut d, 10);
+    be16(&mut d, 0); // feature list, set below
+    be16(&mut d, 0); // lookup list, set below
+    // Script list at 10: the records, then each script's table and its
+    // default language (8 bytes each: a script table of 4, a language of
+    // 4 or 6).
+    be16(&mut d, scripts.len() as u16);
+    let tables = 2 + 6 * scripts.len();
+    let mut at = tables;
+    let mut bodies = Vec::new();
+    for (tag, on) in scripts {
+        d.extend_from_slice(*tag);
+        be16(&mut d, at as u16);
+        // Script table: its default language just after (at 4), no others.
+        let mut t = Vec::new();
+        be16(&mut t, 4);
+        be16(&mut t, 0);
+        // Language: no reordering, no required feature, then its features.
+        be16(&mut t, 0);
+        be16(&mut t, 0xFFFF);
+        if *on {
+            be16(&mut t, 1);
+            be16(&mut t, 0);
+        } else {
+            be16(&mut t, 0);
+        }
+        at += t.len();
+        bodies.extend(t);
+    }
+    d.extend(bodies);
+    let features = d.len();
+    set16(&mut d, 6, features);
+    be16(&mut d, 1);
+    d.extend_from_slice(b"calt");
+    be16(&mut d, 8);
+    be16(&mut d, 0);
+    be16(&mut d, lookups as u16);
+    for i in 0..lookups {
+        be16(&mut d, i as u16);
+    }
+    let list = d.len();
+    set16(&mut d, 8, list);
+    be16(&mut d, lookups as u16);
+    let at = 2 + 2 * lookups;
+    for _ in 0..lookups {
+        be16(&mut d, at as u16);
+    }
+    d.extend_from_slice(lookup);
+    d
+}
+
+/// One lookup of `subtables` single substitutions (format 1): every one
+/// covers glyph `cover` with delta 1 but the last, which covers `last`.
+fn singles(subtables: usize, cover: u16, last: u16) -> Vec<u8> {
+    let mut l = Vec::new();
+    be16(&mut l, 1);
+    be16(&mut l, 0);
+    be16(&mut l, subtables as u16);
+    let body = 6 + 2 * subtables;
+    // Two subtables' bodies: the common one, then the last's.
+    for i in 0..subtables {
+        be16(&mut l, (body + if i + 1 == subtables { 12 } else { 0 }) as u16);
+    }
+    for g in [cover, last] {
+        be16(&mut l, 1); // format 1
+        be16(&mut l, 6); // coverage just after
+        be16(&mut l, 1); // delta
+        be16(&mut l, 1); // coverage format 1, one glyph
+        be16(&mut l, 1);
+        be16(&mut l, g);
+    }
+    l
+}
+
+/// What `word` shapes to with `font`: whether a glyph changed.
+fn changes(font: Vec<u8>, word: &[char]) -> bool {
+    let data = FontData::parse(font).expect("the font still parses");
+    let mut fonts = Fonts::new(FontConfig::new(data, 16.0));
+    let mut out = Vec::new();
+    fonts.ligatures(word, Style::Regular, false, false, &mut out)
+}
+
+/// The review of 2026-12-04: a lookup's subtables were read up to 256 (a
+/// large font's past that were never tried), and the mark filtering set
+/// was read after the 256th. Here the only subtable that applies to `a`
+/// is the 300th.
+#[test]
+fn a_lookup_past_256_subtables_is_read_whole() {
+    let font = fira();
+    let ttf = FontData::parse(font.clone()).unwrap();
+    let (a, z) = (ttf.ttf().glyph_index('a').unwrap(), ttf.ttf().glyph_index('z').unwrap());
+    let font = with_table(font, b"GSUB", &gsub(1, &singles(300, z, a)));
+    assert!(changes(font, &['a', 'b']), "the 300th subtable applies");
+}
+
+/// The review of 2026-12-04: `DFLT` was chosen before `latn`, so a font
+/// whose `latn` script has the ligatures and whose `DFLT` has none drew
+/// none. HarfBuzz, for Latin text (what the reference answers were made
+/// with), takes `latn`.
+#[test]
+fn the_latin_script_is_chosen_before_the_default() {
+    let font = fira();
+    let ttf = FontData::parse(font.clone()).unwrap();
+    let a = ttf.ttf().glyph_index('a').unwrap();
+    let one = singles(1, a, a);
+    for (scripts, expect) in [
+        (vec![(b"DFLT", false), (b"latn", true)], true),
+        (vec![(b"latn", true), (b"DFLT", false)], true),
+        (vec![(b"DFLT", true), (b"latn", false)], false),
+        (vec![(b"DFLT", true)], true),
+    ] {
+        let font = with_table(font.clone(), b"GSUB", &gsub_scripts(&scripts, 1, &one));
+        let tags: Vec<String> = scripts
+            .iter()
+            .map(|(t, on)| format!("{}{}", String::from_utf8_lossy(*t), if *on { "+" } else { "" }))
+            .collect();
+        assert_eq!(changes(font, &['a', 'b']), expect, "{tags:?}");
+    }
+}
+
+/// The review of 2026-12-04: a ligature's pieces are made for cells of
+/// the font's advance (Fira Code's `->` is a shaft in the `-` cell that
+/// runs a pixel into the next, and a head in the `>` cell), but the cells
+/// are the advance rounded, plus `cell_width_adjust`: with cells 3 pixels
+/// wider, the shaft stopped short of the head, a gap in the arrow. Pieces
+/// are stretched to their cells now, and join.
+#[test]
+fn a_ligatures_pieces_join_when_cells_are_wider_than_the_font() {
+    use patter_font::Shaped;
+    for adjust in [0, 1, 3, -1] {
+        let mut cfg = FontConfig::new(FontData::parse(fira()).unwrap(), 16.0);
+        cfg.cell_width_adjust = adjust;
+        let mut fonts = Fonts::new(cfg);
+        let w = fonts.metrics().width as i32;
+        let mut out = Vec::new();
+        assert!(fonts.ligatures(&['-', '>'], Style::Regular, false, false, &mut out));
+        let [Shaped::Glyph(shaft), Shaped::Glyph(head)] = out[..] else { panic!("{out:?}") };
+        let shaft = fonts.glyph_id(shaft, Style::Regular).unwrap();
+        let head = fonts.glyph_id(head, Style::Regular).unwrap();
+        let (shaft_end, head_start) = (shaft.left as i32 + shaft.w as i32, w + head.left as i32);
+        assert!(
+            shaft_end >= head_start,
+            "adjust {adjust}: the shaft ends at {shaft_end}, the head starts at {head_start}"
+        );
+    }
+}

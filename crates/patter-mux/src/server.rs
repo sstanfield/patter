@@ -1004,7 +1004,12 @@ impl Server {
             c.taken.swap_remove(i);
             return;
         }
-        // The menu, the Help or About takes the keys and the mouse.
+        // The menu, the Help or About takes the keys and the mouse; in a
+        // terminal too small to show it, it is closed instead.
+        if c.overlay.is_some() && !crate::overlay::shown_in(c.cols, c.rows) {
+            c.overlay = None;
+            c.dirty = true;
+        }
         if c.overlay.is_some() {
             match &ev {
                 Input::Key(k) if k.action != KeyAction::Release => {
@@ -1328,7 +1333,9 @@ impl Server {
         };
         let footer = format!("leader {}", crate::help::leader(&self.cfg));
         let mut menu = Menu::new("pitter", &footer, menu_items(&self.cfg, st), at);
-        if let Some(c) = self.clients.get_mut(&id) {
+        if let Some(c) = self.clients.get_mut(&id)
+            && crate::overlay::shown_in(c.cols, c.rows)
+        {
             menu.fit(c.cols, c.rows);
             c.overlay = Some(Overlay::Menu(menu, pane));
             // A leader pressed before (leader m is one) is over: the key
@@ -1934,7 +1941,9 @@ impl Server {
                     Pager::new("About pitter", about_lines(&self.about(id)), false)
                 };
                 let pager = pager.with_wheel(self.cfg.wheel_lines);
-                if let Some(c) = self.clients.get_mut(&id) {
+                if let Some(c) = self.clients.get_mut(&id)
+                    && crate::overlay::shown_in(c.cols, c.rows)
+                {
                     c.overlay = Some(Overlay::Pager(pager));
                     c.dirty = true;
                 }

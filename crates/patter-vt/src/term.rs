@@ -272,7 +272,12 @@ impl LinkBudget {
 pub struct Terminal {
     parser: Parser,
     st: State,
+    /// This terminal among the process's ([`instance`](Self::instance)).
+    instance: u32,
 }
+
+/// Terminals made so far (their [`Terminal::instance`]).
+static INSTANCES: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
 struct State {
     opts: TermOptions,
@@ -365,7 +370,16 @@ impl Terminal {
             links: LinkBudget::default(),
             opts,
         };
-        Terminal { parser: Parser::new(st.opts.limits), st }
+        let instance = INSTANCES.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        Terminal { parser: Parser::new(st.opts.limits), st, instance }
+    }
+
+    /// Which terminal of the process this is: no two made have the same
+    /// (until 2³² have been made). Row ids ([`Row::id`](crate::Row::id))
+    /// are a terminal's own; something that keeps rows by id for more than
+    /// one terminal tells them apart by this.
+    pub fn instance(&self) -> u32 {
+        self.instance
     }
 
     /// Feeds bytes from the child. Replies and other side effects go to `host`.

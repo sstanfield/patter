@@ -44,6 +44,9 @@ pub fn connect(socket: &Path, start: Option<&Start>) -> Result<UnixStream, Strin
     // Its standard error is read only if it fails to start; once it is up
     // the pipe is closed here, so later writes fail rather than block.
     let mut cmd = Command::new(exe);
+    // It keeps nothing of this client's open (tmux closes everything from
+    // 3 up when it becomes a daemon).
+    patter_pty::keep_no_descriptors(&mut cmd);
     cmd.arg("-S").arg(socket);
     if let Some(f) = config {
         cmd.arg("-f").arg(f);

@@ -105,6 +105,13 @@ pub struct Decoder {
     skipping: bool,
     /// SGR mouse reports carry pixels (mode 1016), not cells.
     pixels: bool,
+    /// Of the string held at the start of `buf` (OSC, DCS, APC... cut by a
+    /// read), how many bytes after its introducer are known to hold no
+    /// end: the next read's bytes are looked at from there. (Looked at
+    /// from the start every time, a 1 MiB reply, an OSC 52 clipboard,
+    /// coming a kilobyte a read was scanned some 500 MB over on pitter's
+    /// one thread: the review of 2026-12-04.)
+    scanned: usize,
 }
 
 /// What one step at the start of the buffer found.
@@ -167,6 +174,7 @@ impl Decoder {
         }
         self.discarding = false;
         self.skipping = false;
+        self.scanned = 0;
         let held = core::mem::take(&mut self.buf);
         match held.as_slice() {
             [0x1b, second, rest @ ..] if second.is_ascii() => {
@@ -246,6 +254,7 @@ impl Decoder {
             return;
         }
         let b = core::mem::take(&mut self.buf);
+        self.scanned = 0;
         match b.as_slice() {
             [0x1b] => out.push(Input::Key(KeyInput::new(Key::Escape, Mods::NONE))),
             [0x1b, c] => {
@@ -333,17 +342,27 @@ impl Decoder {
                 out.push(Input::Key(alt(KeyInput::new(Key::Char(second as char), Mods::NONE))));
                 Step::Used(2)
             }
-            b']' | b'P' | b'_' | b'^' | b'X' => match find_string_end(&b[2..]) {
-                Some(n) => {
-                    out.push(Input::Reply(b[..2 + n].to_vec()));
-                    Step::Used(2 + n)
+            b']' | b'P' | b'_' | b'^' | b'X' => {
+                // Held from an earlier read only at the start of `buf`.
+                let from = if at == 0 { self.scanned.min(b.len() - 2) } else { 0 };
+                match find_string_end(&b[2 + from..]).map(|n| from + n) {
+                    Some(n) => {
+                        self.scanned = 0;
+                        out.push(Input::Reply(b[..2 + n].to_vec()));
+                        Step::Used(2 + n)
+                    }
+                    None if b.len() > STRING_LIMIT => {
+                        self.scanned = 0;
+                        self.discarding = true;
+                        Step::Used(b.len() - usize::from(b.last() == Some(&0x1b)))
+                    }
+                    None => {
+                        // A final ESC may be the start of ST: looked at again.
+                        self.scanned = (b.len() - 2).saturating_sub(1);
+                        Step::More
+                    }
                 }
-                None if b.len() > STRING_LIMIT => {
-                    self.discarding = true;
-                    Step::Used(b.len() - usize::from(b.last() == Some(&0x1b)))
-                }
-                None => Step::More,
-            },
+            }
             0x1b => match b.get(2) {
                 None => Step::More,
                 // ESC before a sequence: Alt and that key (some terminals

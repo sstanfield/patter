@@ -359,3 +359,21 @@ fn the_menu_stays_on_screen_when_the_terminal_shrinks() {
     t.send(b"echo typed\r");
     wait_until(&mut t, "the shell's echo", |t| t.text().contains("typed"));
 }
+
+/// Review (2026-12-04, after the fifth): in a terminal smaller than 4 by
+/// 3 the menu is not drawn, yet it stayed open and took every key: typing
+/// went nowhere. It closes there, and the shell has the keys.
+#[test]
+fn a_menu_the_terminal_is_too_small_to_show_takes_no_keys() {
+    let (_srv, mut t) = start("menutiny");
+    t.send(b"\x01m");
+    wait_until(&mut t, "the menu", menu_open);
+    t.term.resize(patter_vt::GridSize::new(3, 2));
+    t.pty.resize(patter_pty::WinSize::new(3, 2)).unwrap();
+    t.settle(Duration::from_millis(300));
+    t.send(b"echo tiny\r");
+    t.settle(Duration::from_millis(300));
+    t.term.resize(patter_vt::GridSize::new(60, 30));
+    t.pty.resize(patter_pty::WinSize::new(60, 30)).unwrap();
+    wait_until(&mut t, "the shell's echo, no menu", |t| t.text().contains("tiny") && !menu_open(t));
+}

@@ -56,6 +56,14 @@ fn width(s: &str) -> usize {
     s.chars().map(|c| patter_unicode::width(c).cells(false) as usize).sum()
 }
 
+/// Whether a terminal of `cols` by `rows` is big enough to show the menu
+/// or a pager (a box needs 4 by 3). In a smaller one it is not opened, and
+/// one open is closed: drawn nowhere, it took every key unseen (the review
+/// of 2026-12-04).
+pub fn shown_in(cols: u16, rows: u16) -> bool {
+    cols >= 4 && rows >= 3
+}
+
 /// The menu: a box of entries with their keys, one of them selected.
 #[derive(Clone, Debug)]
 pub struct Menu {
@@ -267,7 +275,7 @@ impl Menu {
     /// done when it opens, so that the mouse finds its entries before the
     /// first frame (a press, a move and a release read at once).
     pub fn fit(&mut self, cols: u16, rows: u16) {
-        self.rect = if cols < 4 || rows < 3 { Rect { x: 0, y: 0, w: 0, h: 0 } } else { self.place(cols, rows) };
+        self.rect = if !shown_in(cols, rows) { Rect { x: 0, y: 0, w: 0, h: 0 } } else { self.place(cols, rows) };
     }
 
     /// Draws it over `frame`.
@@ -512,7 +520,7 @@ impl Pager {
     /// Draws it over `frame`.
     pub fn draw(&mut self, frame: &mut Frame, colors: &Colors) {
         let (cols, rows) = (frame.cols() as u16, frame.rows() as u16);
-        if cols < 4 || rows < 3 {
+        if !shown_in(cols, rows) {
             self.rect = Rect { x: 0, y: 0, w: 0, h: 0 };
             return;
         }

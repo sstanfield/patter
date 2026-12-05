@@ -953,21 +953,31 @@ pub(crate) fn raise_fd_limit() -> io::Result<u64> {
     Ok(want as u64)
 }
 
-pub(crate) fn close_inherited_fds() {
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    {
-        // SAFETY: close_range only closes descriptors; the caller says none
-        // above 2 is in use.
-        if unsafe { libc::close_range(3, libc::c_uint::MAX, 0) } == 0 {
-            return;
-        }
-    }
-    // SAFETY: getdtablesize and close have no memory arguments.
+pub(crate) fn keep_no_descriptors(cmd: &mut std::process::Command) {
+    use std::os::unix::process::CommandExt;
+    // Found before the fork: getdtablesize is not async-signal-safe.
+    // SAFETY: getdtablesize has no arguments.
     let max = unsafe { libc::getdtablesize() }.clamp(256, 65536);
-    for fd in 3..max {
-        // SAFETY: closing a descriptor the caller says is not in use here;
-        // errors (EBADF) are fine.
-        unsafe { libc::close(fd) };
+    // SAFETY: the closure runs in the child between fork and exec, after
+    // its standard descriptors are set up: it allocates nothing and makes
+    // only async-signal-safe calls (close_range, fcntl). It closes nothing
+    // itself: every descriptor from 3 up is marked close-on-exec, so the
+    // program starts without them, and std's own pipe for an exec that
+    // failed (close-on-exec already) still reports one.
+    unsafe {
+        cmd.pre_exec(move || {
+            #[cfg(target_os = "linux")]
+            if libc::syscall(libc::SYS_close_range, 3u32, libc::c_uint::MAX, libc::CLOSE_RANGE_CLOEXEC) == 0 {
+                return Ok(());
+            }
+            for fd in 3..max {
+                let flags = libc::fcntl(fd, libc::F_GETFD);
+                if flags >= 0 && flags & libc::FD_CLOEXEC == 0 {
+                    libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC);
+                }
+            }
+            Ok(())
+        });
     }
 }
 

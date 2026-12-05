@@ -642,3 +642,19 @@ fn a_full_frame_of_new_text_with_ligatures_builds_within_budget() {
     assert_eq!(b.stats().rows_rebuilt, rows as u32);
     assert!(took < std::time::Duration::from_millis(5), "a full frame of new words took {took:?}");
 }
+
+/// The review of 2026-12-04: row ids are a terminal's own, and every
+/// terminal's start alike, so a builder drawing a second terminal took the
+/// first one's cached rows for its own and drew the first's text. It
+/// starts over when the terminal changes.
+#[test]
+fn a_builder_given_another_terminal_draws_that_ones_rows() {
+    let mut f = fonts();
+    let mut b = FrameBuilder::new(FrameOptions::default());
+    let (one, two) = (term(10, 2, "aaaa"), term(10, 2, "bb"));
+    let n = |frame: &patter_render::Frame<'_>| frame.glyphs.iter().filter(|g| g.size != [0, 0]).count();
+    let first = n(&b.build(&one, &mut f, VIEW, &Overlays::default()));
+    let second = n(&b.build(&two, &mut f, VIEW, &Overlays::default()));
+    assert_eq!((first, second), (4, 2), "each terminal's own text");
+    assert_ne!(one.instance(), two.instance());
+}

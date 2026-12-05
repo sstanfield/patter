@@ -75,31 +75,58 @@ fn thread_per_child(pid: libc::pid_t, exit_w: OwnedFd) {
     });
 }
 
-/// The process's watcher, started on first use; None if it cannot start.
+/// The process's watcher, started on first use; None if it cannot start
+/// now. A start that failed (no descriptor left at that moment) is tried
+/// again by the next child: kept, it gave every later child a thread of its
+/// own (the review of 2026-12-04, as the I/O thread's start in
+/// `patter-session`).
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn watcher() -> Option<&'static Watcher> {
-    static W: OnceLock<Option<Watcher>> = OnceLock::new();
-    W.get_or_init(|| Watcher::start().ok()).as_ref()
+    static W: OnceLock<Watcher> = OnceLock::new();
+    static STARTING: Mutex<()> = Mutex::new(());
+    if let Some(w) = W.get() {
+        return Some(w);
+    }
+    let _one = STARTING.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(w) = W.get() {
+        return Some(w);
+    }
+    let (w, go) = Watcher::start().ok()?;
+    let w = W.get_or_init(|| w);
+    // Its thread starts serving it now that it is the process's.
+    let _ = go.send(w);
+    Some(w)
 }
+
+/// What a watcher's thread is handed once the watcher is kept.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+type Go = std::sync::mpsc::SyncSender<&'static Watcher>;
 
 #[cfg(target_os = "macos")]
 struct Watcher {
     kq: OwnedFd,
-    /// Children watched, by pid: dropping the entry closes its pipe.
-    children: Mutex<std::collections::HashMap<libc::pid_t, OwnedFd>>,
+    /// Children watched, by pid, with the number of their watch (in the
+    /// event's `udata`): dropping the entry closes its pipe. An exit is
+    /// taken for the entry of its own watch only: between the event and
+    /// its handling the child may be reaped and its pid given to a new
+    /// child, whose entry it is then (the review of 2026-12-04).
+    children: Mutex<std::collections::HashMap<libc::pid_t, (usize, OwnedFd)>>,
+    /// Watches started so far.
+    watches: std::sync::atomic::AtomicUsize,
 }
 
 #[cfg(target_os = "macos")]
 impl Watcher {
-    fn start() -> io::Result<Watcher> {
+    fn start() -> io::Result<(Watcher, Go)> {
         // SAFETY: kqueue takes no arguments and returns a new descriptor.
         let kq = crate::unix::cvt(unsafe { libc::kqueue() })?;
         // SAFETY: a new descriptor nothing else owns.
         let kq = unsafe { <OwnedFd as std::os::fd::FromRawFd>::from_raw_fd(kq) };
         crate::unix::set_cloexec(kq.as_raw_fd())?;
         let fd = kq.as_raw_fd();
+        let (go, gone) = std::sync::mpsc::sync_channel::<&'static Watcher>(1);
         std::thread::Builder::new().name("patter-pty-exits".into()).spawn(move || {
-            let w = watcher().expect("the watcher is set before its thread runs");
+            let Ok(w) = gone.recv() else { return };
             // SAFETY: an all-zero kevent array is valid to be overwritten.
             let mut events: [libc::kevent; 16] = unsafe { std::mem::zeroed() };
             loop {
@@ -114,19 +141,25 @@ impl Watcher {
                 }
                 let mut children = w.children.lock().unwrap_or_else(|e| e.into_inner());
                 for e in &events[..n as usize] {
-                    children.remove(&(e.ident as libc::pid_t));
+                    let pid = e.ident as libc::pid_t;
+                    if children.get(&pid).is_some_and(|(watch, _)| *watch == e.udata as usize) {
+                        children.remove(&pid);
+                    }
                 }
             }
         })?;
-        Ok(Watcher { kq, children: Mutex::new(Default::default()) })
+        let watches = std::sync::atomic::AtomicUsize::new(0);
+        Ok((Watcher { kq, children: Mutex::new(Default::default()), watches }, go))
     }
 
     /// Watches `pid`; gives `exit_w` back if it cannot.
     fn add(&self, pid: libc::pid_t, exit_w: OwnedFd) -> Result<(), OwnedFd> {
         let mut children = self.children.lock().unwrap_or_else(|e| e.into_inner());
+        let watch = self.watches.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         // SAFETY: an all-zero kevent is a valid value; its fields are set below.
         let mut ev: libc::kevent = unsafe { std::mem::zeroed() };
         ev.ident = pid as libc::uintptr_t;
+        ev.udata = watch as *mut libc::c_void;
         ev.filter = libc::EVFILT_PROC;
         ev.flags = libc::EV_ADD | libc::EV_ONESHOT;
         ev.fflags = libc::NOTE_EXIT;
@@ -141,7 +174,7 @@ impl Watcher {
         }
         // An exit before the event was added is not reported: look once.
         if !has_exited(pid) {
-            children.insert(pid, exit_w);
+            children.insert(pid, (watch, exit_w));
         }
         Ok(())
     }
@@ -158,7 +191,7 @@ struct Watcher {
 
 #[cfg(target_os = "linux")]
 impl Watcher {
-    fn start() -> io::Result<Watcher> {
+    fn start() -> io::Result<(Watcher, Go)> {
         // A pidfd for ourselves, only to learn whether the kernel has them.
         // SAFETY: pidfd_open takes a pid and flags and returns a descriptor.
         let probe = unsafe { libc::syscall(libc::SYS_pidfd_open, libc::getpid(), 0) };
@@ -174,20 +207,20 @@ impl Watcher {
             let flags = crate::unix::cvt(libc::fcntl(poke.as_raw_fd(), libc::F_GETFL))?;
             crate::unix::cvt(libc::fcntl(poke.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK))?;
         }
+        let (go, gone) = std::sync::mpsc::sync_channel::<&'static Watcher>(1);
         std::thread::Builder::new().name("patter-pty-exits".into()).spawn(move || {
-            let w = watcher().expect("the watcher is set before its thread runs");
+            let Ok(w) = gone.recv() else { return };
             let mut fds: Vec<libc::pollfd> = Vec::new();
             let mut buf = [0u8; 64];
             loop {
                 fds.clear();
                 fds.push(libc::pollfd { fd: wake_r.as_raw_fd(), events: libc::POLLIN, revents: 0 });
-                let pids: Vec<libc::pid_t> = {
+                {
                     let children = w.children.lock().unwrap_or_else(|e| e.into_inner());
                     for (_, pidfd, _) in children.iter() {
                         fds.push(libc::pollfd { fd: pidfd.as_raw_fd(), events: libc::POLLIN, revents: 0 });
                     }
-                    children.iter().map(|c| c.0).collect()
-                };
+                }
                 // SAFETY: poll reads and writes `fds`, valid pollfd entries
                 // (a descriptor closed meanwhile only reports POLLNVAL).
                 let r = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, -1) };
@@ -201,15 +234,19 @@ impl Watcher {
                     // SAFETY: read writes at most 64 bytes into `buf`.
                     let _ = unsafe { libc::read(wake_r.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
                 }
-                let gone: Vec<libc::pid_t> =
-                    fds[1..].iter().zip(&pids).filter(|(f, _)| f.revents != 0).map(|(_, p)| *p).collect();
-                if !gone.is_empty() {
+                // By pidfd, not pid: only this thread removes entries, so the
+                // pidfds polled are still open and no other entry has one
+                // of their numbers; a new child given an exited one's pid
+                // (reaped meanwhile) has a pidfd of its own (the review of
+                // 2026-12-04: it was removed by pid with the old one).
+                let ended: Vec<libc::c_int> = fds[1..].iter().filter(|f| f.revents != 0).map(|f| f.fd).collect();
+                if !ended.is_empty() {
                     let mut children = w.children.lock().unwrap_or_else(|e| e.into_inner());
-                    children.retain(|(pid, _, _)| !gone.contains(pid));
+                    children.retain(|(_, pidfd, _)| !ended.contains(&pidfd.as_raw_fd()));
                 }
             }
         })?;
-        Ok(Watcher { children: Mutex::new(Vec::new()), poke })
+        Ok((Watcher { children: Mutex::new(Vec::new()), poke }, go))
     }
 
     /// Watches `pid`; gives `exit_w` back if it cannot.
@@ -228,5 +265,43 @@ impl Watcher {
         // (pokes the thread has not read yet) loses nothing.
         let _ = unsafe { libc::write(self.poke.as_raw_fd(), [0u8].as_ptr().cast(), 1) };
         Ok(())
+    }
+}
+
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+mod tests {
+    /// Run by the test below in a process of its own (the watcher is the
+    /// process's), under a low descriptor limit.
+    #[test]
+    fn watcher_start_helper() {
+        if std::env::var_os("PATTER_EXITS_START").is_none() {
+            return;
+        }
+        let mut filler = Vec::new();
+        while let Ok(f) = std::fs::File::open("/dev/null") {
+            filler.push(f);
+            assert!(filler.len() < 100_000, "the descriptor limit was not lowered");
+        }
+        println!("FIRST {}", if super::watcher().is_some() { "started" } else { "failed" });
+        drop(filler);
+        println!("LATER {}", if super::watcher().is_some() { "started" } else { "failed" });
+    }
+
+    /// The review of 2026-12-04: a first start of the watcher that failed
+    /// (no descriptor free for its kqueue or pipe at that moment) was kept
+    /// for good, and every later child had a thread of its own.
+    #[test]
+    fn a_watcher_that_could_not_start_is_started_later() {
+        let exe = std::env::current_exe().unwrap();
+        let out = std::process::Command::new("sh")
+            .args(["-c", "ulimit -n 64 && exec \"$0\" \"$@\""])
+            .arg(exe)
+            .args(["--exact", "exits::tests::watcher_start_helper", "--nocapture", "--test-threads=1"])
+            .env("PATTER_EXITS_START", "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(stdout.contains("FIRST failed"), "no descriptor for the first start:\n{stdout}");
+        assert!(stdout.contains("LATER started"), "{stdout}");
     }
 }

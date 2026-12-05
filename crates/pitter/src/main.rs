@@ -155,11 +155,9 @@ fn run(mut args: Vec<String>) -> Result<ExitCode, String> {
     let cmd = if args.is_empty() { String::from("new") } else { args.remove(0) };
     match cmd.as_str() {
         "__server" => {
-            // Started by a client: it keeps nothing of the client's open
-            // (first thing: nothing of its own is open yet), and has no
-            // terminal of its own, so the terminal it was started from
-            // closing does not end it.
-            patter_pty::close_inherited_fds();
+            // Started by a client (with nothing of the client's open:
+            // `keep_no_descriptors`): it has no terminal of its own, so the
+            // terminal it was started from closing does not end it.
             let _ = patter_pty::new_session();
             let _ = std::env::set_current_dir("/");
             let opts = patter_mux::server::ServerOptions { socket, version: VERSION.to_string(), config: start.config };
