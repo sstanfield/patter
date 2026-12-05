@@ -39,7 +39,7 @@ the newest section is "The fifth review's Later list worked through
 | The leftovers, and nvim's cursor (D-141 to D-148) | Done 2026-12-04. Awaiting Steve's checks (`try-me.md` section 19) | Memory a program can make the core hold bounded (links, reflow); PRIMARY's late answers and big selections; REP of non-ASCII as fast as ASCII; OSC 52's terminator; the keypad's middle key; `wheel_lines`; a bar cursor that stands out (nvim with solarized); images not supported, by design |
 | The last of the lists (D-151 to D-154) | Done 2026-12-04, Turbo Ferret pinned at `4ea94b0`. Awaiting Steve's checks (`try-me.md` section 21) | The copy's OpenGL layer does nothing on misuse; links open only listed document types; Wayland's wheel not over a decoration; input methods on Wayland (text-input v3). Left: XIM, atlas pages drawn apart, packed old rows |
 | Fifth review: everything since the fourth (D-156 to D-160) | Done 2026-12-04. Awaiting Steve's checks (`try-me.md` section 22) | Four reviewers: pitter, system calls and I/O, the core and fonts, the application and the copy. Some thirty fixes, each with a failing test: chunks kept alive by one row, hostile ligature tables, fonts on Linux, links by an "Open with" or by content, lost wakes. Its section below, with its "Later" list |
-| The fifth review's Later list (D-161 to D-164) | Done 2026-12-04. Awaiting Steve's checks (`try-me.md` section 23) and his call on the ligatures' frame time | Every item fixed or closed: links looked at only at the click, on a thread; the shaper's caps, `latn`, pieces stretched to their cells; the exit watcher; the server's descriptors; the decoder's scan (4 s to 10 ms) and the search's memory (208 to 2 MB); pitter's menu in a tiny terminal; the copy's wheel and borders |
+| The fifth review's Later list (D-161 to D-164) | Done 2026-12-04. Awaiting Steve's checks (`try-me.md` section 23); the ligatures' frame time on new words closed, documented, at his word | Every item fixed or closed: links looked at only at the click, on a thread; the shaper's caps, `latn`, pieces stretched to their cells; the exit watcher; the server's descriptors; the decoder's scan (4 s to 10 ms) and the search's memory (208 to 2 MB); pitter's menu in a tiny terminal; the copy's wheel and borders |
 | Ligatures, and fonts to try (D-149, D-150) | Done 2026-12-04. Awaiting Steve's checks (`try-me.md` section 20) | `font_ligatures` (off unless set, follows a reload): the font's `calt`, `liga`, `clig` through our own `GSUB` shaper, checked cell by cell against HarfBuzz; the word under the cursor plain. `fonts/`: nine open-licensed terminal fonts, Regular and Bold, 5.0 MB |
 | pitter's menu, Help and About (D-129) | Built 2026-12-04, awaiting Steve's use | Drawn with characters over the panes, in any terminal: a right click or leader `m`, leader `?`, About from the menu. Its section below; `try-me.md` section 16 |
 
@@ -5327,7 +5327,13 @@ used it) and `WaylandDecorations::ServerWithMiniquadFallback`. Test:
   300-character word with Fira Code: 90 of its 101 lookups may start at
   some glyph of a symbol-dense word, and each is walked over it). Only
   with `font_ligatures = true`, only while new long words stream by
-  (minified code); typical words cost 7 µs. Explained to Steve with what
-  could be done (a frame's shaping budget, the rest drawn plain and
-  shaped the next frame; a faster shaper; shaping off the drawing
-  thread): his call.
+  (minified code); typical words cost 7 µs. Closed, documented (Steve:
+  "if it is ever an issue we can address it then"). If it is: the
+  measurement is `builder.rs`'s ignored
+  `a_full_frame_of_new_text_with_ligatures_builds_within_budget` and
+  `bench_frame -- --ligatures`; the cheapest cure is a shaping budget a
+  frame (rows past it drawn plain, the frame marked to be built again,
+  shaped the next), then a faster shaper (an index from glyph to the
+  lookups that may start at it, instead of each lookup's digest walked
+  over the word: perhaps 2 to 4 times), last shaping off the drawing
+  thread.

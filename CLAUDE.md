@@ -73,9 +73,10 @@ Turbo Ferret's fixes and the mapped fonts, section 19 the leftovers and nvim's c
   wheel follows Wayland's sign; the copy's own fallback borders are gone
   (D-164). Also the exit watcher (retried, exits by watch), the decoder
   (a 1 MiB reply 4 s to 10 ms), the search (208 to 2 MB), pitter's menu
-  in a tiny terminal, `Texture::resize`, the PRIMARY test's race. Left:
-  ligatures' frame time on new words (20 ms at 300×80), explained to
-  Steve with options, his call.
+  in a tiny terminal, `Texture::resize`, the PRIMARY test's race.
+  Ligatures' frame time on new words (20 ms at 300×80, only with them
+  on) closed at Steve's word: documented, with the cure, to take up if
+  it is ever an issue.
 - **The fifth review** (2026-12-04, D-156 to D-160, "Review
   (2026-12-04, fifth: everything since the fourth)" in
   `design/decisions.md`): four reviewers (pitter; system calls and I/O;
