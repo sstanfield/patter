@@ -425,7 +425,10 @@ fn fast_keys_echo_at_once() {
         std::thread::sleep(Duration::from_millis(2));
     }
     times.sort();
-    // Without the fix the median is the interval less the 2 ms gap, at
-    // least 13 ms; a debug build under load stays well under 8.
-    assert!(times[times.len() / 2] < Duration::from_millis(8), "{times:?}");
+    // Without the fix every key but the first waits out the interval less
+    // the 2 ms gap, at least 13 ms. The fastest quarter is asked for, not
+    // the median: a slow machine (CI's) only makes keys slower, so it can
+    // fail this only by slowing three keys in four past 10 ms, and never
+    // pass it without the fix.
+    assert!(times[times.len() / 4] < Duration::from_millis(10), "{times:?}");
 }

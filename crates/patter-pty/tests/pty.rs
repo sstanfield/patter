@@ -304,7 +304,9 @@ fn dropping_the_pty_ends_readers_even_if_the_child_ignores_sighup() {
 
 #[test]
 fn child_exited_does_not_wait_for_another_thread_in_wait() {
-    let pty = std::sync::Arc::new(Pty::spawn(&sh("sleep 1")).unwrap());
+    // Blocking would last until the child exits, seconds later: room for a
+    // slow machine (CI's) to take its time over the two calls.
+    let pty = std::sync::Arc::new(Pty::spawn(&sh("sleep 3")).unwrap());
     drain(pty.reader().unwrap());
     let waiter = {
         let pty = std::sync::Arc::clone(&pty);
@@ -314,7 +316,7 @@ fn child_exited_does_not_wait_for_another_thread_in_wait() {
     let start = Instant::now();
     assert!(pty.child_exited().is_none());
     assert!(!pty.has_foreground_process());
-    assert!(start.elapsed() < Duration::from_millis(200), "blocked for {:?}", start.elapsed());
+    assert!(start.elapsed() < Duration::from_millis(1500), "blocked for {:?}", start.elapsed());
     let status = waiter.join().unwrap();
     assert!(status.success());
     // Both see the same status afterwards.

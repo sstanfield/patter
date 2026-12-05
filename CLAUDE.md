@@ -426,6 +426,11 @@ tests that name them), `KEY_GAP_MS` (pitter's `measure`).
   sees gets a screen-snapshot test (core) or a golden image (rendering), and you
   look at the result. Expected snapshots are written by hand from the spec, not
   blessed from the output.
+  A test that times something runs on CI's shared machines too, in a
+  debug build, often twice as slow as here or worse: give a limit ten
+  times the local debug time, set it apart from what the bug costs by as
+  much, or ask for what a slow machine cannot fake (the fastest quarter
+  of the keys, not the median). Exact speed is the benches' job.
 - **Assets:** only fonts with an open licence, with the licence next to them
   (`tests/fonts/README.md` records where each came from). Never give a
   modified DejaVu font a name containing "Bitstream" or "Vera"; modified OFL

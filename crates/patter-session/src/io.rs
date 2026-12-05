@@ -531,7 +531,9 @@ mod tests {
     }
 
     /// A wake right after a frame waits for the interval (through the timer
-    /// thread); a later one is immediate.
+    /// thread); a later one is immediate. The interval is long so that
+    /// "immediate" has room on a slow machine (CI's): deferred is at least
+    /// 360 ms, immediate anything under 300.
     #[test]
     fn frame_waker_paces() {
         let (tx, rx) = mpsc::channel();
@@ -539,20 +541,20 @@ mod tests {
             Arc::new(move || {
                 let _ = tx.send(Instant::now());
             }),
-            Duration::from_millis(50),
+            Duration::from_millis(400),
         );
         w.set_timers(Timers::spawn(w.raw()));
         w.frame_started();
         let asked = Instant::now();
         w.wake();
-        let woke = rx.recv_timeout(Duration::from_secs(2)).unwrap();
-        assert!(woke >= asked + Duration::from_millis(45), "deferred: {:?}", woke - asked);
+        let woke = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(woke >= asked + Duration::from_millis(360), "deferred: {:?}", woke - asked);
         w.frame_started();
-        std::thread::sleep(Duration::from_millis(60));
+        std::thread::sleep(Duration::from_millis(450));
         let asked = Instant::now();
         w.wake();
-        let woke = rx.recv_timeout(Duration::from_secs(2)).unwrap();
-        assert!(woke - asked < Duration::from_millis(40), "immediate: {:?}", woke - asked);
+        let woke = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(woke - asked < Duration::from_millis(300), "immediate: {:?}", woke - asked);
     }
 
     #[test]

@@ -403,7 +403,8 @@ fn huge_repeat_and_tab_counts_are_cheap() {
     }
     let start = std::time::Instant::now();
     t.advance(&s, &mut Rec::default());
-    assert!(start.elapsed() < std::time::Duration::from_millis(300), "took {:?}", start.elapsed());
+    // 40 ms in a debug build here; 5.6 s before. Room for a slow machine.
+    assert!(start.elapsed() < std::time::Duration::from_secs(2), "took {:?}", start.elapsed());
 }
 
 /// REP of a wide character and of an ASCII one, wrapping as printing does.
